@@ -377,7 +377,7 @@ def create_contract(user, method, form, uploads):
     code, title = fields['contract_code'], fields['title']
     contract_type = fields.get('contract_type', '')
     start_date, end_date = fields.get('start_date'), fields.get('end_date')
-    contract_value = fields.get('contract_value', '0.00')
+    contract_value = fields.get('contract_value')  # left blank = not known yet, which is not zero
     from contract.contracts.services.page_images_service import PageImagesError, check_raw_content, document_upload
     try:
         file_obj = document_upload(uploads)

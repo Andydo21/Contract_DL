@@ -229,6 +229,14 @@ class ContractCrudTests(TestCase):
         self.assertEqual(self.client.get(f'/contracts/{self.contract.pk}/').status_code, 200)
         self.assertEqual(self.client.get(f'/contracts/{self.contract.pk}/?version_id=999999').status_code, 404)
 
+    def test_a_value_left_blank_stays_unknown_and_zero_stays_zero(self):
+        for code, fields, stored in (('C-10', {}, None), ('C-11', {'contract_value': ''}, None),
+                                     ('C-12', {'contract_value': '0'}, Decimal('0.00'))):
+            with self.subTest(code=code):
+                response = self.create(contract_code=code, **fields)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(Contract.objects.get(contract_code=code).contract_value, stored)
+
     def test_a_contract_needs_a_file_or_its_text(self):
         for raw_content in ('', '   '):
             with self.subTest(raw_content=raw_content):

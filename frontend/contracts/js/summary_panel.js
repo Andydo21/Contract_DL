@@ -407,6 +407,14 @@
             const meta = result ? `${result.model_id} · ${result.cached ? 'từ cache' : `${(result.elapsed_ms / 1000).toFixed(1)}s`}`
                 : saved && saved.summary ? `${saved.model_id} · ${new Date(saved.updated_at).toLocaleString('vi-VN')}` : '';
 
+            // What the text on screen was made from; before there is one, what a run would use.
+            const origin = (text && ((result || saved.result) || {}).origin)
+                || (saved && saved.has_text ? 'database' : saved && saved.file_name ? 'file' : '');
+            const sourceText = origin === 'database' ? 'Tóm tắt từ text hợp đồng trong database. '
+                : origin !== 'file' ? ''
+                : text ? `Tóm tắt từ file ${(saved && saved.file_name) || 'gốc'}. `
+                : `Chưa có text trong database nên đọc trực tiếp từ ${saved.file_name}. `;
+
             const body = [];
             if (saved && saved.stale && !working) body.push(el('div', {class: 'sp-note warn'}, saved.auto_refresh
                 ? 'Bản dưới đây được tạo từ text cũ. Hệ thống tự tóm tắt lại khi text ổn định và model trên Kaggle đang hoạt động.'
@@ -452,8 +460,7 @@
                     el('div', {class: 'sp-title'}, el('i', {class: 'fa-solid fa-wand-magic-sparkles'}), ' Tóm tắt hợp đồng',
                         saved && saved.version_number ? el('span', {class: 'sp-version'}, `v${saved.version_number}`) : null),
                     el('span', {class: `sp-pill ${tone}`}, label)),
-                el('p', {class: 'sp-sub'}, saved && saved.has_text ? 'Tóm tắt từ text hợp đồng trong database. '
-                    : saved && saved.file_name ? `Chưa có text trong database nên đọc trực tiếp từ ${saved.file_name}. ` : '',
+                el('p', {class: 'sp-sub'}, sourceText,
                     meta ? el('span', {class: 'sp-meta'}, meta) : null),
                 this.options.node,
                 el('div', {class: 'sp-body'}, body),
