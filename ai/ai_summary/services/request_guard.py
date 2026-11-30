@@ -16,9 +16,8 @@ def max_upload_bytes():
     return int(getattr(settings, 'AI_SUMMARY_MAX_UPLOAD_MB', 25)) * 1024 * 1024
 
 
-def check(user, *, force=False, texts=(), uploads=(), model_call=True):
-    """texts: strings the request carries; uploads: uploaded files (anything with .size and .name).
-    model_call: whether the request may call the model (and so counts against the per-minute budget)."""
+def check_size(texts=(), uploads=()):
+    """texts: strings to summarize; uploads: files (anything with .size and .name)."""
     limit = int(getattr(settings, 'AI_SUMMARY_MAX_TEXT_CHARS', 500_000))
     for text in texts:
         if isinstance(text, str) and len(text) > limit:
@@ -27,6 +26,12 @@ def check(user, *, force=False, texts=(), uploads=(), model_call=True):
     for upload in uploads:
         if upload is not None and (upload.size or 0) > cap:
             raise GuardError(f'File {upload.name} vượt quá {cap // (1024 * 1024)} MB.', 413)
+
+
+def check(user, *, force=False, texts=(), uploads=(), model_call=True):
+    """texts, uploads: what the request itself carries (see check_size).
+    model_call: whether the request may call the model (and so counts against the per-minute budget)."""
+    check_size(texts, uploads)
     if force and not is_manager(user):
         # force skips the cache and runs the model again; a viewer reads the summary that is there.
         raise GuardError('Chỉ quản lý mới chạy lại được bản tóm tắt (force).', 403)

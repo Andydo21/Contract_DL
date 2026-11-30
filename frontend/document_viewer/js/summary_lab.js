@@ -103,7 +103,7 @@
         if (!prepared) return;
         const rows = prepared.sections.map(s => el('tr', {class: s.included ? '' : 'skipped'},
             el('td', {}, s.id), el('td', {}, s.label), el('td', {}, s.chars.toLocaleString('vi-VN')),
-            el('td', {}, s.included ? `chunk ${prepared.chunks.findIndex(c => c.includes(s.id)) + 1}` : 'bị lược'),
+            el('td', {}, !s.included ? 'bị lược' : `chunk ${prepared.chunks.findIndex(c => c.includes(s.id)) + 1}${s.partial ? ' (một phần)' : ''}`),
             el('td', {class: 'preview'}, s.preview)));
         const facts = Object.entries(prepared.facts).map(([key, values]) => el('div', {},
             el('h4', {}, FACT_LABELS[key] || key),
@@ -201,9 +201,9 @@
         $('source-chars').textContent = source ? source.chars.toLocaleString('vi-VN') : 0;
         $('source-sections').textContent = data.prepare ? data.prepare.sections.length : '—';
         $('source-chunks').textContent = data.prepare ? data.prepare.chunks.length : '—';
-        const skipped = data.prepare ? data.prepare.sections.filter(s => !s.included).length : 0;
+        const skipped = data.prepare ? data.prepare.sections.filter(s => !s.included || s.partial).length : 0;
         $('source-hint').textContent = !source ? 'Không có text để tóm tắt.'
-            : skipped ? `${skipped} điều khoản ít quan trọng bị lược vì vượt giới hạn ${data.prepare.max_chunks} chunk.`
+            : skipped ? `${skipped} điều khoản ít quan trọng bị lược (hoặc chỉ gửi một phần) vì vượt giới hạn ${data.prepare.max_chunks} chunk.`
             : `Toàn bộ văn bản được gửi${data.prepare.cached ? ' · đã có kết quả trong cache' : ''}.`;
         renderPrepare($('contract-prepare'), data.prepare);
         $('source-panel').hidden = !source;

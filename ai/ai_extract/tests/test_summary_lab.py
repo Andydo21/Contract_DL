@@ -696,7 +696,7 @@ class SummaryLabTests(TestCase):
         dashboard = self.client.get('/').content.decode()
         self.assertNotIn('/ai-extract/summary-lab/', dashboard)  # no sidebar link
         self.assertNotIn('data-summary-lab', dashboard)  # no link in the summary panel
-        self.user.role = Role.objects.create(role_name='ADMIN')
+        self.user.role = Role.objects.get_or_create(role_name='ADMIN')[0]  # a migration creates it
         self.user.save()
         self.client.force_login(self.user)
         self.assertContains(self.client.get('/'), 'data-summary-lab="1"')

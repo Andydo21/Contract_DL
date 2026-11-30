@@ -130,6 +130,12 @@
         const source = sourceLine(data.source, data.origin);
         if (source) notes.push(el('div', {class: 'sp-note'}, source));
         (data.source && data.source.warnings || []).forEach(w => notes.push(el('div', {class: 'sp-note warn'}, w)));
+        const omitted = data.omitted || [];
+        if (omitted.length) {
+            const names = omitted.slice(0, 8).map(s => s.partial ? `${s.label} (một phần)` : s.label).join(', ');
+            notes.push(el('div', {class: 'sp-note warn sp-omitted'}, `⚠ Văn bản quá dài nên AI chưa đọc hết. Hãy xem trực tiếp: ${names}`
+                + (omitted.length > 8 ? ` và ${omitted.length - 8} mục khác.` : '.')));
+        }
         if (data.unverified && data.unverified.length) {
             notes.push(el('details', {class: 'sp-more'},
                 el('summary', {}, `${data.unverified.length} giá trị model đưa ra nhưng không khớp văn bản gốc — đã loại`),
@@ -404,7 +410,8 @@
             const body = [];
             if (saved && saved.stale && !working) body.push(el('div', {class: 'sp-note warn'}, saved.auto_refresh
                 ? 'Bản dưới đây được tạo từ text cũ. Hệ thống tự tóm tắt lại khi text ổn định và model trên Kaggle đang hoạt động.'
-                : 'Bản dưới đây được tạo từ text cũ. Bấm “Tóm tắt lại” để cập nhật theo text hiện tại.'));
+                : `Bản dưới đây được tạo từ text cũ. ${document.body.dataset.summaryRerun === '1'
+                    ? 'Bấm' : 'Hãy nhờ quản lí bấm'} “Tóm tắt lại” để cập nhật theo text hiện tại.`));
             if (loading) body.push(el('p', {class: 'sp-empty'}, 'Đang tải bản tóm tắt…'));
             else if (text) body.push(this.textWithCitations(text));
             else if (running || working) body.push(el('p', {class: 'sp-empty'}, 'Hệ thống đang đọc file và tóm tắt. Trang sẽ tự cập nhật khi xong.'));
@@ -438,7 +445,8 @@
             const focused = this.root.contains(document.activeElement) ? document.activeElement : null;
             const announce = working || running ? 'Đang tóm tắt' : label;
             if (this.live.textContent !== announce) this.live.textContent = announce;
-            this.root.replaceChildren(
+            // replaceChildren() would write a missing part out as the text "null".
+            this.root.replaceChildren(...[
                 this.live,
                 el('div', {class: 'sp-head'},
                     el('div', {class: 'sp-title'}, el('i', {class: 'fa-solid fa-wand-magic-sparkles'}), ' Tóm tắt hợp đồng',
@@ -472,7 +480,7 @@
                     // Summary Lab is for admins (the page marks them on <body>).
                     document.body.dataset.summaryLab === '1'
                         ? el('a', {class: 'sp-link', href: `/ai-extract/summary-lab/?contract=${encodeURIComponent(this.contractId)}`, target: '_blank', rel: 'noopener'},
-                             'Xem chi tiết trong Summary Lab ↗') : null));
+                             'Xem chi tiết trong Summary Lab ↗') : null)].filter(Boolean));
             // A run replaces the analysis the views are rendered from, so views wait for it. Before the first summary
             // the options stay open: they choose how that first run is written.
             const hasSource = !!(saved && (saved.has_text || saved.file_name));

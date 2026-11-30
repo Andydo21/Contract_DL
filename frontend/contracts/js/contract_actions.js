@@ -438,5 +438,19 @@
         if (contract && contract.id) undoToast([contract], onRestored);
     }
 
-    window.ContractActions = {edit, remove, removeMany, history, trash, toast, money, day, period, amountEcho, announceDeleted, showAnnouncedDeletion};
+    // A message for the page that comes after a reload.
+    function announce(message) {
+        try { sessionStorage.setItem('contract-notice', message); } catch (error) { /* private mode */ }
+    }
+
+    function showAnnounced() {
+        let message = null;
+        try {
+            message = sessionStorage.getItem('contract-notice');
+            sessionStorage.removeItem('contract-notice');
+        } catch (error) { /* nothing to announce */ }
+        if (message) toast(message, {tone: 'ok', timeout: 4000});
+    }
+
+    window.ContractActions = {announce, showAnnounced, edit, remove, removeMany, history, trash, toast, money, day, period, amountEcho, announceDeleted, showAnnouncedDeletion};
 })();

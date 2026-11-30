@@ -21,7 +21,7 @@ def contract_detail_page(contract_id, user, query):
     try:
         contract_obj = data_repository.get_contract_for_contract_detail(contract_id)
         if not _check_contract_permission(user, contract_obj):
-            return ServiceResult({}, template='contracts/access_denied.html')
+            return ServiceResult({}, status=403, template='contracts/access_denied.html')
     except Contract.DoesNotExist:
         return ServiceResult({}, status=404, template='common/not_found.html')
     version_id = query.get('version_id')

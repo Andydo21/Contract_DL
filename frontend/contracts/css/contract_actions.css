@@ -195,11 +195,9 @@
     overflow-wrap: anywhere;
 }
 
-.ca-error[hidden],
-.ca-row-error[hidden],
-.ca-note[hidden],
-.ca-suggestion[hidden] {
-    display: none;
+/* Their own display (flex, inline-flex…) would otherwise win over the hidden attribute. */
+.ca-overlay [hidden] {
+    display: none !important;
 }
 
 .ca-btn {

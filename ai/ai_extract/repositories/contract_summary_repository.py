@@ -5,9 +5,10 @@ from decimal import Decimal
 from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from django.conf import settings
+from django.db.models import Max
 from django.db.models.functions import MD5
 from django.utils import timezone
-from contract.contracts.models import ContractContext, ContractVersion
+from contract.contracts.models import ContractContext, ContractFile, ContractVersion
 from ai.ai_extract.models import ContractSummary, Clause, ExtractedEntity
 
 
@@ -66,6 +67,27 @@ class ContractSummaryRepository:
             digests.setdefault(version_id, []).append(digest)
         return {version_id: hashlib.sha256("|".join(parts).encode()).hexdigest() for version_id, parts in digests.items()}
 
+    EXTRACTED_SOURCE = "plan-a:page:"  # raw_text rows written by extraction (layout_repository)
+
+    @staticmethod
+    def file_fingerprints(version_ids) -> dict:
+        """version id -> fingerprint of its latest file, while that file is all there is to the version: any text in
+        the database was extracted from it. A version with other text, or without a file, is absent."""
+        other_text = ContractContext.objects.filter(version_id__in=version_ids, context_type="raw_text").exclude(
+            source__startswith=ContractSummaryRepository.EXTRACTED_SOURCE).values("version_id")
+        rows = ContractFile.objects.filter(version_id__in=version_ids).exclude(version_id__in=other_text)
+        return {row["version_id"]: f"file:{row['latest']}" for row in rows.order_by().values("version_id").annotate(latest=Max("id"))}
+
+    @staticmethod
+    def is_stale(stored, text_fingerprint, file_fingerprint) -> bool:
+        """Whether a summary made from `stored` no longer matches its version. Extraction saves a file's text some time
+        after the upload; a summary made from that same file is not out of date because of it."""
+        if file_fingerprint and stored == file_fingerprint:
+            return False
+        if text_fingerprint:
+            return stored != text_fingerprint
+        return bool(file_fingerprint and stored.startswith("file:"))
+
     FINGERPRINT_CACHE_SECONDS = 300
 
     @staticmethod
@@ -93,6 +115,7 @@ class ContractSummaryRepository:
         fingerprints = ContractSummaryRepository.text_fingerprints(live)
         rows = {row["version_id"]: row for row in ContractSummary.objects.filter(version_id__in=fingerprints).values(
             "version_id", "summary", "run_status", "source_fingerprint", "analysis_version", "attempted_fingerprint")}
+        files = ContractSummaryRepository.file_fingerprints(list(fingerprints))
         needed = {}
         for version_id, fingerprint in fingerprints.items():
             row = rows.get(version_id)
@@ -105,9 +128,17 @@ class ContractSummaryRepository:
             if row["run_status"] == "failed" and row["attempted_fingerprint"] in ("", fingerprint):
                 continue
             model_changed = bool(row["analysis_version"] and analysis_version and row["analysis_version"] != analysis_version)
-            if not row["summary"] or row["source_fingerprint"] != fingerprint or model_changed:
+            # The same rule as the page, so the worker never redoes a summary shown as current.
+            if not row["summary"] or model_changed or ContractSummaryRepository.is_stale(
+                    row["source_fingerprint"], fingerprint, files.get(version_id)):
                 needed[version_id] = fingerprint
         return needed
+
+    @staticmethod
+    def record_attempt(version_id, fingerprint):
+        """A source refused before its run started: the worker leaves it alone until it changes."""
+        ContractSummary.objects.get_or_create(version_id=version_id)
+        ContractSummary.objects.filter(version_id=version_id).update(attempted_fingerprint=fingerprint)
 
     @staticmethod
     def latest_versions(contracts) -> dict:
@@ -191,13 +222,14 @@ class ContractSummaryRepository:
         return "\n\n".join(row.strip() for row in rows if row and row.strip())
 
     @staticmethod
-    def source_file(version: ContractVersion):
+    def source_file(version: ContractVersion, from_upload=False):
         """What to summarize: {'name', 'data', 'origin'}. The text in the database comes first and goes to
         ai_summary as a plain text file; the decrypted upload is the fallback. None when there is neither.
+        from_upload: read the upload even when there is text.
         """
         # Taken before the text: if the text changes in between, the summary correctly shows as out of date.
         fingerprint = ContractSummaryRepository.text_fingerprints([version.id]).get(version.id)
-        text = ContractSummaryRepository.stored_text(version)
+        text = "" if from_upload else ContractSummaryRepository.stored_text(version)
         if text:
             return {"name": "contract_text.txt", "data": text.encode("utf-8"), "origin": "database", "fingerprint": fingerprint}
         record = ContractSummaryRepository.latest_file(version)

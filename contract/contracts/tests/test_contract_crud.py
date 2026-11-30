@@ -181,19 +181,39 @@ class ContractCrudTests(TestCase):
     def test_only_managers_get_the_edit_and_delete_buttons(self):
         self.client.force_login(self.manager)
         page = self.client.get(f'/contracts/{self.contract.pk}/').content.decode()
-        for marker in ('id="btn-edit-contract"', 'id="btn-delete-contract"', 'id="btn-history-contract"', 'data-code="C-1"',
+        for marker in ('id="btn-edit-contract"', 'id="btn-delete-contract"', 'id="btn-upload-new-version"',
+                       'id="btn-history-contract"', 'data-code="C-1"',
                        'data-start="2026-01-01"', 'data-value="100.0"', 'contract_actions.js'):
             self.assertIn(marker, page)
         self.assertIn('data-can-manage="1"', self.client.get('/').content.decode())
         self.client.force_login(self.staff)
         page = self.client.get(f'/contracts/{self.contract.pk}/').content.decode()
         self.assertIn('id="btn-history-contract"', page)  # reading the history needs no special role
-        for marker in ('btn-edit-contract', 'btn-delete-contract'):
+        for marker in ('btn-edit-contract', 'btn-delete-contract', 'id="btn-upload-new-version"'):
             self.assertNotIn(marker, page)
         dashboard = self.client.get('/').content.decode()
         self.assertIn('data-can-manage=""', dashboard)
-        for marker in ('btn-open-trash', 'btn-select-mode', 'bulk-bar'):
+        for marker in ('btn-open-trash', 'btn-select-mode', 'bulk-bar', 'id="btn-open-upload"'):
             self.assertNotIn(marker, dashboard)
+        self.client.force_login(self.manager)
+        self.assertIn('id="btn-open-upload"', self.client.get('/').content.decode())
+
+    def test_the_extraction_status_never_shows_internal_errors(self):
+        from ai.ai_extract.models import LayoutExtractionRun
+        LayoutExtractionRun.objects.create(version=ContractVersion.objects.get(contract=self.contract), status='FAILED',
+                                           error_message="HTTPConnectionPool(host='host.docker.internal', port=8010): refused")
+        self.client.force_login(self.staff)
+        response = self.client.get(f'/api/ai/contracts/{self.contract.pk}/extraction-status/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['status'], 'FAILED')
+        self.assertNotIn('host.docker.internal', response.content.decode())
+
+    def test_the_page_of_another_companys_contract_is_forbidden(self):
+        self.client.force_login(self.outsider)
+        response = self.client.get(f'/contracts/{self.contract.pk}/')
+        self.assertEqual(response.status_code, 403)
+        self.assertTemplateUsed(response, 'contracts/access_denied.html')
+        self.assertNotContains(response, 'C-1', status_code=403)
 
     # Create
 
@@ -203,6 +223,19 @@ class ContractCrudTests(TestCase):
         with patch('ai.ai_extract.services.bulk_service.extract_after_upload', return_value=None):
             return self.client.post('/api/contracts/', dict(dict(contract_code='C-9', title='Dịch vụ', raw_content='Điều 1. Nội dung.',
                                                                  summarize='false'), **fields))
+
+    def test_the_contract_page_does_not_open_a_version_of_another_contract(self):
+        self.client.force_login(self.staff)
+        self.assertEqual(self.client.get(f'/contracts/{self.contract.pk}/').status_code, 200)
+        self.assertEqual(self.client.get(f'/contracts/{self.contract.pk}/?version_id=999999').status_code, 404)
+
+    def test_a_contract_needs_a_file_or_its_text(self):
+        for raw_content in ('', '   '):
+            with self.subTest(raw_content=raw_content):
+                response = self.create(raw_content=raw_content)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('Cần tải tệp hợp đồng hoặc dán nội dung', response.json()['error'])
+        self.assertFalse(Contract.objects.filter(contract_code='C-9').exists())
 
     def test_creating_follows_the_same_rules_as_editing(self):
         for fields in ({'contract_value': '-5'}, {'contract_value': 'abc'}, {'start_date': '2026-05-01', 'end_date': '2026-04-01'},

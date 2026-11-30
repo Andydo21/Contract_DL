@@ -11,6 +11,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
@@ -125,11 +126,22 @@ def form_fields(options, force=False, metadata=None):
     return fields
 
 
-def version_file(version):
-    source = ContractSummaryRepository.source_file(version)
+def version_file(version, from_upload=False):
+    source = ContractSummaryRepository.source_file(version, from_upload)
     if not source:
         raise ExtractionError(f'Phiên bản v{version.version_number} chưa có text hay file để tóm tắt.')
     return source
+
+
+def check_source_size(source):
+    """The size limits of the direct endpoints, for a stored version: refused (413) before a run or a model call."""
+    from ai.ai_summary.services import request_guard
+    stored_text = source['origin'] == 'database'
+    try:
+        request_guard.check_size(texts=[source['data'].decode('utf-8')] if stored_text else (),
+                                 uploads=() if stored_text else [SimpleNamespace(name=source['name'], size=len(source['data']))])
+    except request_guard.GuardError as error:
+        raise ExtractionError(str(error), error.status) from error
 
 
 def guard(user, **limits):
@@ -155,15 +167,33 @@ class SummarizeService:
     def summarize_version(self, version, force=False, options=None, refresh=False, cached_only=False) -> dict:
         """refresh: the stored summary is known to be out of date, so this counts as a run even without force.
         cached_only: only re-render the current analysis; refuse (409) instead of starting a new run."""
-        source = version_file(version)
+        current = ContractSummaryRepository.get_by_version(version)
+        text_fingerprint = ContractSummaryRepository.text_fingerprints([version.id]).get(version.id)
+        file_fingerprint = ContractSummaryRepository.file_fingerprints([version.id]).get(version.id)
+        # A current summary made from the file keeps being rendered from it, even when extraction has saved its text
+        # since: the text would be a new analysis. A new run prefers the text.
+        from_upload = bool(current and file_fingerprint and current.source_fingerprint == file_fingerprint and not force and not refresh)
+        try:
+            source = version_file(version, from_upload)
+        except ValueError:
+            if not (from_upload and text_fingerprint):
+                raise
+            # The file can no longer be read but its text can: a new analysis, so a run like any other.
+            logger.warning('[summarize] file of version %s is unreadable; using its extracted text', version.id)
+            source, refresh = version_file(version), True
+        try:
+            check_source_size(source)
+        except ExtractionError:
+            ContractSummaryRepository.record_attempt(version.id, source['fingerprint'])
+            raise
         metadata = {'contract_code': version.contract.contract_code, 'title': version.contract.title,
                     'version': version.version_number}
         logger.info('[summarize] ai_summary request – version_id=%s file=%s (%d bytes)', version.id, source['name'], len(source['data']))
         default_view = (options or DEFAULT_OPTIONS) == DEFAULT_OPTIONS
         # Another view of a summary that is still current only re-renders the cached analysis: no run to track or
         # lock. A missing or out-of-date summary needs a new analysis, which is a run whatever view asked for it.
-        current = ContractSummaryRepository.get_by_version(version)
-        out_of_date = bool(current and current.source_fingerprint and current.source_fingerprint != source['fingerprint'])
+        out_of_date = bool(current and current.source_fingerprint and ContractSummaryRepository.is_stale(
+            current.source_fingerprint, text_fingerprint, file_fingerprint))
         tracked = force or refresh or current is None or out_of_date
         if tracked and cached_only:
             raise ExtractionError('Bản tóm tắt đã cũ so với văn bản hiện tại. Hãy tóm tắt lại trước khi xuất chế độ xem này.', 409)
@@ -358,13 +388,14 @@ def summary(user, contract_id, version_id=None):
     record = ContractSummaryRepository.latest_file(version)
     stored = (row.result or {}) if row else {}
     fingerprint = ContractSummaryRepository.text_fingerprints([version.id]).get(version.id)
+    file_fingerprint = ContractSummaryRepository.file_fingerprints([version.id]).get(version.id)
     versions = [dict(id=v.id, number=v.version_number) for v in ContractSummaryRepository.versions_of(contract)]
     return dict(id=obj.id if obj else None, contract_id=contract.id, version_id=version.id,
                 version_number=version.version_number, summary=obj.summary if obj else None,
                 result=stored if obj else None, preliminary=stored.get('preliminary', '') if not obj else '',
                 has_previous=any(v['number'] < version.version_number for v in versions),
                 versions=versions,
-                stale=bool(obj and fingerprint and obj.source_fingerprint != fingerprint),
+                stale=bool(obj and ContractSummaryRepository.is_stale(obj.source_fingerprint, fingerprint, file_fingerprint)),
                 # Whether the worker brings a stale summary up to date by itself, or the person has to re-run it.
                 auto_refresh=bool(getattr(settings, 'AI_SUMMARY_AUTO', False)),
                 model_id=obj.model_id if obj else '', created_at=obj.created_at.isoformat() if obj else None,
@@ -382,6 +413,8 @@ def changes_from_previous(user, contract_id, version_id=None, against_id=None):
     guard(user)
     first, second = sorted((previous, version), key=lambda v: v.version_number)  # always described oldest to newest
     old, new = version_file(first), version_file(second)
+    check_source_size(old)
+    check_source_size(new)
     data = call_summary('/api/v1/compare-files', files={'old_file': (old['name'], old['data']), 'new_file': (new['name'], new['data'])},
                         form=form_fields(None))
     return dict(previous_number=previous.version_number, changes=data['changes'], summary=data['summary'])
@@ -393,6 +426,7 @@ def summary_overview(user):
     latest = ContractSummaryRepository.latest_versions([c['id'] for c in contracts])
     rows = ContractSummaryRepository.summary_rows(latest.values())
     fingerprints = ContractSummaryRepository.cached_text_fingerprints(latest.values())
+    files = ContractSummaryRepository.file_fingerprints(list(latest.values()))
     today = timezone.localdate()
     auto = getattr(settings, 'AI_SUMMARY_AUTO', False)
     items, expiring = {}, []
@@ -402,7 +436,8 @@ def summary_overview(user):
         result = row.get('result') or {}
         fingerprint = fingerprints.get(version_id)
         state = _row_state(row)
-        if state in (None, 'done') and row.get('summary') and fingerprint and row.get('source_fingerprint') != fingerprint:
+        if state in (None, 'done') and row.get('summary') and ContractSummaryRepository.is_stale(
+                row['source_fingerprint'], fingerprint, files.get(version_id)):
             state = 'stale'
         elif state is None and fingerprint and auto and not row.get('summary'):
             state = 'queued'  # the worker picks up text without a summary only while automatic summaries are on
@@ -491,6 +526,10 @@ def export_docx(user, contract_id, version_id=None, options=None):
         document.add_heading('Nội dung bắt buộc còn thiếu', level=2)
         for item in gaps:
             document.add_paragraph(f"{item.get('label', '')}: {CHECKLIST_STATUS[item['status']]}", style='List Bullet')
+    omitted = details.get('omitted') or []
+    if omitted:
+        names = ', '.join(item['label'] + (' (một phần)' if item.get('partial') else '') for item in omitted)
+        document.add_paragraph(f'Văn bản quá dài nên AI chưa đọc hết, hãy xem trực tiếp: {names}.')
     by = f' bởi {obj.model_id}' if obj.model_id else ''
     document.add_paragraph(f'Tạo tự động{by}, cần đối chiếu với hợp đồng gốc trước khi sử dụng.')
     buffer = io.BytesIO()

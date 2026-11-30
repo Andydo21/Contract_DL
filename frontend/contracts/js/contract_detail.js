@@ -239,7 +239,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     setButtons(true);
                     again = false;
                 } else if ((state.status === 'FAILED' || state.status === 'PARTIAL') && !state.queued) {
-                    label.textContent = `Trích xuất chưa hoàn tất: ${state.error || state.status}. Quản trị viên có thể trích xuất lại ở trang quản trị.`;
+                    label.textContent = 'Trích xuất chưa hoàn tất. Quản trị viên có thể xem lỗi và trích xuất lại ở trang quản trị.';
                     setButtons(false);
                     again = false;
                 } else if (state.status === 'NOT_STARTED') {
@@ -1023,10 +1023,14 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('meta-value').textContent = ContractActions.money(contract.contract_value);
     document.getElementById('meta-period').textContent = ContractActions.period(contract.start_date, contract.end_date) || 'Chưa nhập';
 
+    ContractActions.showAnnounced();
     document.getElementById('btn-history-contract')?.addEventListener('click', event =>
         ContractActions.history(contract, {opener: event.currentTarget}));
     document.getElementById('btn-edit-contract')?.addEventListener('click', event =>
-        ContractActions.edit(contract, {opener: event.currentTarget, versionId: meta.dataset.versionId, onSaved: () => window.location.reload()}));
+        ContractActions.edit(contract, {opener: event.currentTarget, versionId: meta.dataset.versionId, onSaved: () => {
+            ContractActions.announce('Đã lưu thay đổi.');  // the reload takes the first message away with it
+            window.location.reload();
+        }}));
     document.getElementById('btn-delete-contract')?.addEventListener('click', event =>
         ContractActions.remove(contract, {opener: event.currentTarget, onDeleted: deleted => {
             // The dashboard shows the confirmation, with Undo.
