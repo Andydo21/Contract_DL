@@ -1,7 +1,7 @@
 # ai_summary
 
 Django app `ai.ai_summary` (same layout as `ai_extract`): source-verified Vietnamese contract summaries from the
-served text model (Qwen on Kaggle, `VLLM_BASE_URL`). It runs inside the web app, no separate container.
+served text model (Qwen3-8B-AWQ on Kaggle). It runs inside the web app, no separate container.
 
 ```
 ai/ai_summary/
@@ -76,18 +76,31 @@ clause actually changed, with amounts and durations computed in code ("tăng t�
 
 | Variable | Default |
 | --- | --- |
-| `SUMMARY_LLM_URL` (falls back to `VLLM_BASE_URL`) | — |
-| `SUMMARY_MODEL_ID` | `phamthanhfd/contract-summary-qwen3-1.7b` |
+| `SUMMARY_LLM_URL` | — (the summary's own server, tried before `VLLM_BASE_URL`) |
+| `SUMMARY_MODEL_ID` | `Qwen/Qwen3-8B-AWQ`; a LoRA name such as `summary-skill` |
 | `SUMMARY_CHUNK_CHARS` / `SUMMARY_MAX_CHUNKS` | `9000` / `16` |
-| `SUMMARY_PARALLEL` / `SUMMARY_MAX_TOKENS` / `SUMMARY_LLM_TIMEOUT` | `4` / `1500` / `180` |
+| `SUMMARY_PARALLEL` | `4` on the summary's own server, `1` on the shared gateway |
+| `SUMMARY_MAX_TOKENS` / `SUMMARY_LLM_TIMEOUT` | `1500` / `180` |
 | `SUMMARY_LOGPROBS` / `SUMMARY_LOW_TOKEN_PROB` / `SUMMARY_LOW_MEAN_PROB` | `1` / `0.3` / `0.7` |
 | `SUMMARY_MAX_FILE_MB` / `SUMMARY_MAX_OCR_PAGES` / `SUMMARY_OCR_LANGUAGES` | `25` / `60` / `vie+eng` |
 | `SUMMARY_CACHE_DIR` | the system temp folder (`ai_summary_cache`) |
 
-Settings come from the root `.env`; with no `SUMMARY_*` values the app uses `VLLM_BASE_URL` and `QWEN_MODEL_ID`.
+Settings come from the root `.env`. The summary always uses Qwen3-8B-AWQ, not the team's `QWEN_MODEL_ID`. The
+same model can run in two places, and each request goes to the first that lists it in `/models` (checked at most
+once a minute):
 
-`tools/kaggle_notebook.py` Cell 2 starts the main model (GPU 0) and an optional candidate (GPU 1) in parallel
-behind one proxy and URL; requests choose a model by `model`. Cell 4 swaps only the candidate.
+1. the summary's own server, `SUMMARY_LLM_URL`: `tools/kaggle_notebook.py` serves Qwen3-8B-AWQ on both GPUs
+   (or a candidate on the second) behind one reserved ngrok URL;
+2. the team's shared gateway, `VLLM_BASE_URL`, once it serves Qwen3-8B-AWQ.
+
+Starting or stopping either needs no change in `.env`. The model name is the same on both, so moving between them
+leaves stored summaries up to date; only a different `SUMMARY_MODEL_ID` (part of `analysis_version`) marks them out
+of date (`AI_SUMMARY_AUTO=1` would then redo them all at once). On the shared gateway chunks go one at a time, since
+search and risk analysis use it too. A run that fails while no server serves the model keeps its regex preview and
+is retried by `summary-worker`.
+
+LoRA adapters added as input of `tools/kaggle_notebook.py` are served next to the base model (`summary-skill-lora`
+as `summary-skill`); `SUMMARY_MODEL_ID=summary-skill` switches to one. Cell 4 swaps the second GPU's model.
 
 ## Tests and evaluation
 
@@ -97,12 +110,14 @@ python ai/ai_summary/tools/eval_summary.py                      # golden set aga
 python ai/ai_summary/tools/eval_summary.py --model <served id>  # same set against a candidate model
 ```
 
-## Fine-tuning a smaller model
+## Fine-tuning (LoRA on Qwen3-8B)
 
 1. `python ai/ai_summary/tools/finetune/make_dataset.py --count 2400` writes `tools/finetune/data/{train,dev}.jsonl`: synthetic
    contracts (sale, service, construction, lease, labour, MOU, English, no-heading, OCR noise, injected
    instructions, multi-chunk) whose labels are copied from the clauses, so they are exact by construction.
    Prompts go through the production chunking and `_user_prompt`.
-2. Upload the two files as a Kaggle Dataset and run `tools/finetune/train_kaggle.py` (LoRA, merge, push to HF).
-3. Serve the pushed repo as the candidate (Cell 4 of `tools/kaggle_notebook.py`) and run
-   `tools/eval_summary.py --model <repo>`; switch `SUMMARY_MODEL_ID` only if the golden set does not regress.
+2. Upload the two files as a Kaggle Dataset and run `tools/finetune/train_kaggle.py` (QLoRA with Unsloth on one
+   T4). It saves the adapter `summary-skill-lora`, not a merged model, so the base model stays Qwen3-8B.
+3. Make a Kaggle Dataset from that folder and add it as input of `tools/kaggle_notebook.py`; it is served as
+   `summary-skill`. Run `tools/eval_summary.py --model summary-skill` and set `SUMMARY_MODEL_ID=summary-skill` only
+   if the golden set does not regress against the base model.

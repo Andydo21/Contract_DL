@@ -1,4 +1,5 @@
-# Kaggle notebook (GPU T4 x2): serve the summary model through vLLM's OpenAI-compatible API.
+# Kaggle notebook (GPU T4 x2): serve the summary model (Qwen3-8B-AWQ) through vLLM's OpenAI-compatible API.
+# Optional: the team's shared gateway can serve the same model instead; ai_summary uses whichever serves it.
 # Add a Kaggle secret named NGROK_AUTH_TOKEN (Add-ons -> Secrets); never paste the token here.
 # Optional secret HF_TOKEN: needed only for private (fine-tuned) Hugging Face repos.
 #
@@ -27,8 +28,10 @@
 # Startup is a one-off per session: weight download, then vLLM compile + CUDA graph capture (1-3 min per
 # model on T4). Both models load at the same time, so the wait is the slower one, not the sum.
 # CANDIDATE_ID = None runs a second copy of the main model, which about doubles what can be processed at once.
+import glob
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -42,8 +45,12 @@ from kaggle_secrets import UserSecretsClient
 from pyngrok import conf, ngrok
 from pyngrok.exception import PyngrokNgrokHTTPError
 
-MODEL_ID = 'phamthanhfd/contract-summary-qwen3-1.7b'  # fine-tuned Qwen3-1.7B, 71/71 on eval_cases.json; what ai_summary uses by default (SUMMARY_MODEL_ID)
-CANDIDATE_ID = None  # e.g. 'Qwen/Qwen3-4B-Instruct-2507'; compared with eval_summary.py --model; or your fine-tuned repo
+MODEL_ID = 'Qwen/Qwen3-8B-AWQ'  # ai_summary's DEFAULT_MODEL; keep the two the same
+CANDIDATE_ID = None  # another model to compare with eval_summary.py --model
+# LoRA adapters added as notebook input (a folder holding adapter_config.json, e.g. the summary-skill-lora dataset
+# from finetune/train_kaggle.py) are served next to MODEL_ID under the folder name without '-lora'.
+ADAPTERS = {re.sub(r'-lora$', '', os.path.basename(os.path.dirname(path))): os.path.dirname(path)
+            for path in glob.glob('/kaggle/input/**/adapter_config.json', recursive=True)}
 PROXY_PORT = 8000
 # Reserved ngrok domain: the public URL stays the same on every run, so .env never changes.
 NGROK_DOMAIN = 'unbranded-genotypical-aurea.ngrok-free.dev'
@@ -75,6 +82,14 @@ def log_path(name):
     return f'/kaggle/working/vllm_{name}.log'
 
 
+def lora_args():
+    if not ADAPTERS:
+        return []
+    rank = max(json.load(open(os.path.join(folder, 'adapter_config.json'))).get('r', 16) for folder in ADAPTERS.values())
+    return ['--enable-lora', '--max-lora-rank', str(max(16, rank)), '--max-loras', str(len(ADAPTERS)),
+            '--lora-modules', *(f'{name}={folder}' for name, folder in ADAPTERS.items())]
+
+
 def start(name):
     """Download then launch vLLM on its own GPU; reuse it if already serving."""
     model_id, port, gpu = SERVERS[name]
@@ -90,7 +105,7 @@ def start(name):
         '--gpu-memory-utilization', '0.92',
         '--enable-prefix-caching',            # chunks share the system prompt
         '--max-num-seqs', '8',                # parallel chunks are batched together
-    ], env=env, start_new_session=True, stdout=open(log_path(name), 'w'), stderr=subprocess.STDOUT)
+    ] + (lora_args() if model_id == MODEL_ID else []), env=env, start_new_session=True, stdout=open(log_path(name), 'w'), stderr=subprocess.STDOUT)
 
 
 with ThreadPoolExecutor(max_workers=len(SERVERS)) as pool:
@@ -114,8 +129,9 @@ while True:
 
 
 def backend_ports(model):
-    """Ports serving this model, asked fresh so a swapped or dead server is noticed; the main model if unknown."""
-    ports = [port for model_id, port, _ in SERVERS.values() if model_id == model and model in served_models(port)]
+    """Ports serving this model (a LoRA name too), asked fresh so a swapped or dead server is noticed; the main
+    model if unknown."""
+    ports = [port for _, port, _ in SERVERS.values() if model in served_models(port)]
     return ports or [SERVERS['main'][1]]
 
 
@@ -205,7 +221,9 @@ if not any(t.name == 'watch-tunnel' and t.is_alive() for t in threading.enumerat
     threading.Thread(target=watch_tunnel, daemon=True, name='watch-tunnel').start()
 print('=' * 60)
 print(f'Ready in {time.time() - started:.0f}s. Serving https://{NGROK_DOMAIN}/v1 ->', served_models(PROXY_PORT))
-print(f'.env: SUMMARY_LLM_URL=https://{NGROK_DOMAIN}/v1   SUMMARY_MODEL_ID={MODEL_ID}')
+print(f'.env: SUMMARY_LLM_URL=https://{NGROK_DOMAIN}/v1')
+for adapter in ADAPTERS:
+    print(f'     SUMMARY_MODEL_ID={adapter}   (optional: the LoRA instead of the base model)')
 print('=' * 60)
 
 # Cell 3 — keep the session running and restart a vLLM server that died. It never returns: to run another cell,
@@ -229,7 +247,7 @@ print('=' * 60)
 # Cell 4 (optional) — put another model on the second GPU, e.g. a new fine-tune; the main model keeps running.
 # The proxy looks up who serves a model on each request, so nothing else needs updating.
 # import signal
-# NEW_CANDIDATE = 'phamthanhfd/contract-summary-qwen3-1.7b'
+# NEW_CANDIDATE = 'Qwen/Qwen3-14B-AWQ'
 # if 'second' in processes and processes['second'].poll() is None:
 #     os.killpg(processes['second'].pid, signal.SIGTERM); processes['second'].wait(120); time.sleep(5)
 # SERVERS['second'] = (NEW_CANDIDATE, 8002, '1')

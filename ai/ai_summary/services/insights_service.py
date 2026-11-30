@@ -4,7 +4,8 @@ import re
 from datetime import date
 
 from ai.ai_summary.services import legal_service as legal
-from ai.ai_summary.services.text_service import amount_in, dates_in, durations_in, extract_facts, normalize, split_sections, stated_term
+from ai.ai_summary.services.text_service import (amount_in, dates_in, durations_in, extract_facts, normalize, sentences, split_sections,
+                                                 stated_term)
 
 NOTICE = re.compile(r'báo trước[^.;\n]{0,20}?(\d+)\s*ngày|(\d+)\s*days?[^.;\n]{0,20}?notice', re.I)
 TITLE = re.compile(r'^\W*(hop\s*dong|contract|agreement|thoa\s*thuan|phu\s*luc)')
@@ -109,7 +110,7 @@ def suggest(text):
     title = next((line.strip() for line in source.splitlines()[:15] if TITLE.match(legal.fold(line)) and 5 < len(line.strip()) <= 120), '')
     period = PERIOD.search(source)
     start, end = (_first_date(period.group(1)), _first_date(period.group(2))) if period else (None, None)
-    value = next((amount_in(s[VALUE_SENTENCE.search(s).start():]) for s in re.split(r'(?<=[.;])\s+|\n', source)
+    value = next((amount_in(s[VALUE_SENTENCE.search(s).start():]) for s in sentences(source)
                   if VALUE_SENTENCE.search(s) and amount_in(s[VALUE_SENTENCE.search(s).start():])), None)
     if not end and start is None:
         term = stated_term(source)

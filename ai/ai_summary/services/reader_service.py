@@ -83,7 +83,7 @@ def looks_garbled(text):
 def _pdf(data):
     import pymupdf
 
-    with _PDF_LOCK:  # MuPDF is not thread-safe and FastAPI serves requests from a thread pool
+    with _PDF_LOCK:  # MuPDF is not thread-safe and the web server handles requests in threads
         try:
             document = pymupdf.open(stream=data, filetype='pdf')
         except Exception as error:

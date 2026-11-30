@@ -2,7 +2,8 @@
 import re
 import unicodedata
 
-HEADING = re.compile(r'^[ \t]*(?:[#*]+[ \t]*)?((?:ĐIỀU|Điều|điều|ARTICLE|Article)[ \t]+(\d+|[IVXLC]+)\b[ \t.:\-–]*(.*))$', re.M)
+# Scans read the I of ĐIỀU as l, 1 or |, and the Đ as Ð (U+00D0); a missed heading merges the clause into the one before.
+HEADING = re.compile(r'^[ \t]*(?:[#*]+[ \t]*)?((?:[ĐÐđ][IiLl1|][ỀềÊêEe][Uu]|ARTICLE|Article)[ \t]+(\d+|[IVXLC]+)\b[ \t.:\-–]*(.*))$', re.M)
 # Sections whose content decides value, money flow, term and liability are kept first when trimming.
 PRIORITY = re.compile(r'giá trị|thanh toán|tạm ứng|thời hạn|hiệu lực|phạt|bồi thường|chấm dứt|đơn phương|'
                       r'bảo hành|nghiệm thu|giao hàng|bất khả kháng|tranh chấp|trách nhiệm|nghĩa vụ|quyền', re.I)
@@ -14,11 +15,28 @@ DURATION = re.compile(r'(?:trong(?:[ \t]+vòng)?|thời hạn(?:[ \t]+là)?|sau|
                       r'(?:\(?\d+\)?[ \t]*(?:\([^)]{0,20}\)[ \t]*)?)(?:ngày|tháng|năm|tuần)(?:[ \t]+(?:làm việc|dương lịch))?'
                       r'|\d+[ \t]*(?:ngày|tháng|năm|tuần)(?:[ \t]+(?:làm việc|dương lịch))?[ \t]+kể từ[^.;,\n]{0,40}', re.I)
 PERCENT = re.compile(r'\d+(?:[.,]\d+)?[ \t]*%')
-TAX_CODE = re.compile(r'(?:MST|Mã số thuế|Mã số doanh nghiệp)[ \t]*[:：]?[ \t]*(\d{10}(?:-\d{3})?)(?!\d)', re.I)
-REPRESENTATIVE = re.compile(r'(?:Người đại diện|Đại diện)(?:[ \t]+(?:theo pháp luật|bởi))?[ \t]*[:：][ \t]*([^\n]{2,80})', re.I)
+TAX_CODE = re.compile(r'(?:MST|Mã số thuế|Mã số doanh nghiệp|Tax code|Tax ID|\bTIN\b)[ \t]*[:：]?[ \t]*(\d{10}(?:-\d{3})?)(?!\d)', re.I)
+REPRESENTATIVE = re.compile(r'(?:Người đại diện|Đại diện)(?:[ \t]+(?:theo pháp luật|bởi))?[ \t]*[:：][ \t]*([^\n]{2,80})'
+                            r'|represented by[ \t]+([^\n,;]{2,80})', re.I)
+# "Bà Trần Thị Hoa – Chức vụ: Giám đốc", "Ông A, Tổng Giám đốc": the representative is the name, the title follows it.
+TITLE_AFTER_NAME = re.compile(r'\s*(?:[–—-]|,|;|\()\s*(?:chức vụ|chức danh|position|title|tổng giám đốc|phó giám đốc|giám đốc|'
+                              r'chủ tịch|trưởng|ceo|director|manager)\b.*$', re.I)
+# "Ông/Bà: Đỗ Thị Hương\nChức vụ: Trưởng phòng\nĐại diện cho: " right before the company name; at most 3 lines between.
+REPRESENTING = re.compile(r'(?:Ông/Bà|Ông|Bà)[ \t]*[:：][ \t]*([^\n]{2,60})\n(?:[^\n]*\n){0,3}?[^\n]*\bĐại diện cho[ \t]*[:：]?[ \t]*$',
+                          re.I)
 CONTRACT_NO = re.compile(r'(?:Hợp đồng số|HĐ số|Số)[ \t]*[:：][ \t]*([\w][\w/.\-]{2,40})', re.I)
 PARTY = re.compile(r'^[ \t]*((?:BÊN|Bên)[ \t]+(?:[A-ZĐ]\b|[^\n:：]{2,25}?))[ \t]*(?:\([^)\n]*\))?[ \t]*[:：][ \t]*(\S[^\n]{2,150})$', re.M)
 NUMBER = re.compile(r'\d+(?:[.,]\d+)*')
+
+
+def sentences(text):
+    """Sentences, with lines rejoined where a scan or PDF broke one ("kể từ ngày\\n01/03/2025"): a line that does not
+    end in punctuation continues on the next when that starts with a lowercase letter, a digit or '('. A line starting
+    with a capital (a name, a heading) or a list marker stays on its own."""
+    # A blank line is a paragraph break, never a broken sentence.
+    joined = re.sub(r'(?<![.;:!?\n])\n(?=(.))', lambda m: ' ' if m[1] == '(' or m[1].isdigit() or m[1].islower() else '\n',
+                    text or '')
+    return [s.strip() for s in re.split(r'(?<=[.;])\s+|\n', joined) if s.strip()]
 
 
 def normalize(text):
@@ -87,9 +105,9 @@ def dates_in(text):
 
 def effective_dates(source):
     """Dates stated in sentences about when the contract takes effect, and whether signing is the trigger."""
-    sentences = [s for s in re.split(r'(?<=[.;])\s+|\n', source) if EFFECTIVE.search(s)]
-    return ([d for s in sentences for d in dates_in(s)],
-            any(re.search(r'ngày ký|date of signing|upon signing', s, re.I) for s in sentences))
+    stating = [s for s in sentences(source) if EFFECTIVE.search(s)]
+    return ([d for s in stating for d in dates_in(s)],
+            any(re.search(r'ngày ký|date of signing|upon signing', s, re.I) for s in stating))
 
 
 def party_details(source, names):
@@ -100,7 +118,8 @@ def party_details(source, names):
     """
     positions = {}
     for name in names:
-        match = re.search(re.escape(' '.join(name.split())), source, re.I) if name.strip() else None
+        # Any whitespace between the words: OCR and PDF text break names across lines.
+        match = re.search(r'\s+'.join(map(re.escape, name.split())), source, re.I) if name.strip() else None
         positions[name] = match.start() if match else None
     details = {}
     for name, start in positions.items():
@@ -111,27 +130,65 @@ def party_details(source, names):
         block = source[start:end]
         tax = TAX_CODE.search(block)
         rep = REPRESENTATIVE.search(block)
+        person = rep and (rep.group(1) or rep.group(2))
+        # The labour contract template names the person first: "Ông/Bà: X / Chức vụ: ... / Đại diện cho: <company>".
+        if not person and (before := REPRESENTING.search(source[max(0, start - 400):start])):
+            person = before.group(1)
         details[name] = dict(tax_code=tax.group(1) if tax else '',
-                             representative=rep.group(1).strip(' .;,') if rep else '')
+                             representative=TITLE_AFTER_NAME.sub('', person).strip(' .;,') if person else '')
     return details
 
 
+def split_long(sections, max_chars):
+    """Sections cut into parts of at most max_chars, at a line or sentence end when there is one. A part keeps its
+    section's id, so citations still point to the clause; the parts after the first repeat the clause's heading."""
+    parts = []
+    for section in sections:
+        text, number = section['text'], 0
+        lead = text.splitlines()[0] if HEADING.match(text) else ''
+        lead = f'{lead}\n' if lead and len(lead) < max_chars // 3 else ''
+        while True:
+            prefix = lead if number else ''
+            room = max_chars - len(prefix)
+            if len(text) <= room:
+                parts.append(dict(section, text=prefix + text, part=number))
+                break
+            # Not in the first half: a part should not be needlessly short.
+            ends = [m.end() for m in re.finditer(r'\n|[.;]\s', text[:room]) if m.end() > room // 2]
+            cut = ends[-1] if ends else text.rfind(' ', 1, room) + 1 or room
+            parts.append(dict(section, text=prefix + text[:cut].rstrip(), part=number))
+            text, number = text[cut:].lstrip(), number + 1
+    return parts
+
+
 def chunk_sections(sections, max_chars, max_chunks):
-    """Group whole sections into chunks; over the cap, keep the preamble and priority sections first."""
-    sections = [dict(s, text=s['text'][:max_chars]) for s in sections]
-    ranked = sorted(sections, key=lambda s: (s['id'] != 'S0', not PRIORITY.search(s['text'][:300]),
-                                             -len(PRIORITY.findall(s['text']))))
+    """Group sections (long ones in parts, see split_long) into chunks; over the cap, keep the preamble and priority
+    sections first. unsent_sections tells what was left out."""
+    parts = split_long(sections, max_chars)
+    ranked = sorted(range(len(parts)), key=lambda i: (parts[i]['id'] != 'S0', not PRIORITY.search(parts[i]['text'][:300]),
+                                                      -len(PRIORITY.findall(parts[i]['text']))))
     keep, used = set(), 0
-    for section in ranked:
-        if used + len(section['text']) <= max_chars * max_chunks:
-            keep.add(section['id'])
-            used += len(section['text'])
+    for i in ranked:
+        if used + len(parts[i]['text']) <= max_chars * max_chunks:
+            keep.add(i)
+            used += len(parts[i]['text'])
     while True:
-        chunks = _pack([s for s in sections if s['id'] in keep], max_chars)
+        chunks = _pack([part for i, part in enumerate(parts) if i in keep], max_chars)
         if len(chunks) <= max_chunks:
             return chunks
-        # Whole sections leave gaps when packed; shed the lowest-ranked one and repack.
-        keep.discard(next(s['id'] for s in reversed(ranked) if s['id'] in keep))
+        # Whole parts leave gaps when packed; shed the lowest-ranked one and repack.
+        keep.discard(next(i for i in reversed(ranked) if i in keep))
+
+
+def unsent_sections(sections, chunks, max_chars):
+    """[{'id', 'label', 'partial'}] for the sections the chunks do not hold in full."""
+    sent = {(s['id'], s['part']) for chunk in chunks for s in chunk}
+    found = []
+    for section in sections:
+        held = [(p['id'], p['part']) in sent for p in split_long([section], max_chars)]
+        if not all(held):
+            found.append(dict(id=section['id'], label=section['label'], partial=any(held)))
+    return found
 
 
 def _pack(sections, max_chars):
@@ -176,14 +233,63 @@ TERM_SENTENCE = re.compile(r'thời hạn (?:của )?hợp đồng|thời gian (
                            r'thời hạn thuê|has a term of', re.I)
 
 
+# A clause titled for the contract's duration; not a payment, warranty or delivery deadline.
+TERM_HEADING = re.compile(r'thời hạn(?! (?:thanh toán|bảo hành|giao hàng|bảo mật))|thời gian (?:thực hiện|thi công)|\bterm\b|duration', re.I)
+
+
 def stated_term(source):
     """'180 ngày kể từ ngày bàn giao mặt bằng' from the sentence that states the contract's duration, or ''."""
-    for sentence in re.split(r'(?<=[.;])\s+|\n', source):
+    for sentence in sentences(source):
         keyword = TERM_SENTENCE.search(sentence)
         duration = DURATION_PARTS.search(sentence, keyword.end()) if keyword else None
         if duration:
             return sentence[duration.start():].strip().rstrip('.;')[:160]
+    # "Điều 4. Thời gian thực hiện / Bên B hoàn thành trong 120 ngày ...": the heading names it, the body says how long.
+    for section in split_sections(source):
+        lines = section['text'].splitlines()
+        if section['label'] != 'Phần mở đầu' and lines and TERM_HEADING.search(HEADING.sub(r'\3', lines[0])):
+            for sentence in sentences('\n'.join(lines[1:])):
+                if (duration := DURATION_PARTS.search(sentence)):
+                    return sentence[duration.start():].strip().rstrip('.;')[:160]
     return ''
+
+
+# "phí dịch vụ ... được điều chỉnh thành 52.000.000 đồng/tháng": a later change of a term the contract states.
+AMENDMENT = re.compile(r'(?:điều chỉnh|sửa đổi|thay đổi|gia hạn|bổ sung)\b[^.;\n]{0,80}?\bthành\b|'
+                       r'\b(?:is|are|shall be) (?:amended|changed|extended|increased|reduced) to\b', re.I)
+APPENDIX_LINE = re.compile(r'^\s*(?:phụ lục|appendix|annex|amendment)\b', re.I)
+
+
+CURRENCY_FIRST = re.compile(r'\b(?:USD|EUR|VND|US\$)[ \t]*\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?', re.I)
+
+
+def stated_amounts(sections, mentioned, skip=None, limit=5):
+    """[{'text', 'section'}] for source sentences stating an amount of money whose number no summary field has.
+
+    A sale price in a deposit agreement or a licence fee paid to a third party is easy for the model to drop, and
+    an amount of money is never a detail a reader can do without."""
+    found = []
+    for section in sections:
+        for sentence in sentences(section['text']):
+            if skip is not None and skip.search(sentence):
+                continue
+            amounts = [m.group(0) for m in MONEY.finditer(sentence)] + [m.group(0) for m in CURRENCY_FIRST.finditer(sentence)]
+            if any(not number_tokens(a) <= mentioned for a in amounts):
+                found.append(dict(text=sentence.strip().rstrip('.;'), section=section['id']))
+    return found[:limit]
+
+
+def stated_amendments(sections, limit=5):
+    """[{'text', 'section'}] for sentences that change a stated term; section '' when they sit in an appendix."""
+    found = []
+    for section in sections:
+        in_appendix = False
+        for line in section['text'].splitlines():
+            in_appendix = in_appendix or bool(APPENDIX_LINE.match(line))
+            for sentence in re.split(r'(?<=[.;])\s+', line):
+                if AMENDMENT.search(sentence):
+                    found.append(dict(text=sentence.strip().rstrip('.;'), section='' if in_appendix else section['id']))
+    return found[:limit]
 
 
 INSURANCE_SENTENCE = re.compile(r'bảo hiểm (?:xã hội|y tế|thất nghiệp)|\bBH(?:XH|YT|TN)\b', re.I)
@@ -191,7 +297,7 @@ INSURANCE_SENTENCE = re.compile(r'bảo hiểm (?:xã hội|y tế|thất nghi�
 
 def stated_insurance(source):
     """The sentence stating social insurance, or ''; a clause heading alone says nothing."""
-    for sentence in re.split(r'(?<=[.;])\s+|\n', source):
+    for sentence in sentences(source):
         if INSURANCE_SENTENCE.search(sentence) and len(sentence.split()) >= 6:
             return sentence.strip().rstrip('.;')[:200]
     return ''
@@ -204,7 +310,7 @@ def stated_termination(sections, limit=3):
     """[{'text', 'section'}] copied from the clause whose heading is about ending the contract; [] if there is none."""
     for section in sections:
         lines = section['text'].splitlines()
-        if section['id'] != 'S0' and lines and TERMINATION_HEADING.search(lines[0]):
+        if section['label'] != 'Phần mở đầu' and lines and TERMINATION_HEADING.search(lines[0]):
             body = ' '.join(lines[1:])
             sentences = [s.strip().rstrip('.;') for s in re.split(r'(?<=[.;])\s+', body) if s.strip()]
             return [dict(text=s, section=section['id']) for s in sentences[:limit]]
