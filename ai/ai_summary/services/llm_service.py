@@ -1,34 +1,71 @@
-"""OpenAI-compatible vLLM client for the summary model."""
+"""OpenAI-compatible vLLM client for the summary model.
+
+The summary model can run on its own server (SUMMARY_LLM_URL, ai_summary/tools/kaggle_notebook.py) or on the team's
+shared gateway (VLLM_BASE_URL); each request goes to the first of the two that serves it, so either can be started
+or stopped without changing settings. It is the same model on both, so moving between them keeps stored summaries
+up to date.
+"""
 import json
 import os
 import re
+import time
+
 import requests
 
 HEADERS = {'ngrok-skip-browser-warning': 'true'}
-DEFAULT_MODEL = 'phamthanhfd/contract-summary-qwen3-1.7b'
+DEFAULT_MODEL = 'Qwen/Qwen3-8B-AWQ'
+# How long a server's model list is trusted; a server started or stopped is noticed within this time.
+PROBE_SECONDS = 60
+_served = {}
 
 
 class LLMError(RuntimeError):
     pass
 
 
-def base_url():
-    return (os.getenv('SUMMARY_LLM_URL') or os.getenv('VLLM_BASE_URL', '')).rstrip('/')
-
-
 def model_id():
-    # Blank SUMMARY_MODEL_ID = the shared gateway's model, so one served model covers every service.
-    return os.getenv('SUMMARY_MODEL_ID') or os.getenv('QWEN_MODEL_ID') or DEFAULT_MODEL
+    # Not the shared QWEN_MODEL_ID: the summary keeps Qwen3-8B whichever model the rest of the team serves.
+    return os.getenv('SUMMARY_MODEL_ID') or DEFAULT_MODEL
+
+
+def _servers():
+    """(url, dedicated) to try in order: the summary's own server, then the shared gateway."""
+    own, shared = (os.getenv(name, '').rstrip('/') for name in ('SUMMARY_LLM_URL', 'VLLM_BASE_URL'))
+    return [(url, url == own) for url in dict.fromkeys(u for u in (own, shared) if u)]
+
+
+def _serves(url, model):
+    hit = _served.get((url, model))
+    if hit and time.monotonic() - hit[1] < PROBE_SECONDS:
+        return hit[0]
+    try:
+        response = requests.get(url + '/models', headers=HEADERS, timeout=5)
+        ok = response.ok and any(item.get('id') == model for item in response.json().get('data', []))
+    except (requests.RequestException, ValueError, AttributeError):
+        ok = False
+    _served[(url, model)] = (ok, time.monotonic())
+    return ok
+
+
+def endpoint(model=None):
+    """(url, dedicated) of the server to call: the first serving the model, else the first configured."""
+    servers = _servers()
+    model = model or model_id()
+    return next(((url, own) for url, own in servers if _serves(url, model)), servers[0] if servers else ('', False))
+
+
+def base_url():
+    return endpoint()[0]
+
+
+def is_dedicated():
+    """Whether requests go to the summary's own server, which batches parallel chunks."""
+    return endpoint()[1]
 
 
 def is_connected():
-    if not base_url():
-        return False
-    try:
-        response = requests.get(base_url() + '/models', headers=HEADERS, timeout=5)
-        return response.ok and any(item.get('id') == model_id() for item in response.json().get('data', []))
-    except (requests.RequestException, ValueError, AttributeError):
-        return False
+    url = base_url()
+    return bool(url) and _serves(url, model_id())
 
 
 def _parse(content):
@@ -47,9 +84,11 @@ def chat_json(system, user, schema, max_tokens, model=None):
     The parsed object also carries '_content' (the raw JSON text) and '_tokens' ([(token, logprob)]),
     used to grade per-field confidence; callers strip both before use.
     """
-    if not base_url():
+    model = model or model_id()
+    url = endpoint(model)[0]
+    if not url:
         raise LLMError('SUMMARY_LLM_URL / VLLM_BASE_URL is not configured')
-    body = dict(model=model or model_id(), temperature=0, max_tokens=max_tokens,
+    body = dict(model=model, temperature=0, max_tokens=max_tokens,
                 messages=[dict(role='system', content=system), dict(role='user', content=user)],
                 response_format=dict(type='json_schema', json_schema=dict(name='contract_summary', strict=True, schema=schema)),
                 # Hybrid Qwen3 checkpoints would otherwise spend tokens on <think>; other templates ignore it.
@@ -57,10 +96,20 @@ def chat_json(system, user, schema, max_tokens, model=None):
                 logprobs=os.getenv('SUMMARY_LOGPROBS', '1') == '1')
     timeout = float(os.getenv('SUMMARY_LLM_TIMEOUT', '180'))
     error = None
-    for _ in range(2):
+    for attempt in range(2):
         try:
-            response = requests.post(base_url() + '/chat/completions', json=body, headers=HEADERS, timeout=timeout)
+            response = requests.post(url + '/chat/completions', json=body, headers=HEADERS, timeout=timeout)
             response.raise_for_status()
+        except requests.RequestException as exc:
+            status = getattr(exc.response, 'status_code', None)
+            # A server stopped or unreachable (connection error, ngrok 404 for an offline tunnel, 502-504): forget that it served the model, so
+            # the retry goes to the other server if that one serves it. A timeout is not retried: it would double the wait.
+            if attempt == 0 and (status in (404, 502, 503, 504) or (status is None and not isinstance(exc, requests.Timeout))):
+                _served.pop((url, model), None)
+                url, error = endpoint(model)[0], exc
+                continue
+            raise LLMError(f'summary model request failed: {exc}') from exc
+        try:
             choice = response.json()['choices'][0]
             if choice.get('finish_reason') == 'length':
                 raise LLMError('summary model hit max_tokens before finishing the JSON')
@@ -72,8 +121,7 @@ def chat_json(system, user, schema, max_tokens, model=None):
             data['_tokens'] = [(bytes(t['bytes']) if t.get('bytes') is not None else t['token'].encode('utf-8'), t['logprob'])
                                for t in tokens if 'logprob' in t]
             return data
-        except requests.RequestException as exc:
-            raise LLMError(f'summary model request failed: {exc}') from exc
+        # A body that is not JSON (requests' JSONDecodeError is a ValueError) is retried like a malformed reply.
         except (LLMError, ValueError, KeyError, IndexError, TypeError) as exc:
             error = exc
     raise LLMError(f'summary model returned unusable output: {error}')

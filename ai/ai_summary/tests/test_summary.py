@@ -1,10 +1,25 @@
 """Run from ai_summary/: python -m unittest test_summary"""
+import json
+import os
 import tempfile
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
+import requests
+
+from ai.ai_summary.services import llm_service as llm
 from ai.ai_summary.services import summary_service as services
-from ai.ai_summary.services.text_service import chunk_sections, extract_facts, number_tokens, party_details, split_sections
+from ai.ai_summary.services.text_service import (chunk_sections, extract_facts, number_tokens, party_details, split_sections,
+                                                 unsent_sections)
+
+
+def setUpModule():
+    # .env may name a real model server; unit tests never reach it (tests that need a server patch their own).
+    patcher = patch('ai.ai_summary.services.llm_service.requests.get', side_effect=requests.ConnectionError)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
 
 CONTRACT = """CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
 HỢP ĐỒNG MUA BÁN THIẾT BỊ
@@ -92,6 +107,35 @@ class TextToolTests(unittest.TestCase):
         self.assertLessEqual(len(chunks), 2)
 
 
+    def test_a_clause_longer_than_a_chunk_is_sent_whole_in_parts(self):
+        body = ' '.join(f'Bên B thực hiện hạng mục số {n}.' for n in range(1, 60))
+        sections = split_sections(f'Bên A: X\nĐiều 1. Phạm vi công việc\n{body}\nĐiều 2. Thanh toán\nThanh toán 100.000 đồng.')
+        chunks = chunk_sections(sections, 300, 20)
+        parts = [s for chunk in chunks for s in chunk if s['label'] == 'Điều 1']
+        self.assertGreater(len(parts), 1)
+        self.assertEqual({s['id'] for s in parts}, {'S1'}, 'citations still point to the clause')
+        self.assertTrue(all(len(s['text']) <= 300 for s in parts))
+        self.assertTrue(all(s['text'].startswith('Điều 1. Phạm vi công việc') for s in parts), 'every part says what it is about')
+        sent = ' '.join(s['text'] for s in parts)
+        self.assertEqual([n for n in range(1, 60) if f'hạng mục số {n}.' not in sent], [])
+        self.assertEqual(unsent_sections(sections, chunks, 300), [])
+
+    def test_text_without_sentence_ends_is_still_sent_whole(self):
+        words = ' '.join(f'muc{n}' for n in range(400))
+        for text in (words, 'x' * 1000):
+            chunks = chunk_sections([dict(id='S0', label='Phần mở đầu', text=text)], 300, 20)
+            self.assertEqual(''.join(''.join(s['text'].split()) for c in chunks for s in c), ''.join(text.split()))
+
+    def test_clauses_over_the_budget_are_reported(self):
+        sections = [dict(id=f'S{n}', label=f'Điều {n}', text=f'Điều {n}. Định nghĩa\n' + 'Thuật ngữ. ' * 15) for n in range(1, 5)]
+        sections.append(dict(id='S5', label='Điều 5', text='Điều 5. Thanh toán\n' + 'Trả tiền đợt này. ' * 40))
+        chunks = chunk_sections(sections, 200, 3)
+        self.assertLessEqual(len(chunks), 3)
+        unsent = unsent_sections(sections, chunks, 200)
+        self.assertIn(dict(id='S5', label='Điều 5', partial=True), unsent)
+        self.assertIn(dict(id='S1', label='Điều 1', partial=False), unsent)
+
+
 class PipelineTests(unittest.TestCase):
     def setUp(self):
         services._memory.clear()
@@ -155,6 +199,124 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(structured['parties'][0]['tax_code'], '0101234567')
         self.assertNotIn('HỆ THỐNG AI', result['summary'])
 
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_delivery_deadline_is_told_apart_by_its_source_clause(self, chat):
+        # No obligation repeats the delivery clause: only the clause the term was copied from shows what it is.
+        text = CONTRACT + '\nĐiều 6. Giao hàng\nGiao hàng trong vòng 7 ngày kể từ ngày ký.'
+        chat.return_value = model_reply(term='trong vòng 7 ngày')
+        result = services.summarize(text)
+        self.assertEqual(result['structured']['term'], '12 tháng kể từ ngày ký')
+        self.assertIn('là hạn giao hàng, không phải thời hạn hợp đồng', {r['reason'] for r in result['unverified']})
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_term_without_any_length_or_date_is_dropped(self, chat):
+        chat.return_value = model_reply(term='Các nội dung tài chính sẽ được quy định tại hợp đồng riêng')
+        result = services.summarize(CONTRACT)
+        self.assertEqual(result['structured']['term'], '12 tháng kể từ ngày ký')
+        self.assertIn('không nêu khoảng thời gian hay mốc ngày nào', {r['reason'] for r in result['unverified']})
+        services._memory.clear()
+        chat.return_value = model_reply(term='một năm kể từ ngày ký')
+        self.assertEqual(services.summarize(CONTRACT, force=True)['structured']['term'], 'một năm kể từ ngày ký')
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_vague_insurance_is_replaced_by_the_source_sentence(self, chat):
+        text = ('HỢP ĐỒNG LAO ĐỘNG\nNGƯỜI SỬ DỤNG LAO ĐỘNG: Công ty TNHH Alpha\nNGƯỜI LAO ĐỘNG: Ông Nguyễn Văn Nam\n'
+                'Điều 1. Bảo hiểm\nNgười sử dụng lao động đóng bảo hiểm xã hội cho người lao động theo quy định.')
+        chat.return_value = model_reply(contract_type='Hợp đồng lao động', value='', term='', effective_date='',
+                                        insurance='được áp dụng theo quy định pháp luật', payment=[], penalties=[],
+                                        parties=[dict(role='Người sử dụng lao động', name='Công ty TNHH Alpha',
+                                                      representative='', tax_code='')])
+        result = services.summarize(text)
+        self.assertIn('bảo hiểm xã hội', result['structured']['insurance'])
+        self.assertIn('insurance', {r['field'] for r in result['unverified']})
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_invented_party_and_inline_citation(self, chat):
+        chat.return_value = model_reply(
+            parties=[dict(role='Bên A', name='Công ty TNHH Alpha', representative='', tax_code=''),
+                     dict(role='Bên B', name='CÔNG TY CP BETA', representative='', tax_code=''),
+                     dict(role='Bên C', name='Công ty TNHH ABC Việt Nam', representative='', tax_code='')],
+            penalties=[dict(text='Phạt 0,5% mỗi ngày, tối đa 8% (S4)', section='')])
+        result = services.summarize(CONTRACT)
+        structured = result['structured']
+        self.assertEqual([p['name'] for p in structured['parties']], ['Công ty TNHH Alpha', 'CÔNG TY CP BETA'])
+        self.assertIn('tên bên này không có trong văn bản', {r['reason'] for r in result['unverified']})
+        self.assertEqual(structured['penalties'][0]['text'], 'Phạt 0,5% mỗi ngày, tối đa 8%')
+        self.assertEqual(structured['penalties'][0]['section'], 'S4')
+
+    def test_representative_title_and_broken_name(self):
+        source = 'BÊN A: Công ty Một\nĐại diện: Bà Trần Thị Hoa – Chức vụ: Giám đốc\nBÊN B: Công ty\nHai Ba\n'
+        details = party_details(source, ['Công ty Một', 'Công ty Hai Ba'])
+        self.assertEqual(details['Công ty Một']['representative'], 'Bà Trần Thị Hoa')
+        self.assertIsNotNone(details['Công ty Hai Ba'])
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_one_sentence_does_not_repeat_the_start_date(self, chat):
+        chat.return_value = model_reply(term='12 tháng kể từ ngày 15/03/2024')
+        sentence = services.summarize(CONTRACT, length='one_sentence')['summary']
+        self.assertEqual(sentence.count('15/03/2024'), 1)
+
+    def test_term_from_the_clause_heading_and_english_party_details(self):
+        from ai.ai_summary.services.text_service import stated_term
+        self.assertEqual(stated_term('Điều 4. Thời gian thực hiện\nBên B hoàn thành triển khai trong 120 ngày kể từ ngày nhận tạm ứng.'),
+                         '120 ngày kể từ ngày nhận tạm ứng')
+        self.assertEqual(stated_term('Điều 5. Thời hạn bảo hành\nBảo hành 12 tháng kể từ ngày nghiệm thu.'), '')
+        source = 'Party A: Mekong Foods JSC, Tax code: 0309876543, represented by Mr. Pham Duc Long, CEO.\n'
+        self.assertEqual(party_details(source, ['Mekong Foods JSC'])['Mekong Foods JSC'],
+                         dict(tax_code='0309876543', representative='Mr. Pham Duc Long'))
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_appendix_changes_are_shown_next_to_the_old_values(self, chat):
+        text = CONTRACT + '\nPHỤ LỤC 01 SỬA ĐỔI\nTổng giá trị hợp đồng được điều chỉnh thành 1.800.000.000 đồng.'
+        chat.return_value = model_reply()
+        result = services.summarize(text)
+        self.assertEqual(result['structured']['amendments'],
+                         [dict(text='Tổng giá trị hợp đồng được điều chỉnh thành 1.800.000.000 đồng', section='')])
+        self.assertIn('1.500.000.000 đồng (đã gồm VAT) (đã sửa đổi', result['summary'])
+        self.assertIn('Sửa đổi, bổ sung:\n  • Tổng giá trị hợp đồng được điều chỉnh thành 1.800.000.000 đồng', result['summary'])
+        # The new amount is in the amendments, so it is not listed again as an amount the summary missed.
+        self.assertEqual(result['structured']['other_amounts'], [])
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_missed_amounts_capital_duplicates_and_empty_items(self, chat):
+        text = CONTRACT + '\nĐiều 6. Góp vốn\nBên A góp thêm 300.000.000 đồng vào quỹ bảo trì.'
+        chat.return_value = model_reply(
+            value='300.000.000 đồng',
+            payment=[dict(text='Phạt 0,5% mỗi ngày, tối đa 8%', section='S4')],
+            risks=[dict(text='Không có thông tin về rủi ro pháp lý', section='S0')])
+        result = services.summarize(text)
+        structured = result['structured']
+        reasons = {r['reason'] for r in result['unverified']}
+        self.assertEqual(structured['value'], '')
+        self.assertIn('là phần vốn góp của một bên, không phải giá trị hợp đồng', reasons)
+        self.assertEqual(structured['payment'], [])          # kept under penalties only
+        self.assertEqual(len(structured['penalties']), 1)
+        self.assertEqual(structured['risks'], [])
+        self.assertIn('Tổng giá trị hợp đồng là 1.500.000.000 đồng (đã gồm VAT)',
+                      [a['text'] for a in structured['other_amounts']])
+        self.assertIn('Số tiền khác được nêu:', result['summary'])
+
+    def test_scanned_layout_headings_broken_lines_and_labour_template(self):
+        from ai.ai_summary.services.text_service import sentences, stated_term
+        scan = 'BÊN A: Công ty X\nĐlỀU 1 : NỘI DUNG\nBảo vệ.\nĐIỀU 3 : THỜI HẠN\nThời hạn hợp đồng là 12 tháng kể từ ngày\n01/03/2025.'
+        self.assertEqual([s['label'] for s in split_sections(scan)], ['Phần mở đầu', 'Điều 1', 'Điều 3'])
+        self.assertEqual(stated_term(scan), '12 tháng kể từ ngày 01/03/2025')
+        self.assertEqual(sentences('Đại diện: Ông Ngô Đức\nThắng\n\nđoạn mới'), ['Đại diện: Ông Ngô Đức', 'Thắng', 'đoạn mới'])
+        template = ('Chúng tôi, một bên là Ông/Bà: Đỗ Thị Thanh Hương\nChức vụ: Trưởng phòng Nhân sự\n'
+                    'Đại diện cho: Công ty Cổ phần Sao Mai\nMã số thuế: 0304567891\nVà một bên là Ông: Lâm Minh Tuấn\n')
+        self.assertEqual(party_details(template, ['Công ty Cổ phần Sao Mai'])['Công ty Cổ phần Sao Mai'],
+                         dict(tax_code='0304567891', representative='Đỗ Thị Thanh Hương'))
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_representative_broken_across_lines_keeps_the_full_name(self, chat):
+        text = CONTRACT.replace('Mã số thuế: 0101234567', 'Mã số thuế: 0101234567\nĐại diện: Ông Ngô Đức\nThắng')
+        chat.return_value = model_reply(parties=[
+            dict(role='Bên A', name='Công ty TNHH Alpha', representative='Ông Ngô Đức Thắng', tax_code='0101234567'),
+            dict(role='Bên B', name='Công ty CP Beta', representative='Ông Ngô Đức Thắng Lợi', tax_code='')])
+        parties = services.summarize(text)['structured']['parties']
+        self.assertEqual(parties[0]['representative'], 'Ông Ngô Đức Thắng')
+        self.assertEqual(parties[1]['representative'], '')  # not in Bên B's block
+
     def test_contract_term_after_ky_is_extracted(self):
         self.assertIn('12 tháng kể từ ngày ký', extract_facts(CONTRACT)['durations'])
 
@@ -176,6 +338,134 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(len(result['structured']['payment']), 1)
         self.assertEqual(len(result['structured']['parties']), 2)
 
+
+    @patch.object(services, 'MAX_FOCUSED', 0)
+    @patch.object(services, 'MAX_CHUNKS', 2)
+    @patch.object(services, 'CHUNK_CHARS', 300)
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_the_result_says_which_clauses_the_model_did_not_read(self, chat):
+        chat.side_effect = lambda system, prompt, schema, tokens, model=None: model_reply()
+        result = services.summarize(CONTRACT)
+        self.assertEqual(chat.call_count, 2)
+        read = ' '.join(call.args[1] for call in chat.call_args_list)
+        self.assertTrue(result['omitted'])
+        for item in result['omitted']:
+            if not item['partial']:
+                self.assertNotIn(f"({item['label']})", read)
+        plan = services.prepare(CONTRACT)
+        self.assertEqual([s['label'] for s in plan['sections'] if not s['included'] or s['partial']],
+                         [item['label'] for item in result['omitted']])
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_nothing_is_reported_when_everything_was_read(self, chat):
+        chat.return_value = model_reply()
+        self.assertEqual(services.summarize(CONTRACT)['omitted'], [])
+
+    @patch.object(services, 'CHUNK_CHARS', 300)
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_a_second_look_at_a_long_clause_stays_within_the_chunk_size(self, chat):
+        sizes = []
+
+        def answer(system, prompt, schema, tokens, model=None):
+            sizes.append(len(prompt.split('CÁC ĐOẠN HỢP ĐỒNG:')[1]))
+            return dict(model_reply(), penalties=[])
+        chat.side_effect = answer
+        services.summarize('Bên A: X\nĐiều 1. Phạt vi phạm\n' + 'Bên vi phạm chịu phạt theo thỏa thuận. ' * 30)
+        self.assertLessEqual(max(sizes), 300 + 60)
+
+
+class ServerChoiceTests(unittest.TestCase):
+    """The summary model runs on its own server or on the shared gateway; requests go to whichever serves it."""
+    ENV = {'SUMMARY_LLM_URL': 'https://own.test/v1/', 'VLLM_BASE_URL': 'https://shared.test/v1',
+           'QWEN_MODEL_ID': 'team-7b'}
+
+    def setUp(self):
+        llm._served.clear()
+        self.addCleanup(llm._served.clear)
+
+    def serving(self, **models):
+        """Patch the servers' /models answers: host -> served ids."""
+        def get(url, **kwargs):
+            host = url.split('/')[2].split('.')[0]
+            ids = models.get(host)
+            response = unittest.mock.Mock(ok=ids is not None)
+            response.json.return_value = {'data': [{'id': i} for i in ids or []]}
+            return response
+        return patch('ai.ai_summary.services.llm_service.requests.get', side_effect=get)
+
+    def test_the_model_is_qwen3_8b_not_the_teams_model(self):
+        with patch.dict(os.environ, self.ENV, clear=True):
+            self.assertEqual(llm.model_id(), 'Qwen/Qwen3-8B-AWQ')
+
+    def test_own_server_first_then_the_shared_gateway(self):
+        with patch.dict(os.environ, self.ENV, clear=True):
+            with self.serving(own=['Qwen/Qwen3-8B-AWQ'], shared=['Qwen/Qwen3-8B-AWQ']):
+                self.assertEqual(llm.endpoint(), ('https://own.test/v1', True))
+            llm._served.clear()
+            with self.serving(shared=['Qwen/Qwen3-8B-AWQ', 'risk-skill']):
+                self.assertEqual(llm.endpoint(), ('https://shared.test/v1', False))
+                self.assertTrue(llm.is_connected())
+            llm._served.clear()
+            with self.serving(shared=['team-7b']):
+                self.assertEqual(llm.endpoint(), ('https://own.test/v1', True))
+                self.assertFalse(llm.is_connected())
+
+    def test_a_lora_is_found_where_it_is_served(self):
+        with patch.dict(os.environ, {**self.ENV, 'SUMMARY_MODEL_ID': 'summary-skill'}, clear=True):
+            with self.serving(own=['Qwen/Qwen3-8B-AWQ'], shared=['Qwen/Qwen3-8B-AWQ', 'summary-skill']):
+                self.assertEqual(llm.base_url(), 'https://shared.test/v1')
+
+    def test_one_chunk_at_a_time_on_the_shared_gateway(self):
+        with patch.dict(os.environ, self.ENV, clear=True):
+            with self.serving(shared=['Qwen/Qwen3-8B-AWQ']):
+                self.assertEqual(services.workers(), 1)
+            llm._served.clear()
+            with self.serving(own=['Qwen/Qwen3-8B-AWQ']):
+                self.assertEqual(services.workers(), 4)
+        with patch.dict(os.environ, {**self.ENV, 'SUMMARY_PARALLEL': '3'}, clear=True):
+            self.assertEqual(services.workers(), 3)
+
+    def test_a_server_that_stopped_is_skipped_on_retry(self):
+        """Own server stops after its /models answer was cached: the call moves to the shared gateway."""
+        reply = unittest.mock.Mock(status_code=200)
+        reply.raise_for_status.return_value = None
+        reply.json.return_value = {'choices': [{'finish_reason': 'stop', 'message': {'content': '{"term": ""}'}}]}
+
+        def post(url, **kwargs):
+            if url.startswith('https://own.test'):
+                raise requests.ConnectionError('Kaggle session ended')
+            return reply
+        with patch.dict(os.environ, self.ENV, clear=True):
+            with self.serving(own=['Qwen/Qwen3-8B-AWQ'], shared=['Qwen/Qwen3-8B-AWQ']):
+                self.assertTrue(llm.is_dedicated())
+            with self.serving(shared=['Qwen/Qwen3-8B-AWQ']), \
+                    patch('ai.ai_summary.services.llm_service.requests.post', side_effect=post) as sent:
+                self.assertEqual(llm.chat_json('s', 'u', {}, 10)['term'], '')
+            self.assertEqual([c.args[0] for c in sent.call_args_list],
+                             ['https://own.test/v1/chat/completions', 'https://shared.test/v1/chat/completions'])
+
+    def test_an_offline_tunnel_answering_404_is_skipped_on_retry(self):
+        """ngrok answers 404 for a tunnel that is offline."""
+        def post(url, **kwargs):
+            response = requests.Response()
+            response.status_code = 404 if url.startswith('https://own.test') else 200
+            response._content = json.dumps({'choices': [{'finish_reason': 'stop', 'message': {'content': '{"term": ""}'}}]}).encode()
+            return response
+        with patch.dict(os.environ, self.ENV, clear=True):
+            with self.serving(own=['Qwen/Qwen3-8B-AWQ'], shared=['Qwen/Qwen3-8B-AWQ']):
+                self.assertTrue(llm.is_dedicated())
+            with self.serving(shared=['Qwen/Qwen3-8B-AWQ']), \
+                    patch('ai.ai_summary.services.llm_service.requests.post', side_effect=post) as sent:
+                self.assertEqual(llm.chat_json('s', 'u', {}, 10)['term'], '')
+            self.assertEqual([c.args[0].split('/')[2] for c in sent.call_args_list], ['own.test', 'shared.test'])
+
+    def test_a_timeout_is_not_retried(self):
+        with patch.dict(os.environ, self.ENV, clear=True):
+            with self.serving(own=['Qwen/Qwen3-8B-AWQ']), \
+                    patch('ai.ai_summary.services.llm_service.requests.post', side_effect=requests.Timeout) as sent:
+                with self.assertRaises(llm.LLMError):
+                    llm.chat_json('s', 'u', {}, 10)
+            self.assertEqual(sent.call_count, 1)
 
 if __name__ == '__main__':
     unittest.main()

@@ -25,7 +25,7 @@ class RequestError(Exception):
 
 
 def summary_api(view):
-    """Map the service's errors to JSON responses, as the FastAPI version did."""
+    """Map the service's errors to JSON responses ({'detail': ...} with the status codes listed above)."""
     def wrapped(request, *args, **kwargs):
         try:
             return view(request, *args, **kwargs)

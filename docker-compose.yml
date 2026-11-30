@@ -91,6 +91,17 @@ services:
       NEO4J_USER: ${NEO4J_USER:-neo4j}
       NEO4J_PASSWORD: ${NEO4J_PASSWORD:-}
       NEO4J_DATABASE: ${NEO4J_DATABASE:-neo4j}
+      # Contract summary (ai.ai_summary, in-process): Qwen3-8B-AWQ on its own server (SUMMARY_LLM_URL) or on the shared
+      # gateway (VLLM_BASE_URL), whichever serves it. SUMMARY_MODEL_ID only to use a LoRA such as summary-skill.
+      SUMMARY_LLM_URL: ${SUMMARY_LLM_URL:-}
+      SUMMARY_MODEL_ID: ${SUMMARY_MODEL_ID:-}
+      SUMMARY_PARALLEL: ${SUMMARY_PARALLEL:-}
+      SUMMARY_CACHE_DIR: /app/runtime/ai_summary_cache
+      # 1 = summarize every uploaded file in the background; off by default on the shared model.
+      AI_SUMMARY_AUTO: ${AI_SUMMARY_AUTO:-0}
+      AI_SUMMARY_AUTO_PARALLEL: ${AI_SUMMARY_AUTO_PARALLEL:-1}
+      # The summary-worker service below runs the queued summaries; the web process does not start threads for them.
+      AI_SUMMARY_WORKER: ${AI_SUMMARY_WORKER:-1}
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

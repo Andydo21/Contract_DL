@@ -5,9 +5,19 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import requests
+
 from ai.ai_summary.services import legal_service as legal
 from ai.ai_summary.services import summary_service as services
 from ai.ai_summary.services.text_service import amount_in, durations_in, split_sections
+
+
+def setUpModule():
+    # .env may name a real model server; unit tests never reach it (tests that need a server patch their own).
+    patcher = patch('ai.ai_summary.services.llm_service.requests.get', side_effect=requests.ConnectionError)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
+
 
 LABOR = """HỢP ĐỒNG LAO ĐỘNG
 Số: 15/2025/HĐLĐ
@@ -270,7 +280,7 @@ class ChunkCacheTests(Isolated):
         first = services.summarize('\n'.join(clauses))
         calls = chat.call_count
         self.assertGreater(calls, 1)
-        clauses[2] = clauses[2].replace('Nội dung 3', 'Nội dung đã sửa')
+        clauses[2] = clauses[2].replace('Quy định số 3.', 'Quy định số 9.', 1)  # same length: the other parts of the clause stay as they were
         services.summarize('\n'.join(clauses))
         self.assertEqual(chat.call_count, calls + 1)
         self.assertEqual(first['structured']['contract_type'], 'HỢP ĐỒNG')
