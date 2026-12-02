@@ -1,6 +1,6 @@
 from contract.approvals.services.workflow_service import WorkflowService
 from contract.core.services.results import ServiceResult
-from contract.core.services.access_service import contract_access_error
+from contract.core.services.access_service import contract_access_error, is_manager
 workflow_service = WorkflowService()
 
 def push_to_workflow(contract_id, user, method, data, query):
@@ -11,6 +11,8 @@ def push_to_workflow(contract_id, user, method, data, query):
     if access_error:
         return access_error
     if method == 'POST':
+        if not is_manager(user):
+            return ServiceResult({'error': 'Manager role required to push contract to workflow.'}, status=403)
         version_id = query.get('version_id') or (data or {}).get('version_id')
         try:
             result = workflow_service.push_to_workflow(contract_id, version_id=version_id)

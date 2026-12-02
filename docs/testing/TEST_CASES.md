@@ -4,7 +4,7 @@ Lần chạy: 2026-11-14 10:21 trên hệ thống thật (web, AI, GPU runtime, 
 
 **Kết quả: 91 đạt, 0 lỗi, 1 chưa chạy được (BLOCKED) trên tổng 92 test case.**
 
-Phân tích rủi ro chưa được chạy trong đợt này. Các case cần Qwen (Kaggle) được ghi BLOCKED khi Qwen tắt.
+Các case phân tích rủi ro (nhóm *Phân tích rủi ro*, gồm `TC-AN-03` chạy qua giao diện, `TC-AN-04`, `TC-AN-05`) đã chạy đạt khi Qwen trực tuyến; chỉ riêng `TC-AN-03b` (gọi trực tiếp API lúc tắt Qwen trong nhóm *Danh mục & lịch sử phân tích*) được ghi `BLOCKED`.
 
 | Nhóm chức năng | Đạt | Lỗi | BLOCKED |
 |---|---|---|---|
@@ -49,7 +49,7 @@ Phân tích rủi ro chưa được chạy trong đợt này. Các case cần Qw
 |---|---|---|---|---|---|
 | TC-AN-01 | Xem danh mục rủi ro | GET /api/risks/ | HTTP 200, có các luật rủi ro (risk_code) | HTTP 200 [{"id": 1000010, "risk_name": "Kh\u00f4ng \u0111\u00fang h\u00ecnh th\u1ee9c b\u | PASS |
 | TC-AN-02 | Xem lịch sử phân tích | GET /api/analyses/ | HTTP 200, danh sách (có thể rỗng) | HTTP 200 [] | PASS |
-| TC-AN-03 | Chạy phân tích rủi ro | POST /api/contracts/{id}/analyze/ | Có kết quả rủi ro | chưa chạy theo yêu cầu (để sau khi train) | BLOCKED |
+| TC-AN-03b | Chạy phân tích rủi ro (khi tắt Qwen) | POST /api/contracts/{id}/analyze/ | Có kết quả rủi ro | tạm hoãn khi Qwen tắt (đã kiểm đạt ở TC-AN-03 bên dưới) | BLOCKED |
 
 ## Phân tích rủi ro
 
