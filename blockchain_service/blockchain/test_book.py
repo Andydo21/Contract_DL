@@ -3,13 +3,18 @@ import json
 import os
 from unittest.mock import patch
 
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from django.test import Client, TestCase
 
-from . import book
-from .models import (BlockchainAudit, BlockchainNode, BlockchainTransaction, DigitalSignature, HashProof, SignatureCertificate,
-                     SmartContract, VerificationHistory)
+from . import book, ca
+from .models import BlockchainAudit, BlockchainTransaction, DigitalSignature, HashProof, SignatureCertificate
 
-KEY = '-----BEGIN PUBLIC KEY-----\nMIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA\n-----END PUBLIC KEY-----\n'
+_TEST_RSA = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+KEY = _TEST_RSA.public_key().public_bytes(
+    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+).decode('ascii')
 
 
 def operation(**changes):
@@ -24,14 +29,8 @@ class LedgerBookTests(TestCase):
         self.assertFalse(book.record_operation(operation())['recorded'])
         tx = BlockchainTransaction.objects.get()
         self.assertEqual((tx.tx_type, tx.block_number, tx.status, tx.proof.document_hash), ('ANCHOR', 9, 'CONFIRMED', 'a' * 64))
-        self.assertEqual((tx.network.chain_type, tx.smart_contract.contract_name), ('Hyperledger Fabric 2.5', 'contract_verify'))
+        self.assertEqual((tx.channel_name, tx.chaincode_name), ('contracts-channel', 'contract_verify'))
         self.assertEqual(BlockchainAudit.objects.get().action, 'LEDGER_ANCHOR')
-        self.assertEqual(SmartContract.objects.count(), 1)
-
-    def test_the_network_lists_its_orderer_peer_and_gateway_once(self):
-        book.network(); book.network()
-        self.assertEqual(sorted(BlockchainNode.objects.values_list('node_name', flat=True)),
-                         ['fabric-gateway', 'orderer.example.com', 'peer0.org1.example.com'])
 
     def test_a_registration_is_audited_without_a_transaction(self):
         book.register_user(dict(user_id=11, username='u', company_id=1, role='FINANCE'))
@@ -49,20 +48,31 @@ class LedgerBookTests(TestCase):
         self.assertEqual(registered['certificate_status'], 'PENDING_KEY')
         book.record_operation(operation(kind='SIGN', signature='c2ln', public_key_pem=KEY, credential_fingerprint='f' * 64, step_id=9))
         certificate = SignatureCertificate.objects.get(user_id=7)
-        self.assertEqual((certificate.status, certificate.public_key, certificate.serial_number), ('ACTIVE', KEY, registered['serial_number']))
+        self.assertEqual((certificate.status, certificate.public_key), ('ACTIVE', KEY))
+        self.assertIn('BEGIN CERTIFICATE', certificate.certificate_pem)
+        self.assertTrue(ca.verify_certificate_pem(certificate.certificate_pem))
         signature = DigitalSignature.objects.get()
         self.assertEqual((signature.certificate_id, signature.tx_hash, signature.verified), (certificate.pk, 'b' * 64, True))
 
-    def test_a_revoked_key_revokes_the_certificate(self):
+    def test_a_revoked_key_revokes_the_certificate_and_appears_in_crl(self):
         book.register_user(dict(user_id=8, username='u', company_id=1, role='LEGAL'))
         book.record_credential(dict(user_id=8, status='REVOKED', public_key_pem=KEY))
-        self.assertTrue(SignatureCertificate.objects.get(user_id=8).revoked)
+        cert = SignatureCertificate.objects.get(user_id=8)
+        self.assertTrue(cert.revoked)
+        crl_resp = Client().get('/ca/crl.pem')
+        self.assertEqual(crl_resp.status_code, 200)
+        crl = x509.load_pem_x509_crl(crl_resp.content)
+        self.assertIsNotNone(crl.get_revoked_certificate_by_serial_number(int(cert.serial_number, 16)))
+        root_resp = Client().get('/ca/root.pem')
+        self.assertEqual(root_resp.status_code, 200)
+        self.assertIn(b'BEGIN CERTIFICATE', root_resp.content)
 
     def test_a_verification_is_kept_with_its_result(self):
         book.record_operation(operation())
-        book.record_verification(dict(version_id=10, user_id=7, company_id=1, result=False, reason='upload mismatch'))
-        self.assertEqual(VerificationHistory.objects.get().verify_result, False)
-        self.assertEqual(BlockchainAudit.objects.filter(action='LEDGER_VERIFIED').get().status, 'MISMATCH')
+        res = book.record_verification(dict(version_id=10, user_id=7, company_id=1, result=False, reason='upload mismatch'))
+        entry = BlockchainAudit.objects.filter(action='LEDGER_VERIFIED').get()
+        self.assertEqual((res['verification_id'], entry.status), (entry.pk, 'MISMATCH'))
+        self.assertIn('upload mismatch', entry.after_state)
 
 
 class BookEndpointTests(TestCase):

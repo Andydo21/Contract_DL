@@ -63,7 +63,7 @@ class EnterpriseKnowledgeTests(TestCase):
 
     @override_settings(A3_HYBRID_ENABLED=True)
     def test_dense_discovery_ignores_forged_payloads_and_finds_synonym(self):
-        run = LayoutExtractionRun.objects.create(version=self.new_version, status='COMPLETED', dense_index_status='COMPLETED', colpali_index_status='COMPLETED')
+        run = LayoutExtractionRun.objects.create(version=self.new_version, status='COMPLETED', dense_index_status='COMPLETED')
         page = LayoutExtractionPage.objects.create(run=run, page_number=1)
         block = LayoutExtractionBlock.objects.create(page=page, block_order=1, text='Article 1. Payment\nPay within 60 days.')
         payload = dict(source_app='contract_dl', company_id=self.company.pk, contract_id=self.contract.pk,
@@ -72,7 +72,6 @@ class EnterpriseKnowledgeTests(TestCase):
         foreign = SimpleNamespace(payload=dict(payload, company_id=self.other.pk), score=1)
         with patch('ai.legal_ai.services.knowledge_search_service.SearchBackend.dense_knowledge', return_value=[foreign, point]) as dense, \
              patch('ai.legal_ai.services.knowledge_search_service.SearchBackend.dense', return_value=[point]), \
-             patch('ai.legal_ai.services.knowledge_search_service.SearchBackend.colpali', return_value=[]), \
              patch('ai.legal_ai.services.knowledge_search_service.SearchBackend.rerank', side_effect=lambda q, c: c):
             body = self.discovery(query='settle invoices').json()
         self.assertEqual({v.pk for v in dense.call_args.args[1]}, {self.new_version.pk})

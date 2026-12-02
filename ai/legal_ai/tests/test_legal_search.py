@@ -207,7 +207,7 @@ class Backend:
 class CompareTests(LegalBase):
     def compare(self, backend=None, extracted=True, law_version=None):
         receipt = KnowledgeSearchLog.objects.create(user=self.user, version=self.version, query=contract_search_service.COMPARE_QUERY, scope='legal_compare', generated=True, result={})
-        run = SimpleNamespace(pk=1, dense_index_status='COMPLETED', colpali_index_status='SKIPPED') if extracted else None
+        run = SimpleNamespace(pk=1, dense_index_status='COMPLETED') if extracted else None
         tree = dict(leaves=[dict(chunk_id='block:1', text=ENGLISH_CONTRACT, heading_path=[], page_number=1, bbox=[], layout_type='text')], nodes=[])
         answered = dict(answer='ok [E1]', generation_status='generated', citation_check=dict(valid=True))
         with patch.object(contract_repository, 'completed_extraction_run', return_value=run), \

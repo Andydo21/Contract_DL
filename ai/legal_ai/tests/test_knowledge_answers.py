@@ -11,7 +11,7 @@ class KnowledgeAnswerChecks(SimpleTestCase):
     def test_visual_source_context_keeps_child_and_unverified_nearby_caption(self):
         from ai.legal_ai.services.search_evidence_service import visual_source_context, select_answer_sources
         figure=dict(chunk_id='f',version_id=1,document_id='d',page_number=1,layout_type='figure',
-                    colpali_point_id='point',bbox=[100,100,300,300],text='',heading_path=[],
+                    bbox=[100,100,300,300],text='',heading_path=[],
                     structure_metadata={'surya_region_id':'fig'})
         child=dict(chunk_id='child',version_id=1,document_id='d',page_number=1,layout_type='title',
                    bbox=[120,120,250,140],text='Rich asset library',heading_path=[],
@@ -142,11 +142,11 @@ class KnowledgeAnswerChecks(SimpleTestCase):
         sources=[dict(evidence_id=f'E{i}',text=f'Original {i}') for i in (1,2)]
         graph=dict(nodes=[dict(id=i,evidence_ids=[f'E{i}']) for i in (1,2)],edges=[
             dict(from_id=1,to_id=2,type=kind) for kind in
-            ('LEFT_OF','ABOVE','NEAR','NEXT','CONTAINS','HAS_CELL','HAS_EMBEDDING')])
+            ('LEFT_OF','ABOVE','NEAR','NEXT','CONTAINS','HAS_CELL')])
         self.assertFalse(answer_source_pods(sources,graph)['source_links'])
         rendered=render_source_pods(answer_source_pods(sources,graph,include_spatial=True))
         for kind in ('LEFT_OF','ABOVE','NEAR'):self.assertIn(kind,rendered)
-        for kind in ('NEXT','CONTAINS','HAS_CELL','HAS_EMBEDDING'):self.assertNotIn(kind,rendered)
+        for kind in ('NEXT','CONTAINS','HAS_CELL'):self.assertNotIn(kind,rendered)
 
     def test_reference_link_shows_the_phrase_that_made_it(self):
         from ai.legal_ai.services.knowledge_answer_service import answer_source_pods, render_source_pods
@@ -219,7 +219,7 @@ class KnowledgeAnswerChecks(SimpleTestCase):
     def test_visual_hit_sends_images_even_if_query_planner_misses_intent(self):
         from ai.legal_ai.services.knowledge_answer_service import needs_source_images
         source=dict(evidence_id='E1', layout_type='figure', image_path='figure.png',
-                    colpali_point_id='point', expansion_reason='query_match')
+                    expansion_reason='query_match')
         self.assertTrue(needs_source_images({}, [source]))
 
     def test_context_split_keeps_figure_and_linked_text_together(self):

@@ -19,7 +19,7 @@ class A3ModelBoundaryTests(SimpleTestCase):
             run.structure['knowledge_graph'] = dict(status='complete', entities=[], relations=[])
         def related(run, progress):
             run.structure['related_passages'] = dict(status='disabled', links=[])
-        for target, effect in (('prepare_document', prepare), ('prepare_related_passages', related)):
+        for target, effect in (('analyze_document', prepare), ('build_related_passages', related)):
             patcher = patch(f'ai.ai_extract.services.layout_service.{target}', side_effect=effect)
             patcher.start()
             self.addCleanup(patcher.stop)

@@ -182,11 +182,9 @@ KAGGLE_QWEN_SERVICE_URL = os.environ.get(
     os.environ.get("KAGGLE_AI_URL", "http://kaggle-qwen-service:8000")
 )
 
-# PlanA remote ColPali endpoint (Kaggle/ngrok) and shared Qdrant storage.
-COLPALI_BASE_URL = os.environ.get("COLPALI_BASE_URL", "")
-COLPALI_ENABLED = os.environ.get('COLPALI_ENABLED', 'True').lower() == 'true'
 VLLM_BASE_URL = os.environ.get("VLLM_BASE_URL", "")
-A3_RELATED_PASSAGES_ENABLED = os.environ.get('A3_RELATED_PASSAGES_ENABLED','True').lower()=='true'
+VLLM_API_KEY = os.environ.get("VLLM_API_KEY", "")
+A3_RELATED_PASSAGES_ENABLED = os.environ.get('A3_RELATED_PASSAGES_ENABLED','False').lower()=='true'
 A3_DOCUMENT_REFERENCES_ENABLED = os.environ.get('A3_DOCUMENT_REFERENCES_ENABLED','True').lower()=='true'
 # Described references ("điều khoản giao hàng") linked "điều kiện", "điều lệ" and "một phần" on two codes; off by default.
 A3_DESCRIBED_REFERENCES_ENABLED = os.environ.get('A3_DESCRIBED_REFERENCES_ENABLED','False').lower()=='true'
@@ -229,6 +227,8 @@ QWEN_REQUEST_TIMEOUT = max(30, int(os.environ.get("QWEN_REQUEST_TIMEOUT", "600")
 QWEN_VERIFY_TIMEOUT = max(30, int(os.environ.get("QWEN_VERIFY_TIMEOUT", "180")))
 A2_ANSWER_SOURCE_LIMIT = max(4, int(os.environ.get("A2_ANSWER_SOURCE_LIMIT", "24")))
 A2_BATCH_RERANK = os.environ.get('A2_BATCH_RERANK', 'True').lower() == 'true'
+A2_TRANSLATE_QUERY = os.environ.get('A2_TRANSLATE_QUERY', 'True').lower() == 'true'
+A2_SECTION_CONTEXT_CHARS = int(os.environ.get('A2_SECTION_CONTEXT_CHARS', '12000'))
 A2_RERANK_CANDIDATES = int(os.environ.get('A2_RERANK_CANDIDATES', '20'))
 A2_MAP_WORKERS = int(os.environ.get('A2_MAP_WORKERS', '2'))
 A2_MAP_REDUCE_ENABLED = os.environ.get('A2_MAP_REDUCE_ENABLED', 'False').lower() == 'true'

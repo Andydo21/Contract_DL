@@ -4,7 +4,7 @@ from django.test import SimpleTestCase,TestCase
 from contract.contracts.models import Company,Contract,ContractVersion,ContractContext
 from ai.ai_extract.models import LayoutExtractionRun,LayoutExtractionPage
 from ai.ai_extract.repositories.layout_repository import retire_old_page_contexts,persist_pages
-from ai.ai_extract.services.contract_pipeline_service import PlanACollectionIndexer,DENSE_COLLECTION,COLPALI_COLLECTION
+from ai.ai_extract.services.contract_pipeline_service import PlanACollectionIndexer,DENSE_COLLECTION
 
 
 class VectorRetirementTests(SimpleTestCase):
@@ -27,19 +27,19 @@ class VectorRetirementTests(SimpleTestCase):
 
     def run_object(self):
         return SimpleNamespace(pk=20,status='COMPLETED',version_id=3,dense_index_status='COMPLETED',
-            colpali_index_status='FAILED',structure=dict(leaves=[dict(layout_type='figure')]),
+            structure=dict(leaves=[dict(layout_type='figure')]),
             version=SimpleNamespace(contract=SimpleNamespace(pk=2,company_id=1)))
 
     def indexer(self):
         indexer=PlanACollectionIndexer.__new__(PlanACollectionIndexer)
         indexer.client=Mock()
         indexer.client.get_collections.return_value=SimpleNamespace(collections=[
-            SimpleNamespace(name=DENSE_COLLECTION),SimpleNamespace(name=COLPALI_COLLECTION)])
+            SimpleNamespace(name=DENSE_COLLECTION)])
         return indexer
 
     def test_only_older_vectors_in_the_exact_tenant_contract_version_are_deleted(self):
         indexer=self.indexer();run=self.run_object()
-        self.assertEqual(indexer.prune_old_run_points(run),dict(dense='completed',colpali='skipped'))
+        self.assertEqual(indexer.prune_old_run_points(run),dict(dense='completed'))
         request=indexer.client.delete.call_args_list[0].kwargs
         self.assertEqual(request['collection_name'],DENSE_COLLECTION)
         conditions=request['points_selector'].must
@@ -60,17 +60,9 @@ class VectorRetirementTests(SimpleTestCase):
         indexer=self.indexer();run=self.run_object();run.status='FAILED'
         indexer.prune_old_run_points(run)
         indexer.client.delete.assert_not_called()
-        run.status='COMPLETED';run.dense_index_status='FAILED';run.colpali_index_status='PARTIAL'
+        run.status='COMPLETED';run.dense_index_status='FAILED'
         indexer.prune_old_run_points(run)
         indexer.client.delete.assert_not_called()
-
-    def test_empty_visual_replacement_retires_obsolete_images_but_missing_gateway_does_not(self):
-        indexer=self.indexer();run=self.run_object();run.dense_index_status='FAILED';run.colpali_index_status='SKIPPED'
-        indexer.prune_old_run_points(run)
-        indexer.client.delete.assert_not_called()
-        run.structure['leaves']=[]
-        self.assertEqual(indexer.prune_old_run_points(run)['colpali'],'completed')
-        self.assertEqual(indexer.client.delete.call_args.kwargs['collection_name'],COLPALI_COLLECTION)
 
 
 class PageRetirementTests(TestCase):

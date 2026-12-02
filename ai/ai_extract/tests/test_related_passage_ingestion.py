@@ -6,7 +6,7 @@ from django.test import SimpleTestCase,override_settings
 
 from ai.ai_extract.services.document_graph_service import infer_related_passages,projection,read_context_graph
 from ai.ai_extract.repositories import document_graph_repository as repository
-from ai.ai_extract.services.layout_service import prepare_related_passages
+from ai.ai_extract.services.layout_service import build_related_passages
 from ai.ai_extract.services.inference_runtime_service import PipelineProgress
 from ai.legal_ai.services.knowledge_answer_service import bind_graph_context,answer_source_pods,render_source_pods
 
@@ -217,11 +217,11 @@ class RelatedPassageIngestionTests(SimpleTestCase):
         self.assertIn('undirected_navigation',packets['source_links'][0]['direction_semantics'])
 
     def test_failed_neural_stage_is_explicit_and_keeps_original_sources(self):
-        run=SimpleNamespace(id=1,total_pages=1,structure=self.tree)
+        run=SimpleNamespace(id=1,total_pages=1,structure=self.tree,version=None)
         original=deepcopy(self.leaves)
         with patch('ai.ai_extract.services.document_graph_service.infer_related_passages',side_effect=RuntimeError('Unavailable')), \
              patch('ai.ai_extract.services.layout_service.layout_repository.save_run') as save:
-            prepare_related_passages(run,PipelineProgress(1))
+            build_related_passages(run,PipelineProgress(1))
         self.assertEqual(run.structure['related_passages']['status'],'unavailable')
         self.assertEqual(run.structure['related_passages']['links'],[])
         self.assertEqual(self.leaves,original)
@@ -258,8 +258,8 @@ class RelatedPassageIngestionTests(SimpleTestCase):
 
     @override_settings(A3_RELATED_PASSAGES_ENABLED=True)
     def test_pregraph_pipeline_persists_links_before_complete_proof(self):
-        from ai.ai_extract.services.layout_service import prepare_document
-        run=SimpleNamespace(id=1,total_pages=1,structure=self.tree)
+        from ai.ai_extract.services.layout_service import analyze_document
+        run=SimpleNamespace(id=1,total_pages=1,structure=self.tree,version=None)
         def reading(run):run.structure['reading_analysis']=dict(status='complete',source_ids=[])
         identity=dict(status='complete',mentions=0,linked=0,unresolved=0,canonical_entities=0)
         knowledge=dict(status='complete',entities=[],relations=[],source_relations=[],source_coverage=dict(completed_ids=[]))
@@ -267,8 +267,9 @@ class RelatedPassageIngestionTests(SimpleTestCase):
              patch('ai.ai_extract.services.gliner_entity_service.extract_graph_entities',return_value=knowledge), \
              patch('ai.ai_extract.services.gliner_identity_classifier.resolve_identities',return_value=identity), \
              patch('ai.ai_extract.services.document_graph_service.infer_related_passages',return_value=dict(status='complete',links=[])) as related, \
+             patch('ai.ai_extract.repositories.extraction_repository.is_legal_document',return_value=True), \
              patch('ai.ai_extract.services.layout_service.layout_repository.save_run'):
-            prepare_document(run,PipelineProgress(1))
+            analyze_document(run,PipelineProgress(1))
         related.assert_called_once()
         self.assertEqual(self.tree['related_passages']['status'],'complete')
         self.assertIn('related_passages',self.tree['pregraph_analysis']['stages'])

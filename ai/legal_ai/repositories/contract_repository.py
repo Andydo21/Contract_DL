@@ -25,15 +25,14 @@ def latest_visible_versions(user, indexed_only=False, *, limit=100, load_sources
         pk=Subquery(latest)).select_related('contract').order_by('-created_at', '-pk')
     total = versions.count()
     if indexed_only:
-        indexed_runs = LayoutExtractionRun.objects.filter(version_id=OuterRef('pk'), status='COMPLETED').filter(
-            Q(dense_index_status='COMPLETED') | Q(colpali_index_status='COMPLETED'))
+        indexed_runs = LayoutExtractionRun.objects.filter(version_id=OuterRef('pk'), status='COMPLETED', dense_index_status='COMPLETED')
         versions = versions.filter(Exists(indexed_runs))
     runs = LayoutExtractionRun.objects.filter(status='COMPLETED')
     if load_sources:
         runs = runs.prefetch_related('pages__blocks')
         versions = versions.prefetch_related('ai_extract_clauses', 'contexts')
     else:
-        runs = runs.defer('structure', 'error_message', 'dense_index_error', 'colpali_index_error')
+        runs = runs.defer('structure', 'error_message', 'dense_index_error')
     versions = versions.prefetch_related(Prefetch('layout_extraction_runs', queryset=runs))
     return list(versions[:limit] if limit is not None else versions), total
 

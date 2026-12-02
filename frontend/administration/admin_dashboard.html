@@ -634,11 +634,19 @@
                     <!-- TAB 1: USERS REGISTRY -->
                     <div id="tab-users-mgmt" class="tab-content active">
                         <div
-                            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+                            style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 10px; flex-wrap: wrap;">
                             <h4 style="margin: 0; font-family: 'Inter', sans-serif; font-size: 16px; color: #171a21;">
-                                Decentralized Node Identity List</h4>
-                            <div style="font-size: 12px; color: var(--text-muted);">Total records: <span
-                                    id="users-count" style="color: #171a21; font-weight: 600;">0</span></div>
+                                Quản lý người dùng</h4>
+                            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                                <input id="user-search" type="search" placeholder="Tìm username, công ty, vai trò..." oninput="renderAdminUsers()"
+                                    style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; width:210px;">
+                                <div style="font-size: 12px; color: var(--text-muted);">Tổng số: <span
+                                        id="users-count" style="color: #171a21; font-weight: 600;">0</span></div>
+                                <button onclick="openUserModal()"
+                                    style="background:#16a34a; color:#fff; border:none; border-radius:8px; padding:7px 14px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                    <i class="fa-solid fa-user-plus"></i> Thêm người dùng
+                                </button>
+                            </div>
                         </div>
                         <div class="table-container">
                             <table class="registry-table">
@@ -663,9 +671,18 @@
 
                     <!-- TAB 2: SYSTEM AUDIT LOG -->
                     <div id="tab-audit-logs" class="tab-content">
-                        <h4
-                            style="margin: 0 0 16px 0; font-family: 'Inter', sans-serif; font-size: 16px; color: #171a21;">
-                            Recent Activity Logs</h4>
+                        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
+                            <h4 style="margin: 0; font-family: 'Inter', sans-serif; font-size: 16px; color: #171a21;">
+                                Recent Activity Logs</h4>
+                            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                <input id="log-search" type="search" placeholder="Lọc operator, action, mã..." oninput="filterAuditLogsTable()"
+                                    style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; width:210px;">
+                                <button type="button" onclick="exportAuditLogsCsv()"
+                                    style="background:#fff; color:#1e293b; border:1px solid #cbd5e1; border-radius:8px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                    <i class="fa-solid fa-file-csv" style="color:#16a34a;"></i> Xuất CSV
+                                </button>
+                            </div>
+                        </div>
                         <div class="table-container">
                             <table class="registry-table">
                                 <thead>
@@ -711,31 +728,159 @@
 
                     <!-- TAB 4: LEGAL TEXTS ON / OFF -->
                     <div id="tab-legal" class="tab-content">
-                        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:8px;">
                             <h4 style="margin:0; font-family:'Inter',sans-serif; font-size:16px; color:#171a21;">
-                                <i class="fa-solid fa-scale-balanced" style="color:#2563eb;"></i> Bật / tắt văn bản pháp luật
+                                <i class="fa-solid fa-scale-balanced" style="color:#2563eb;"></i> Văn bản pháp luật
                             </h4>
-                            <div style="font-size:12px; color:var(--text-muted);">Đang dùng làm căn cứ:
-                                <span id="legal-count" style="color:#171a21; font-weight:600;">0</span></div>
+                            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                <input id="legal-search" type="search" placeholder="Tìm số hiệu, tên văn bản..." oninput="renderLegalDocuments(legalDocumentsCache)"
+                                    style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; width:200px;">
+                                <span style="font-size:12px; color:var(--text-muted);">Đang dùng làm căn cứ:
+                                    <span id="legal-count" style="color:#171a21; font-weight:600;">0</span></span>
+                                <button onclick="openLegalModal()"
+                                    style="background:#16a34a; color:#fff; border:none; border-radius:8px; padding:7px 14px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                    <i class="fa-solid fa-plus"></i> Thêm văn bản
+                                </button>
+                                <button id="btn-legal-bulk-extract" onclick="startLegalBulk('extract')" disabled
+                                    style="background:#2563eb; color:#fff; border:none; border-radius:8px; padding:7px 14px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; opacity:.5;">
+                                    <i class="fa-solid fa-bolt"></i> Trích xuất lại đã chọn (<span id="legal-selected-count">0</span>)
+                                </button>
+                                <button id="btn-legal-bulk-rerun" onclick="startLegalBulk('rerun')" disabled
+                                    style="background:#fff; color:#1e293b; border:1px solid #cbd5e1; border-radius:8px; padding:7px 14px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; opacity:.5;">
+                                    <i class="fa-solid fa-diagram-project"></i> Chạy lại đồ thị
+                                </button>
+                            </div>
                         </div>
-                        <p style="font-size:12px; color:var(--text-muted); margin:0 0 14px; line-height:1.5;">
+                        <p style="font-size:12px; color:var(--text-muted); margin:0 0 12px; line-height:1.5;">
                             Văn bản đang tắt vẫn được giữ trong kho nhưng tìm kiếm, hỏi đáp và phân tích rủi ro không dùng nó làm
-                            căn cứ. Bật lại thì văn bản trở về tình trạng trước khi tắt. Thay đổi có tác dụng với các lần phân
-                            tích sau; kết quả đã có giữ nguyên.</p>
+                            căn cứ. Chọn nhiều văn bản để trích xuất hàng loạt theo luồng Stage-by-Stage hoặc chạy lại đồ thị liên kết.</p>
+                        <div id="legal-bulk-status" style="display:none; margin-bottom:12px; padding:10px 14px; border-radius:8px; font-size:12px; background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a;"></div>
                         <div class="table-container">
                             <table class="registry-table">
                                 <thead>
                                     <tr>
+                                        <th style="width:32px;"><input type="checkbox" id="legal-select-all" onchange="toggleSelectAllLegal(this)" title="Chọn tất cả"></th>
                                         <th>Số hiệu</th>
                                         <th>Tên văn bản</th>
                                         <th>Tình trạng</th>
+                                        <th>Trích xuất</th>
                                         <th style="text-align:right; white-space:nowrap;">Bật / tắt</th>
+                                        <th style="text-align:right; white-space:nowrap;">Thao tác</th>
                                     </tr>
                                 </thead>
                                 <tbody id="legal-table-body">
-                                    <tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:24px;">Đang tải...</td></tr>
+                                    <tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">Đang tải...</td></tr>
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+
+                    <!-- MODAL: ADD / EDIT USER -->
+                    <div id="admin-user-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,.5); z-index:1200; align-items:center; justify-content:center; padding:16px;">
+                        <div style="background:#fff; border-radius:12px; width:100%; max-width:480px; padding:22px; box-shadow:0 20px 40px rgba(0,0,0,.2);">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                                <h4 id="user-modal-title" style="margin:0; font-size:16px; color:#171a21;">Thêm người dùng</h4>
+                                <button onclick="closeUserModal()" style="background:none; border:none; font-size:18px; cursor:pointer; color:#64748b;">&times;</button>
+                            </div>
+                            <form id="admin-user-form" onsubmit="submitUserModal(event)">
+                                <input type="hidden" id="user-form-id">
+                                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+                                    <div>
+                                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Tên đăng nhập *</label>
+                                        <input id="user-form-username" required style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                    </div>
+                                    <div>
+                                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Email</label>
+                                        <input id="user-form-email" type="email" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                    </div>
+                                </div>
+                                <div style="margin-bottom:10px;">
+                                    <label id="user-form-password-label" style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Mật khẩu *</label>
+                                    <input id="user-form-password" type="password" placeholder="Nhập mật khẩu" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                </div>
+                                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+                                    <div>
+                                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Doanh nghiệp</label>
+                                        <select id="user-form-company" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                            <option value="">— Không gắn —</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Vai trò</label>
+                                        <select id="user-form-role" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                            <option value="">— Mặc định —</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:16px; font-size:12px;">
+                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="user-form-active" type="checkbox" checked> Đang hoạt động</label>
+                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="user-form-staff" type="checkbox"> Staff</label>
+                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="user-form-superuser" type="checkbox"> Superuser</label>
+                                </div>
+                                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                                    <button type="button" onclick="closeUserModal()" style="background:#fff; color:#334155; border:1px solid #cbd5e1; border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer;">Hủy</button>
+                                    <button id="user-form-submit" type="submit" style="background:#2563eb; color:#fff; border:none; border-radius:8px; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer;">Lưu</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- MODAL: ADD / EDIT LEGAL DOCUMENT -->
+                    <div id="legal-doc-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,.5); z-index:1200; align-items:center; justify-content:center; padding:16px;">
+                        <div style="background:#fff; border-radius:12px; width:100%; max-width:520px; padding:22px; box-shadow:0 20px 40px rgba(0,0,0,.2);">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                                <h4 id="legal-modal-title" style="margin:0; font-size:16px; color:#171a21;">Thêm văn bản pháp luật</h4>
+                                <button onclick="closeLegalModal()" style="background:none; border:none; font-size:18px; cursor:pointer; color:#64748b;">&times;</button>
+                            </div>
+                            <form id="legal-doc-form" onsubmit="submitLegalModal(event)">
+                                <input type="hidden" id="legal-form-id">
+                                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+                                    <div>
+                                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Số hiệu *</label>
+                                        <input id="legal-form-number" required placeholder="VD: 91/2015/QH13" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                    </div>
+                                    <div>
+                                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Loại văn bản</label>
+                                        <select id="legal-form-type" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                            <option value="Luật">Luật</option>
+                                            <option value="Bộ luật">Bộ luật</option>
+                                            <option value="Nghị định">Nghị định</option>
+                                            <option value="Thông tư">Thông tư</option>
+                                            <option value="Tài liệu tải lên">Khác</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div style="margin-bottom:10px;">
+                                    <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Tên văn bản *</label>
+                                    <input id="legal-form-title" required placeholder="VD: Bộ luật Dân sự số 91/2015/QH13" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                </div>
+                                <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:10px;">
+                                    <div>
+                                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Tình trạng</label>
+                                        <select id="legal-form-status" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                            <option value="Còn hiệu lực">Còn hiệu lực</option>
+                                            <option value="Hết hiệu lực một phần">Hết hiệu lực một phần</option>
+                                            <option value="Chưa có hiệu lực">Chưa có hiệu lực</option>
+                                            <option value="Hết hiệu lực">Hết hiệu lực</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Ngày hiệu lực</label>
+                                        <input id="legal-form-effective" type="date" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                    </div>
+                                </div>
+                                <div id="legal-form-file-wrap" style="margin-bottom:10px;">
+                                    <label id="legal-form-file-label" style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Tệp văn bản (PDF / DOCX) *</label>
+                                    <input id="legal-form-file" type="file" accept=".pdf,.docx,.doc" style="width:100%; font-size:12px;">
+                                </div>
+                                <label style="display:flex; align-items:center; gap:8px; font-size:12px; margin-bottom:16px; cursor:pointer;">
+                                    <input id="legal-form-public" type="checkbox" checked> Dùng chung cho toàn hệ thống
+                                </label>
+                                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                                    <button type="button" onclick="closeLegalModal()" style="background:#fff; color:#334155; border:1px solid #cbd5e1; border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer;">Hủy</button>
+                                    <button id="legal-form-submit" type="submit" style="background:#2563eb; color:#fff; border:none; border-radius:8px; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer;">Lưu</button>
+                                </div>
+                            </form>
                         </div>
                     </div>
 
@@ -872,45 +1017,8 @@
                     `).join('');
 
                     // Render Users List
-                    document.getElementById('users-count').innerText = data.users.length;
-                    const usersTbody = document.getElementById('users-table-body');
-                    if (data.users.length === 0) {
-                        usersTbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 30px 0;">No users registered.</td></tr>`;
-                    } else {
-                        usersTbody.innerHTML = data.users.map(u => `
-                            <tr>
-                                <td>${u.id}</td>
-                                <td style="font-weight: 600; color: #171a21;">${u.username}</td>
-                                <td>${u.company_name}</td>
-                                <td><span style="color: #0328ba; font-weight: 500;">${u.role_name}</span></td>
-                                <td>
-                                    <span class="badge ${u.status === 'ACTIVE' ? 'badge-active' : (u.status === 'ERROR' ? 'badge-error' : 'badge-pending')}">${u.status}</span>
-                                </td>
-                                <td style="font-family: monospace; color: #05359d; font-weight: bold;">
-                                    ${u.block_number ? '#' + u.block_number : 'Pending'}
-                                </td>
-                                <td>
-                                    ${u.tx_hash ? `
-                                        <span class="tx-link">
-                                            ${u.tx_hash.substring(0, 8)}...
-                                        </span>
-                                    ` : '<span style="color: var(--text-muted);">N/A</span>'}
-                                </td>
-                                <td style="text-align: right;">
-                                    <div class="action-btn-group" style="justify-content: flex-end;">
-                                        ${u.status === 'ERROR' ? `
-                                            <button class="action-btn btn-retry" onclick="retryUserAnchor(${u.id})" title="Retry Blockchain Anchor">
-                                                <i class="fa-solid fa-arrows-rotate"></i>
-                                            </button>
-                                        ` : ''}
-                                        <button class="action-btn btn-delete" onclick="deleteUser(${u.id}, '${u.username}')" title="Delete User">
-                                            <i class="fa-solid fa-trash-can"></i>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                        `).join('');
-                    }
+                    window._adminUsersCache = data.users || [];
+                    renderAdminUsers();
 
                     // Render Audit Logs
                     const logsTbody = document.getElementById('logs-table-body');
@@ -1014,7 +1122,10 @@
                 });
                 const data = await resp.json();
                 if (resp.ok) {
-                    alert(`Successfully registered on Fabric!\nTx Hash: ${data.tx_hash}\nBlock Number: #${data.block_number}`);
+                    const detail = data.certificate_serial
+                        ? `Số serial chứng thư: ${data.certificate_serial}`
+                        : (data.tx_hash ? `Tx Hash: ${data.tx_hash}\nBlock Number: #${data.block_number}` : 'Đã kích hoạt tài khoản.');
+                    alert(`Đã cấp chứng thư Blockchain thành công!\n${detail}`);
                     fetchAdminStats(currentLogPage);
                 } else {
                     alert(`Anchoring failed: ${data.error}`);
@@ -1085,6 +1196,143 @@
             fetchAdminStats(currentLogPage);
         });
 
+        function renderAdminUsers() {
+            const all = window._adminUsersCache || [];
+            const q = ((document.getElementById('user-search') || {}).value || '').trim().toLowerCase();
+            const list = q ? all.filter(u => `${u.username} ${u.company_name} ${u.role_name} ${u.status} ${u.email || ''}`.toLowerCase().includes(q)) : all;
+            document.getElementById('users-count').innerText = list.length;
+            const usersTbody = document.getElementById('users-table-body');
+            if (!list.length) {
+                usersTbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 30px 0;">Không có người dùng phù hợp.</td></tr>`;
+                return;
+            }
+            usersTbody.innerHTML = list.map(u => `
+                <tr>
+                    <td>${u.id}</td>
+                    <td style="font-weight: 600; color: #171a21;">${legalText(u.username)}</td>
+                    <td>${legalText(u.company_name)}</td>
+                    <td><span style="color: #0328ba; font-weight: 500;">${legalText(u.role_name)}</span></td>
+                    <td>
+                        <span class="badge ${u.status === 'ACTIVE' ? 'badge-active' : (u.status === 'ERROR' ? 'badge-error' : 'badge-pending')}">${legalText(u.status)}</span>
+                    </td>
+                    <td style="font-family: monospace; color: #05359d; font-weight: bold;">
+                        ${u.block_number ? '#' + u.block_number : 'Pending'}
+                    </td>
+                    <td>
+                        ${u.tx_hash ? `<span class="tx-link">${legalText(u.tx_hash.substring(0, 8))}...</span>` : '<span style="color: var(--text-muted);">N/A</span>'}
+                    </td>
+                    <td style="text-align: right;">
+                        <div class="action-btn-group" style="justify-content: flex-end;">
+                            <button class="action-btn" onclick="openUserModal(${u.id})" title="Sửa người dùng" style="color:#334155;">
+                                <i class="fa-regular fa-pen-to-square"></i>
+                            </button>
+                            ${(u.status === 'ERROR' || !u.block_number) ? `
+                                <button class="action-btn btn-retry" onclick="retryUserAnchor(${u.id})" title="Đăng ký lại chứng thư Blockchain">
+                                    <i class="fa-solid fa-arrows-rotate"></i>
+                                </button>
+                            ` : ''}
+                            <button class="action-btn btn-delete" onclick="deleteUser(${u.id}, '${legalText(u.username)}')" title="Xóa người dùng">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function filterAuditLogsTable() {
+            const q = ((document.getElementById('log-search') || {}).value || '').trim().toLowerCase();
+            document.querySelectorAll('#logs-table-body tr').forEach(tr => {
+                tr.style.display = !q || tr.textContent.toLowerCase().includes(q) ? '' : 'none';
+            });
+        }
+
+        function exportAuditLogsCsv() {
+            const q = ((document.getElementById('log-search') || {}).value || '').trim();
+            window.location.href = '/api/admin/logs/export/' + (q ? ('?q=' + encodeURIComponent(q)) : '');
+        }
+
+        let _userOptionsLoaded = false;
+
+        async function loadUserFormOptions() {
+            if (_userOptionsLoaded) return;
+            try {
+                const [cResp, rResp] = await Promise.all([fetch('/api/identity/companies/'), fetch('/api/identity/roles/')]);
+                if (cResp.ok) {
+                    const cData = await cResp.json();
+                    const companies = Array.isArray(cData) ? cData : (cData.companies || cData.data || []);
+                    document.getElementById('user-form-company').innerHTML = '<option value="">— Không gắn —</option>' +
+                        companies.map(c => `<option value="${c.id}">${legalText(c.company_name)}</option>`).join('');
+                }
+                if (rResp.ok) {
+                    const rData = await rResp.json();
+                    const roles = Array.isArray(rData) ? rData : (rData.roles || rData.data || []);
+                    document.getElementById('user-form-role').innerHTML = '<option value="">— Mặc định —</option>' +
+                        roles.map(r => `<option value="${r.id}">${legalText(r.role_name)}</option>`).join('');
+                }
+                _userOptionsLoaded = true;
+            } catch (_) {}
+        }
+
+        async function openUserModal(userId) {
+            await loadUserFormOptions();
+            const u = userId ? (window._adminUsersCache || []).find(x => x.id === userId) : null;
+            document.getElementById('user-modal-title').textContent = u ? `Sửa người dùng: ${u.username}` : 'Thêm người dùng';
+            document.getElementById('user-form-id').value = u ? u.id : '';
+            const unInput = document.getElementById('user-form-username');
+            unInput.value = u ? u.username : '';
+            unInput.disabled = !!u;
+            document.getElementById('user-form-email').value = u ? (u.email || '') : '';
+            const pwInput = document.getElementById('user-form-password');
+            pwInput.value = '';
+            pwInput.required = !u;
+            pwInput.placeholder = u ? 'Để trống nếu không đổi mật khẩu' : 'Nhập mật khẩu';
+            document.getElementById('user-form-password-label').textContent = u ? 'Mật khẩu mới (tùy chọn)' : 'Mật khẩu *';
+            document.getElementById('user-form-company').value = u && u.company_id ? String(u.company_id) : '';
+            document.getElementById('user-form-role').value = u && u.role_id ? String(u.role_id) : '';
+            document.getElementById('user-form-active').checked = u ? !!u.is_active : true;
+            document.getElementById('user-form-staff').checked = u ? !!u.is_staff : false;
+            document.getElementById('user-form-superuser').checked = u ? !!u.is_superuser : false;
+            document.getElementById('admin-user-modal').style.display = 'flex';
+        }
+
+        function closeUserModal() {
+            document.getElementById('admin-user-modal').style.display = 'none';
+        }
+
+        async function submitUserModal(event) {
+            event.preventDefault();
+            const userId = document.getElementById('user-form-id').value;
+            const btn = document.getElementById('user-form-submit');
+            btn.disabled = true;
+            const payload = {
+                username: document.getElementById('user-form-username').value.trim(),
+                email: document.getElementById('user-form-email').value.trim(),
+                password: document.getElementById('user-form-password').value,
+                company_id: document.getElementById('user-form-company').value ? parseInt(document.getElementById('user-form-company').value, 10) : null,
+                role_id: document.getElementById('user-form-role').value ? parseInt(document.getElementById('user-form-role').value, 10) : null,
+                is_active: document.getElementById('user-form-active').checked,
+                is_staff: document.getElementById('user-form-staff').checked,
+                is_superuser: document.getElementById('user-form-superuser').checked,
+            };
+            try {
+                const url = userId ? `/api/admin/users/${userId}/update/` : '/api/admin/users/create/';
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+                    body: JSON.stringify(payload)
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw Error(data.error || `Không lưu được người dùng (HTTP ${resp.status}).`);
+                closeUserModal();
+                await fetchAdminStats(currentLogPage);
+            } catch (err) {
+                alert(err.message);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
         // Legal texts: on / off
         function legalText(value) {
             const node = document.createElement('span');
@@ -1092,28 +1340,281 @@
             return node.innerHTML;
         }
 
+        let legalBulkPollTimer = null;
+
+        function selectedLegalContractIds() {
+            return Array.from(document.querySelectorAll('.legal-select:checked'))
+                .map(el => parseInt(el.value, 10))
+                .filter(n => Number.isInteger(n) && n > 0);
+        }
+
+        function updateLegalSelectionUI() {
+            const boxes = Array.from(document.querySelectorAll('.legal-select'));
+            const ids = selectedLegalContractIds();
+            const countEl = document.getElementById('legal-selected-count');
+            if (countEl) countEl.textContent = ids.length;
+            const allBox = document.getElementById('legal-select-all');
+            if (allBox) allBox.checked = boxes.length > 0 && ids.length === boxes.length;
+            ['btn-legal-bulk-extract', 'btn-legal-bulk-rerun'].forEach(btnId => {
+                const btn = document.getElementById(btnId);
+                if (!btn) return;
+                btn.disabled = ids.length === 0;
+                btn.style.opacity = ids.length === 0 ? '.5' : '1';
+            });
+        }
+
+        function toggleSelectAllLegal(master) {
+            document.querySelectorAll('.legal-select').forEach(cb => { cb.checked = master.checked; });
+            updateLegalSelectionUI();
+        }
+
+        let legalDocumentsCache = [];
+
         function renderLegalDocuments(documents) {
+            legalDocumentsCache = documents || [];
+            const q = ((document.getElementById('legal-search') || {}).value || '').trim().toLowerCase();
+            const filtered = q ? legalDocumentsCache.filter(d => `${d.number} ${d.title} ${d.doc_type} ${d.status}`.toLowerCase().includes(q)) : legalDocumentsCache;
             const body = document.getElementById('legal-table-body');
-            document.getElementById('legal-count').textContent = documents.filter(d => d.applied).length + ' / ' + documents.length;
-            if (!documents.length) {
-                body.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:24px;">Chưa có văn bản pháp luật nào.</td></tr>';
+            document.getElementById('legal-count').textContent = legalDocumentsCache.filter(d => d.applied).length + ' / ' + legalDocumentsCache.length;
+            if (!filtered.length) {
+                body.innerHTML = '<tr><td colspan="7" style="text-align:center; color:var(--text-muted); padding:24px;">Không có văn bản pháp luật nào phù hợp.</td></tr>';
+                updateLegalSelectionUI();
                 return;
             }
-            body.innerHTML = documents.map(d => {
+            body.innerHTML = filtered.map(d => {
                 const date = d.effective_on ? d.effective_on.split('-').reverse().join('/') : '—';
                 const applied = d.applied
                     ? '<i class="fa-solid fa-circle-check" style="color:#16a34a;" title="Đang dùng làm căn cứ"></i>'
                     : '<i class="fa-solid fa-circle-xmark" style="color:#dc2626;" title="Không dùng làm căn cứ"></i>';
+                const extBadge = d.extraction_status === 'COMPLETED'
+                    ? `<span style="display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; background:#dcfce7; color:#166534; font-size:11px; font-weight:600;"><i class="fa-solid fa-check"></i> Đã trích xuất</span><div style="font-size:11px; color:var(--text-muted); margin-top:2px;">${legalText(d.extraction_at || '')}</div>`
+                    : d.extraction_status === 'RUNNING'
+                    ? `<span style="display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; background:#dbeafe; color:#1e40af; font-size:11px; font-weight:600;"><i class="fa-solid fa-spinner fa-spin"></i> Đang chạy</span>`
+                    : d.extraction_status === 'FAILED'
+                    ? `<span style="display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; background:#fee2e2; color:#991b1b; font-size:11px; font-weight:600;"><i class="fa-solid fa-triangle-exclamation"></i> Lỗi lần cuối</span><div style="font-size:11px; color:var(--text-muted); margin-top:2px;">${d.has_completed_run ? 'Còn bản cũ' : 'Chưa có dữ liệu'} · ${legalText(d.extraction_at || '')}</div>`
+                    : `<span style="display:inline-flex; align-items:center; gap:4px; padding:2px 8px; border-radius:999px; background:#f1f5f9; color:#475569; font-size:11px; font-weight:600;">Chưa trích xuất</span>`;
                 const control = d.can_switch
                     ? `<label class="toggle-switch" title="${d.off ? 'Bật lại' : 'Tắt'}"><input type="checkbox" ${d.off ? '' : 'checked'} onchange="switchLegalDocument(${d.id}, this)"><span class="slider"></span></label>`
                     : '<span style="font-size:11px; color:var(--text-muted);" title="Văn bản dùng chung: chỉ quản trị hệ thống bật / tắt">Chỉ xem</span>';
+                const selector = (d.can_switch && d.contract_id)
+                    ? `<input type="checkbox" class="legal-select" value="${d.contract_id}" onchange="updateLegalSelectionUI()">`
+                    : '';
+                const viewBtn = d.contract_id
+                    ? `<a href="/ai-extract/contracts/${d.contract_id}/pages/1/" target="_blank" title="Xem tài liệu (bố cục, OCR & đồ thị)" style="color:#2563eb; padding:4px 7px; border:1px solid #bfdbfe; border-radius:6px; text-decoration:none; font-size:12px;"><i class="fa-regular fa-eye"></i></a>`
+                    : '';
+                const editBtn = d.can_switch
+                    ? `<button type="button" onclick="openLegalModal(${d.id})" title="Sửa thông tin" style="background:#fff; color:#334155; padding:4px 7px; border:1px solid #cbd5e1; border-radius:6px; cursor:pointer; font-size:12px;"><i class="fa-regular fa-pen-to-square"></i></button>`
+                    : '';
+                const delBtn = d.can_switch
+                    ? `<button type="button" onclick="deleteLegalDocument(${d.id})" title="Xóa văn bản" style="background:#fff; color:#dc2626; padding:4px 7px; border:1px solid #fecaca; border-radius:6px; cursor:pointer; font-size:12px;"><i class="fa-regular fa-trash-can"></i></button>`
+                    : '';
                 return `<tr style="${d.off ? 'opacity:.6;' : ''}">
+                    <td>${selector}</td>
                     <td style="white-space:nowrap; font-weight:600;">${legalText(d.number)}</td>
                     <td title="${legalText(d.title)}">${legalText(d.title.length > 110 ? d.title.slice(0, 109) + '…' : d.title)}<div style="font-size:11px; color:var(--text-muted);">${legalText(d.doc_type)} · hiệu lực từ ${date}</div></td>
                     <td style="white-space:nowrap;">${applied} ${legalText(d.status)}<div style="font-size:11px; color:var(--text-muted);">${d.applied ? 'Đang dùng làm căn cứ' : 'Không dùng làm căn cứ'}</div></td>
+                    <td style="white-space:nowrap;">${extBadge}</td>
                     <td style="text-align:right;">${control}</td>
+                    <td style="text-align:right; white-space:nowrap;"><div style="display:inline-flex; gap:5px; align-items:center;">${viewBtn}${editBtn}${delBtn}</div></td>
                 </tr>`;
             }).join('');
+            updateLegalSelectionUI();
+        }
+
+        function openLegalModal(docId) {
+            const doc = docId ? legalDocumentsCache.find(d => d.id === docId) : null;
+            document.getElementById('legal-modal-title').textContent = doc ? 'Sửa văn bản pháp luật' : 'Thêm văn bản pháp luật';
+            document.getElementById('legal-form-id').value = doc ? doc.id : '';
+            document.getElementById('legal-form-number').value = doc ? (doc.number || '') : '';
+            document.getElementById('legal-form-title').value = doc ? (doc.title || '') : '';
+            const typeSel = document.getElementById('legal-form-type');
+            typeSel.value = doc && Array.from(typeSel.options).some(o => o.value === doc.doc_type) ? doc.doc_type : 'Luật';
+            const statusSel = document.getElementById('legal-form-status');
+            statusSel.value = doc && Array.from(statusSel.options).some(o => o.value === doc.status) ? doc.status : 'Còn hiệu lực';
+            document.getElementById('legal-form-effective').value = doc && doc.effective_on ? doc.effective_on : '';
+            document.getElementById('legal-form-public').checked = doc ? !!doc.public : true;
+            const fileWrap = document.getElementById('legal-form-file-wrap');
+            const fileLabel = document.getElementById('legal-form-file-label');
+            const fileInput = document.getElementById('legal-form-file');
+            fileWrap.style.display = 'block';
+            if (fileLabel) fileLabel.textContent = doc ? 'Thay tệp văn bản mới (tùy chọn, PDF / DOCX)' : 'Tệp văn bản (PDF / DOCX) *';
+            fileInput.required = !doc;
+            fileInput.value = '';
+            document.getElementById('legal-doc-modal').style.display = 'flex';
+        }
+
+        function closeLegalModal() {
+            document.getElementById('legal-doc-modal').style.display = 'none';
+        }
+
+        async function submitLegalModal(event) {
+            event.preventDefault();
+            const docId = document.getElementById('legal-form-id').value;
+            const btn = document.getElementById('legal-form-submit');
+            btn.disabled = true;
+            try {
+                const fd = new FormData();
+                fd.append('number', document.getElementById('legal-form-number').value);
+                fd.append('title', document.getElementById('legal-form-title').value);
+                fd.append('doc_type', document.getElementById('legal-form-type').value);
+                fd.append('status', document.getElementById('legal-form-status').value);
+                fd.append('effective_on', document.getElementById('legal-form-effective').value);
+                fd.append('public', document.getElementById('legal-form-public').checked ? 'true' : 'false');
+                const file = document.getElementById('legal-form-file').files[0];
+                if (file) fd.append('file', file);
+                const url = docId ? `/api/admin/legal/${docId}/update/` : '/api/admin/legal/create/';
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'X-CSRFToken': getCookie('csrftoken') },
+                    body: fd
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw Error(data.error || `Không lưu được văn bản (HTTP ${resp.status}).`);
+                closeLegalModal();
+                await loadLegalDocuments();
+            } catch (err) {
+                alert(err.message);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function deleteLegalDocument(docId) {
+            const doc = legalDocumentsCache.find(d => d.id === docId);
+            const label = doc ? `${doc.number} — ${doc.title}` : `#${docId}`;
+            if (!confirm(`Xác nhận XÓA vĩnh viễn văn bản pháp luật:\n${label}\n(Bao gồm tệp, đồ thị Neo4j và vector Qdrant)?`)) return;
+            try {
+                const resp = await fetch(`/api/admin/legal/${docId}/delete/`, {
+                    method: 'DELETE',
+                    headers: { 'X-CSRFToken': getCookie('csrftoken') }
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw Error(data.error || `Không xóa được văn bản (HTTP ${resp.status}).`);
+                await loadLegalDocuments();
+            } catch (err) {
+                alert(err.message);
+            }
+        }
+
+        const LEGAL_STAGE_META = {
+            ocr: { label: 'Đọc OCR (Surya/VietOCR)', weight: 0.15 },
+            ocr_done: { label: 'Đã xong OCR, chờ phân tích', weight: 0.45 },
+            clauses: { label: 'Tách điều khoản (GLiNER Relex)', weight: 0.58 },
+            analysis: { label: 'Phân tích thực thể & tham chiếu (GLiNER2)', weight: 0.72 },
+            dense: { label: 'Đánh chỉ mục vector (BGE-M3)', weight: 0.84 },
+            graph: { label: 'Ghi đồ thị (Neo4j)', weight: 0.92 },
+            cross_links: { label: 'Liên kết chéo giữa các luật', weight: 0.97 },
+        };
+
+        function legalItemProgress(item) {
+            if (['complete', 'failed', 'skipped'].includes(item.status)) return 1;
+            if (item.status !== 'running') return 0;
+            const st = item.progress && item.progress.stage;
+            return (LEGAL_STAGE_META[st] && LEGAL_STAGE_META[st].weight) || 0.1;
+        }
+
+        function renderLegalBulkStatus(job) {
+            const box = document.getElementById('legal-bulk-status');
+            if (!box) return;
+            if (!job || !['extract', 'rerun'].includes(job.mode)) {
+                box.style.display = 'none';
+                return;
+            }
+            const items = job.items || [];
+            const total = items.length || 1;
+            const done = job.done || 0;
+            const isActive = !['complete', 'partial', 'failed'].includes(job.status);
+            const pct = !isActive ? 100 : Math.min(99, Math.round(
+                items.reduce((sum, i) => sum + legalItemProgress(i), 0) / total * 100
+            ));
+            const runningItems = items.filter(i => i.status === 'running');
+            const activeItem = runningItems.find(i => (i.progress && i.progress.stage) !== 'ocr_done') || runningItems[0];
+            const stageKey = activeItem && activeItem.progress && activeItem.progress.stage;
+            const stageLabel = (LEGAL_STAGE_META[stageKey] && LEGAL_STAGE_META[stageKey].label) || (stageKey || '');
+            const modeLabel = job.mode === 'extract' ? 'Trích xuất hàng loạt' : job.mode === 'rerun' ? 'Chạy lại đồ thị' : job.mode;
+            const barColor = job.status === 'failed' ? '#dc2626' : job.status === 'complete' ? '#16a34a' : job.status === 'partial' ? '#d97706' : '#2563eb';
+            const statusText = job.status === 'complete' ? 'Hoàn tất' : job.status === 'failed' ? 'Thất bại' : job.status === 'partial' ? 'Hoàn tất (có lỗi)' : job.status === 'queued' || job.status === 'waiting' ? 'Đang chờ' : 'Đang chạy';
+
+            box.style.display = 'block';
+            box.style.background = job.status === 'failed' ? '#fef2f2' : job.status === 'complete' ? '#f0fdf4' : '#eff6ff';
+            box.style.borderColor = job.status === 'failed' ? '#fecaca' : job.status === 'complete' ? '#bbf7d0' : '#bfdbfe';
+            box.style.color = job.status === 'failed' ? '#991b1b' : job.status === 'complete' ? '#166534' : '#1e3a8a';
+
+            const chips = items.map(i => {
+                const icon = i.status === 'complete' ? '<i class="fa-solid fa-check" style="color:#16a34a;"></i>'
+                    : i.status === 'failed' ? '<i class="fa-solid fa-xmark" style="color:#dc2626;"></i>'
+                    : i.status === 'running' ? '<i class="fa-solid fa-spinner fa-spin" style="color:#2563eb;"></i>'
+                    : '<i class="fa-regular fa-clock" style="color:#64748b;"></i>';
+                const st = i.status === 'running' && i.progress && i.progress.stage ? ` (${i.progress.stage})` : '';
+                const name = (i.title || ('#' + i.contract_id));
+                const shortName = name.length > 34 ? name.slice(0, 33) + '…' : name;
+                return `<span title="${legalText(name + (i.error ? ' — ' + i.error : ''))}" style="display:inline-flex; align-items:center; gap:5px; padding:3px 8px; border-radius:999px; background:#fff; border:1px solid #e2e8f0; color:#334155; font-size:11px;">${icon} ${legalText(shortName + st)}</span>`;
+            }).join('');
+
+            box.innerHTML = `
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+                    <div><strong>${legalText(modeLabel)}</strong> · <span>${legalText(statusText)}</span>${stageLabel && isActive ? ` · <span>${legalText(stageLabel)}</span>` : ''}</div>
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <span style="font-weight:700;">${pct}% <span style="font-weight:400; opacity:.8;">(${done}/${items.length} văn bản)</span></span>
+                        ${isActive ? `<button type="button" onclick="cancelLegalBulk('${legalText(job.id)}')" style="background:#fff; color:#dc2626; border:1px solid #fecaca; border-radius:6px; padding:3px 9px; font-size:11px; font-weight:600; cursor:pointer;"><i class="fa-solid fa-stop"></i> Hủy job</button>` : ''}
+                    </div>
+                </div>
+                <div style="width:100%; height:8px; background:rgba(15,23,42,.1); border-radius:999px; overflow:hidden; margin-bottom:8px;">
+                    <div style="width:${pct}%; height:100%; background:${barColor}; border-radius:999px; transition:width .4s ease;"></div>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:6px;">${chips}</div>
+                ${job.error ? `<div style="margin-top:6px; color:#dc2626;">${legalText(job.error)}</div>` : ''}`;
+
+            if (isActive && !legalBulkPollTimer) {
+                legalBulkPollTimer = setInterval(() => pollLegalBulkStatus(job.id), 4000);
+            } else if (!isActive && legalBulkPollTimer) {
+                clearInterval(legalBulkPollTimer);
+                legalBulkPollTimer = null;
+            }
+        }
+
+        async function pollLegalBulkStatus(jobId) {
+            try {
+                const url = jobId ? `/api/ai/bulk/${jobId}/` : '/api/ai/bulk/status/';
+                const resp = await fetch(url);
+                if (!resp.ok) return;
+                const data = await resp.json();
+                renderLegalBulkStatus(data.job || null);
+            } catch (_) {}
+        }
+
+        async function cancelLegalBulk(jobId) {
+            if (!confirm('Xác nhận hủy job đang chạy? Các văn bản chưa chạy sẽ bị bỏ qua.')) return;
+            try {
+                const resp = await fetch(`/api/ai/bulk/${jobId}/cancel/`, {
+                    method: 'POST',
+                    headers: { 'X-CSRFToken': getCookie('csrftoken') }
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw Error(data.error || `Không hủy được job (HTTP ${resp.status}).`);
+                renderLegalBulkStatus(data.job || null);
+            } catch (err) {
+                alert(err.message);
+            }
+        }
+
+        async function startLegalBulk(mode) {
+            const contract_ids = selectedLegalContractIds();
+            if (!contract_ids.length) return;
+            const label = mode === 'extract' ? 'trích xuất lại' : 'chạy lại đồ thị cho';
+            if (!confirm(`Xác nhận ${label} ${contract_ids.length} văn bản pháp luật đã chọn?`)) return;
+            try {
+                const resp = await fetch('/api/ai/bulk/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+                    body: JSON.stringify({ contract_ids, mode })
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw Error(data.error || `Không bắt đầu được job (HTTP ${resp.status}).`);
+                renderLegalBulkStatus(data.job);
+            } catch (err) {
+                alert(err.message);
+            }
         }
 
         async function loadLegalDocuments() {
@@ -1122,9 +1623,10 @@
                 const data = await resp.json();
                 if (!resp.ok) throw Error(data.error || 'Không tải được danh sách văn bản.');
                 renderLegalDocuments(data.documents);
+                pollLegalBulkStatus();
             } catch (err) {
                 document.getElementById('legal-table-body').innerHTML =
-                    `<tr><td colspan="4" style="text-align:center; color:#dc2626; padding:24px;">${legalText(err.message)}</td></tr>`;
+                    `<tr><td colspan="6" style="text-align:center; color:#dc2626; padding:24px;">${legalText(err.message)}</td></tr>`;
             }
         }
 
@@ -1199,9 +1701,24 @@
             }
         }
 
+        function generateLocalKeyRef() {
+            const uid = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+                : ('xxxx-4xxx-yxxx-' + Date.now().toString(16)).replace(/[xy]/g, c => (Math.random() * 16 | 0).toString(16));
+            return `local-vault:${uid}`;
+        }
+
         async function openCreateKeyModal() {
             const modal = document.getElementById('create-key-modal');
             const select = document.getElementById('key-company-id');
+            const refInput = document.getElementById('key-reference');
+            const aliasInput = document.getElementById('key-alias');
+            if (refInput) refInput.value = generateLocalKeyRef();
+            if (aliasInput && !aliasInput.value.trim()) aliasInput.value = '';
+            select.onchange = () => {
+                if (aliasInput && !aliasInput.value.trim() && select.value) {
+                    aliasInput.value = `company-${select.value}-signing-key`;
+                }
+            };
             select.innerHTML = '<option value="">Loading companies...</option>';
             modal.style.display = 'flex';
 

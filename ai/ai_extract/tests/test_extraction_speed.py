@@ -129,6 +129,13 @@ class LookAlikeGraphCheckTests(SimpleTestCase):
         from ai.ai_extract.services.document_graph_service import validate_prepared
         validate_prepared(self.tree(True))
 
+    def test_a_run_without_generic_entities_needs_no_identity_stage(self):
+        from ai.ai_extract.services.document_graph_service import validate_prepared
+        tree = self.tree(True)
+        tree.pop('identity_resolution')
+        tree['knowledge_graph'] = dict(entities=[])
+        validate_prepared(tree)
+
     def test_names_without_an_accepted_merge_may_not(self):
         from ai.ai_extract.services.document_graph_service import validate_prepared
         with self.assertRaisesRegex(ValueError, 'Different entity names'):

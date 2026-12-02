@@ -9,7 +9,7 @@ def operations_for(user):
     rows = ContractLedgerOperation.objects.filter(version__contract__in=visible_contracts(user))
     if not user.is_superuser:
         rows = rows.filter(company_id=user.company_id)
-    return rows.select_related('credential', 'actor', 'version__contract')
+    return rows.select_related('credential__approved_by', 'actor', 'version__contract')
 
 
 def operation_list(user, version=None, accepted_only=False):
@@ -26,9 +26,32 @@ def operation_for(user, operation_id):
 
 
 def workspace_versions(user, version_id=None):
-    versions = ContractVersion.objects.filter(contract__in=visible_contracts(user)).select_related('contract').order_by('-created_at')
-    selected = versions.get(pk=version_id) if str(version_id or '').isdigit() else versions.first()
-    return list(versions), selected
+    qs = ContractVersion.objects.filter(
+        contract__in=visible_contracts(user),
+        contract__legal_document__isnull=True,
+    )
+    if user.company_id:
+        qs = qs.filter(contract__company_id=user.company_id)
+    versions = list(qs.select_related('contract__company').order_by('-created_at'))
+    confirmed = {}
+    for row in ContractLedgerOperation.objects.filter(version__in=versions, state='CONFIRMED').values('version_id', 'kind', 'block_number').order_by('confirmed_at'):
+        prev = confirmed.get(row['version_id'])
+        # Prefer SIGN over ANCHOR when both exist on the same version.
+        if prev is None or row['kind'] == 'SIGN' or prev['kind'] != 'SIGN':
+            confirmed[row['version_id']] = row
+    for v in versions:
+        info = confirmed.get(v.pk)
+        if info and info['kind'] == 'SIGN':
+            v.ledger_state = 'signed'
+            v.ledger_badge = f"✓ Đã ký · Block #{info['block_number']}"
+        elif info:
+            v.ledger_state = 'anchored'
+            v.ledger_badge = f"✓ Đã ghi hash · Block #{info['block_number']}"
+        else:
+            v.ledger_state = 'none'
+            v.ledger_badge = 'Chưa ghi ledger'
+    selected = next((v for v in versions if str(v.pk) == str(version_id)), versions[0] if versions else None)
+    return versions, selected
 
 
 def credentials_for(user, manager):

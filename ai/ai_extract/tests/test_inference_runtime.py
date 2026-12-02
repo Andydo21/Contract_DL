@@ -90,11 +90,25 @@ class InferenceRuntimeTests(SimpleTestCase):
             self.assertIs(runtime.get('BAAI/bge-m3'), pair)
         self.assertEqual(network.device, 'cuda')
         transformers.AutoModel.from_pretrained.assert_called_once()
-        torch.cuda.empty_cache.assert_called_once()
 
-    def test_text_model_switch_frees_inactive_vram_and_restores_cached_weights(self):
+    def test_text_models_stay_on_cuda_together_while_memory_allows(self):
         runtime = TextModelRuntime()
         torch, transformers, _ = self.libraries()
+        models = [Mock(device='cuda:0'), Mock(device='cuda:0')]
+        for network in models:
+            network.eval.return_value = network
+            network.to.return_value = network
+        transformers.AutoModel.from_pretrained.side_effect = models
+        with patch.dict('sys.modules', torch=torch, transformers=transformers), patch.dict('os.environ', RAG_TEXT_DEVICE='cuda'):
+            runtime.get('BAAI/bge-m3')
+            runtime.get('BAAI/bge-reranker-v2-m3', True)
+            runtime.get('BAAI/bge-m3')
+        self.assertEqual([m.device for m in models], ['cuda:0', 'cuda:0'])
+        self.assertEqual(transformers.AutoModel.from_pretrained.call_count, 2)
+
+    def test_text_model_switch_frees_inactive_vram_when_memory_is_short(self):
+        runtime = TextModelRuntime()
+        torch, transformers, _ = self.libraries(free=512 * 1024 ** 2)
         models = []
         for _ in range(2):
             network = Mock(device='cuda:0')
@@ -153,8 +167,6 @@ class InferenceRuntimeTests(SimpleTestCase):
         self.assertEqual(len(runtime.models), 1)
         self.assertEqual(transformers.AutoModel.from_pretrained.call_count, 1)
         self.assertTrue(all(call.args[0] == 'cuda' for call in network.to.call_args_list))
-        torch.cuda.mem_get_info.assert_not_called()
-        torch.cuda.empty_cache.assert_not_called()
 
     def test_cpu_is_used_only_when_explicitly_selected(self):
         runtime = TextModelRuntime()

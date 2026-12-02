@@ -120,7 +120,7 @@ def search_contract(user, contract_id, data, existing_receipt=None):
                     generation_diagnostics = generated['generation_diagnostics']
             except (QwenGatewayError, KeyError, TypeError) as error:
                 generation_diagnostics = {'state': 'gateway_unavailable', 'error_type': type(error).__name__}
-        from ai.ai_extract.services.graph_visualization_service import tree_payload
+        from ai.ai_extract.services.document_graph_service import tree_payload
         result = {'structure_visualization': tree_payload(tree, contract.pk, version.pk),
             'retrieval_trace': dict(streams=coverage.get('retrieval_streams', {}), selected=[dict(evidence_id=c['evidence_id'], chunk_id=c['chunk_id'], source_id=c.get('source_chunk_id'), reason=c.get('expansion_reason', 'review_batch'), heading_path=c.get('heading_path', [])) for c in citations], generation_calls=generation_calls, generation_status=generation_status),
             'success': True, 'answer': answer, 'citations': citations,

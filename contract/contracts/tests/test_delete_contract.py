@@ -46,7 +46,7 @@ class DeleteContractTests(TestCase):
         self.cancel = stack.enter_context(patch('ai.ai_extract.services.bulk_service.cancel_contract', return_value=waiting))
         deleted = stack.enter_context(patch('contract.approvals.services.workflow_service.WorkflowService.delete_workflows',
                                             **outcome(workflows)))
-        purged = stack.enter_context(patch('ai.ai_extract.services.layout_service.purge_contract_index', **outcome(purge)))
+        purged = stack.enter_context(patch('ai.ai_extract.services.layout_service.delete_contract_indexes', **outcome(purge)))
         return deleted, purged
 
     def delete(self, user, **services):

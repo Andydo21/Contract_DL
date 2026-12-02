@@ -36,7 +36,7 @@ E2_SEEDS = 3        # E2: top-3 production query_match sources as fixed seeds
 E2_BUDGET = 6000    # E2: one prompt-token ceiling for every expansion mode
 ONLY = None         # --questions: run only these question IDs (worked examples)
 MAX_REPS = 10**9    # --max-reps: stop after this many repetitions of the schedule
-E2_STRUCTURAL = ('NEXT', 'CONTAINS', 'FIGURE_CAPTION_CANDIDATE', 'FIGURE_NEAR_TEXT_CANDIDATE', 'HAS_FIGURE_TEXT')
+E2_STRUCTURAL = ('NEXT', 'CONTAINS', 'FIGURE_CAPTION_CANDIDATE', 'HAS_FIGURE_TEXT')
 
 
 def load_env():

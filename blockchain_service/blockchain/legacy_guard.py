@@ -8,7 +8,7 @@ class LegacyBlockchainGuard:
 
     def __call__(self, request):
         # Health and the ledger book (its views check the service token) stay open; the rest is retired.
-        if request.path == '/health/' or request.path.startswith('/book/'):
+        if request.path == '/health/' or request.path.startswith('/book/') or request.path.startswith('/ca/'):
             return self.get_response(request)
         if not getattr(request, 'jwt_payload', None):
             return JsonResponse({'error': 'Authentication required.'}, status=401)

@@ -21,7 +21,7 @@ def query_policy(query):
     words = set(tokens(query))
     # Equal baseline until a held-out contract benchmark supports tuning.
     # Intent remains descriptive; it does not silently change weights.
-    weights = {'dense': 1.0, 'keyword': 1.0, 'colpali': 1.0, 'graph': 1.0}
+    weights = {'dense': 1.0, 'keyword': 1.0, 'graph': 1.0}
     intent = 'semantic'
     if words & {'hình', 'vẽ', 'diagram', 'drawing', 'connector', 'sơ', 'ảnh'}:
         intent = 'visual'
@@ -31,10 +31,6 @@ def query_policy(query):
 
 
 def fusion_rank(stream_name, record, ordinal):
-    """ColPali ranks pages; selected chunks inherit their page's rank."""
-    page_rank = record.get('colpali_page_rank')
-    if stream_name == 'colpali' and type(page_rank) is int and page_rank > 0:
-        return page_rank
     return ordinal
 
 
@@ -119,12 +115,6 @@ class LexicalOnlyReranker:
                 seen.add(key)
                 item = fused.setdefault(key, dict(record, rrf_score=0, retrieval_streams=[]))
                 item['rrf_score'] += weights.get(name, 1) / (k + fusion_rank(name,record,rank))
-                if name == 'colpali':
-                    for field in ('colpali_page_rank','colpali_page_score','colpali_chunk_rank',
-                                  'colpali_point_id','visual_block_id','visual_node_id',
-                                  'image_path','page_image_path','bbox','visual_retrieval_text'):
-                        if field in record:
-                            item[field] = record[field]
                 item['retrieval_streams'].append(name)
         return sorted(fused.values(), key=lambda r: r['rrf_score'], reverse=True)
 

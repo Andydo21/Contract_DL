@@ -124,13 +124,12 @@ class ContractIntelligenceTests(TestCase):
         def related(run, progress):
             run.structure['related_passages'] = dict(status='disabled', links=[])
         with patch('ai.ai_extract.services.contract_pipeline_service.request_qwen') as qwen, \
-             patch('ai.ai_extract.services.layout_service.prepare_document',side_effect=prepare), \
-             patch('ai.ai_extract.services.layout_service.prepare_related_passages',side_effect=related), \
+             patch('ai.ai_extract.services.layout_service.analyze_document',side_effect=prepare), \
+             patch('ai.ai_extract.services.layout_service.build_related_passages',side_effect=related), \
              patch('ai.ai_extract.services.document_graph_service.sync_graph',return_value=dict(status='ready')), \
-             patch.object(PageExtractionSession,'_index_visual',return_value=IndexResult('COMPLETED')), \
              patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer') as indexer:
             indexer.return_value.index_dense.return_value=IndexResult('COMPLETED')
-            indexer.return_value.prune_old_run_points.return_value=dict(dense='skipped',colpali='skipped')
+            indexer.return_value.prune_old_run_points.return_value=dict(dense='skipped')
             with PageExtractionSession(run) as session:
                 session.process_page(result.pages[0])
                 session.finish()

@@ -1,6 +1,7 @@
 """Register the inference gateway's HTTP routes over the A3 model services."""
 import base64
 import io
+import math
 import os
 import threading
 from ai.ai_extract.services.inference_runtime_service import gpu_stage
@@ -15,13 +16,13 @@ def register_contract_rag(app):
     def release_idle_models():
         from ai.ai_extract.services.surya_inference_service import release_surya_backend
         from ai.ai_extract.services.gliner_entity_service import unload
-        from ai.ai_extract.services import vietocr_service
+        from ai.ai_extract.services import ocr_service
         try:
             release_surya_backend()
         finally:
             try:
                 unload()
-                vietocr_service.unload()
+                ocr_service.unload()
             finally:
                 runtime.unload_all()
     configure_idle_model_cleanup(release_idle_models, float(os.getenv('RAG_IDLE_UNLOAD_SECONDS', '120')))
@@ -33,14 +34,11 @@ def register_contract_rag(app):
     def entities_health():
         import os
         import importlib.util
-        from pathlib import Path
         from ai.ai_extract.services import gliner_entity_service as service
-        path=Path(os.getenv('GLINER_MODEL_PATH','runtime/models/gliner-relex-multi-v1.0'))
-        return dict(provider='gliner',model=service.MODEL_ID,loaded=service._runtime is not None,
+        return dict(provider='gliner',model=service.MODEL_ID,clause_model=service.RELEX_MODEL_ID,loaded=service._runtime is not None,
                     entity_schema=service.ENTITY_SCHEMA,entity_threshold=float(os.getenv('GLINER_ENTITY_THRESHOLD','.5')),
-                    semantic_relations_enabled=False,
-                    dependency_available=importlib.util.find_spec('gliner') is not None,
-                    checkpoint_available=(path/'gliner_config.json').is_file() and (path/'model.safetensors').is_file(),task='entity_extraction_only')
+                    semantic_relations_enabled=False,dependency_available=importlib.util.find_spec('gliner') is not None and importlib.util.find_spec('gliner2') is not None,
+                    task='entity_extraction_only')
 
     @app.post('/rag/gliner_entities')
     def gliner_entities(data: dict):
@@ -54,7 +52,7 @@ def register_contract_rag(app):
             import torch
             with gpu_stage(), torch.inference_mode(), torch.autocast('cuda',dtype=torch.float16):
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
-                release_surya_backend();runtime.park()
+                release_surya_backend()
                 result=service.infer_entities(units,include_relations=False)
                 service.unload()
                 return result
@@ -72,7 +70,7 @@ def register_contract_rag(app):
             with gpu_stage(),torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
                 from ai.ai_extract.services.gliner_entity_service import unload
-                release_surya_backend();runtime.park();unload()
+                release_surya_backend();unload()
                 return infer_passage_links(data.get('pairs'))
         except ValueError as error:
             raise HTTPException(400,'Invalid passage source pairs') from error
@@ -89,7 +87,7 @@ def register_contract_rag(app):
             with gpu_stage(),torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
                 from ai.ai_extract.services.gliner_entity_service import unload
-                release_surya_backend();runtime.park();unload()
+                release_surya_backend();unload()
                 return infer_mentions(data.get('units'))
         except ValueError as error:
             raise HTTPException(400,'Invalid passage units') from error
@@ -106,7 +104,7 @@ def register_contract_rag(app):
             with gpu_stage(),torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
                 from ai.ai_extract.services.gliner_entity_service import unload
-                release_surya_backend();runtime.park();unload()
+                release_surya_backend();unload()
                 return infer_contract_clauses(data.get('text'),data.get('units'))
         except ValueError as error:
             raise HTTPException(400,'Invalid contract text') from error
@@ -126,14 +124,14 @@ def register_contract_rag(app):
 
     @app.post('/rag/heading_roles')
     def heading_roles(data: dict):
-        from ai.ai_extract.services.heading_role_service import infer_roles
+        from ai.ai_extract.services.document_structure_service import infer_roles
         try:
             import torch
             with gpu_stage(),torch.inference_mode():
-                # GLiNER2 loads beside nothing else on a 4 GB GPU, as for identity pairs.
+                # GLiNER2 stays loaded beside the text models; make_room frees them only when memory runs short.
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
                 from ai.ai_extract.services.gliner_entity_service import unload
-                release_surya_backend();runtime.park();unload()
+                release_surya_backend();unload()
                 return infer_roles(data.get('units'),task=data.get('task','role'))
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
@@ -152,7 +150,7 @@ def register_contract_rag(app):
             with gpu_stage(),torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
                 from ai.ai_extract.services.gliner_entity_service import unload
-                release_surya_backend();runtime.park();unload()
+                release_surya_backend();unload()
                 return infer_pairs(data.get('pairs'))
         except ValueError as error:
             raise HTTPException(400,'Invalid identity sources') from error
@@ -166,8 +164,14 @@ def register_contract_rag(app):
 
     @app.post('/rag/gliner2_references')
     def gliner2_references(data: dict):
-        from ai.ai_extract.services.gliner_entity_service import infer_reference_pairs,unload
+        from ai.ai_extract.services.gliner_entity_service import infer_reference_entities, infer_reference_pairs, unload
         try:
+            if 'blocks' in data:
+                import torch
+                with gpu_stage(),torch.inference_mode():
+                    from ai.ai_extract.services.surya_inference_service import release_surya_backend
+                    release_surya_backend();unload()
+                    return infer_reference_entities(data.get('blocks'))
             pairs=data.get('pairs')
             if (not isinstance(pairs,list) or any(not isinstance(p,dict)
                     or not isinstance(p.get('context_group'),dict) for p in pairs)):
@@ -175,7 +179,7 @@ def register_contract_rag(app):
             import torch
             with gpu_stage(),torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
-                release_surya_backend();runtime.park();unload()
+                release_surya_backend();unload()
                 return infer_reference_pairs(pairs)
         except ValueError as error:
             raise HTTPException(400,'Invalid described reference sources or output') from error
@@ -186,22 +190,6 @@ def register_contract_rag(app):
             logging.getLogger(__name__).exception('GLiNER2 described reference inference failed')
             raise HTTPException(503,f'Described reference inference unavailable: {type(error).__name__}') from error
 
-    @app.post('/rag/gliner_identity')
-    def gliner_identity(data: dict):
-        from ai.ai_extract.services import gliner_entity_service as service
-        try:
-            import torch
-            with gpu_stage(), torch.inference_mode(), torch.autocast('cuda',dtype=torch.float16):
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-                release_surya_backend();runtime.park()
-                return service.infer_identity_pairs(data.get('pairs'))
-        except ValueError as error:
-            raise HTTPException(400,'Invalid identity sources') from error
-        except Exception as error:
-            import logging
-            logging.getLogger(__name__).exception('GLiNER identity inference failed')
-            raise HTTPException(503,f'Identity inference unavailable: {type(error).__name__}') from error
-
     @app.post('/rag/gliner_structure')
     def gliner_structure(data: dict):
         from ai.ai_extract.services import gliner_entity_service as service
@@ -209,7 +197,7 @@ def register_contract_rag(app):
             import torch
             with gpu_stage(), torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
-                release_surya_backend();runtime.park();service.unload()
+                release_surya_backend();service.unload()
                 return service.infer_structure_pairs(data.get('pairs'))
         except ValueError as error:
             raise HTTPException(400,'Invalid structure sources') from error
@@ -336,7 +324,7 @@ def register_contract_rag(app):
         """Bounded physical-cell OCR used before source persistence."""
         try:
             from PIL import Image
-            from ai.ai_extract.services.surya_inference_service import recognize_physical_table
+            from ai.ai_extract.services.table_lines_service import recognize_physical_table
             encoded=data.get('image_base64','');source_cells=data.get('source_cells',[])
             vietocr_scale=data.get('vietocr_scale',1.0)
             if type(vietocr_scale) not in (int,float) or not .25<=vietocr_scale<=1:raise ValueError('Invalid VietOCR scale')
@@ -362,6 +350,39 @@ def register_contract_rag(app):
             import logging
             logging.getLogger(__name__).exception('Physical table OCR failed')
             raise HTTPException(503,f'Table OCR unavailable: {type(error).__name__}') from error
+
+    @app.post('/rag/table_cells_read')
+    def table_cells_read(data: dict):
+        """Read only the given cells of an already built grid (bbox in crop pixels); the grid is not inferred again."""
+        try:
+            from PIL import Image
+            from ai.ai_extract.services.table_lines_service import (
+                TABLE_CELL_POLICY, read_physical_cells, table_line_boxes, table_rule_observations)
+            encoded=data.get('image_base64','');cells=data.get('cells',[]);x_cuts=data.get('x_cuts',[])
+            if (not isinstance(encoded,str) or len(encoded)>16000000 or not isinstance(cells,list) or not 0<len(cells)<=2048
+                    or any(not isinstance(c,dict) or not isinstance(c.get('bbox'),list) or len(c['bbox'])!=4
+                           or not all(isinstance(v,(int,float)) and math.isfinite(v) for v in c['bbox']) for c in cells)
+                    or not isinstance(x_cuts,list) or not all(isinstance(v,(int,float)) for v in x_cuts)):
+                raise ValueError('Invalid cell read request')
+            image=Image.open(io.BytesIO(base64.b64decode(encoded,validate=True))).convert('RGB')
+            if image.width*image.height>16000000:raise ValueError('Table image too large')
+            cells=[dict(bbox=c['bbox']) for c in cells]
+            with gpu_stage(),ocr_lock:
+                from ai.ai_extract.services.gliner_entity_service import unload as unload_gliner
+                unload_gliner();runtime.park()
+                if 'surya' not in models:models['surya']=create_surya_predictor()
+                models['surya'].manager.begin_page()
+                rules=table_rule_observations(image)
+                boxes=table_line_boxes(image,sorted(x_cuts),rules.get('horizontal',()),rules.get('vertical',()))
+                read_physical_cells(image,models['surya'],cells,rules,boxes)
+            return dict(cells=[dict(text=c['text'],ocr_status=c['ocr_status']) for c in cells],
+                        table_structure_policy=TABLE_CELL_POLICY,line_detector=boxes is not None)
+        except ValueError as error:
+            raise HTTPException(422,str(error)) from error
+        except Exception as error:
+            import logging
+            logging.getLogger(__name__).exception('Cell read failed')
+            raise HTTPException(503,f'Cell OCR unavailable: {type(error).__name__}') from error
 
     @app.post('/rag/extract_page')
     def extract_page(data: dict):
@@ -403,7 +424,7 @@ def register_contract_rag(app):
         except Exception as error:
             raise HTTPException(400, f'Invalid image: {type(error).__name__}') from error
         try:
-            from ai.ai_extract.services.page_orientation_service import infer
+            from ai.ai_extract.services.ocr_service import infer
             return infer(image)
         except Exception as error:
             import logging

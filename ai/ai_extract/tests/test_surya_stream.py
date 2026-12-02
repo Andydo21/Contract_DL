@@ -293,13 +293,14 @@ class SuryaStreamTests(ContextTestCase):
         self.assertEqual(page['ocr_lines'][0]['text'],'One\nTwo')
 
     def test_failed_layout_cannot_look_like_successful_blank_page(self):
-        predictor = Mock(manager=self.manager)
+        predictor = Mock(manager=self.manager, return_value=[SimpleNamespace(blocks=[], error=True)])
         factory = Mock(return_value=Mock(return_value=[SimpleNamespace(error=True)]))
         with patch.dict('sys.modules', {'surya.layout': SimpleNamespace(LayoutPredictor=factory)}), \
              patch.dict('os.environ', SURYA_OCR_MODE='blocks'):
             with self.assertRaises(RuntimeError):
                 surya_page(self.item.image, predictor)
-        predictor.assert_not_called()
+        predictor.assert_called_once()
+        self.assertTrue(predictor.call_args.kwargs.get('full_page'))
 
     def test_failed_page_reports_final_block_failure_not_recovered_attempt(self):
         self.manager.calls = [

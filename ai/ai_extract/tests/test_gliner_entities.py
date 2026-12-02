@@ -46,8 +46,7 @@ class GLiNEREntityTests(SimpleTestCase):
 
     def test_active_relation_schema_excludes_previous_unsupported_predicates(self):
         from ai.ai_extract.services.gliner_entity_service import RELATION_LABELS
-        self.assertEqual(set(RELATION_LABELS.values()),
-            {'part_of','located_in','designed_by','supports','integrates_with'})
+        self.assertEqual(set(RELATION_LABELS.values()), {'part_of'})
         self.assertFalse(set(RELATION_LABELS)&{'references','requires','has amount','pays to','applies to'})
 
     def test_model_review_preserves_negation_and_original_extractor_confidence(self):
@@ -378,53 +377,6 @@ class GLiNEREntityTests(SimpleTestCase):
             with self.assertRaises(ValueError):
                 infer_structure_pairs([dict(dict(id='pair',kind='NEXT',left='First',right='Second'),**changes)],predictor)
 
-    def test_identity_pairs_require_exact_names_in_both_sources(self):
-        from ai.ai_extract.services.gliner_entity_service import infer_identity_pairs,CONTEXT_SEPARATOR
-        predictor=Mock()
-        left='ABC supplies components.';right='ABC Ltd supplies components.'
-        offset=len(left)+len(CONTEXT_SEPARATOR)
-        predictor.inference.return_value=([[]],[[dict(relation='same entity as',score=.96,
-            head=dict(start=0,end=3,text='ABC'),tail=dict(start=offset,end=offset+7,text='ABC Ltd'))]])
-        result=infer_identity_pairs([dict(id='1',left=dict(name='ABC',context=left),right=dict(name='ABC Ltd',context=right))],predictor)
-        self.assertEqual(result['decisions'][0]['status'],'same')
-        predictor.inference.return_value[1][0][0]['tail']['start']=0
-        result=infer_identity_pairs([dict(id='1',left=dict(name='ABC',context=left),right=dict(name='ABC Ltd',context=right))],predictor)
-        self.assertEqual(result['decisions'][0]['status'],'unresolved')
-
-    def test_identity_name_absent_from_source_never_reaches_model(self):
-        from ai.ai_extract.services.gliner_entity_service import infer_identity_pairs
-        predictor=Mock()
-        with self.assertRaises(ValueError):
-            infer_identity_pairs([dict(id='1',left=dict(name='ABC',context='Different company.'),
-                                      right=dict(name='ABC',context='ABC supplies components.'))],predictor)
-        predictor.inference.assert_not_called()
-
-    def test_identity_retains_low_scores_without_accepting_identity(self):
-        from ai.ai_extract.services.gliner_entity_service import infer_identity_pairs, CONTEXT_SEPARATOR
-        predictor=Mock();left='ABC supplies parts.';right='ABC makes parts.'
-        offset=len(left)+len(CONTEXT_SEPARATOR)
-        head=dict(start=0,end=3,text='ABC');tail=dict(start=offset,end=offset+3,text='ABC')
-        predictor.inference.return_value=([[head,tail]],[[dict(relation='same entity as',score=.12,head=head,tail=tail)]])
-        result=infer_identity_pairs([dict(id='low',left=dict(name='ABC',context=left),right=dict(name='ABC',context=right))],predictor)['decisions'][0]
-        self.assertEqual(result['same'],.12)
-        self.assertEqual(result['status'],'unresolved')
-        self.assertEqual(result['reason'],'low_confidence')
-        self.assertEqual(result['grounded_relations'],1)
-
-    def test_identity_missing_endpoint_is_distinct_from_model_difference(self):
-        from ai.ai_extract.services.gliner_entity_service import infer_identity_pairs
-        predictor=Mock();predictor.inference.return_value=([[dict(start=0,end=3,text='ABC')]],[[]])
-        result=infer_identity_pairs([dict(id='missing',left=dict(name='ABC',context='ABC'),right=dict(name='ABC',context='ABC'))],predictor)['decisions'][0]
-        self.assertEqual(result['status'],'unresolved')
-        self.assertEqual(result['reason'],'endpoint_not_detected')
-        self.assertEqual(result['detected_endpoints'],dict(left=True,right=False))
-
-    def test_identity_incomplete_entity_batch_is_rejected(self):
-        from ai.ai_extract.services.gliner_entity_service import infer_identity_pairs
-        predictor=Mock();predictor.inference.return_value=([],[[]])
-        with self.assertRaisesRegex(ValueError,'Incomplete identity'):
-            infer_identity_pairs([dict(id='missing',left=dict(name='ABC',context='ABC'),right=dict(name='ABC',context='ABC'))],predictor)
-
     def test_ner_keeps_section_titles_when_only_retrieval_flag_is_set(self):
         request=Mock(return_value=dict(entities=[],relations=[]))
         tree=dict(leaves=[dict(chunk_id='header',text='Robot Vision',retrieval_excluded=True,
@@ -474,17 +426,17 @@ class GLiNEREntityTests(SimpleTestCase):
     # Cross-document linking saves the run once more after enrichment; this test covers enrichment alone.
     @override_settings(A3_CROSS_DOCUMENT_LINKS_ENABLED=False)
     def test_enrichment_preserves_sources_and_indexes(self):
-        from ai.ai_extract.services.layout_service import enrich_entity_graph
+        from ai.ai_extract.services.layout_service import rebuild_document_graph
         tree=dict(source_fingerprint='x', nodes=[{'id':'root'}], leaves=[{'chunk_id':'u1','text':'ABC'}],
                   knowledge_graph={'relations':[{'predicate':'references'}],'source_relations':[]})
         run=SimpleNamespace(id=29,status='COMPLETED',total_pages=1,structure=tree,dense_points_count=129)
         extracted=dict(provider='gliner',status='complete',entities=[{'key':'mention'}],errors=[])
-        def prepare(run,progress):
+        def prepare(run,progress,previous=None):
             run.structure['knowledge_graph']=dict(tree['knowledge_graph'],**extracted)
-        with patch('ai.ai_extract.services.layout_service.prepare_document',side_effect=prepare), \
+        with patch('ai.ai_extract.services.layout_service.analyze_document',side_effect=prepare), \
              patch('ai.ai_extract.services.document_graph_service.sync_graph',return_value={'status':'ready'}) as sync, \
              patch('ai.ai_extract.services.layout_service.layout_repository.save_run') as save:
-            enrich_entity_graph(run)
+            rebuild_document_graph(run)
         for key,value in tree['leaves'][0].items():self.assertEqual(run.structure['leaves'][0][key],value)
         self.assertEqual(run.structure['nodes'],tree['nodes'])
         self.assertEqual(run.structure['knowledge_graph']['relations'],tree['knowledge_graph']['relations'])
@@ -494,13 +446,13 @@ class GLiNEREntityTests(SimpleTestCase):
         save.assert_called_once_with(run,['structure'])
 
     def test_partial_enrichment_does_not_replace_saved_graph(self):
-        from ai.ai_extract.services.layout_service import enrich_entity_graph
+        from ai.ai_extract.services.layout_service import rebuild_document_graph
         tree=dict(source_fingerprint='x')
         run=SimpleNamespace(id=29,status='COMPLETED',total_pages=1,structure=tree)
-        with patch('ai.ai_extract.services.layout_service.prepare_document',side_effect=RuntimeError('Model unavailable')), \
+        with patch('ai.ai_extract.services.layout_service.analyze_document',side_effect=RuntimeError('Model unavailable')), \
              patch('ai.ai_extract.services.document_graph_service.sync_graph') as sync, \
              patch('ai.ai_extract.services.layout_service.layout_repository.save_run') as save:
-            with self.assertRaises(RuntimeError):enrich_entity_graph(run)
+            with self.assertRaises(RuntimeError):rebuild_document_graph(run)
         self.assertIs(run.structure,tree)
         sync.assert_not_called()
         save.assert_not_called()
@@ -588,15 +540,15 @@ class GLiNEREntityTests(SimpleTestCase):
         items=[dict(source_id='u1',start=a,end=a+3,name=name,entity_type='ENTITY',confidence=.9)
                for a,name in ((0,'ABC'),(13,'XYZ'))]
         link=dict(source_id='u1',from_key=mention_key(items[0]),to_key=mention_key(items[1]),
-                  predicate='supports',quote=source,confidence=.9)
+                  predicate='part_of',quote=source,confidence=.9)
         tree=dict(nodes=[dict(id='root',kind='document',parent_id=None)],source_fingerprint='x',
                   leaves=[dict(chunk_id='u1',text=source,node_id='root',ancestor_ids=['root'])])
         tree['knowledge_graph']=dict(entities=[dict(e,key=mention_key(e),source_ids=[e['source_id']]) for e in items],
                                     relations=[dict(link,origin='gliner_relex_source_span')])
         run=SimpleNamespace(pk=1,version_id=2,version=SimpleNamespace(contract=SimpleNamespace(pk=3,company_id=4)))
         _,_,edges=projection(run,tree)
-        relation=next(e for e in edges if e['type']=='SUPPORTS')
-        self.assertEqual((relation['predicate'],relation['confidence'],relation['source_leaf_id']),('supports',.9,'u1'))
+        relation=next(e for e in edges if e['type']=='PART_OF')
+        self.assertEqual((relation['predicate'],relation['confidence'],relation['source_leaf_id']),('part_of',.9,'u1'))
         self.assertEqual(relation['quote'],source)
         self.assertEqual(relation['review_status'],'unreviewed')
 

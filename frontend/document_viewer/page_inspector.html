@@ -17,7 +17,7 @@
 
 <section class="inspector-grid">
     <div class="visual-panel">
-        <div class="panel-title">Đối chiếu nguồn chữ và Granite</div>
+        <div class="panel-title">Đối chiếu nguồn chữ và bố cục Surya</div>
         <div class="overlay-controls"><label><input type="checkbox" id="show-surya" checked> Nguồn PDF/Surya (nét liền)</label><label{% if run.structure.analysis.provider == 'layoutlmv3' or run.structure.analysis.provider == 'source' %} hidden{% endif %}><input type="checkbox" id="show-granite" checked> Granite (nét đứt xanh)</label><label><input type="checkbox" id="show-visual" checked> Đối tượng model đề xuất</label><label><input type="checkbox" id="only-uncertain"> Chỉ nguồn chưa phân loại</label></div>
         <p class="table-legend">Rê chuột vào khung để xem nội dung bên dưới; bấm để chọn block bên cạnh. {% if run.structure.analysis.provider == 'source' %}Surya cung cấp nhãn bố cục và chữ; GLiNER tách thực thể trong chữ. Vàng nét đứt: chưa xác định mục chứa.{% elif run.structure.analysis.provider == 'layoutlmv3' %}Nhãn từ Surya; LayoutLMv3 base chưa fine-tune nên chưa tạo nhãn riêng. Vàng nét đứt: chưa xác định mục chứa.{% else %}Vàng nét đứt: chưa đối chiếu đầy đủ với Granite, không đồng nghĩa OCR lỗi.{% endif %} Khung đổi vàng khi rê chuột: vùng đang xem.</p>
         <p id="selected-source" class="selected-source" role="status" aria-live="polite">Chưa chọn vùng. Bấm một khung trên ảnh để xem model tạo ra vùng đó.</p>

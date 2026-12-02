@@ -132,7 +132,7 @@ class Command(BaseCommand):
                    for name in ('bm25', 'bge', 'rrf_rerank')}
         return dict(status='measured', corpus_size=len(records), queries=len(rows), corpus=records,
                     samples=rows, summary=summary,
-                    scope='text_only_BM25_BGE_equal_RRF_reranker; no_Qdrant_ColPali_graph_or_context_expansion',
+                    scope='text_only_BM25_BGE_equal_RRF_reranker; no_Qdrant_graph_or_context_expansion',
                     relevance='manually_defined_binary_document_ids; no_weight_tuning_or_train_test_split')
 
     def entities(self):

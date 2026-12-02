@@ -45,8 +45,100 @@ def admin_stats(query):
     users = data_repository.order_by_user_for_admin_stats()
     users_data = []
     for u in users:
-        users_data.append({'id': u.id, 'username': u.username, 'email': u.email, 'company_name': u.company.company_name if u.company else 'N/A', 'role_name': u.role.role_name if u.role else 'Staff', 'status': u.status, 'block_number': u.block_number, 'tx_hash': u.tx_hash})
+        users_data.append({'id': u.id, 'username': u.username, 'email': u.email,
+                           'company_id': u.company_id, 'company_name': u.company.company_name if u.company else 'N/A',
+                           'role_id': u.role_id, 'role_name': u.role.role_name if u.role else 'Staff',
+                           'status': u.status, 'is_active': u.is_active, 'is_staff': u.is_staff,
+                           'is_superuser': u.is_superuser, 'block_number': u.block_number, 'tx_hash': u.tx_hash})
     return ServiceResult({'stats': {'total_users': total_users, 'total_companies': total_companies, 'total_contracts': total_contracts}, 'health': health_results, 'logs': logs_data, 'logs_pagination': {'page': page, 'total_logs': total_logs, 'limit': limit, 'total_pages': (total_logs + limit - 1) // limit if total_logs > 0 else 1}, 'users': users_data, 'skip_ocr': _os.environ.get('SKIP_OCR', 'False').lower() in ('true', '1', 'yes')})
+
+def admin_export_logs_rows(query):
+    """Return audit log rows filtered by optional ?q= for CSV export."""
+    q = (query.get('q') or '').strip().lower()
+    rows = []
+    for l in data_repository.order_by_audit_log_for_admin_stats()[:2000]:
+        user_name = l.user.username if l.user else 'System'
+        code = l.contract.contract_code if l.contract else ''
+        ip = l.ip_address or ''
+        payload = l.payload or ''
+        if q and q not in f'{user_name} {l.action} {code} {ip}'.lower():
+            continue
+        rows.append([l.id, l.created_at.strftime('%Y-%m-%d %H:%M:%S'), user_name, l.action, code, ip, payload])
+    return rows
+
+
+def admin_create_user(user, data):
+    """POST -> Create a new user account from the admin dashboard."""
+    from contract.contracts.models import User, Company, Role
+    data = data if isinstance(data, dict) else {}
+    username = (data.get('username') or '').strip()
+    password = data.get('password') or ''
+    email = (data.get('email') or '').strip()
+    if not username or not password:
+        return ServiceResult({'error': 'Cần nhập tên đăng nhập và mật khẩu.'}, status=400)
+    if User.objects.filter(username=username).exists():
+        return ServiceResult({'error': f'Tên đăng nhập "{username}" đã tồn tại.'}, status=400)
+    company_id = data.get('company_id') or None
+    if not user.is_superuser:
+        company_id = user.company_id
+    elif company_id and not Company.objects.filter(pk=company_id).exists():
+        return ServiceResult({'error': 'Doanh nghiệp không tồn tại.'}, status=400)
+    role_id = data.get('role_id') or None
+    if role_id and not Role.objects.filter(pk=role_id).exists():
+        return ServiceResult({'error': 'Vai trò không tồn tại.'}, status=400)
+    is_active = bool(data.get('is_active', True))
+    is_staff = bool(data.get('is_staff', False)) if user.is_superuser else False
+    is_superuser = bool(data.get('is_superuser', False)) if user.is_superuser else False
+    created = User(username=username, email=email, company_id=company_id, role_id=role_id,
+                   is_active=is_active, is_staff=is_staff, is_superuser=is_superuser,
+                   status='ACTIVE' if is_active else 'INACTIVE')
+    created.set_password(password)
+    created.save()
+    return ServiceResult({'status': 'success', 'user_id': created.pk}, status=201)
+
+
+def admin_update_user(user_id, user, data):
+    """POST -> Update an existing user's email, company, role, active state, privileges, or password."""
+    from contract.contracts.models import User, Company, Role
+    data = data if isinstance(data, dict) else {}
+    try:
+        target = data_repository.get_user_for_admin_delete_user(user_id)
+    except User.DoesNotExist:
+        return ServiceResult({'error': 'Không tìm thấy người dùng.'}, status=404)
+    if not user.is_superuser and target.company_id != user.company_id:
+        return ServiceResult({'error': 'Không tìm thấy người dùng.'}, status=404)
+    if 'email' in data:
+        target.email = (data.get('email') or '').strip()
+    if 'company_id' in data and user.is_superuser:
+        cid = data.get('company_id') or None
+        if cid and not Company.objects.filter(pk=cid).exists():
+            return ServiceResult({'error': 'Doanh nghiệp không tồn tại.'}, status=400)
+        target.company_id = cid
+    if 'role_id' in data:
+        rid = data.get('role_id') or None
+        if rid and not Role.objects.filter(pk=rid).exists():
+            return ServiceResult({'error': 'Vai trò không tồn tại.'}, status=400)
+        target.role_id = rid
+    if 'is_active' in data:
+        active = bool(data.get('is_active'))
+        if target.pk == user.pk and not active:
+            return ServiceResult({'error': 'Không thể tự khóa tài khoản của chính mình.'}, status=400)
+        target.is_active = active
+        target.status = 'ACTIVE' if active else 'INACTIVE'
+    if user.is_superuser:
+        if 'is_staff' in data:
+            target.is_staff = bool(data.get('is_staff'))
+        if 'is_superuser' in data:
+            su = bool(data.get('is_superuser'))
+            if target.pk == user.pk and not su:
+                return ServiceResult({'error': 'Không thể tự gỡ quyền quản trị của chính mình.'}, status=400)
+            target.is_superuser = su
+    password = data.get('password') or ''
+    if password:
+        target.set_password(password)
+    target.save()
+    return ServiceResult({'status': 'success', 'user_id': target.pk})
+
 
 def admin_delete_user(user_id, user):
     if user.pk == user_id:
@@ -116,11 +208,18 @@ def _may_switch_legal(user, document):
 
 def _legal_row(user, document):
     from ai.legal_ai.repositories import knowledge_repository
+    from ai.ai_extract.repositories import layout_repository
+    version = document.contract.latest_version if document.contract_id else None
+    run = layout_repository.latest_run(version) if version else None
+    completed = layout_repository.latest_run(version, completed=True) if version else None
     return {'id': document.pk, 'number': document.number, 'title': document.title, 'doc_type': document.doc_type,
             'status': document.status, 'off': document.status == document.REPEALED,
             'applied': knowledge_repository.legal_applied(document), 'public': document.public,
             'effective_on': document.effective_on.isoformat() if document.effective_on else None,
-            'contract_id': document.contract_id, 'can_switch': _may_switch_legal(user, document)}
+            'contract_id': document.contract_id, 'can_switch': _may_switch_legal(user, document),
+            'extraction_status': run.status if run else 'NONE',
+            'extraction_at': (run.completed_at or run.started_at).strftime('%d/%m %H:%M') if run else None,
+            'has_completed_run': completed is not None}
 
 
 def admin_legal_documents(user):
@@ -149,3 +248,104 @@ def admin_switch_legal(document_id, user, data, metadata):
     if changed:
         data_repository.create_audit_log_for_admin_switch_legal(metadata, document, user)
     return ServiceResult({'status': 'success', 'changed': changed, 'document': _legal_row(user, document)})
+
+
+def _parse_legal_fields(data, *, user, existing=None):
+    from datetime import date
+    from ai.ai_extract.models import LegalDocument
+    from contract.contracts.services.legal_mark_service import STATUSES
+    number = ' '.join(str(data.get('number') or '').split())[:120]
+    title = ' '.join(str(data.get('title') or '').split())
+    if not number or not title:
+        return None, ServiceResult({'error': 'Cần nhập Số hiệu và Tên văn bản.'}, status=400)
+    doc_type = ' '.join(str(data.get('doc_type') or '').split())[:60] or (existing.doc_type if existing else 'Luật')
+    status = data.get('status') or (existing.status if existing else LegalDocument.FULLY_IN_FORCE)
+    if status not in STATUSES:
+        return None, ServiceResult({'error': f'Tình trạng không hợp lệ: {status}'}, status=400)
+    effective_on = None
+    raw_date = str(data.get('effective_on') or '').strip()
+    if raw_date:
+        try:
+            effective_on = date.fromisoformat(raw_date)
+        except ValueError:
+            return None, ServiceResult({'error': 'Ngày hiệu lực không hợp lệ (YYYY-MM-DD).'}, status=400)
+    if status == LegalDocument.NOT_YET_IN_FORCE and effective_on is None:
+        return None, ServiceResult({'error': 'Văn bản chưa có hiệu lực cần ngày hiệu lực.'}, status=400)
+    public = existing.public if existing else False
+    if user.is_superuser and 'public' in data:
+        raw_pub = data.get('public')
+        public = raw_pub.strip().lower() in ('true', '1', 'yes', 'on') if isinstance(raw_pub, str) else bool(raw_pub)
+    return dict(number=number, title=title, doc_type=doc_type, status=status,
+                effective_on=effective_on, public=public), None
+
+
+def admin_create_legal(user, data, uploads):
+    """POST multipart -> upload a legal document file, register LegalDocument, and queue extraction."""
+    import uuid
+    from ai.legal_ai.repositories import knowledge_repository
+    from ai.ai_extract.services.bulk_service import extract_after_upload
+    from contract.contracts.services.contract_service import ContractService
+    from contract.contracts.services.page_images_service import PageImagesError, document_upload
+    fields, error = _parse_legal_fields(data, user=user)
+    if error:
+        return error
+    try:
+        file_obj = document_upload(uploads)
+    except PageImagesError as err:
+        return ServiceResult({'error': str(err)}, status=400)
+    if not file_obj:
+        return ServiceResult({'error': 'Cần chọn tệp văn bản (PDF hoặc DOCX).'}, status=400)
+    code = f"LAW-{uuid.uuid4().hex[:10].upper()}"
+    contract = ContractService().create_and_analyze_contract(
+        code=code, title=fields['title'], contract_type=fields['doc_type'],
+        start_date=fields['effective_on'], end_date=None, contract_value='0.00',
+        file_obj=file_obj, raw_content=None, company=getattr(user, 'company', None))
+    document = knowledge_repository.mark_legal(contract, **fields)
+    job = extract_after_upload(user, contract.pk)
+    return ServiceResult({'status': 'success', 'document': _legal_row(user, document),
+                          'extraction_job_id': job['id'] if job else None}, status=201)
+
+
+def admin_update_legal(document_id, user, data, uploads=None):
+    """POST JSON or multipart -> edit metadata of an existing legal document, optionally replacing its file."""
+    from ai.legal_ai.repositories import knowledge_repository
+    from ai.ai_extract.services.bulk_service import extract_after_upload
+    from contract.contracts.services.contract_service import ContractService
+    from contract.contracts.services.page_images_service import PageImagesError, document_upload
+    document = knowledge_repository.legal_document_by_id(document_id)
+    if document is None:
+        return ServiceResult({'error': 'Không tìm thấy văn bản.'}, status=404)
+    if not _may_switch_legal(user, document):
+        return ServiceResult({'error': 'Bạn không có quyền sửa văn bản pháp luật này.'}, status=403)
+    fields, error = _parse_legal_fields(data, user=user, existing=document)
+    if error:
+        return error
+    file_obj = None
+    if uploads:
+        try:
+            file_obj = document_upload(uploads)
+        except PageImagesError as err:
+            return ServiceResult({'error': str(err)}, status=400)
+    document = knowledge_repository.update_legal(document, **fields)
+    if document.contract.title != fields['title']:
+        document.contract.title = fields['title']
+        document.contract.save(update_fields=['title'])
+    job = None
+    if file_obj:
+        ContractService().create_new_version(
+            document.contract_id, file_obj=file_obj, change_summary='Cập nhật tệp văn bản pháp luật')
+        job = extract_after_upload(user, document.contract_id)
+    return ServiceResult({'status': 'success', 'document': _legal_row(user, document),
+                          'extraction_job_id': job['id'] if job else None})
+
+
+def admin_delete_legal(document_id, user):
+    """DELETE -> remove a legal document along with its contract, files, graph and vectors."""
+    from ai.legal_ai.repositories import knowledge_repository
+    from contract.contracts.services.contract_operations_service import delete_contract
+    document = knowledge_repository.legal_document_by_id(document_id)
+    if document is None:
+        return ServiceResult({'error': 'Không tìm thấy văn bản.'}, status=404)
+    if not _may_switch_legal(user, document):
+        return ServiceResult({'error': 'Bạn không có quyền xoá văn bản pháp luật này.'}, status=403)
+    return delete_contract(document.contract_id, user)

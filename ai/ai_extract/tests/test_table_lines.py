@@ -128,7 +128,7 @@ class HeaderSplitTests(SimpleTestCase):
     def test_header_line_is_cut_at_a_rule_but_not_at_glyph_strokes(self):
         from unittest.mock import patch
         from PIL import Image
-        from ai.ai_extract.services import surya_inference_service as surya
+        from ai.ai_extract.services import table_lines_service as surya
         captured = {}
 
         def read_lines(image, split=None, models=None):
@@ -139,8 +139,8 @@ class HeaderSplitTests(SimpleTestCase):
                     [60, 62, 60, 78],         # a stroke of a letter inside the line
                     [150, 55, 150, 85],       # a taller stroke, still far from any column boundary
                     [700, 50, 700, 1000]]     # the rule under "Hao phí" starts below it
-        with patch('ai.ai_extract.services.vietocr_service.read_lines', read_lines), \
-                patch('ai.ai_extract.services.language_service.language', return_value='vi'):
+        with patch('ai.ai_extract.services.ocr_service.read_lines', read_lines), \
+                patch('ai.ai_extract.services.ocr_service.language', return_value='vi'):
             surya.vietocr_table_lines(Image.new('RGB', (800, 1005), 'white'), X, RULES, 1.0, vertical)
         self.assertEqual(captured['pieces'], [[20, 60, 100, 80], [100, 60, 180, 80], [610, 25, 790, 40]])
 

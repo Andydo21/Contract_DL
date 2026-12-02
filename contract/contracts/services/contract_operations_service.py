@@ -87,7 +87,7 @@ def delete_contract(contract_id, user):
     # Background work on this contract stops here; a job extracting it right now cleans up its own output after.
     extracting = cancel_contract(contract.pk)
     try:
-        index = layout_service.purge_contract_index(contract)
+        index = layout_service.delete_contract_indexes(contract)
     except Exception as error:
         logger.exception('Index purge failed for contract %s', contract.pk)
         return ServiceResult({'error': f'Không xoá được dữ liệu chỉ mục (đồ thị/vector): {error}'}, status=502)

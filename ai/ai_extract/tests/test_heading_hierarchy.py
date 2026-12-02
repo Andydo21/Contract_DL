@@ -2,7 +2,7 @@
 from django.test import SimpleTestCase
 
 from ai.ai_extract.services.document_structure_service import apply_heading_hierarchy
-from ai.ai_extract.services.heading_role_service import RANK, find_headings
+from ai.ai_extract.services.document_structure_service import RANK, find_headings
 
 LEAVES = [('t0', 'CHƯƠNG I', 'paragraph'), ('t1', 'NHỮNG QUY ĐỊNH CHUNG', 'paragraph'),
           ('a1', 'Điều 1. Phạm vi điều chỉnh', 'paragraph'), ('b1', '1. Luật này quy định về hộ tịch.', 'paragraph'),

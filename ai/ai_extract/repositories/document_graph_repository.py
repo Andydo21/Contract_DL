@@ -91,8 +91,10 @@ def replace_snapshot(scope, nodes, edges):
                state='complete' if scope.get('identity_prepared') else 'pending').consume()
         tx.run('MATCH (n:A3Node {snapshot_key:$key}) DETACH DELETE n', key=scope['key']).consume()
         tx.run('UNWIND $rows AS row CREATE (n:A3Node) SET n = row REMOVE n.identity_embedding', rows=nodes).consume()
-        for kind in dict.fromkeys(('CONTAINS', 'HAS_EVIDENCE', 'MENTIONS', 'RELATED', 'HAS_VISUAL', 'APPEARS_IN', 'EXPLAINS', 'LEFT_OF', 'ABOVE', 'NEAR', 'NEXT', 'HAS_ROW', 'HAS_CELL', 'HAS_EMBEDDING', 'HAS_CLAUSE', 'HAS_PARTY', 'NAMES_PARTY',*SEMANTIC_EDGE_TYPES,*RETRIEVAL_EDGE_TYPES,*VISUAL_SOURCE_EDGE_TYPES)):
+        for kind in dict.fromkeys(('CONTAINS', 'HAS_EVIDENCE', 'MENTIONS', 'RELATED', 'HAS_VISUAL', 'APPEARS_IN', 'EXPLAINS', 'LEFT_OF', 'ABOVE', 'NEAR', 'NEXT', 'HAS_ROW', 'HAS_CELL', 'HAS_CLAUSE', 'HAS_PARTY', 'NAMES_PARTY',*SEMANTIC_EDGE_TYPES,*RETRIEVAL_EDGE_TYPES,*VISUAL_SOURCE_EDGE_TYPES)):
             rows = [e for e in edges if e['type'] == kind]
+            if not rows:
+                continue
             # Only application-owned relationship types are interpolated.
             tx.run('UNWIND $rows AS row MATCH (a:A3Node {key:row.from_key, snapshot_key:$key}), '
                    '(b:A3Node {key:row.to_key, snapshot_key:$key}) '
@@ -107,7 +109,7 @@ def replace_snapshot(scope, nodes, edges):
                    'r.occurrence_key=row.occurrence_key, r.target_source_leaf_id=row.target_source_leaf_id, r.from_char_start=row.from_char_start, '
                    'r.from_char_end=row.from_char_end, r.to_char_start=row.to_char_start, r.to_char_end=row.to_char_end, '
                    'r.dense_similarity=row.dense_similarity, r.rerank_logit=row.rerank_logit, r.retrieval_rank=row.retrieval_rank, '
-                   'r.relation_semantics=row.relation_semantics, r.score_semantics=row.score_semantics, r.reference_type=row.reference_type, r.mention=row.mention, r.matched_title=row.matched_title',
+                   'r.relation_semantics=row.relation_semantics, r.score_semantics=row.score_semantics, r.reference_type=row.reference_type, r.mention=row.mention, r.matched_title=row.matched_title, r.link_method=row.link_method',
                    rows=rows, key=scope['key']).consume()
         # A growing extraction has a new source fingerprint after each page.
         # Prune only older snapshots of this exact tenant/version/run, in the
@@ -337,7 +339,7 @@ def neighbors(scope, seed_ids, limit=None):
       WHERE cited.snapshot_key=seed.snapshot_key AND clause.snapshot_key=seed.snapshot_key AND target.snapshot_key=seed.snapshot_key
       RETURN target, 'document_reference' AS reason
       UNION
-      MATCH (seed)-[:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE|FIGURE_NEAR_TEXT_CANDIDATE]->(visual_text:A3Node)-[:MENTIONS]->(entity:A3Node {category:'entity'})<-[:MENTIONS]-(target:A3Node)
+      MATCH (seed)-[:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE]->(visual_text:A3Node)-[:MENTIONS]->(entity:A3Node {category:'entity'})<-[:MENTIONS]-(target:A3Node)
       WHERE visual_text.snapshot_key=seed.snapshot_key AND entity.snapshot_key=seed.snapshot_key
         AND target.snapshot_key=seed.snapshot_key
       RETURN target, 'visual_text_shared_entity_candidate' AS reason
@@ -350,11 +352,12 @@ def neighbors(scope, seed_ids, limit=None):
       MATCH (seed)-[document_link]-(target:A3Node)
       WHERE type(document_link) IN $semantic_types
       RETURN target, CASE WHEN type(document_link)='RELATED_PASSAGE'
-        THEN 'retrieval_similarity' WHEN type(document_link)='HAS_FIGURE_TEXT'
-        THEN 'visual_source_parent' WHEN type(document_link) IN ['FIGURE_CAPTION_CANDIDATE','FIGURE_NEAR_TEXT_CANDIDATE']
+        THEN 'retrieval_similarity' WHEN type(document_link)='REFERENCES_UNCERTAIN' OR coalesce(document_link.link_method,'')='described_similarity'
+        THEN 'described_reference' WHEN type(document_link)='HAS_FIGURE_TEXT'
+        THEN 'visual_source_parent' WHEN type(document_link)='FIGURE_CAPTION_CANDIDATE'
         THEN 'visual_caption_candidate' ELSE 'document_reference' END AS reason
       UNION
-      MATCH (seed)-[:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE|FIGURE_NEAR_TEXT_CANDIDATE]->(visual_text:A3Node)-[:RELATED_PASSAGE]-(target:A3Node)
+      MATCH (seed)-[:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE]->(visual_text:A3Node)-[:RELATED_PASSAGE]-(target:A3Node)
       WHERE visual_text.snapshot_key=seed.snapshot_key AND target.snapshot_key=seed.snapshot_key
       RETURN target, 'visual_related_passage_candidate' AS reason
       UNION
@@ -402,12 +405,12 @@ def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
         AND other.leaf_id IN $leaf_ids
       UNWIND [first,second] AS r RETURN r
       UNION
-      MATCH (e)-[visual:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE|FIGURE_NEAR_TEXT_CANDIDATE]->(child:A3Node)-[first:MENTIONS]->(entity:A3Node {category:'entity'})<-[second:MENTIONS]-(other:A3Node)
+      MATCH (e)-[visual:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE]->(child:A3Node)-[first:MENTIONS]->(entity:A3Node {category:'entity'})<-[second:MENTIONS]-(other:A3Node)
       WHERE child.snapshot_key=e.snapshot_key AND entity.snapshot_key=e.snapshot_key
         AND other.snapshot_key=e.snapshot_key AND child.leaf_id IN $leaf_ids AND other.leaf_id IN $leaf_ids
       UNWIND [visual,first,second] AS r RETURN r
       UNION
-      MATCH (e)-[visual:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE|FIGURE_NEAR_TEXT_CANDIDATE]->(child:A3Node)-[related:RELATED_PASSAGE]-(target:A3Node)
+      MATCH (e)-[visual:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE]->(child:A3Node)-[related:RELATED_PASSAGE]-(target:A3Node)
       WHERE child.snapshot_key=e.snapshot_key AND target.snapshot_key=e.snapshot_key
         AND child.leaf_id IN $leaf_ids AND target.leaf_id IN $leaf_ids
       UNWIND [visual,related] AS r RETURN r
@@ -417,11 +420,6 @@ def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
       MATCH p=(table)-[:HAS_ROW|HAS_CELL*1..2]->(cell:A3Node)
       WHERE all(n IN nodes(p) WHERE n.snapshot_key=e.snapshot_key)
       UNWIND relationships(p) AS r RETURN r
-      UNION
-      MATCH (owner:A3Node)-[:HAS_EVIDENCE]->(e)
-      MATCH (owner)-[r:HAS_EMBEDDING]->(embedding:A3Node)
-      WHERE owner.snapshot_key=e.snapshot_key AND embedding.snapshot_key=e.snapshot_key
-      RETURN r
       UNION
       MATCH (e)-[:HAS_VISUAL]->(image)<-[r:APPEARS_IN]-(object:A3Node)
       WHERE image.snapshot_key=e.snapshot_key AND object.snapshot_key=e.snapshot_key

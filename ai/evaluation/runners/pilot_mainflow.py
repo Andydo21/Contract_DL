@@ -3,7 +3,7 @@
   docker exec -e RAG_INFERENCE_URL=http://host.docker.internal:8010 riskdl_web \
       python -X utf8 -m evaluation.runners.pilot_mainflow FROZEN OUT
 
-Each question goes through search_knowledge(generate=True): planner, BM25/BGE-M3/ColPali retrieval,
+Each question goes through search_knowledge(generate=True): planner, BM25/BGE-M3 retrieval,
 RRF, reranker and graph expansion. The local GPU runtime keeps one model resident, so retrieval runs
 one question at a time. The production answer step (answer_from_sources: evidence pods, checked
 generation) then runs twice on the same retrieval, images on and images off, in parallel against the

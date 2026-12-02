@@ -140,7 +140,7 @@ def process(receipt):
         scopes.append(scope)
         documents.append(dict(version_id=version.pk, contract_id=version.contract_id,
             title=version.contract.title, extraction_status=run.status,
-            dense_status=run.dense_index_status, colpali_status=run.colpali_index_status,
+            dense_status=run.dense_index_status,
             source_url=f'/contracts/{version.contract_id}/'))
         for r in contract_repository.version_sources(version):
             if r['text'].strip():
@@ -197,7 +197,7 @@ def process(receipt):
         related = expert_submission_repository.related_units(receipt, limit=12)
     except Exception:
         related = []
-    # Text knowledge uses A3's BGE indexer directly, never OCR or ColPali.
+    # Text knowledge uses A3's BGE indexer directly, never OCR.
     from ai.ai_extract.services.contract_pipeline_service import PlanACollectionIndexer, IndexResult
     receipt.result['progress'] = dict(stage='indexing_knowledge')
     knowledge_repository.save_search(receipt, 'result')

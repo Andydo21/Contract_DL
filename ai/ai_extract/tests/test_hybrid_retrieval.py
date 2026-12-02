@@ -20,7 +20,7 @@ class HybridTests(SimpleTestCase):
         from unittest.mock import Mock
         from ai.ai_extract.services.contract_pipeline_service import retrieve_hybrid_candidates
         tree=dict(leaves=[dict(chunk_id='u',text='OPC UA interfaces',heading_path=[])])
-        run=SimpleNamespace(pk=7,dense_index_status='COMPLETED',colpali_index_status='SKIPPED',
+        run=SimpleNamespace(pk=7,dense_index_status='COMPLETED',
             structure=dict(entity_index=dict(status='COMPLETED',points=100)))
         backend=Mock();backend.dense.return_value=[]
         with patch('ai.ai_extract.repositories.layout_repository.latest_run',return_value=run):
@@ -88,42 +88,6 @@ class HybridTests(SimpleTestCase):
             self.assertEqual(policy['version'],'equal-baseline-v2')
         self.assertEqual(query_policy('E-404')['intent'],'exact_identifier')
         self.assertEqual(query_policy('diagram')['intent'],'visual')
-
-    def test_visual_page_is_bounded_and_relevant_late_chunk_is_selected(self):
-        leaves=[dict(chunk_id=f'p1:{i}',source_chunk_id='block:20',page_number=1,text='Unrelated confidentiality text.',heading_path=[])
-                for i in range(100)]
-        leaves.append(dict(chunk_id='p1:payment',source_chunk_id='block:20',page_number=1,text='Payment within 30 days.',heading_path=[]))
-        leaves.append(dict(chunk_id='p2:payment',source_chunk_id='block:20',page_number=2,text='Payment within 60 days.',heading_path=[]))
-        points=[self.point(page_number=1),self.point(page_number=1),self.point(page_number=2)]
-        selected=hydrate(points,leaves,version(),7,True,query='payment')
-        self.assertEqual(len(selected),4)
-        self.assertEqual(selected[0]['chunk_id'],'p1:payment')
-        self.assertEqual([s['colpali_page_rank'] for s in selected],[1,1,1,3])
-        self.assertEqual([s['colpali_chunk_rank'] for s in selected],[1,2,3,1])
-        # Duplicate page hits neither double credit nor consume more slots.
-        self.assertEqual(len({s['chunk_id'] for s in selected}),len(selected))
-
-    def test_visual_page_rank_is_independent_of_preceding_page_chunk_count(self):
-        page1=[dict(chunk_id=f'p1:{i}',source_chunk_id='block:20',page_number=1,text='Payment.',heading_path=[]) for i in range(3)]
-        page2=dict(chunk_id='p2',source_chunk_id='block:20',page_number=2,text='Payment.',heading_path=[])
-        points=[self.point(page_number=1),self.point(page_number=2)]
-        scores=[]
-        for leaves in ([page1[0],page2],page1+[page2]):
-            candidates=hydrate(points,leaves,version(),7,True,query='payment')
-            fused=LexicalOnlyReranker.reciprocal_rank_fusion({'colpali':candidates})
-            second=next(c for c in fused if c['chunk_id']=='p2')
-            scores.append(second['rrf_score'])
-            self.assertEqual(second['colpali_page_rank'],2)
-        self.assertEqual(scores,[1/62,1/62])
-
-    def test_fusion_retains_visual_provenance_when_lexical_hit_came_first(self):
-        original=dict(chunk_id='same',page_number=1,text='Payment.')
-        visual=dict(original,colpali_page_rank=5,colpali_page_score=9.0,colpali_chunk_rank=2)
-        fused=LexicalOnlyReranker.reciprocal_rank_fusion({'keyword':[original],'colpali':[visual,visual]})
-        self.assertEqual(len(fused),1)
-        self.assertAlmostEqual(fused[0]['rrf_score'],1/61+1/65)
-        self.assertEqual(fused[0]['colpali_page_rank'],5)
-        self.assertEqual(fused[0]['retrieval_streams'],['keyword','colpali'])
 
     @override_settings(RAG_INFERENCE_URL='http://inference.example')
     def test_long_document_embeddings_are_batched_without_losing_order(self):
@@ -277,36 +241,33 @@ class HybridTests(SimpleTestCase):
         for updates in [dict(company_id=9),dict(version_id=4),dict(contract_dl_run_id=6),dict(source_app='legacy')]:
             self.assertEqual(hydrate([self.point(**updates)],self.tree()['leaves'],version(),7),[])
 
-    def test_visual_page_hydrates_current_source_not_vector_text(self):
-        result=hydrate([self.point(text='Forged 999 days')],self.tree()['leaves'],version(),7,True)
+    def test_dense_hydrates_current_source_not_vector_text(self):
+        result=hydrate([self.point(text='Forged 999 days')],self.tree()['leaves'],version(),7)
         self.assertTrue(result)
         self.assertNotIn('999',str(result))
 
     @override_settings(A3_HYBRID_ENABLED=True)
-    def test_dense_visual_rrf_rerank_and_reference_expansion(self):
+    def test_dense_rrf_rerank_and_reference_expansion(self):
         owner=self
         class Backend:
             def dense(self,*args):return [owner.point()]
-            def colpali(self,*args):return [owner.point()]
             def rerank(self,q,candidates):return sorted(candidates,key=lambda c:c.get('page_number')!=2)
         result,coverage=retrieve_hybrid('termination',self.tree(),version(),Backend())
         self.assertIn('60 days',' '.join(r['text'] for r in result))
         self.assertEqual(coverage['retrieval_mode'],'hybrid')
         self.assertEqual(coverage['reranker_state'],'ready')
         self.assertEqual(coverage['fusion'],'equal_weight_rrf')
-        self.assertEqual(coverage['fusion_weights'],dict(keyword=1.0,dense=1.0,colpali=1.0))
-        self.assertEqual(coverage['retrieval_streams']['colpali']['rank_unit'],'page')
+        self.assertEqual(coverage['fusion_weights'],dict(keyword=1.0,dense=1.0))
 
     @override_settings(A3_HYBRID_ENABLED=True)
     def test_missing_models_report_degraded_mode(self):
         class Backend:
             def dense(self,*args):raise RuntimeError('Offline')
-            def colpali(self,*args):raise RuntimeError('Offline')
             def rerank(self,*args):raise RuntimeError('Offline')
         result,coverage=retrieve_hybrid('payment',self.tree(),version(),Backend())
         self.assertTrue(result)
         self.assertEqual(coverage['retrieval_mode'],'lexical_structural')
-        self.assertEqual(coverage['retrieval_streams']['colpali']['state'],'unavailable')
+        self.assertEqual(coverage['retrieval_streams']['dense']['state'],'unavailable')
 
     def test_unknown_question_does_not_open_generation_gate(self):
         selected=self.tree()['leaves']

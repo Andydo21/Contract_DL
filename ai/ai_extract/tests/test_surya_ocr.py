@@ -12,7 +12,7 @@ from ai.ai_extract.services.layout_extractor import SuryaExtractor
 
 class SuryaOCRTests(SimpleTestCase):
     def test_warns_when_ocr_cell_combines_distinct_source_columns(self):
-        from ai.ai_extract.services.surya_inference_service import table_structure_warnings
+        from ai.ai_extract.services.table_lines_service import table_structure_warnings
         sources = [dict(row=2, column=1, text='Model A'), dict(row=2, column=2, text='Model B')]
         merged = [dict(text='Model A\nModel B')]
         separate = [dict(text='Model A'), dict(text='Model B')]
@@ -20,7 +20,7 @@ class SuryaOCRTests(SimpleTestCase):
         self.assertNotIn('multiple_source_columns_combined_in_single_cell', table_structure_warnings(separate,sources,2))
 
     def test_table_comparison_tolerates_label_footnote_apostrophe_only(self):
-        from ai.ai_extract.services.surya_inference_service import normalize_table_ocr_comparison as normalize
+        from ai.ai_extract.services.table_lines_service import normalize_table_ocr_comparison as normalize
         self.assertEqual(normalize("Robot model'1"), normalize('Robot model1'))
         self.assertNotEqual(normalize("10'2"), normalize('102'))
         self.assertNotEqual(normalize("can't"), normalize('cant'))
@@ -28,7 +28,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     @skipUnless(find_spec('latex2mathml'), 'vision runtime provides latex2mathml')
     def test_table_comparison_accepts_tex_subscripts_without_losing_digits(self):
-        from ai.ai_extract.services.surya_inference_service import normalize_table_ocr_comparison as normalize
+        from ai.ai_extract.services.table_lines_service import normalize_table_ocr_comparison as normalize
         source = 'Four circuits (\u03c64 x 2, \u03c66 x 2)'
         self.assertEqual(normalize(source), normalize(r'Four circuits (\phi_4 \times 2, \phi_6 \times 2)'))
         self.assertNotEqual(normalize(source), normalize(r'Four circuits (\phi_4 \times 2, \phi_5 \times 2)'))
@@ -36,14 +36,14 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_table_cell_keeps_high_accuracy_superscript(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
         grid = dict(rows=1, columns=1, column_origin='model_columns', x_cuts=[0,100], y_cuts=[0,100], cells=[
             dict(row=1, column=1, rowspan=1, colspan=1, bbox=[0,0,100,100])])
         detailed = '0.2kgm²'
         predictor = SimpleNamespace(manager=SimpleNamespace(generate=Mock(return_value=[SimpleNamespace(raw=detailed, error=False)])))
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations', return_value=dict(ink=np.ones((100,100)))), \
-             patch('ai.ai_extract.services.surya_inference_service.table_crop_has_text', return_value=True), \
-             patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid', return_value=grid), \
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations', return_value=dict(ink=np.ones((100,100)))), \
+             patch('ai.ai_extract.services.table_lines_service.table_crop_has_text', return_value=True), \
+             patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid', return_value=grid), \
              patch.dict('sys.modules', {'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result = _recognize_physical_table(Image.new('RGB',(100,100)), predictor,
                 [dict(row=2,column=1,text='0.2kgm2')], column_predictor=lambda im:dict(columns=[[0,0,100,100]]), force_cell_ocr=True)
@@ -53,14 +53,14 @@ class SuryaOCRTests(SimpleTestCase):
     def test_cell_ocr_text_is_kept_when_page_ocr_disagrees(self):
         # Policy: page OCR informs structure only; it never selects cell text.
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
         ink=np.zeros((200,100),dtype=np.uint8);ink[30:50,30:60]=255;ink[130:150,30:60]=255
         grid=dict(rows=2,columns=1,column_origin='model_columns',x_cuts=[0,100],y_cuts=[0,100,200],cells=[
             dict(row=r,column=1,rowspan=1,colspan=1,bbox=[0,(r-1)*100,100,r*100]) for r in (1,2)])
         predictor=SimpleNamespace(manager=SimpleNamespace(generate=Mock(return_value=[
             SimpleNamespace(raw='<p>Label</p>',error=False),SimpleNamespace(raw='<p>33 mm</p>',error=False)])))
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(ink=ink)), \
-             patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid',return_value=grid), \
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(ink=ink)), \
+             patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid',return_value=grid), \
              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result=_recognize_physical_table(Image.new('RGB',(100,200)),predictor,
                 [dict(row=1,column=1,text='Label'),dict(row=2,column=1,text='32 mm')],
@@ -72,7 +72,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_subcolumn_boundary_can_move_between_rows(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import corroborated_table_grid
+        from ai.ai_extract.services.table_lines_service import corroborated_table_grid
         rules=dict(ink=np.ones((200,200)),horizontal=[[0,y,200,y] for y in (0,100,200)],
             vertical=[[80,0,80,100],[120,100,120,200]])
         prediction=dict(rows=[[0,0,200,100],[0,100,200,200]],columns=[[0,0,100,200],[100,0,200,200]],
@@ -86,7 +86,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_short_axis_separators_veto_only_the_span_they_divide(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import corroborated_table_grid
+        from ai.ai_extract.services.table_lines_service import corroborated_table_grid
         image=Image.new('RGB',(200,300))
         rules=dict(ink=np.ones((300,200)),horizontal=[],horizontal_segments=[[100,100,200,100],[100,200,200,200]],
             vertical=[[100,0,100,300]])
@@ -99,7 +99,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_missing_rule_alone_does_not_create_a_rowspan(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import corroborated_table_grid
+        from ai.ai_extract.services.table_lines_service import corroborated_table_grid
         rules=dict(ink=np.ones((300,200)),horizontal=[],horizontal_segments=[[100,100,200,100],[100,200,200,200]],
             vertical=[[100,0,100,300]])
         prediction=dict(rows=[[0,y,200,y+100] for y in (0,100,200)],columns=[[0,0,100,300],[100,0,200,300]],
@@ -127,14 +127,14 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_failed_cell_ocr_is_marked_instead_of_inventing_text(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
         ink=np.zeros((100,100),dtype=np.uint8);ink[30:60,30:65]=255
         grid=dict(rows=1,columns=1,column_origin='model_columns',x_cuts=[0,100],y_cuts=[0,100],cells=[
             dict(row=1,column=1,rowspan=1,colspan=1,bbox=[0,0,100,100])])
         failed=SimpleNamespace(raw='',error=True)
         predictor=SimpleNamespace(manager=SimpleNamespace(generate=Mock(side_effect=[[failed],[failed]])))
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(ink=ink)), \
-             patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid',return_value=grid), \
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(ink=ink)), \
+             patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid',return_value=grid), \
              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result=_recognize_physical_table(Image.new('RGB',(100,100)),predictor,[dict(row=1,column=1,text='32 mm')],
                 column_predictor=lambda im:dict(columns=[[0,0,100,100]]),force_cell_ocr=True)
@@ -144,20 +144,20 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_mismatched_ocr_result_count_is_rejected(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
         ink=np.zeros((100,100),dtype=np.uint8);ink[30:60,30:65]=255
         grid=dict(rows=1,columns=1,column_origin='model_columns',x_cuts=[0,100],y_cuts=[0,100],cells=[
             dict(row=1,column=1,rowspan=1,colspan=1,bbox=[0,0,100,100])])
         predictor=SimpleNamespace(manager=SimpleNamespace(generate=Mock(return_value=[])))
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(ink=ink)), \
-             patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid',return_value=grid), \
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(ink=ink)), \
+             patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid',return_value=grid), \
              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}), self.assertRaisesRegex(ValueError,'count mismatch'):
             _recognize_physical_table(Image.new('RGB',(100,100)),predictor,[],
                 column_predictor=lambda im:dict(columns=[[0,0,100,100]]))
 
     def test_separator_only_crop_is_empty_but_isolated_I_glyph_is_not(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import table_crop_has_text
+        from ai.ai_extract.services.table_lines_service import table_crop_has_text
         ink=np.zeros((100,100),dtype=np.uint8);ink[:,10]=255;ink[20,:]=255
         self.assertFalse(table_crop_has_text(ink))
         ink[35:70,50:53]=255
@@ -166,12 +166,12 @@ class SuryaOCRTests(SimpleTestCase):
         self.assertTrue(table_crop_has_text(ink[:,65:80]))
     def test_native_recovery_trims_pixel_empty_padding_not_content(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import native_table_structure
+        from ai.ai_extract.services.table_lines_service import native_table_structure
         ink=np.zeros((100,200),dtype=np.uint8);ink[40:60,30:60]=255
         result=SimpleNamespace(error=False,rows=[SimpleNamespace(bbox=b) for b in ([0,0,200,20],[0,20,200,100])],
             cols=[SimpleNamespace(bbox=b) for b in ([0,0,100,100],[100,0,200,100])])
         with patch.dict('sys.modules',{'surya.table_rec':SimpleNamespace(TableRecPredictor=Mock(return_value=Mock(return_value=[result])))}), \
-             patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(
+             patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(
                  ink=ink,horizontal_mask=np.zeros_like(ink))):
             prediction=native_table_structure(Image.new('RGB',(200,100)),SimpleNamespace(manager=Mock()),
                 dict(rows=[],columns=[[0,0,200,100]]),[dict(row=1,column=2,text='IP65')])
@@ -181,14 +181,14 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_empty_ocr_cell_needs_second_prompt_and_preserves_all_source_text(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
         grid=dict(rows=1,columns=2,column_origin='model_columns',x_cuts=[0,100,200],y_cuts=[0,100],cells=[
             dict(row=1,column=c,rowspan=1,colspan=1,bbox=[(c-1)*100,0,c*100,100]) for c in (1,2)])
         predictor=SimpleNamespace(manager=SimpleNamespace(generate=Mock(side_effect=[
             [SimpleNamespace(raw='<p>32 mm</p>',error=False),SimpleNamespace(raw='',error=False)],
             [SimpleNamespace(raw='<div></div>',error=False)]])))
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(ink=np.ones((100,200)))), \
-             patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid',return_value=grid), \
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(ink=np.ones((100,200)))), \
+             patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid',return_value=grid), \
              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result=_recognize_physical_table(Image.new('RGB',(200,100)),predictor,
                 [dict(row=1,column=1,text='32 mm')],column_predictor=lambda im:dict(columns=[[0,0,200,100]]))
@@ -200,14 +200,14 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_a_cell_holding_only_ruling_is_empty_without_ocr_but_a_filled_cell_is_read(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
         grid=dict(rows=1,columns=2,column_origin='model_columns',x_cuts=[0,100,200],y_cuts=[0,100],cells=[
             dict(row=1,column=c,rowspan=1,colspan=1,bbox=[(c-1)*100,0,c*100,100]) for c in (1,2)])
         ink=np.zeros((100,200),dtype=np.uint8)
         ink[50,100:200]=1          # cell 2: one stray rule across it, nothing else
         ink[:,0:100]=1             # cell 1: a dark filled header, white text not marked as ink
         predictor=SimpleNamespace(manager=SimpleNamespace(generate=Mock(return_value=[SimpleNamespace(raw='<p>Mức phí</p>',error=False)])))
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(ink=ink)),              patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid',return_value=grid),              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(ink=ink)),              patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid',return_value=grid),              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result=_recognize_physical_table(Image.new('RGB',(200,100)),predictor,[],column_predictor=lambda im:dict(columns=[[0,0,200,100]]))
         self.assertEqual(result['table_rows'],[['Mức phí','']])
         self.assertEqual(result['table_cells'][1]['ocr_status'],'empty_separator_only_crop')
@@ -215,11 +215,11 @@ class SuryaOCRTests(SimpleTestCase):
 
     def table_with_vietocr(self, read, language):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
         grid=dict(rows=1,columns=2,column_origin='model_columns',x_cuts=[0,100,200],y_cuts=[0,100],cells=[
             dict(row=1,column=c,rowspan=1,colspan=1,bbox=[(c-1)*100,0,c*100,100]) for c in (1,2)])
         predictor=SimpleNamespace(manager=SimpleNamespace(generate=Mock(side_effect=lambda batch:[SimpleNamespace(raw='<p>0,0503</p>',error=False) for _ in batch])))
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(ink=np.ones((100,200)))),              patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid',return_value=grid),              patch('ai.ai_extract.services.vietocr_service.read_blocks',return_value=read) as vietocr,              patch('ai.ai_extract.services.language_service.language',side_effect=language),              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(ink=np.ones((100,200)))),              patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid',return_value=grid),              patch('ai.ai_extract.services.ocr_service.read_blocks',return_value=read) as vietocr,              patch('ai.ai_extract.services.ocr_service.language',side_effect=language),              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result=_recognize_physical_table(Image.new('RGB',(200,100)),predictor,[],
                 column_predictor=lambda im:dict(columns=[[0,0,200,100]]),vietocr_scale=.5)
         return result,predictor,vietocr
@@ -244,11 +244,11 @@ class SuryaOCRTests(SimpleTestCase):
         for vietocr,surya,expected in cases:
             with self.subTest(surya=surya,vietocr=vietocr[0]):
                 import numpy as np
-                from ai.ai_extract.services.surya_inference_service import _recognize_physical_table
+                from ai.ai_extract.services.table_lines_service import _recognize_physical_table
                 grid=dict(rows=1,columns=1,column_origin='model_columns',x_cuts=[0,200],y_cuts=[0,100],cells=[
                     dict(row=1,column=1,rowspan=1,colspan=1,bbox=[0,0,200,100])])
                 predictor=SimpleNamespace(manager=SimpleNamespace(generate=Mock(side_effect=lambda batch:[SimpleNamespace(raw=surya,error=False) for _ in batch])))
-                with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(ink=np.ones((100,200)))),                      patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid',return_value=grid),                      patch('ai.ai_extract.services.vietocr_service.read_blocks',return_value=[vietocr]),                      patch('ai.ai_extract.services.language_service.language',side_effect=language),                      patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
+                with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(ink=np.ones((100,200)))),                      patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid',return_value=grid),                      patch('ai.ai_extract.services.ocr_service.read_blocks',return_value=[vietocr]),                      patch('ai.ai_extract.services.ocr_service.language',side_effect=language),                      patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
                     result=_recognize_physical_table(Image.new('RGB',(200,100)),predictor,[],
                         column_predictor=lambda im:dict(columns=[[0,0,200,100]]))
                 self.assertEqual(result['table_rows'],[[expected]])
@@ -261,7 +261,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_wrapped_body_is_read_from_physical_cell_not_shifted_model_row_centers(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
         source=[dict(row=r,column=1,rowspan=1,colspan=1,text=text,header=r<3)
                 for r,text in enumerate(('Code','Header','1: Diagonal','ground','electrode'),1)]
         grid=dict(rows=3,columns=1,column_origin='model_columns',x_cuts=[0,200],y_cuts=[0,100,200,400],cells=[
@@ -270,8 +270,8 @@ class SuryaOCRTests(SimpleTestCase):
             SimpleNamespace(raw='<p>Code</p>',error=False),SimpleNamespace(raw='<p>Header</p>',error=False),
             SimpleNamespace(raw='<p>1: Diagonal<br>ground<br>electrode</p>',error=False)])))
         prediction=dict(columns=[[0,0,200,400]],rows=[[0,a,200,b] for a,b in ((0,100),(100,150),(150,190),(200,300),(300,400))])
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(ink=np.ones((400,200)))), \
-             patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid',return_value=grid), \
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(ink=np.ones((400,200)))), \
+             patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid',return_value=grid), \
              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result=recognize_physical_table(Image.new('RGB',(200,400)),predictor,source,column_predictor=lambda im:prediction)
         self.assertEqual(result['table_rows'][1],['Header'])
@@ -282,7 +282,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_colspan_cell_is_read_once_and_placed_at_its_origin_column(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
         ink=np.zeros((100,300),dtype=np.uint8)
         for x in (30,130,230):ink[30:50,x:x+20]=255
         source=[dict(row=1,column=c,text=t) for c,t in enumerate(('Label','0.28 sec','0.31 sec'),1)]
@@ -291,8 +291,8 @@ class SuryaOCRTests(SimpleTestCase):
             dict(row=1,column=2,rowspan=1,colspan=2,bbox=[100,0,300,100])])
         predictor=SimpleNamespace(manager=SimpleNamespace(generate=Mock(return_value=[
             SimpleNamespace(raw='<p>Label</p>',error=False),SimpleNamespace(raw='<p>0.28 sec 0.31 sec</p>',error=False)])))
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=dict(ink=ink)), \
-             patch('ai.ai_extract.services.surya_inference_service.corroborated_table_grid',return_value=grid), \
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=dict(ink=ink)), \
+             patch('ai.ai_extract.services.table_lines_service.corroborated_table_grid',return_value=grid), \
              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result=recognize_physical_table(Image.new('RGB',(300,100)),predictor,source,
                 column_predictor=lambda im:dict(columns=[[0,0,300,100]]))
@@ -301,7 +301,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_model_columns_cannot_be_replaced_by_glyph_strokes(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import corroborated_table_grid
+        from ai.ai_extract.services.table_lines_service import corroborated_table_grid
         image=Image.new('RGB',(400,200));rules=dict(ink=np.ones((200,400),dtype=np.uint8),
             horizontal=[[0,0,400,0],[0,100,400,100],[0,200,400,200]],
             vertical=[[x,20,x,60] for x in range(10,390,10)])
@@ -312,7 +312,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_tatr_rows_are_not_collapsed_by_missing_physical_rules(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import corroborated_table_grid
+        from ai.ai_extract.services.table_lines_service import corroborated_table_grid
         image=Image.new('RGB',(500,800));rules=dict(ink=np.ones((800,500),dtype=np.uint8),vertical=[],
             horizontal=[[0,y,500,y] for y in (0,100,200,800)])
         prediction=dict(columns=[[x,0,x+100,800] for x in range(0,500,100)],
@@ -323,7 +323,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_partial_vertical_rules_do_not_merge_borderless_data_columns(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import corroborated_table_grid
+        from ai.ai_extract.services.table_lines_service import corroborated_table_grid
         image=Image.new('RGB',(400,200))
         rules=dict(ink=np.ones((200,400),dtype=np.uint8),
             horizontal=[[0,0,400,0],[0,100,400,100],[0,200,400,200]],
@@ -336,20 +336,20 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_independent_column_disagreement_withholds_structure(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import corroborated_table_grid
+        from ai.ai_extract.services.table_lines_service import corroborated_table_grid
         with self.assertRaisesRegex(ValueError,'column predictions disagree'):
             corroborated_table_grid(Image.new('RGB',(200,100)),dict(ink=np.ones((100,200)),horizontal=[],vertical=[]),
                 dict(columns=[[0,0,200,100]],rows=[],spans=[]),[dict(row=1,column=2,text='Two columns')])
 
     def test_unrelated_vertical_stroke_below_closed_grid_is_not_a_clipped_border(self):
-        from ai.ai_extract.services.surya_inference_service import physical_table_grid
+        from ai.ai_extract.services.table_lines_service import physical_table_grid
         grid=physical_table_grid(600,330,[[0,0,600,0],[0,150,600,150],[0,300,600,300]],
             [[0,0,0,300],[300,0,300,300],[600,100,600,330]])
         self.assertEqual((grid['rows'],grid['columns']),(2,2))
 
     def test_large_table_is_read_in_bounded_ocr_batches(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
         source=[dict(row=r+1,column=c+1,rowspan=1,colspan=1,text=f'{r}:{c}',header=r==0)
                 for r in range(17) for c in range(10)]
         cells=[dict(c,bbox=[(c['column']-1)*30,(c['row']-1)*30,c['column']*30,c['row']*30]) for c in source]
@@ -358,8 +358,8 @@ class SuryaOCRTests(SimpleTestCase):
         def read(batch):
             return [SimpleNamespace(raw=f'<p>cell {item.metadata["block_idx"]}</p>',error=False) for item in batch]
         predictor=SimpleNamespace(manager=SimpleNamespace(generate=Mock(side_effect=read)))
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=rules), \
-             patch('ai.ai_extract.services.surya_inference_service.physical_table_grid',return_value=dict(
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=rules), \
+             patch('ai.ai_extract.services.table_lines_service.physical_table_grid',return_value=dict(
                  rows=17,columns=10,cells=cells,column_origin='model_columns',x_cuts=[],y_cuts=[])), \
              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result=recognize_physical_table(Image.new('RGB',(300,510)),predictor,source,
@@ -371,14 +371,14 @@ class SuryaOCRTests(SimpleTestCase):
         self.assertEqual(result['table_rows'][16][9],'cell 169')
 
     def test_double_vertical_rules_are_one_physical_column_boundary(self):
-        from ai.ai_extract.services.surya_inference_service import physical_table_grid
+        from ai.ai_extract.services.table_lines_service import physical_table_grid
         grid=physical_table_grid(2000,500,[[0,0,2000,0],[0,250,2000,250],[0,500,2000,500]],
             [[x,0,x,500] for x in [0,496,504,1000,1496,1504,1995]])
         self.assertEqual((grid['rows'],grid['columns']),(2,4))
         self.assertEqual(grid['x_cuts'],[0,500,1000,1500,2000])
 
     def test_partial_rule_refines_approximate_model_column_for_rowspan(self):
-        from ai.ai_extract.services.surya_inference_service import physical_table_grid
+        from ai.ai_extract.services.table_lines_service import physical_table_grid
         grid=physical_table_grid(600,300,[[0,0,600,0],[190,150,600,150],[0,300,600,300]],[],
             [[0,0,195,300],[215,0,400,300],[400,0,600,300]])
         self.assertEqual((grid['rows'],grid['columns']),(2,3))
@@ -387,7 +387,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_physical_empty_cell_rejects_displaced_source_text_and_border_rim(self):
         import numpy as np
-        from ai.ai_extract.services.surya_inference_service import recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
         ink=np.zeros((100,200),dtype=np.uint8)
         ink[10:80,2:4]=255  # A separator remnant at the cropped left edge.
         ink[35:50,140:160]=255
@@ -397,7 +397,7 @@ class SuryaOCRTests(SimpleTestCase):
                    ink=ink,horizontal_mask=np.zeros_like(ink),vertical_mask=np.zeros_like(ink))
         cells=[dict(row=1,column=1,text='Correct title',header=False),
                dict(row=1,column=2,text='Correct title',header=False)]
-        with patch('ai.ai_extract.services.surya_inference_service.table_rule_observations',return_value=rules), \
+        with patch('ai.ai_extract.services.table_lines_service.table_rule_observations',return_value=rules), \
              patch.dict('sys.modules',{'surya.inference.schema':SimpleNamespace(BatchInputItem=SimpleNamespace)}):
             result=recognize_physical_table(Image.new('RGB',(200,100)),predictor,cells,
                 column_predictor=lambda im:[[0,0,100,100],[100,0,200,100]])
@@ -406,14 +406,14 @@ class SuryaOCRTests(SimpleTestCase):
         self.assertEqual(len(predictor.manager.generate.call_args.args[0]),1)
 
     def test_physical_rows_do_not_depend_on_text_line_spacing(self):
-        from ai.ai_extract.services.surya_inference_service import physical_table_grid
+        from ai.ai_extract.services.table_lines_service import physical_table_grid
         grid=physical_table_grid(300,1200,[[0,0,300,0],[0,1200,300,1200]],
             [[0,0,0,1200],[300,0,300,1200]],[[0,0,150,1200],[150,0,300,1200]])
         self.assertEqual((grid['rows'],grid['columns']),(1,2))
         self.assertEqual(len(grid['cells']),2)
 
     def test_partial_rule_retains_a_merged_cell(self):
-        from ai.ai_extract.services.surya_inference_service import physical_table_grid
+        from ai.ai_extract.services.table_lines_service import physical_table_grid
         grid=physical_table_grid(300,200,[[0,0,300,0],[100,100,300,100],[0,200,300,200]],
             [[0,0,0,200],[100,0,100,200],[200,0,200,200],[300,0,300,200]])
         cell=next(c for c in grid['cells'] if c['row']==1 and c['column']==1)
@@ -421,13 +421,13 @@ class SuryaOCRTests(SimpleTestCase):
         self.assertEqual(len(grid['cells']),5)
 
     def test_clipped_bottom_cannot_silently_discard_body_text(self):
-        from ai.ai_extract.services.surya_inference_service import physical_table_grid
+        from ai.ai_extract.services.table_lines_service import physical_table_grid
         with self.assertRaisesRegex(ValueError,'bottom is clipped'):
             physical_table_grid(300,400,[[0,0,300,0],[0,100,300,100]],
                 [[0,0,0,390],[150,0,150,390],[300,0,300,390]])
 
     def test_missing_row_rules_require_review(self):
-        from ai.ai_extract.services.surya_inference_service import physical_table_grid
+        from ai.ai_extract.services.table_lines_service import physical_table_grid
         with self.assertRaisesRegex(ValueError,'row separators'):
             physical_table_grid(300,400,[],[],[[0,0,150,400],[150,0,300,400]])
 

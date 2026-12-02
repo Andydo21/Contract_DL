@@ -1,8 +1,8 @@
 """Entry point of the AI service container (riskdl_ai).
 
 It runs, and restarts when one stops: the internal API the web container calls for model calls and searches
-(/internal/ai/), the job loop (extraction, graph rerun, risk analysis), the knowledge-search worker and the
-document-entity worker. All share the web container's code, database and media files.
+(/internal/ai/), the job loop (extraction, graph rerun, risk analysis), and the knowledge-search worker.
+All share the web container's code, database and media files.
 """
 import os
 import signal
@@ -17,7 +17,6 @@ PROCESSES = {
     'api': ['manage.py', 'runserver', '0.0.0.0:8000', '--noreload'],
     'jobs': ['manage.py', 'ai_jobs'],
     'knowledge': ['manage.py', 'knowledge_worker'],
-    'entities': ['manage.py', 'resolve_document_entities', '--watch'],
 }
 
 

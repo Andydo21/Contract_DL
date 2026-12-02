@@ -13,7 +13,7 @@ SOURCE_RELATIONS={'NEXT','CONTAINS','HAS_EVIDENCE','HAS_ROW','HAS_CELL','HAS_VIS
 logger = logging.getLogger(__name__)
 
 
-def infer_related_passages(tree,backend=None,*,candidate_limit=5,link_limit=2,min_logit=0.,reviewer=None):
+def infer_related_passages(tree,backend=None,*,candidate_limit=5,link_limit=2,min_logit=0.,reviewer=None,previous=None):
     """Build source-to-source retrieval links during ingestion, without an LLM.
 
     Scores select navigation candidates. They do not establish a reference,
@@ -37,6 +37,9 @@ def infer_related_passages(tree,backend=None,*,candidate_limit=5,link_limit=2,mi
         score_semantics='reranker_logit_not_reference_or_truth_probability')
     fingerprint=hashlib.sha256(json.dumps([policy,[(l['chunk_id'],l.get('source_chunk_id'),l.get('heading_path',[]),l['text'])
                                                  for l in leaves]],ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+    # Same passages, headings and policy as the stored result: the links would come out the same.
+    if previous and previous.get('fingerprint')==fingerprint and previous.get('status') in ('complete','empty'):
+        return dict(previous,reused=True)
     result=dict(policy,status='empty',fingerprint=fingerprint,source_count=len(leaves),candidate_pairs=0,links=[])
     if len(leaves)<2:return result
     backend=backend or HybridBackend()
@@ -304,10 +307,9 @@ def projection(run, tree, include_review=True):
                  target_source_leaf_id=child['chunk_id'],review_status='unreviewed',
                  relation_semantics='source_parent_not_verified_reference')
     for figure,caption,spatial in figure_caption_candidates(tree.get('leaves',[])):
-        is_caption=caption.get('layout_type')=='figure_caption'
         edge('leaf:'+figure['chunk_id'],'leaf:'+caption['chunk_id'],
-             'FIGURE_CAPTION_CANDIDATE' if is_caption else 'FIGURE_NEAR_TEXT_CANDIDATE',
-             'nearby_caption_candidate' if is_caption else 'nearby_text_candidate',
+             'FIGURE_CAPTION_CANDIDATE',
+             'nearby_caption_candidate',
              caption['text'],figure['chunk_id'],'source_bbox_neighbor_candidate',
              target_source_leaf_id=caption['chunk_id'],review_status='candidate',
              relation_semantics='layout_proximity_only_not_verified_ownership')
@@ -363,13 +365,18 @@ def projection(run, tree, include_review=True):
                  to_char_start=entities[rel['to_key']].get('start'),to_char_end=entities[rel['to_key']].get('end'),
                  target_source_leaf_id=rel.get('target_source_id'),target_quote=rel.get('target_quote',''),
                  qualification_validation=rel.get('qualification_validation', 'legacy_unqualified'))
+    from .gliner_entity_service import CHECKED_LINK_METHODS
     for link in knowledge.get('source_relations',[]):
         if link['from_id'] in leaf_ids and link['to_id'] in leaf_ids:
-            typed=link.get('origin') in {'gliner_relex_source_span','gliner2_described_relation'}
+            typed=link.get('origin') in {'gliner_relex_source_span','gliner2_described_relation','gliner2_layout_reference'}
             kind=SEMANTIC_RELATIONS.get(link['kind'],'RELATED') if typed else 'RELATED'
             a,b=entities.get(link.get('from_key'),{}),entities.get(link.get('to_key'),{})
+            described=link.get('link_method') in CHECKED_LINK_METHODS
+            if described and kind=='REFERENCES':
+                kind='REFERENCES_UNCERTAIN'
             edge('leaf:'+link['from_id'],'leaf:'+link['to_id'],kind,link['kind'],link['from_quote'],
-                 link['from_id'],link['origin'], target_quote=link['to_quote'],review_status='unreviewed',
+                 link['from_id'],link['origin'], target_quote=link['to_quote'],
+                 review_status='candidate' if described else 'unreviewed',link_method=link.get('link_method',''),
                  target_source_leaf_id=link['to_id'],confidence=link.get('confidence'),
                  reference_type=link.get('reference_type',''),mention=link.get('mention'),
                  matched_title=link.get('matched_title'),rerank_logit=link.get('rerank_logit'),
@@ -416,22 +423,6 @@ def projection(run, tree, include_review=True):
             edge('leaf:'+link['source_id'],'object:'+link['object_key'],'EXPLAINS',link['kind'],
                  link['quote'],link['source_id'],link['origin'],review_status='unreviewed')
     append_layout_edges(tree, node, edge)
-    from .layout_extractor import colpali_point_id
-    from .contract_pipeline_service import COLPALI_COLLECTION
-    acknowledged = set(tree.get('colpali_point_ids', []))
-    if acknowledged:
-        from ai.ai_extract.repositories.layout_repository import pages_with_blocks
-        for page, page_blocks in pages_with_blocks(run):
-            for block in page_blocks:
-                point_id = colpali_point_id(run.pk, page.pk, block.pk)
-                logical = f'layout-block:{page.page_number}:block:{block.pk}'
-                if (point_id not in acknowledged or block.layout_type != 'figure'
-                        or not any(n['key'] == key(logical) for n in nodes)):
-                    continue
-                node('embedding:'+point_id, category='visual_embedding', page_number=page.page_number,
-                     point_id=point_id,image_id=point_id, collection=COLPALI_COLLECTION, model='vidore/colpali-v1.2',
-                     storage='qdrant', status='indexed')
-                edge(logical, 'embedding:'+point_id, 'HAS_EMBEDDING', origin='qdrant_acknowledged_write')
     edges=compact_relations(edges)
     review=tree.get('structure_review',{})
     if include_review and review.get('fingerprint')==structure_review_fingerprint(tree,edges):
@@ -514,8 +505,8 @@ def sync_graph(run):
         if not visual_sources_fresh(tree):
             return dict(status='stale_visual_source')
         scope, nodes, edges = projection(run, tree)
-        if tree.get('pregraph_analysis'):
-            identity=tree['identity_resolution']
+        identity=tree.get('identity_resolution')
+        if tree.get('pregraph_analysis') and identity:
             scope.update(identity_prepared=True,entity_compacted=True,entity_resolution_result=json.dumps(
                 {k:identity[k] for k in ('schema','status','model','revision','mentions','linked',
                     'unresolved','canonical_entities')},ensure_ascii=False))
@@ -554,9 +545,9 @@ def cleanup_old_run_graphs(run):
 
 
 def enrich_and_sync(run):
-    from .layout_service import prepare_document
+    from .layout_service import analyze_document
     from .inference_runtime_service import PipelineProgress
-    prepare_document(run,PipelineProgress(run.pk))
+    analyze_document(run,PipelineProgress(run.pk))
     run.structure['graph_index'] = sync_graph(run)
 
 
@@ -594,7 +585,7 @@ def read_context_graph(run, tree, selected, seed_ids=None):
             changed = False
             for edge in edges:
                 a, b, kind = edge['from_key'], edge['to_key'], edge['type']
-                pairs = [(a,b)] if kind in {'HAS_EVIDENCE','CONTAINS'} else [(b,a)] if kind in {'MENTIONS','HAS_VISUAL','EXPLAINS','HAS_ROW','HAS_CELL','HAS_EMBEDDING'} else [(a,b)] if kind == 'APPEARS_IN' and node_map[a].get('category') == 'visual_object' else []
+                pairs = [(a,b)] if kind in {'HAS_EVIDENCE','CONTAINS'} else [(b,a)] if kind in {'MENTIONS','HAS_VISUAL','EXPLAINS','HAS_ROW','HAS_CELL'} else [(a,b)] if kind == 'APPEARS_IN' and node_map[a].get('category') == 'visual_object' else []
                 for target, origin in pairs:
                     before = len(bindings.setdefault(target,set()))
                     bindings[target].update(bindings.get(origin,set()))
@@ -681,10 +672,12 @@ def expand_graph(run, tree, seeds):
                 reasons.setdefault(target,set()).add(row.get('reason','source_relation'))
                 seed_reasons.setdefault(seed,{}).setdefault(target,set()).add(row.get('reason','source_relation'))
         similarity_only={target for target,why in reasons.items() if why<=QUERY_GATED_REASONS}
+        reference_only={target for target,why in reasons.items() if why=={'described_reference'}}
         related = {target for targets in by_seed.values() for target in targets}
         leaves = [dict(leaf, graph_related_chunk_ids=by_seed[leaf['chunk_id']],
                        graph_relation_reasons={target:sorted(why) for target,why in seed_reasons.get(leaf['chunk_id'],{}).items()},
-                       graph_similarity_only_chunk_ids=sorted(similarity_only & set(by_seed[leaf['chunk_id']])))
+                       graph_similarity_only_chunk_ids=sorted(similarity_only & set(by_seed[leaf['chunk_id']])),
+                       graph_described_reference_chunk_ids=sorted(reference_only & set(by_seed[leaf['chunk_id']])))
                   if leaf['chunk_id'] in by_seed else leaf for leaf in tree['leaves']]
         return dict(tree, leaves=leaves), dict(state='ready', candidates=len(related),
             seed_neighbors=by_seed, unreviewed_relations_retrieval_only=True)
@@ -935,14 +928,16 @@ def validate_prepared(tree):
     if (proof.get('schema')!=PREGRAPH_PIPELINE_SCHEMA or proof.get('status')!='complete'
             or not fingerprint or proof.get('source_fingerprint')!=fingerprint):
         raise ValueError('Whole-document model analysis must finish before graph publication')
-    for key in ('reading_analysis','identity_resolution'):
+    entities=tree.get('knowledge_graph',{}).get('entities',[])
+    # Runs extracted before generic entities were dropped still carry them, and with them their identity stage.
+    for key in ('reading_analysis','identity_resolution') if entities else ('reading_analysis',):
         stage=tree.get(key,{})
         if stage.get('status')!='complete' or stage.get('source_fingerprint')!=fingerprint:
             raise ValueError('Missing or stale pregraph stage: '+key)
     from collections import defaultdict
     from .gliner_identity_classifier import identity_name_key
     grouped_names={}
-    for entity in tree.get('knowledge_graph',{}).get('entities',[]):
+    for entity in entities:
         if entity.get('entity_type')!='ENTITY':
             raise ValueError('Graph entities must not carry semantic subtypes')
         if not entity.get('canonical_key'):
@@ -950,7 +945,7 @@ def validate_prepared(tree):
         grouped_names.setdefault(entity['canonical_key'],set()).add(identity_name_key(entity['name']))
     # Several names share a node only through look-alike merges the identity stage accepted.
     joined=defaultdict(set)
-    for row in tree['identity_resolution'].get('look_alike',[]):
+    for row in tree.get('identity_resolution',{}).get('look_alike',[]):
         if row.get('merged'):
             a,b=(identity_name_key(name) for name in row['names'])
             joined[a].add(b);joined[b].add(a)
@@ -961,3 +956,187 @@ def validate_prepared(tree):
                 reached.add(other);frontier.append(other)
         if reached!=names:
             raise ValueError('Different entity names cannot share a compacted graph node')
+
+
+# ================================================================== Graph & structure visualization payloads
+from django.urls import reverse
+from ai.ai_extract import SEMANTIC_EDGE_TYPES, RETRIEVAL_EDGE_TYPES, VISUAL_SOURCE_EDGE_TYPES
+from ai.ai_extract.repositories import document_graph_repository
+from ai.ai_extract.repositories import layout_repository
+
+RELATIONS = tuple(dict.fromkeys(('CONTAINS', 'HAS_EVIDENCE', 'HAS_VISUAL', 'APPEARS_IN', 'HAS_ROW', 'HAS_CELL',
+             'NEXT', 'HAS_CLAUSE', 'HAS_PARTY', 'NAMES_PARTY', 'LEFT_OF', 'ABOVE', 'NEAR', 'MENTIONS', 'RELATED', 'EXPLAINS') + SEMANTIC_EDGE_TYPES + RETRIEVAL_EDGE_TYPES + VISUAL_SOURCE_EDGE_TYPES))
+STRUCTURAL = RELATIONS[:7] + ('MENTIONS','RELATED') + SEMANTIC_EDGE_TYPES + VISUAL_SOURCE_EDGE_TYPES
+
+
+def source_text(node, leaves):
+    """The words a graph node stands for, from the extraction in PostgreSQL: the graph store keeps ids, not text."""
+    if node.get('category') == 'evidence' and node.get('leaf_id') in leaves:
+        return leaves[node['leaf_id']].get('text', '')
+    leaf = leaves.get(node.get('table_leaf_id'))
+    if node.get('category') == 'table_cell' and leaf:
+        metadata = leaf.get('structure_metadata') or {}
+        for cell in metadata.get('table_cells') or []:
+            if cell.get('row') == node.get('row_index') and cell.get('column') == node.get('column_index'):
+                return str(cell.get('text') or '')
+        rows = metadata.get('table_rows')
+        if not rows and isinstance(metadata.get('table_values'), list):
+            rows = [metadata['table_values']]
+        rows = rows if isinstance(rows, list) else []
+        row = 0 if len(rows) == 1 else (node.get('row_index') or 0) - 1
+        column = (node.get('column_index') or 0) - 1
+        if 0 <= row < len(rows) and isinstance(rows[row], list) and 0 <= column < len(rows[row]):
+            return str(rows[row][column] or '')
+    return node.get('text', '')
+
+
+def graph_payload(run, contract_id, version_id, page=None, relation='structure', offset=0, focus=None):
+    if focus and (not isinstance(focus, str) or len(focus)>256):
+        raise ValueError('Node graph không hợp lệ.')
+    if relation not in ('structure', 'all', *RELATIONS):
+        raise ValueError('Loại quan hệ không hợp lệ.')
+    if page and (not str(page).isdecimal() or int(page) < 1):
+        raise ValueError('Trang graph không hợp lệ.')
+    if not str(offset).isdecimal() or int(offset) > 100000:
+        raise ValueError('Vị trí graph không hợp lệ.')
+    page = int(page) if page else None
+    result = dict(status='not_indexed', nodes=[], edges=[], counts={}, total_nodes=0, total_edges=0,
+                  matched_edges=0, offset=int(offset), limit=60)
+    if run and (run.structure or {}).get('source_fingerprint') and (run.structure or {}).get('graph_index',{}).get('status')=='ready':
+        try:
+            kinds = STRUCTURAL if relation == 'structure' else RELATIONS if relation == 'all' else (relation,)
+            result = document_graph_repository.visualization(graph_scope(run, run.structure), kinds, page, int(offset), focus=focus or None)
+        except Exception:
+            logger.exception('Unable to read AI Extract graph snapshot for run %s', run.pk)
+            result['status'] = 'unavailable'
+    leaves = {leaf['chunk_id']: leaf for leaf in (run.structure or {}).get('leaves', [])} if run else {}
+    def source_url(page_number, source_id=''):
+        if not page_number:
+            return ''
+        url = f'/ai-extract/contracts/{contract_id}/pages/{page_number}/?version_id={version_id}'
+        return url + ('#block-'+source_id.split(':', 1)[1] if source_id.startswith('block:') else '')
+    source_ids = {}
+    for node in result['nodes']:
+        source = node.get('source_id', '')
+        if node.get('category') == 'layout_block' and ':block:' in node['key']:
+            source = 'block:'+node['key'].rsplit(':block:', 1)[1]
+        if source.startswith('block:') and source.split(':', 1)[1].isdecimal():
+            source_ids[node['key']] = source.split(':', 1)[1]
+    originals = layout_repository.graph_source_blocks(run, set(source_ids.values())) if run else {}
+    kind_names = {'paragraph':'Văn bản', 'title':'Tiêu đề', 'table':'Bảng', 'figure':'Hình',
+                  'figure_caption':'Chú thích hình', 'code':'Mã', 'formula':'Công thức',
+                  'list_item':'Mục danh sách', 'page_header':'Đầu trang', 'page_footer':'Chân trang'}
+    for node in result['nodes']:
+        node['text'] = source_text(node, leaves)
+        node['label'] = (node.get('title') or node.get('name') or node.get('text') or
+                         ('Trang '+str(node['page_number']) if node.get('category') == 'source_image' else '') or
+                         (f"Hàng {node['row_index']}" if node.get('category') == 'table_row' else '') or
+                         node.get('kind') or node.get('category') or 'Node')
+        node['source_url'] = source_url(node.get('page_number'), node.get('source_id', ''))
+        node['text'] = node['text'][:1800]
+        original = originals.get(source_ids.get(node['key']))
+        if original:
+            node['source_id'] = 'block:'+str(original['id'])
+            node['block_order'] = original['block_order']
+            node['page_number'] = original['page__page_number']
+            if node['category'] == 'layout_block':
+                node['text'] = original['text'][:1800]
+            kind = kind_names.get(node.get('kind'), node.get('kind', '')) if node['category'] == 'layout_block' else 'Đoạn nguồn'
+            node['display_label'] = f"P{node['page_number']} · #{node['block_order']} · {kind}"
+            node['preview'] = ' '.join(node['text'].split())[:80] or 'Vùng không có chữ'
+            node['label'] = node['display_label']+' — '+node['preview']
+            node['source_url'] = source_url(node['page_number'], node['source_id'])
+    for edge in result['edges']:
+        leaf = leaves.get(edge.get('source_leaf_id'), {})
+        edge['source_url'] = source_url(leaf.get('page_number'), leaf.get('source_chunk_id', ''))
+    # Table keys encode the source page when the node has no page property.
+    # This is a navigation link only, not a new model observation.
+    for node in result['nodes']:
+        if not node['source_url'] and ':layout-table:' in node['key']:
+            stored_page = node['key'].split(':layout-table:', 1)[1].split(':', 1)[0]
+            if stored_page.isdecimal():
+                node['source_url'] = source_url(int(stored_page))
+    result.update(page=page, relation=relation, focus_key=focus or '', run_id=run.pk if run else None,
+                  version_id=version_id, relation_options=RELATIONS,
+                  previous_offset=max(0, result['offset']-result['limit']),
+                  next_offset=result['offset']+len(result['edges']),
+                  has_next=result['offset']+len(result['edges']) < result['matched_edges'])
+    return result
+
+
+def tree_payload(tree, contract_id, version_id):
+    nodes = [dict(id=n['id'], parent_id=n.get('parent_id'), kind=n.get('kind'),
+                  title=n.get('title', ''), origin=n.get('structure_source', ''),
+                  level=n.get('level'),hierarchy_status=n.get('hierarchy_status'),
+                  hierarchy_level_status=n.get('hierarchy_level_status')) for n in tree.get('nodes', [])]
+    leaves = []
+    for leaf in tree.get('leaves', []):
+        page = leaf.get('page_number')
+        source = str(leaf.get('source_chunk_id', ''))
+        url = reverse('ai_extract_page', args=[contract_id, page])+f'?version_id={version_id}' if page else ''
+        if source.startswith('block:'):
+            url += '#block-'+source.split(':', 1)[1]
+        leaves.append(dict(id=leaf['chunk_id'], node_id=leaf['node_id'], source_id=source,
+                           page=page, text=leaf.get('text', '')[:600], text_is_preview=len(leaf.get('text', '')) > 600,
+                           source_url=url))
+    knowledge = tree.get('knowledge_graph', {})
+    entities = {e['key']:e for e in knowledge.get('entities', [])}
+    relations = [dict(predicate=r['predicate'], quote=r['quote'], source_id=r['source_id'],
+                      polarity=r.get('polarity', 'unspecified'), modality=r.get('modality', 'unspecified'),
+                      condition_quotes=r.get('condition_quotes', []), review_status=r.get('review_status', 'unreviewed'),
+                      from_name=entities.get(r['from_key'], {}).get('name', ''),
+                      to_name=entities.get(r['to_key'], {}).get('name', '')) for r in knowledge.get('relations', [])[:100]]
+    return dict(nodes=nodes, leaves=leaves, reading_streams=tree.get('reading_streams',[]),
+                reading_policy=tree.get('reading_policy'),status=tree.get('structure_status', 'unavailable'),
+                graph_index=tree.get('graph_index', {'status':'not_indexed'}),
+                visual_analysis=dict(status=tree.get('visual_graph',{}).get('status','not_analyzed'),
+                                     object_count=len(tree.get('visual_graph',{}).get('objects',[])),
+                                     relation_count=len(tree.get('visual_graph',{}).get('relations',[]))),
+                knowledge=dict(status=knowledge.get('status','not_analyzed'), relations=relations,
+                               source_relations=knowledge.get('source_relations',[])[:100],
+                               entity_count=len(entities), relation_count=len(knowledge.get('relations', []))),
+                analysis={k: v for k, v in tree.get('analysis', {}).items() if k != 'visual_pages'})
+
+
+def page_payload(run, page):
+    tree = run.structure or {}
+    nodes = {n['id']: n for n in tree.get('nodes', [])}
+    blocks = []
+    source_aligned_docling = tree.get('structure_method') == 'granite_observations_with_source_layout'
+    page_blocks = layout_repository.page_blocks(page)
+    region_blocks = {(b.structure_metadata or {}).get('surya_region_id'):f'block-{b.pk}' for b in page_blocks
+                     if (b.structure_metadata or {}).get('surya_region_id')}
+    for block in page_blocks:
+        leaves = [leaf for leaf in tree.get('leaves', []) if leaf.get('source_chunk_id') == f'block:{block.pk}']
+        metadata = block.structure_metadata or {}
+        blocks.append(dict(id=f'block-{block.pk}', bbox=block.bbox,
+                           text=block.text or '', kind=block.layout_type,
+                           visual_ocr_status=metadata.get('visual_ocr_status', ''),
+                           visual_text_regions=metadata.get('visual_text_regions', []),
+                           parent_block_id=region_blocks.get(metadata.get('surya_parent_region_id')),
+                           child_block_ids=[f'block-{b.pk}' for b in page_blocks if metadata.get('surya_region_id')
+                               and (b.structure_metadata or {}).get('surya_parent_region_id')==metadata['surya_region_id']],
+                           ocr_status=metadata.get('ocr_status',''),
+                           classified=bool(leaves) and all(bool(l.get('structure_metadata', {}).get('granite_observation')) if source_aligned_docling else nodes.get(l['node_id'], {}).get('structure_source') not in {None, '', 'unclassified_source'} for l in leaves),
+                           units=[dict(id=l['chunk_id'], headings=l.get('heading_path', []),
+                                       origin=nodes.get(l['node_id'], {}).get('structure_source', 'unavailable'),
+                                       granite=l.get('structure_metadata', {}).get('granite_observation') if source_aligned_docling else nodes.get(l['node_id'], {}).get('model_evidence')) for l in leaves]))
+    observations = [p for p in tree.get('analysis', {}).get('visual_pages', []) if p.get('page_number') == page.page_number]
+    visual=tree.get('visual_graph',{})
+    page_leaves={l['chunk_id']:l for l in tree.get('leaves',[]) if l.get('page_number')==page.page_number}
+    images=[i for i in visual.get('images',[]) if any(s in page_leaves for s in i['source_ids'])]
+    image_ids={i['key'] for i in images}
+    objects=[dict(o, overlay_on_page=next(i['image_path'] for i in images if i['key']==o['image_key'])==page.image_path,
+                  block_ids=list(dict.fromkeys('block-'+page_leaves[s]['source_chunk_id'].split(':',1)[1]
+                      for s in o['source_ids'] if s in page_leaves and str(page_leaves[s].get('source_chunk_id','')).startswith('block:'))))
+             for o in visual.get('objects',[]) if o['image_key'] in image_ids]
+    object_ids={o['key'] for o in objects}
+    visual_fresh=visual_sources_fresh(tree)
+    if not visual_fresh:
+        for obj in objects: obj['overlay_on_page']=False
+    return dict(blocks=blocks, observations=observations, has_page_image=bool(page.image_path),
+                structure_provider=tree.get('analysis',{}).get('provider','source'),
+                visual=dict(status=visual.get('status','not_analyzed') if visual_fresh else 'stale_visual_source', objects=objects,
+                            relations=[r for r in visual.get('relations',[]) if r['from_key'] in object_ids and r['to_key'] in object_ids],
+                            text_links=[l for l in visual.get('text_links',[]) if l['object_key'] in object_ids]),
+                status=tree.get('structure_status', 'unavailable'))

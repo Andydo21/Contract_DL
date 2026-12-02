@@ -32,7 +32,6 @@ USE_TZ = True
 TIME_ZONE = 'Asia/Bangkok'
 LOGIN_URL = '/login/'
 VLLM_BASE_URL = ''
-COLPALI_BASE_URL = ''
 KAGGLE_QWEN_SERVICE_URL = ''
 PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 # Historical contract migrations contain PostgreSQL-only ALTER statements.

@@ -376,27 +376,45 @@ def infer_pairs(pairs, predictor=None):
     return run_with_classifier(classify_all,predictor) if pairs else classify_all(predictor)
 
 
+_classifier=None
+
+
 def run_with_classifier(operation,predictor=None):
-    """Share the existing classifier loader and release owned GPU weights."""
-    owned=predictor is None
-    if owned:
-        import os
+    """Run operation with the shared GLiNER2 classifier, loaded once and kept between requests.
+
+    One rerun of a law made about 20 GLiNER2 requests and each reloaded the checkpoint (evidence/perf). The copy now
+    stays until release_classifier(): OCR (TextModelRuntime.park()) and make_room() call it when the 4 GB GPU runs short.
+    GLINER2_DEVICE=cpu keeps an fp32 copy in RAM instead, as in MultiModelAndExtract; on this machine it ran a law
+    about 4 times slower than the GPU (RAM was paging), so cuda is the default."""
+    import os
+    from .inference_runtime_service import MODEL_BYTES,make_room
+    global _classifier
+    if predictor is not None:
+        return operation(predictor)
+    cpu=os.getenv('GLINER2_DEVICE','cuda')=='cpu'
+    if not cpu:
+        make_room('gliner2',0 if _classifier is not None else MODEL_BYTES)
+    if _classifier is None:
         from gliner2 import GLiNER2
         # fp16 ("quantize" in GLiNER2): about twice as fast as fp32 on this GPU. The margins and thresholds were
         # measured in fp32 and checked against fp16 on the same pairs and heading blocks before it was kept;
-        # GLINER2_QUANTIZE=false restores full precision. Each endpoint releases Surya and GLiNER before loading.
-        predictor=GLiNER2.from_pretrained(os.getenv('GLINER2_MODEL_PATH',MODEL_PATH),map_location='cuda',
-            quantize=os.getenv('GLINER2_QUANTIZE','true').lower()=='true',local_files_only=True).eval()
-    try:
-        return operation(predictor)
-    finally:
-        if owned and predictor is not None:
-            # Never leave this checkpoint competing with OCR/NER on a 4 GB GPU.
-            del predictor
-            import gc
-            import torch
-            gc.collect()
-            torch.cuda.empty_cache()
+        # GLINER2_QUANTIZE=false restores full precision.
+        _classifier=GLiNER2.from_pretrained(os.getenv('GLINER2_MODEL_PATH',MODEL_PATH),map_location='cpu' if cpu else 'cuda',
+            quantize=not cpu and os.getenv('GLINER2_QUANTIZE','true').lower()=='true',local_files_only=True).eval()
+    return operation(_classifier)
+
+
+def release_classifier():
+    """Free the GPU copy of GLiNER2 (a CPU copy only costs RAM and stays)."""
+    import os
+    global _classifier
+    if _classifier is None or os.getenv('GLINER2_DEVICE','cuda')=='cpu':
+        return
+    _classifier=None
+    import gc
+    import torch
+    gc.collect()
+    torch.cuda.empty_cache()
 
 
 def request_identity_pairs(pairs):

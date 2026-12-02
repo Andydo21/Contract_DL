@@ -6,7 +6,7 @@ from django.test import SimpleTestCase, override_settings
 from PIL import Image
 
 from ai.ai_extract.services.surya_inference_service import SuryaStreamManager, surya_page
-from ai.ai_extract.services.vietocr_service import lines_in_blocks, read_blocks
+from ai.ai_extract.services.ocr_service import lines_in_blocks, read_blocks
 
 
 class SuryaBlock:
@@ -40,7 +40,7 @@ class LineGroupingTests(SimpleTestCase):
         self.assertEqual(reader.predict_batch.call_count, 1)
 
     def test_a_page_of_lines_is_read_in_batches_and_returned_to_its_blocks(self):
-        import ai.ai_extract.services.vietocr_service as service
+        import ai.ai_extract.services.ocr_service as service
         boxes = [NS(bbox=[10, 10+20*i, 90, 25+20*i]) for i in range(5)]+[NS(bbox=[110, 10, 190, 25])]
         detector = Mock(return_value=[NS(bboxes=boxes)])
         seen = []
@@ -73,7 +73,7 @@ class VietOCRPageTests(SimpleTestCase):
         predictor = Mock(return_value=[NS(blocks=[SuryaBlock()])], manager=manager)
         patches = [patch.object(SuryaStreamManager, 'begin_page'),
                    patch.dict('sys.modules', {'surya.layout': NS(LayoutPredictor=Mock(return_value=Mock(return_value=[layout])))}),
-                   patch('ai.ai_extract.services.vietocr_service.read_blocks', return_value=list(texts))]
+                   patch('ai.ai_extract.services.ocr_service.read_blocks', return_value=list(texts))]
         for item in patches:
             item.start()
             self.addCleanup(item.stop)
@@ -81,7 +81,7 @@ class VietOCRPageTests(SimpleTestCase):
                           text_engine='vietocr'), predictor
 
     def test_only_body_text_goes_to_vietocr_and_order_is_surya_layout(self):
-        from ai.ai_extract.services import vietocr_service
+        from ai.ai_extract.services import ocr_service as vietocr_service
         page, predictor = self.page()
         self.assertEqual([r['label'] for r in page['layout']], ['SectionHeader', 'Table', 'Text'])
         self.assertEqual([r['reading_order'] for r in page['layout']], [0, 1, 2])
@@ -111,9 +111,9 @@ class VietOCRPageTests(SimpleTestCase):
             box('Text', 0, [0, 0, 100, 10]), box('Table', 1, [0, 20, 100, 40]), box('Text', 2, [0, 50, 100, 90])])
         predictor = Mock(side_effect=lambda images, layout_results, full_page: [NS(blocks=[block(source) for source in layout_results[0].bboxes])], manager=manager)
         rows = [r if isinstance(r, tuple) else (r, .95) for r in read]
-        reader = patch('ai.ai_extract.services.vietocr_service.read_blocks', side_effect=lambda image, boxes, confidence=False:
+        reader = patch('ai.ai_extract.services.ocr_service.read_blocks', side_effect=lambda image, boxes, confidence=False:
                        [r if confidence else r[0] for r in rows[:len(boxes)]])
-        language = patch('ai.ai_extract.services.language_service.language', side_effect=lambda text: next((code for phrase, code in self.LANGUAGES.items() if phrase in text), None))
+        language = patch('ai.ai_extract.services.ocr_service.language', side_effect=lambda text: next((code for phrase, code in self.LANGUAGES.items() if phrase in text), None))
         for item in (patch.object(SuryaStreamManager, 'begin_page'), reader, language,
                      patch.dict('sys.modules', {'surya.layout': NS(LayoutPredictor=Mock(return_value=Mock(return_value=[layout])))})):
             mocked = item.start()
@@ -197,12 +197,12 @@ class CellEdgeSplitTests(SimpleTestCase):
              [709, 280, 912, 298], [709, 298, 807, 349], [807, 298, 912, 349]]
 
     def test_line_running_over_two_header_cells_is_cut_at_their_edge(self):
-        from ai.ai_extract.services.vietocr_service import split_at_cell_edges
+        from ai.ai_extract.services.ocr_service import split_at_cell_edges
         self.assertEqual(split_at_cell_edges([[150, 305, 350, 325]], self.CELLS),
                          [[150, 305, 250, 325], [250, 305, 350, 325]])
 
     def test_line_inside_a_spanning_cell_stays_whole(self):
-        from ai.ai_extract.services.vietocr_service import split_at_cell_edges
+        from ai.ai_extract.services.ocr_service import split_at_cell_edges
         self.assertEqual(split_at_cell_edges([[760, 283, 860, 295]], self.CELLS), [[760, 283, 860, 295]])
 
     def test_split_pieces_go_to_their_own_cells(self):

@@ -166,7 +166,7 @@ def main(out):
     with (out/'evidence.jsonl').open('w', encoding='utf8') as stream:
         for node in nodes.values():
             stream.write(json.dumps(node, ensure_ascii=False, default=str) + '\n')
-    (out/'retrieval.json').write_text(json.dumps(dict(retriever='production search_knowledge(generate=False): BM25 + BGE-M3 dense + ColPali, RRF',
+    (out/'retrieval.json').write_text(json.dumps(dict(retriever='production search_knowledge(generate=False): BM25 + BGE-M3 dense, RRF',
         reranker_actual='BAAI/bge-reranker-v2-m3 (name reported by local runtime)', user_id=USER_ID,
         top_k=TOP_RETRIEVED, questions=retrieval), ensure_ascii=False, default=str), encoding='utf8')
     print('frozen', len(questions), 'questions', len(nodes), 'evidence nodes', len(versions), 'versions')

@@ -62,10 +62,7 @@ def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=Non
         used += cost
     for hit in ranked:
         record = dict(originals[hit['chunk_id']])
-        record.update({k: hit[k] for k in ('colpali_page_rank', 'colpali_page_score', 'vector_rank_score', 'rrf_score', 'rerank_score', 'neural_logit', 'lexical_score') if k in hit})
-        if hit.get('colpali_point_id'):
-            record.update({k: hit[k] for k in ('image_path', 'page_image_path', 'bbox',
-                          'visual_block_id', 'colpali_point_id', 'visual_node_id') if k in hit})
+        record.update({k: hit[k] for k in ('vector_rank_score', 'rrf_score', 'rerank_score', 'neural_logit', 'lexical_score') if k in hit})
         add(record, 'query_match')
     if tree.get('structure_status') in {'model_unavailable', 'model_partial', 'native_structure'}:
         # Preserve useful nearby evidence when a source block was split only
@@ -83,6 +80,25 @@ def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=Non
                           'visual_text_shared_entity_candidate' if 'visual_text_shared_entity_candidate' in reasons else
                           'neo4j_source_relation')
                 add(originals[related_id], reason)
+    # A seed the reranker scored relevant brings its heading section, nearest passages first, within one budget.
+    section_budget=getattr(settings,'A2_SECTION_CONTEXT_CHARS',5000)
+    if tree.get('graph_index',{}).get('status') == 'ready' and section_budget:
+        spent=0
+        relevant=[h for h in ranked if type(h.get('neural_logit')) in (int,float) and math.isfinite(h['neural_logit'])
+                  and h['neural_logit']>=0]
+        for hit in sorted(relevant,key=lambda h:-h['neural_logit']):
+            seed=originals[hit['chunk_id']]
+            section=next((a for a in reversed(seed['ancestor_ids']) if nodes.get(a,{}).get('kind') in {'article','section','chapter'}),None)
+            if section is None:
+                continue
+            here=seed.get('reading_document_position') or 0
+            for leaf in sorted((l for l in leaves if section in l['ancestor_ids'] and l['chunk_id'] not in seen and l['text'].strip()),
+                               key=lambda l:abs((l.get('reading_document_position') or 0)-here)):
+                cost=len(leaf['text'])+len(' > '.join(leaf['heading_path']))+180
+                if spent+cost>section_budget:
+                    break
+                add(leaf,'section_context')
+                spent+=cost
     # The indexed graph supplies explicit neighbors. Sharing a heading alone
     # must not fetch every sibling as if it were a direct relation.
     if tree.get('graph_index',{}).get('status') != 'ready':
@@ -156,7 +172,6 @@ def retrieval_gate(query, citations, coverage):
     ratio = len(matched) / max(1, len(required))
     numeric = set(re.findall('\\d+(?:[.,]\\d+)*', query))
     source_numeric = set(re.findall('\\d+(?:[.,]\\d+)*', ' '.join((c['text'] for c in citations))))
-    visual_match = coverage.get('retrieval_streams', {}).get('colpali', {}).get('state') == 'ready' and any(c.get('image_path') and c.get('colpali_page_rank') for c in citations)
     # Cross-language retrieval need not share Vietnamese question words with
     # English evidence. A positive neural relevance score permits generation;
     # citation/entailment verification still decides whether to show the answer.
@@ -165,7 +180,7 @@ def retrieval_gate(query, citations, coverage):
         and not c.get('is_demo') and isinstance(c.get('neural_logit'),(int,float))
         and not isinstance(c['neural_logit'],bool) and math.isfinite(c['neural_logit'])
         and c['neural_logit']>=0 for c in citations)
-    return dict(accepted=bool(citations) and (ratio >= 0.35 or not required or visual_match or neural_match) and (numeric <= source_numeric) and (not coverage.get('unresolved_article_references')) and (not coverage.get('unresolved_document_references')), query_term_coverage=round(ratio, 3), missing_numbers=sorted(numeric - source_numeric), unresolved_references=coverage.get('unresolved_article_references', []) + coverage.get('unresolved_document_references', []), visual_evidence=visual_match,neural_relevance=neural_match, policy='hybrid-relevance-not-answer-confidence')
+    return dict(accepted=bool(citations) and (ratio >= 0.35 or not required or neural_match) and (numeric <= source_numeric) and (not coverage.get('unresolved_article_references')) and (not coverage.get('unresolved_document_references')), query_term_coverage=round(ratio, 3), missing_numbers=sorted(numeric - source_numeric), unresolved_references=coverage.get('unresolved_article_references', []) + coverage.get('unresolved_document_references', []), visual_evidence=False, neural_relevance=neural_match, policy='hybrid-relevance-not-answer-confidence')
 
 def validate_answer(answer, citations):
     result = check_citation_ids(answer, citations)
@@ -417,6 +432,8 @@ def render_cited_claims(data, evidence, require_analysis=False):
     if data.get('insufficient_evidence') is True:
         if claims != [] or data.get('citation_analysis', []) != []:
             raise QwenGatewayError('Insufficient evidence response must not fabricate cited claims')
+        if _ANSWER_LANGUAGE.get():
+            return 'Insufficient evidence in the retrieved passages to answer this question.'
         return 'Chưa tìm thấy bằng chứng đủ để trả lời trong các đoạn tài liệu đã truy xuất; chưa thể kết luận cho toàn bộ tài liệu.'
     if not isinstance(claims, list) or not 1 <= len(claims) <= getattr(settings, 'QWEN_ANSWER_MAX_CLAIMS', 96):
         raise QwenGatewayError('Invalid cited answer claims')
@@ -434,8 +451,8 @@ def render_cited_claims(data, evidence, require_analysis=False):
         if not inline <= set(identifiers):
             raise QwenGatewayError('Inline citation conflicts with selected source binding')
         text = text.strip()
-        if not text or text.endswith('?'):
-            continue  # A repeated question must not discard other valid answers.
+        if not text or text.endswith('?') or not any(ch.isalnum() for ch in text):
+            continue  # A repeated question or truncated punctuation must not pass as an answer.
         claim['evidence_ids'] = list(dict.fromkeys(identifiers))
         claim['text'] = text
         quotes=claim.get('quotes',[])
@@ -510,6 +527,46 @@ def render_cited_claims(data, evidence, require_analysis=False):
         sentences.extend(['', 'Trích dẫn:', *paragraphs])
     return '\n'.join(sentences)
 
+_ANSWER_LANGUAGE = ContextVar('answer_language', default=None)
+_ANSWER_QUERY = ContextVar('answer_query', default='')
+_VIETNAMESE_OUTPUT = (('Một câu phân tích bằng tiếng Việt, không chép câu tiếng Anh.', 'Một câu phân tích bằng tiếng Việt.'),
+                      ('Không chép câu tiếng Anh vào explanation. ', ''),
+                      (' và không trả lời bằng tiếng Anh', ''), ('tiếng Việt có dấu', 'tiếng Việt'))
+
+
+def _in_answer_language(value):
+    """Name the question's language instead of Vietnamese in instructions and schema descriptions."""
+    name = _ANSWER_LANGUAGE.get()
+    if name is None or isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        for old, new in _VIETNAMESE_OUTPUT:
+            value = value.replace(old, new)
+        return value.replace('tiếng Việt', name).replace('Vietnamese', name)
+    if isinstance(value, list):
+        return [_in_answer_language(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _in_answer_language(item) for key, item in value.items()
+                if not (key == 'pattern' and name in ('Chinese', 'Japanese'))}
+    return value
+
+
+def _messages_in_answer_language(messages, query):
+    if _ANSWER_LANGUAGE.get() is None:
+        return messages
+    out = []
+    for message in messages:
+        content = message.get('content')
+        if message.get('role') == 'system':
+            content = _in_answer_language(content)
+        elif message.get('role') == 'user' and isinstance(content, str):
+            cut = content.rfind(query) + len(query) if query and query in content else (
+                len(content) if 'SOURCE' in content or 'BẰNG CHỨNG' in content else 0)
+            content = content[:cut] + _in_answer_language(content[cut:])
+        out.append(dict(message, content=content))
+    return out
+
+
 def request_qwen(task: str, payload: dict) -> dict:
     """Call notebook /v1/chat/completions, or fall back to the legacy API. In the web container the call is made by the
     AI service (riskdl_ai) instead."""
@@ -518,6 +575,14 @@ def request_qwen(task: str, payload: dict) -> dict:
         return call('qwen', dict(task=task, payload=payload))
     responses = []
     token = _QWEN_OUTPUTS.set(responses)
+    from .ocr_service import language
+    try:
+        code = language(payload.get('query') or '')
+    except Exception:
+        code = None
+    language_token = _ANSWER_LANGUAGE.set(None if code in (None, 'vi') else
+                                          LANGUAGE_NAMES.get(code, f'the language of the question ({code})'))
+    query_token = _ANSWER_QUERY.set(payload.get('query') or '')
     try:
         vllm_base = _vllm_base_url()
         if task == 'verify_claim':
@@ -534,6 +599,8 @@ def request_qwen(task: str, payload: dict) -> dict:
         raise
     finally:
         _QWEN_OUTPUTS.reset(token)
+        _ANSWER_LANGUAGE.reset(language_token)
+        _ANSWER_QUERY.reset(query_token)
         log_qwen_outputs(task, responses)
 
 CLAIM_SUPPORT_SYSTEM = (
@@ -845,7 +912,11 @@ def _request_openai_compatible(base_url: str, task: str, payload: dict) -> dict:
             'or procedural stage, not a product name, property or question type. Use an empty string when unspecified. '
             'Do not create every subject/phase combination unless the user asks it. Never infer facts or conditions. '
             'Also return intent: scope is whole_document ONLY when the request asks to summarize or review '
-            'an entire document; otherwise focused. needs_images is true when answering requires visual '
+            'an entire document; otherwise focused. When a question asks for a derived ratio, rate, difference or '
+            'formula (such as turnover, current/quick/cash ratio, margin, or conversion cycle) that may not be '
+            'stated directly, also include standalone retrieval queries for the underlying component line items or '
+            'source statements (e.g. balance sheet, income statement, assets, liabilities, revenues, costs, '
+            'inventories) needed to compute it. needs_images is true when answering requires visual '
             'appearance, geometry, layout or reading source figures; false for facts sufficiently represented '
             'by extracted text. Decide from the meaning of the question in its language, never a keyword list. '
             'Return queries, groups and intent.')),
@@ -893,6 +964,26 @@ def _request_openai_compatible(base_url: str, task: str, payload: dict) -> dict:
                        or type(intent.get('needs_images')) is not bool):
             raise QwenGatewayError('Invalid retrieval intent')
         return dict(queries=list(dict.fromkeys(combined)),answer_parts=parts,seed_group_count=seed_group_count,intent=intent)
+    if task == 'reference_check':
+        pairs=payload['pairs']
+        schema=dict(type='object',additionalProperties=False,properties=dict(decisions=dict(type='array',
+            minItems=len(pairs),maxItems=len(pairs),items=dict(type='object',additionalProperties=False,properties=dict(
+                id=dict(type='string'),denotes=dict(type='string',maxLength=160),refers=dict(type='boolean')),
+                required=['id','denotes','refers']))),required=['decisions'])
+        result=_parse_json_object(_chat(base_url,[dict(role='system',content=(
+            'Each item gives a sentence from a document, an expression marked in it, and a passage of the same document '
+            '(often a table or figure caption). First write in denotes what the expression itself names in its sentence, '
+            'read on its own without looking at the passage. Then set refers to true only if the expression is a pointer '
+            'to a part of this document, as "the following table" or "the previous step" are, and that part is the '
+            'passage. Set refers to false when the expression names an ordinary thing of the subject matter (a database '
+            'table, figure formatting, a portrait, a lookup table) even if the passage shares its words, or when it points '
+            'to a different element. Decide from the meaning in the document language. Return one decision per id.')),
+            dict(role='user',content=json.dumps(pairs,ensure_ascii=False))],max_tokens=60+90*len(pairs),json_schema=schema))
+        decisions=result.get('decisions')
+        if (not isinstance(decisions,list) or sorted(str(d.get('id')) for d in decisions if isinstance(d,dict))!=sorted(p['id'] for p in pairs)
+                or any(type(d.get('refers')) is not bool for d in decisions)):
+            raise QwenGatewayError('Invalid reference check')
+        return dict(decisions=decisions)
     if task == 'expert_semantic_extract':
         import json
         instruction = ('Extract semantic units from expert questions, notes and supplied AI Extract sources. '
@@ -974,7 +1065,9 @@ def _request_openai_compatible(base_url: str, task: str, payload: dict) -> dict:
         payload_instruction = ('Preserve negation, permission, possibility and applicability conditions. '
                                'Do not report a conditional obligation as unconditional or a permission as an obligation. '
                                'Keep each table value with its source column header, row context and explicit unit; '
-                               'do not infer missing units or headers.')
+                               'do not infer missing units or headers. '
+                               'If the question names a subject, term, figure or quantity that the passages never mention, '
+                               'do not answer about a similar or neighbouring one: say that the passages do not contain it.')
         if payload.get('review_stage') == 'combine':
             context = 'Derived section findings (not original source text):\n' + payload.get('findings', '')
         scope = _prompt_json({key:value for key,value in payload.get('coverage', {}).items() if key != 'graph_context'}, ensure_ascii=False)
@@ -1139,10 +1232,9 @@ def _request_openai_compatible(base_url: str, task: str, payload: dict) -> dict:
             root = Path(settings.MEDIA_ROOT).resolve()
             from ai.legal_ai.services.knowledge_answer_service import unresolved_table_image
             ordered_images = sorted(evidence, key=lambda item: (0 if unresolved_table_image(item) else
-                1 if item.get('layout_type')=='figure' and item.get('colpali_point_id') else
-                2 if item.get('layout_type')=='figure' else 3))
+                1 if item.get('layout_type')=='figure' else 2))
             caption_targets={link.get('figure_evidence_id') for source in evidence
-                for link in source.get('visual_context',[]) if link.get('kind') in {'nearby_caption_candidate','nearby_text_candidate'}}
+                for link in source.get('visual_context',[]) if link.get('kind')=='nearby_caption_candidate'}
             image_entries=[]
             for item in ordered_images:
                 image_entries.append(item)
@@ -1399,7 +1491,11 @@ def _request_openai_compatible(base_url: str, task: str, payload: dict) -> dict:
                 'Write natural explanatory prose; part IDs are internal metadata, never prose. '
                 'During a focused repair return only the requested repair parts; earlier supported paragraphs are retained.')
             prompt_parts=[{k:p[k] for k in ('id','question')} for p in answer_parts] if payload.get('source_packets') else answer_parts
-            messages[-1]['content'] += '\nREQUESTED ANSWER PARTS:\n'+_prompt_json(prompt_parts)
+            parts_suffix = '\nREQUESTED ANSWER PARTS:\n'+_prompt_json(prompt_parts)
+            if isinstance(messages[-1]['content'], list):
+                messages[-1]['content'][0]['text'] += parts_suffix
+            else:
+                messages[-1]['content'] += parts_suffix
         if payload.get('inline_review'):
             messages[0]['content']+=(' In this SAME response return answer_notes as a separate array of brief Vietnamese '
                 'notes for genuinely uncertain scope, conflicting evidence or missing information, with relevant evidence_ids. '
@@ -1483,8 +1579,8 @@ def _request_openai_compatible(base_url: str, task: str, payload: dict) -> dict:
                     'without inventing a mechanism. Keep source IDs only in evidence_ids/quotes, never in prose. '
                     'Compose each paragraph in this order: select evidence_ids and complete verbatim supporting sentences, '
                     'record source_limit, then write answer using only what those passages establish. '
-                    'Quotes must contain the complete original supporting sentences when available; '
-                    'for tables use exact relevant rows or cells. They will be shown as source excerpts. '
+                    'Keep each quote short (one brief supporting sentence or exact relevant table row/cell, <=180 chars); '
+                    'never copy multi-sentence paragraphs or full tables. They will be shown as source excerpts. '
                     'source_limit describes only MISSING requested information in Vietnamese, never copies the source; '
                     'use an empty string if none is missing. Absence from the retrieved passages means '
                     'not established here, never that a constraint does not exist. Notes must obey the '
@@ -1517,10 +1613,12 @@ def _request_openai_compatible(base_url: str, task: str, payload: dict) -> dict:
                     messages[-1]['content'][0]['text']+=findings
                 else:
                     messages[-1]['content']+=findings
+            delivered_ids = {item['evidence_id'] for item in sent_images}
+            citable_evidence = [item for item in evidence if item.get('layout_type') != 'figure' or item['evidence_id'] in delivered_ids] or evidence
             for attempt in range(2):
                 raw = _chat(base_url, messages,
                     max_tokens=answer_budget,
-                    json_schema=cited_claim_schema(evidence, payload.get('analyze_citations', False),natural_prose=bool(normal_cited),answer_parts=answer_parts,
+                    json_schema=cited_claim_schema(citable_evidence, payload.get('analyze_citations', False),natural_prose=bool(normal_cited),answer_parts=answer_parts,
                         explanatory=bool(normal_cited and answer_detail == 'explanatory'),inline_review=bool(payload.get('inline_review'))))
                 try:
                     structured = _parse_json_object(raw)
@@ -1646,10 +1744,11 @@ def _chat_token_budget(base_url, model, messages):
 RECONNECT_WAITS = (2, 5)
 
 
-def post_reconnecting(url, body, timeout):
+def post_reconnecting(url, body, timeout, headers=None):
+    req_headers = headers if headers is not None else NGROK_HEADERS
     for wait in (*RECONNECT_WAITS, None):
         try:
-            response = requests.post(url, json=body, headers=NGROK_HEADERS, timeout=timeout)
+            response = requests.post(url, json=body, headers=req_headers, timeout=timeout)
         except (requests.ConnectionError, requests.exceptions.ChunkedEncodingError):
             if wait is None:
                 raise
@@ -1661,21 +1760,38 @@ def post_reconnecting(url, body, timeout):
         return response
 
 
+def _simplify_json_schema(obj):
+    if isinstance(obj, dict):
+        return {k: _simplify_json_schema(v) for k, v in obj.items()
+                if k not in ('minItems', 'maxItems', 'minLength', 'maxLength', 'pattern')}
+    if isinstance(obj, list):
+        return [_simplify_json_schema(x) for x in obj]
+    return obj
+
+
 def _chat(base_url: str, messages: list[dict], max_tokens: int=2048, timeout=None, json_output=False, json_schema=None, model=None) -> str:
     model = model or os.environ.get('QWEN_MODEL_ID') or getattr(settings, 'QWEN_MODEL_ID', DEFAULT_MODEL)
+    messages, json_schema = _messages_in_answer_language(messages, _ANSWER_QUERY.get()), _in_answer_language(json_schema)
+    is_google = 'generativelanguage.googleapis.com' in base_url
     try:
         # Greedy decoding by default: the same contract and sources give the same reading on every run.
-        body = {'model': model, 'messages': messages, 'temperature': getattr(settings, 'QWEN_TEMPERATURE', 0.0), 'max_tokens': max_tokens,
-                # Qwen3 would otherwise think before every answer and spend the answer's token budget on it;
-                # templates without the switch ignore it.
-                'chat_template_kwargs': {'enable_thinking': False}}
+        body = {'model': model, 'messages': messages, 'temperature': getattr(settings, 'QWEN_TEMPERATURE', 0.0), 'max_tokens': max_tokens}
+        if not is_google:
+            # Qwen3 would otherwise think before every answer and spend the answer's token budget on it;
+            # templates without the switch ignore it.
+            body['chat_template_kwargs'] = {'enable_thinking': False}
         if json_schema is not None:
-            body['response_format'] = {'type':'json_schema','json_schema':dict(name='expert_semantics',strict=True,schema=json_schema)}
+            effective_schema = _simplify_json_schema(json_schema) if is_google else json_schema
+            body['response_format'] = {'type':'json_schema','json_schema':dict(name='expert_semantics',strict=True,schema=effective_schema)}
         elif json_output:
             body['response_format'] = {'type': 'json_object'}
         timeout = timeout if timeout is not None else getattr(settings, 'QWEN_REQUEST_TIMEOUT', 600)
-        for attempt in range(4):
-            if getattr(settings, 'QWEN_TOKEN_PREFLIGHT', False):
+        headers = dict(NGROK_HEADERS)
+        api_key = os.environ.get('VLLM_API_KEY') or getattr(settings, 'VLLM_API_KEY', '')
+        if api_key:
+            headers['Authorization'] = f'Bearer {api_key}'
+        for attempt in range(6):
+            if getattr(settings, 'QWEN_TOKEN_PREFLIGHT', False) and not is_google:
                 counted = _chat_token_budget(base_url, model, body['messages'])
                 if counted is not None:
                     count, capacity = counted
@@ -1689,7 +1805,10 @@ def _chat(base_url: str, messages: list[dict], max_tokens: int=2048, timeout=Non
                         raise error
                     if body['max_tokens'] > available:
                         body = dict(body, max_tokens=available)
-            response = post_reconnecting(f'{base_url}/chat/completions', body, timeout)
+            response = post_reconnecting(f'{base_url}/chat/completions', body, timeout, headers=headers)
+            if response.status_code in (429, 503) and attempt < 5:
+                time.sleep(15 * (attempt + 1) if response.status_code == 429 else 2 ** (attempt + 1))
+                continue
             try:
                 data = response.json()
             except ValueError:
@@ -1699,6 +1818,9 @@ def _chat(base_url: str, messages: list[dict], max_tokens: int=2048, timeout=Non
                 captured.append(data)
             if response.status_code == 400:
                 message = response.text
+                if ('too many states' in message.lower() or 'invalid_argument' in message.lower()) and (body.get('response_format') or {}).get('type') == 'json_schema':
+                    body = dict(body, response_format={'type': 'json_object'})
+                    continue
                 capacity = re.search(r'maximum context length is (\d+) tokens', message)
                 prompt_size = re.search(r'prompt contains (?:at least )?(\d+) input tokens', message)
                 input_limit = re.search(r'Input length\s*\((\d+)\)\s+exceeds\s+model.s maximum context length\s*\((\d+)\)', message, re.I)
@@ -1774,12 +1896,7 @@ def _request_legacy(task: str, payload: dict) -> dict:
 
 def _vllm_base_url() -> str:
     configured = os.environ.get('VLLM_BASE_URL') or getattr(settings, 'VLLM_BASE_URL', '')
-    if configured:
-        return configured.rstrip('/')
-    colpali = os.environ.get('COLPALI_BASE_URL') or getattr(settings, 'COLPALI_BASE_URL', '')
-    if colpali and colpali.rstrip('/').endswith('/colpali'):
-        return colpali.rstrip('/')[:-len('/colpali')] + '/v1'
-    return ''
+    return configured.rstrip('/') if configured else ''
 
 def _parse_json_object(content: str) -> dict:
     cleaned = (content or '').strip()
@@ -1791,7 +1908,7 @@ def _parse_json_object(content: str) -> dict:
         if start >= 0 and end > start:
             cleaned = cleaned[start:end + 1]
     try:
-        result = json.loads(cleaned)
+        result = json.loads(cleaned, strict=False)
     except json.JSONDecodeError as exc:
         raise QwenGatewayError(f'Qwen returned invalid JSON: {exc}') from exc
     if not isinstance(result, dict):
@@ -1943,10 +2060,8 @@ class A3ContractPipeline:
         return SimpleNamespace(page_number=page_number, width=width, height=height, image_path=relative_image, blocks=blocks, text='\n\n'.join(b.text for b in blocks))
 DENSE_COLLECTION = 'denso_document_vectors'
 ENTITY_COLLECTION = 'denso_entity_vectors'  # Retired collection; cleanup only, never queried or indexed.
-COLPALI_COLLECTION = 'denso_colpali_visual_patches'
 DENSE_DIM = 1024
 DENSE_WRITE_BATCH = 256
-COLPALI_DIM = 128
 
 @dataclass
 class IndexResult:
@@ -1984,10 +2099,8 @@ class IndexResult:
                    tuple(dict.fromkeys(pid for result in results for pid in result.point_ids)))
 
     def apply_to(self, run, branch):
-        if branch not in {'dense', 'colpali'}:
+        if branch != 'dense':
             raise ValueError('Unknown index branch')
-        if branch == 'colpali' and hasattr(run, 'structure'):
-            run.structure['colpali_point_ids'] = list(self.point_ids)
         fields = (f'{branch}_index_status', f'{branch}_points_count', f'{branch}_index_error')
         for field, value in zip(fields, (self.status, self.indexed_count, self.error)):
             setattr(run, field, value)
@@ -2039,11 +2152,12 @@ class PlanAQdrantClient:
             if qdrant_url:
                 candidate_urls = [qdrant_url]
                 if 'qdrant:' in qdrant_url:
-                    candidate_urls.append('http://127.0.0.1:6333')
+                    candidate_urls.extend(['http://127.0.0.1:6335', 'http://127.0.0.1:6333'])
                 for test_url in candidate_urls:
                     try:
                         c = QdrantClient(url=test_url, api_key=os.environ.get('QDRANT_API_KEY') or None,
-                            timeout=max(1, int(os.environ.get('QDRANT_TIMEOUT_SECONDS', '60'))))
+                            timeout=max(1, int(os.environ.get('QDRANT_TIMEOUT_SECONDS', '60'))),
+                            check_compatibility=False)
                         c.get_collections()
                         client = c
                         break
@@ -2145,102 +2259,6 @@ class PlanACollectionIndexer:
         except Exception as exc:
             return IndexResult('FAILED', error=str(exc))
 
-    def index_colpali(self, run, *, page_number=None, visuals=None,skip_existing=False) -> IndexResult:
-        if not getattr(settings, 'COLPALI_ENABLED', True):
-            return IndexResult('SKIPPED')
-        base_url = self._colpali_url()
-        if not base_url:
-            return IndexResult('SKIPPED', error='COLPALI_BASE_URL is not configured')
-        written_ids = [];inventory_verified=False
-        try:
-            from ai.ai_extract.services.inference_runtime_service import PipelineProgress
-            progress = PipelineProgress(run.id)
-            from qdrant_client.models import Distance, MultiVectorComparator, MultiVectorConfig, PointStruct, VectorParams
-            # Page writes use deterministic IDs; never delete earlier pages or
-            # the previous usable version index during a partial extraction.
-            pending_points = []
-            errors = []
-            from .layout_extractor import visual_sources
-            if visuals is None:
-                with progress.stage('colpali_sources', page=page_number):
-                    visuals = list(visual_sources(run, page_number=page_number))
-            visuals=[v for v in visuals if page_number is None or v.page.page_number==page_number]
-            if not visuals:return IndexResult('SKIPPED',error='No confirmed figure blocks are available for ColPali')
-            identities=[v.block.pk for v in visuals if v.block is not None]
-            if len(set(identities))!=len(identities):raise ValueError('Duplicate ColPali source block IDs')
-            with progress.stage('colpali_schema', page=page_number):
-                self._ensure_collection(COLPALI_COLLECTION, VectorParams(size=COLPALI_DIM, distance=Distance.COSINE, multivector_config=MultiVectorConfig(comparator=MultiVectorComparator.MAX_SIM)), expected_size=COLPALI_DIM, require_multivector=True)
-            from .layout_extractor import colpali_point_id
-            existing={}
-            if skip_existing:
-                ids=[colpali_point_id(run.id,v.page.id,v.block.pk) for v in visuals if v.block is not None]
-                for offset in range(0,len(ids),64):
-                    existing.update({str(p.id):p.payload for p in self.client.retrieve(
-                        collection_name=COLPALI_COLLECTION,ids=ids[offset:offset+64],with_payload=True,with_vectors=False)})
-                inventory_verified=True
-            for visual in visuals:
-                page = visual.page
-                if page_number is not None and page.page_number != page_number:
-                    continue
-                if visual.block is None or visual.block.layout_type != 'figure':
-                    errors.append(f'page {page.page_number}: expected a confirmed figure block')
-                    continue
-                image_path = Path(settings.MEDIA_ROOT) / visual.image_path
-                if not image_path.exists():
-                    errors.append(f'page {page.page_number}: image is missing')
-                    continue
-                try:
-                    image_bytes=image_path.read_bytes()
-                    image_id=colpali_point_id(run.id,page.id,visual.block.pk)
-                    image_sha256=hashlib.sha256(image_bytes).hexdigest()
-                    stored=existing.get(image_id) or {}
-                    if skip_existing:
-                        expected=dict(source_app='contract_dl',company_id=run.version.contract.company_id,
-                            contract_id=run.version.contract.id,version_id=run.version_id,
-                            contract_dl_run_id=run.id,visual_block_id=visual.block.pk,
-                            image_id=image_id,image_sha256=image_sha256,visual_scope='figure',
-                            embedding_model='vidore/colpali-v1.2')
-                        if all(stored.get(k)==v for k,v in expected.items()):
-                            written_ids.append(image_id)
-                            continue
-                    image_base64 = base64.b64encode(image_bytes).decode('ascii')
-                    with progress.stage('colpali_embed', page=page.page_number):
-                        response = requests.post(f'{base_url}/embed_page', json={'image_base64': image_base64}, headers=NGROK_HEADERS, timeout=(5,180))
-                        response.raise_for_status()
-                        embeddings = response.json().get('embeddings', [])
-                    if not embeddings or any((len(vector) != COLPALI_DIM
-                            or any(isinstance(x,bool) or not math.isfinite(float(x)) for x in vector)) for vector in embeddings):
-                        raise ValueError('invalid 128-dimensional multi-vector response')
-                    payload = self._payload(run, page, visual.block, visual.block.text)
-                    payload.update(image_path=visual.image_path,image_id=image_id,image_sha256=image_sha256,
-                                   embedding_model='vidore/colpali-v1.2',
-                                   has_image=True, visual_block_id=visual.block.pk,
-                                   visual_node_id=f'layout-block:{page.page_number}:block:{visual.block.pk}',
-                                   visual_scope='figure',
-                                   image_url=f"/{settings.MEDIA_URL.strip('/')}/{visual.image_path}")
-                    pending_points.append(PointStruct(id=image_id, vector=embeddings, payload=payload))
-                    if len(pending_points) >= 5:
-                        with progress.stage('qdrant_colpali_write', page=page_number, points=len(pending_points)):
-                            self.client.upsert(collection_name=COLPALI_COLLECTION, points=pending_points, wait=True)
-                        written_ids.extend(str(point.id) for point in pending_points)
-                        pending_points = []
-                except Exception as exc:
-                    errors.append(f'page {page.page_number}: {exc}')
-            if pending_points:
-                with progress.stage('qdrant_colpali_write', page=page_number, points=len(pending_points)):
-                    self.client.upsert(collection_name=COLPALI_COLLECTION, points=pending_points, wait=True)
-                written_ids.extend(str(point.id) for point in pending_points)
-            indexed_count = len(written_ids)
-            if indexed_count and errors:
-                return IndexResult('PARTIAL', indexed_count, '; '.join(errors), tuple(written_ids),verified_inventory=inventory_verified)
-            if errors:
-                return IndexResult('FAILED', error='; '.join(errors),verified_inventory=inventory_verified)
-            if not indexed_count:
-                return IndexResult('SKIPPED', error='No confirmed figure blocks are available for ColPali')
-            return IndexResult('COMPLETED', indexed_count, point_ids=tuple(written_ids),verified_inventory=inventory_verified)
-        except Exception as exc:
-            return IndexResult('PARTIAL' if written_ids else 'FAILED', len(written_ids), str(exc), tuple(written_ids),verified_inventory=inventory_verified)
-
     def _ensure_collection(self, name, vector_config, expected_size: int, require_multivector: bool) -> None:
         existing = {collection.name for collection in self.client.get_collections().collections}
         if name not in existing:
@@ -2254,13 +2272,13 @@ class PlanACollectionIndexer:
             raise ValueError(f'Qdrant collection {name} has incompatible schema (size={size}, multivector={bool(multivector)})')
 
     def delete_contract_points(self, company_id, contract_id) -> dict:
-        """Remove every vector of one contract (all versions and runs) from the dense, ColPali and entity collections."""
+        """Remove every vector of one contract (all versions and runs) from the dense and entity collections."""
         from qdrant_client.models import FieldCondition, Filter, MatchValue
         must = [FieldCondition(key=key, match=MatchValue(value=value)) for key, value in dict(
             source_app='contract_dl', company_id=company_id, contract_id=contract_id).items()]
         existing = {item.name for item in self.client.get_collections().collections}
         result = {}
-        for collection in (DENSE_COLLECTION, COLPALI_COLLECTION, ENTITY_COLLECTION):
+        for collection in (DENSE_COLLECTION, ENTITY_COLLECTION):
             if collection not in existing:
                 result[collection] = 'not_created'
                 continue
@@ -2272,40 +2290,32 @@ class PlanACollectionIndexer:
         from qdrant_client.models import FieldCondition, Filter, MatchValue
         self.client.delete(collection_name=collection_name, points_selector=Filter(must=[FieldCondition(key='source_app', match=MatchValue(value='contract_dl')), FieldCondition(key='version_id', match=MatchValue(value=version_id))]), wait=True)
 
-    def prune_old_run_points(self, run,*,branches=('dense','colpali')):
+    def prune_old_run_points(self, run, *, branches=('dense',)):
         """Retire only older derived vectors after their replacement branch succeeds."""
         from .gliner_entity_service import source_retrieval_eligible
         from qdrant_client.models import Filter,FieldCondition,MatchValue,Range,HasIdCondition
-        if run.status!='COMPLETED':return dict(dense='skipped',colpali='skipped')
+        if run.status!='COMPLETED':return dict(dense='skipped')
         contract=run.version.contract
         base=[FieldCondition(key=key,match=MatchValue(value=value)) for key,value in dict(
             source_app='contract_dl',company_id=contract.company_id,contract_id=contract.pk,version_id=run.version_id).items()]
         conditions=base+[FieldCondition(key='contract_dl_run_id',range=Range(lt=run.pk))]
         existing={item.name for item in self.client.get_collections().collections}
         result={}
-        no_figures=not any(leaf.get('layout_type')=='figure' for leaf in (run.structure or {}).get('leaves',[]))
-        collections=[('dense',DENSE_COLLECTION),('colpali',COLPALI_COLLECTION)]
-        for branch,collection in collections:
-            if branch not in branches:continue
-            status=getattr(run,branch+'_index_status','PENDING')
-            ready=status=='COMPLETED' or branch=='colpali' and status=='SKIPPED' and no_figures
-            if not ready:result[branch]='skipped'
-            elif collection not in existing:result[branch]='not_created'
+        if 'dense' in branches:
+            status=getattr(run,'dense_index_status','PENDING')
+            if status!='COMPLETED':result['dense']='skipped'
+            elif DENSE_COLLECTION not in existing:result['dense']='not_created'
             else:
                 try:
-                    self.client.delete(collection_name=collection,points_selector=Filter(must=conditions),wait=True)
-                    if branch=='dense':
-                        ids=[str(uuid5(NAMESPACE_URL,f"contract-dl:dense:{run.pk}:{leaf['chunk_id']}"))
-                             for leaf in (run.structure or {}).get('leaves',[])
-                             if source_retrieval_eligible(leaf)]
-                    else:ids=run.structure.get('colpali_point_ids',[]) if branch=='colpali' else []
-                    tracked=branch=='dense' or branch=='colpali' and len(ids)==getattr(run,'colpali_points_count',0)
-                    if tracked:
-                        self.client.delete(collection_name=collection,points_selector=Filter(
-                            must=base+[FieldCondition(key='contract_dl_run_id',match=MatchValue(value=run.pk))],
-                            must_not=[HasIdCondition(has_id=ids)] if ids else None),wait=True)
-                    result[branch]='completed'
-                except Exception as error:result[branch]='failed:'+type(error).__name__
+                    self.client.delete(collection_name=DENSE_COLLECTION,points_selector=Filter(must=conditions),wait=True)
+                    ids=[str(uuid5(NAMESPACE_URL,f"contract-dl:dense:{run.pk}:{leaf['chunk_id']}"))
+                         for leaf in (run.structure or {}).get('leaves',[])
+                         if source_retrieval_eligible(leaf)]
+                    self.client.delete(collection_name=DENSE_COLLECTION,points_selector=Filter(
+                        must=base+[FieldCondition(key='contract_dl_run_id',match=MatchValue(value=run.pk))],
+                        must_not=[HasIdCondition(has_id=ids)] if ids else None),wait=True)
+                    result['dense']='completed'
+                except Exception as error:result['dense']='failed:'+type(error).__name__
         if ('dense' in branches and run.dense_index_status=='COMPLETED'
                 and run.structure.get('graph_index',{}).get('status')=='ready' and ENTITY_COLLECTION in existing):
             try:
@@ -2318,17 +2328,7 @@ class PlanACollectionIndexer:
     @staticmethod
     def _payload(run, page, block, text: str) -> dict:
         contract = run.version.contract
-        return {'source_app': 'contract_dl', 'contract_dl_run_id': run.id, 'document_id': f'contract-version-{run.version_id}', 'contract_id': contract.id, 'company_id': contract.company_id, 'version_id': run.version_id, 'document_title': contract.title, 'original_name': contract.title, 'doc_code': contract.contract_code, 'category': 'contract', 'page_number': page.page_number, 'chunk_id': block.id if block else page.id, 'layout_type': block.layout_type if block else 'colpali_full_page_vlm', 'text': text, 'content': text, 'bbox': block.bbox if block else [0, 0, 1000, 1000], 'structure_metadata': block.structure_metadata if block else {}, 'has_image': bool(page.image_path), 'image_url': f"/{settings.MEDIA_URL.strip('/')}/{page.image_path}" if page.image_path else ''}
-
-    @staticmethod
-    def _colpali_url() -> str:
-        if not getattr(settings, 'COLPALI_ENABLED', True):
-            return ''
-        configured = os.environ.get('COLPALI_BASE_URL') or getattr(settings, 'COLPALI_BASE_URL', '')
-        if configured:
-            return configured.rstrip('/')
-        vllm_url = os.environ.get('VLLM_BASE_URL') or getattr(settings, 'VLLM_BASE_URL', '')
-        return vllm_url.rstrip('/').removesuffix('/v1') + '/colpali' if vllm_url else ''
+        return {'source_app': 'contract_dl', 'contract_dl_run_id': run.id, 'document_id': f'contract-version-{run.version_id}', 'contract_id': contract.id, 'company_id': contract.company_id, 'version_id': run.version_id, 'document_title': contract.title, 'original_name': contract.title, 'doc_code': contract.contract_code, 'category': 'contract', 'page_number': page.page_number, 'chunk_id': block.id if block else page.id, 'layout_type': block.layout_type if block else 'paragraph', 'text': text, 'content': text, 'bbox': block.bbox if block else [0, 0, 1000, 1000], 'structure_metadata': block.structure_metadata if block else {}, 'has_image': bool(page.image_path), 'image_url': f"/{settings.MEDIA_URL.strip('/')}/{page.image_path}" if page.image_path else ''}
 
 class HybridBackend:
     _rerank_runtime = None
@@ -2401,35 +2401,6 @@ class HybridBackend:
         scoped = Filter(should=scopes)
         return PlanAQdrantClient.get().query_points(collection_name=DENSE_COLLECTION, query=self.embedding([query], purpose='query')[0], query_filter=scoped, limit=60, with_payload=True).points
 
-    def colpali_knowledge(self, query, versions, runs):
-        """One visual search across the same authorized document corpus."""
-        from qdrant_client.models import Filter, FieldCondition, MatchValue
-        scopes = [self.scope_filter(version, runs[version.pk]) for version in versions if version.pk in runs]
-        if not scopes:
-            return []
-        return PlanAQdrantClient.get().query_points(collection_name=COLPALI_COLLECTION,
-            query=self.colpali_embedding(query), query_filter=Filter(should=scopes,
-                must=[FieldCondition(key='visual_scope', match=MatchValue(value='figure'))]), limit=20, with_payload=True).points
-
-    def colpali_embedding(self, query):
-        base = PlanACollectionIndexer._colpali_url()
-        if not base:
-            raise RuntimeError('ColPali is not configured')
-        from ai.ai_extract.retrieval import cached_inference, cache_inference
-        identity = [base, 'vidore/colpali-v1.2', query, getattr(settings, 'A2_INFERENCE_CACHE_VERSION', '1')]
-        enabled = getattr(settings, 'A2_INFERENCE_CACHE_ENABLED', False)
-        cached = cached_inference('colpali-query', identity) if enabled else None
-        if cached is not None:
-            return cached
-        response = requests.post(base + '/embed_query', json={'query': query}, headers=NGROK_HEADERS, timeout=30)
-        response.raise_for_status()
-        vector = response.json()['embeddings']
-        if not vector or any((len(v) != 128 for v in vector)):
-            raise ValueError('Invalid ColPali query vector')
-        if enabled:
-            cache_inference('colpali-query', identity, vector)
-        return vector
-
     def rerank_many(self, groups):
         """Deduplicate model pairs across questions, preserving each source binding."""
         if not getattr(settings, 'A2_BATCH_RERANK', False):
@@ -2472,14 +2443,6 @@ class HybridBackend:
                        key=lambda c: c['neural_logit'], reverse=True)
                 for (_, candidates), indexes in zip(groups, bindings)]
 
-    def colpali(self, query, version, run_id):
-        from qdrant_client.models import Filter, FieldCondition, MatchValue
-        client = PlanAQdrantClient.get()
-        vector = self.colpali_embedding(query)
-        scope = Filter(must=[self.scope_filter(version, run_id),
-                            FieldCondition(key='visual_scope', match=MatchValue(value='figure'))])
-        return client.query_points(collection_name=COLPALI_COLLECTION, query=vector, query_filter=scope, limit=8, with_payload=True).points
-
     def rerank(self, query, candidates):
         passages = [evidence_window(query, ' > '.join(c.get('heading_path', [])) + '\n' + c['text'] + '\n' + c.get('visual_retrieval_text',''), 2200) for c in candidates]
         url = getattr(settings, 'RAG_INFERENCE_URL', '').rstrip('/')
@@ -2507,60 +2470,14 @@ class HybridBackend:
         return sorted(result, key=lambda c: c['neural_logit'], reverse=True)
 
 def hydrate(points, leaves, version, run_id, visual=False, query='', visual_chunk_limit=3):
-    """Resolve current sources; visual hits retain figure rank, not leaf ordinal.
-
-    Select bounded verbatim chunks within each ColPali figure using BM25. If
-    lexical matching is absent, keep a bounded source-order sample so that
-    the visual branch can still supply image evidence to Qwen.
-    """
-    result, seen, seen_pages = ([], set(), set())
-    by_page = defaultdict(list)
-    if visual:
-        if visual_chunk_limit < 1:
-            raise ValueError('Visual chunk limit must be positive')
-        for leaf in leaves:
-            by_page[leaf.get('page_number')].append(leaf)
-    for page_rank, point in enumerate(points, 1):
+    """Resolve current scoped sources from dense Qdrant points."""
+    result, seen = ([], set())
+    for point in points:
         p = point.payload or {}
-        if p.get('source_kind')=='entity':continue
+        if p.get('source_kind') == 'entity':
+            continue
         scope = dict(source_app='contract_dl', company_id=version.contract.company_id, contract_id=version.contract_id, version_id=version.pk, contract_dl_run_id=run_id)
         if any((p.get(k) != v for k, v in scope.items())):
-            continue
-        if visual:
-            if p.get('visual_scope') != 'figure' or p.get('visual_block_id') is None:
-                continue
-            page_number = p.get('page_number')
-            page_key = (page_number, p.get('visual_block_id'))
-            if page_number is None or page_key in seen_pages:
-                continue
-            seen_pages.add(page_key)
-            page_leaves = by_page.get(page_number, [])
-            if p.get('visual_block_id') is not None:
-                page_leaves = [leaf for leaf in page_leaves if leaf.get('source_chunk_id') == f"block:{p['visual_block_id']}"]
-            originals = {leaf['chunk_id']: leaf for leaf in page_leaves}
-            ranked = lexical_search(query, [dict(leaf, text=' > '.join(leaf.get('heading_path', [])) + '\n' + leaf['text']) for leaf in page_leaves], limit=visual_chunk_limit)
-            selected = [originals[item['chunk_id']] for item in ranked]
-            chosen = {leaf['chunk_id'] for leaf in selected}
-            for leaf in page_leaves:
-                if len(selected) >= visual_chunk_limit:
-                    break
-                if leaf['chunk_id'] not in chosen:
-                    selected.append(leaf)
-                    chosen.add(leaf['chunk_id'])
-            for within_page_rank, leaf in enumerate(selected, 1):
-                if leaf['chunk_id'] not in seen:
-                    region=(leaf.get('structure_metadata') or {}).get('surya_region_id')
-                    children=[child.get('text','') for child in by_page.get(page_number,[])
-                        if region and (child.get('structure_metadata') or {}).get('surya_parent_region_id')==region
-                        and (child.get('structure_metadata') or {}).get('source_parent_status')!='unresolved'
-                        and child.get('text','').strip() and not child.get('retrieval_excluded')]
-                    result.append(dict(leaf, image_path=p['image_path'], page_image_path=leaf.get('page_image_path', ''),
-                                       bbox=p.get('bbox', leaf.get('bbox')), visual_block_id=p['visual_block_id'],
-                                       colpali_point_id=str(point.id), visual_node_id=p.get('visual_node_id'),
-                                       visual_retrieval_text='\n'.join(children),
-                                       vector_rank_score=float(point.score), colpali_page_rank=page_rank,
-                                       colpali_page_score=float(point.score), colpali_chunk_rank=within_page_rank))
-                    seen.add(leaf['chunk_id'])
             continue
         for leaf in leaves:
             if leaf['chunk_id'] == p['leaf_id'] if p.get('leaf_id') else leaf.get('source_chunk_id') == f"block:{p.get('chunk_id')}":
@@ -2580,29 +2497,22 @@ def retrieve_hybrid_candidates(query, tree, version, backend=None):
     run = layout_repository.latest_run(version, completed=True)
     if run and getattr(settings, 'A3_HYBRID_ENABLED', True):
         # Finish Qdrant/Pydantic imports before concurrent branches enter them.
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = {}
-            for name in ('dense', 'colpali'):
-                index_status = getattr(run, f'{name}_index_status', None)
-                if index_status is not None and index_status != 'COMPLETED':
-                    diagnostics[name] = dict(state='not_indexed', candidates=0, index_status=index_status)
-                    continue
-                futures[name] = executor.submit(getattr(backend, name), query, version, run.pk)
-            for name, future in futures.items():
-                try:
-                    streams[name] = hydrate(future.result(), tree['leaves'], version, run.pk, name == 'colpali', query=query)
-                    diagnostics[name] = {'state': 'ready' if streams[name] else 'empty', 'candidates': len(streams[name])}
-                    if name == 'colpali':
-                        diagnostics[name].update(rank_unit='page', chunks_per_page_limit=3, pages_selected=len({leaf['page_number'] for leaf in streams[name]}))
-                except Exception as error:
-                    diagnostics[name] = {'state': 'unavailable', 'error_type': type(error).__name__, 'candidates': 0}
+        import qdrant_client.models
+        index_status = getattr(run, 'dense_index_status', None)
+        if index_status is not None and index_status != 'COMPLETED':
+            diagnostics['dense'] = dict(state='not_indexed', candidates=0, index_status=index_status)
+        else:
+            try:
+                streams['dense'] = hydrate(backend.dense(query, version, run.pk), tree['leaves'], version, run.pk, False, query=query)
+                diagnostics['dense'] = {'state': 'ready' if streams['dense'] else 'empty', 'candidates': len(streams['dense'])}
+            except Exception as error:
+                diagnostics['dense'] = {'state': 'unavailable', 'error_type': type(error).__name__, 'candidates': 0}
     else:
-        for name in ('dense', 'colpali'):
-            diagnostics[name] = {'state': 'not_indexed' if not run else 'disabled', 'candidates': 0}
+        diagnostics['dense'] = {'state': 'not_indexed' if not run else 'disabled', 'candidates': 0}
     policy = query_policy(query)
     candidates = LexicalOnlyReranker.reciprocal_rank_fusion(streams, weights=policy['weights'])[:30]
     coverage = dict(
-        retrieval_mode='hybrid' if any(streams.get(n) for n in ('dense', 'colpali')) else 'lexical_structural',
+        retrieval_mode='hybrid' if streams.get('dense') else 'lexical_structural',
         retrieval_streams=diagnostics, query_intent=policy['intent'], fusion='equal_weight_rrf',
         fusion_policy=policy['version'], fusion_weights={name: policy['weights'].get(name, 1) for name in streams},
         retrieval_latency_ms=round((time.perf_counter() - started) * 1000, 2),
@@ -2612,6 +2522,44 @@ def retrieve_hybrid_candidates(query, tree, version, backend=None):
 
 # Query-gated neighbours (shared entity, similarity, spatial) a document's seeds may send to the reranker.
 OPTIONAL_NEIGHBOUR_LIMIT = 20
+
+
+def confirm_described_references(tree, checks, request_model=None):
+    """Generator verdict on numberless reference edges (seed, target): the confirmed pairs and a state."""
+    from .gliner_entity_service import CHECKED_LINK_METHODS
+    leaves={l['chunk_id']:l for l in tree['leaves']}
+    kg = tree.get('knowledge_graph') or {}
+    all_proposals = []
+    for key in ('layout_references', 'document_relations'):
+        all_proposals.extend((kg.get(key) or {}).get('reference_proposals', []))
+    proposals={(p['from_id'],p['to_id']):p for p in all_proposals if p.get('link_method') in CHECKED_LINK_METHODS}
+    pairs=[]
+    for index,(seed,target) in enumerate(checks):
+        proposal=proposals.get((seed,target))
+        if proposal and seed in leaves and target in leaves:
+            text=leaves[seed]['text']
+            start=text.rfind('. ',0,proposal['from_char_start'])+1
+            end=text.find('. ',proposal['from_char_end'])
+            pairs.append(dict(id=str(index),sentence=text[start:end+1 if end>=0 else len(text)].strip()[:1200],
+                              expression=proposal['from_quote'],passage=leaves[target]['text'][:1500]))
+    if not pairs:
+        return set(),'no_proposal'
+    from ai.ai_extract.retrieval import cached_inference, cache_inference
+    enabled=getattr(settings,'A2_INFERENCE_CACHE_ENABLED',False)
+    decisions,failed=[],0
+    for pair in pairs:
+        identity=[_vllm_base_url(),getattr(settings,'QWEN_MODEL_ID',DEFAULT_MODEL),pair,'reference-check-v2-single']
+        cached=cached_inference('reference-check',identity) if enabled else None
+        try:
+            verdict=cached if cached is not None else (request_model or request_qwen)('reference_check',dict(pairs=[pair]))['decisions']
+        except (QwenGatewayError,KeyError,TypeError):
+            failed+=1
+            continue
+        if enabled and cached is None:
+            cache_inference('reference-check',identity,verdict)
+        decisions+=[d for d in verdict if str(d.get('id'))==pair['id']]
+    state='ready' if not failed else 'unavailable' if failed==len(pairs) else 'partial'
+    return {checks[int(d['id'])] for d in decisions if d['refers']},state
 
 
 def expand_retrieval_context(query, tree, version, candidates, coverage, backend=None):
@@ -2650,6 +2598,16 @@ def expand_retrieval_context(query, tree, version, candidates, coverage, backend
                               if 'graph_related_chunk_ids' in l else l for l in tree['leaves']])
         graph_diagnostics=dict(graph_diagnostics,similarity_query_gate=state,
                                similarity_candidates=len(optional_ids),similarity_omitted=len(rejected))
+    checks=[(leaf['chunk_id'],target) for leaf in tree['leaves'] for target in leaf.get('graph_described_reference_chunk_ids',[])
+            if target not in {c['chunk_id'] for c in candidates}]
+    if checks:
+        confirmed,state=confirm_described_references(tree,checks)
+        refused={pair for pair in checks if pair not in confirmed}
+        tree=dict(tree,leaves=[dict(l,graph_related_chunk_ids=[i for i in l.get('graph_related_chunk_ids',[])
+                                                              if (l['chunk_id'],i) not in refused])
+                              if 'graph_related_chunk_ids' in l else l for l in tree['leaves']])
+        graph_diagnostics=dict(graph_diagnostics,described_reference_check=state,
+                               described_reference_candidates=len(checks),described_reference_omitted=len(refused))
     selected, structural_coverage = structural_retrieve(query, tree, seeds=seeds)
     if (tree.get('contract_clauses') or {}).get('status')=='complete':
         selected=[dict(item,contract_document=True) for item in selected]
@@ -2664,15 +2622,57 @@ def expand_retrieval_context(query, tree, version, candidates, coverage, backend
     return selected, coverage
 
 
+LANGUAGE_NAMES = dict(en='English', vi='Vietnamese', it='Italian', fr='French', de='German', ja='Japanese', zh='Chinese')
+
+
+def query_in_document_language(query, tree):
+    """Translate the query into the document's main language when the two differ."""
+    base_url = _vllm_base_url()
+    if not getattr(settings, 'A2_TRANSLATE_QUERY', True) or not base_url:
+        return None
+    try:
+        from .ocr_service import language
+        weights = defaultdict(int)
+        for leaf in tree.get('leaves', []):
+            code = language(leaf['text'][:400])
+            if code:
+                weights[code] += len(leaf['text'])
+        source = language(query)
+    except (ImportError, OSError, ValueError):
+        return None
+    target = max(weights, key=weights.get) if weights else None
+    if not source or not target or source == target:
+        return None
+    from ai.ai_extract.retrieval import cached_inference, cache_inference
+    enabled = getattr(settings, 'A2_INFERENCE_CACHE_ENABLED', False)
+    identity = [base_url, getattr(settings, 'QWEN_MODEL_ID', DEFAULT_MODEL), query, target, 'query-translation-v1']
+    cached = cached_inference('query-translation', identity) if enabled else None
+    if cached is not None:
+        return cached
+    try:
+        text = _chat(base_url, [dict(role='system', content=(
+            f'Translate the user question into {LANGUAGE_NAMES.get(target, target)} for searching technical documents. '
+            'Keep product names, model codes, numbers and units exactly. Output only the translation.')),
+            dict(role='user', content=query)], max_tokens=200).strip()
+    except (QwenGatewayError, requests.RequestException, KeyError):
+        return None
+    if not text:
+        return None
+    if enabled:
+        cache_inference('query-translation', identity, text)
+    return text
+
+
 def retrieve_hybrid(query, tree, version, backend=None, queries=None):
     """Single-document retrieval retains its own rerank and context expansion."""
     backend = backend or HybridBackend()
     started = time.perf_counter()
     merged, plans = {}, []
+    translated = query_in_document_language(query, tree)
     # Finish embedding searches before reranking so a small GPU does not reload
     # BGE-M3 and the reranker alternately for every subquestion.
     searches=[(q,*retrieve_hybrid_candidates(q,tree,version,backend))
-              for q in dict.fromkeys([query,*(queries or [])])]
+              for q in dict.fromkeys([q for q in [query, translated, *(queries or [])] if q])]
     for search_query,candidates,current in searches:
         try:
             if not getattr(settings, 'A3_HYBRID_ENABLED', True):
@@ -2783,15 +2783,15 @@ class WorkflowBusyError(RuntimeError):
 
 
 class LayoutExtractionService:
-    pipeline_name = 'plan-a-surya-colpali'
+    pipeline_name = 'plan-a-surya-dense'
 
-    def extract_version(self, version, *, force_ocr=False, defer_colpali=True) -> LayoutExtractionRun:
+    def extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
         with layout_repository.workflow_slot() as available:
             if not available:
                 raise WorkflowBusyError('AI Extract is processing extraction or entity identity; retry after the current document.')
-            return self._extract_version(version,force_ocr=force_ocr,defer_colpali=defer_colpali)
+            return self._extract_version(version, force_ocr=force_ocr, ocr_only=ocr_only)
 
-    def _extract_version(self, version, *, force_ocr=False, defer_colpali=True) -> LayoutExtractionRun:
+    def _extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
         contract_file = layout_repository.latest_file(version)
         if not contract_file or not contract_file.file_path:
             raise ValueError('No file is available for this contract version.')
@@ -2804,7 +2804,6 @@ class LayoutExtractionService:
             processing = tree.get('processing', {})
             if (processing.get('phase') == 'graph_publication_failed'
                     and processing.get('force_ocr') is force_ocr
-                    and processing.get('defer_colpali') is defer_colpali
                     and not processing.get('failed_pages')
                     and previous.dense_index_status == 'COMPLETED'
                     and len(processing.get('pages', [])) == previous.total_pages
@@ -2813,7 +2812,7 @@ class LayoutExtractionService:
                 if source_fingerprint(layout_repository.structure_records(previous)) == tree['source_fingerprint']:
                     from ai.ai_extract.services.document_graph_service import sync_graph
                     from ai.ai_extract.services.layout_service import PageExtractionSession
-                    session = PageExtractionSession(previous, force_ocr=force_ocr, defer_colpali=defer_colpali)
+                    session = PageExtractionSession(previous, force_ocr=force_ocr)
                     session.page_states = processing['pages']
                     session.expected_pages = processing.get('pages_total')
                     session.progress.emit('neo4j_resume', 'started', pages=previous.total_pages)
@@ -2836,13 +2835,16 @@ class LayoutExtractionService:
                 handle.write(decrypted_bytes)
             pipeline = A3ContractPipeline()
             from ai.ai_extract.services.layout_service import PageExtractionSession
-            with PageExtractionSession(run,force_ocr=force_ocr,defer_colpali=defer_colpali) as session:
+            with PageExtractionSession(run, force_ocr=force_ocr) as session:
                 result = pipeline.extract(temporary_path, document_key=f'contract_run_{run.id}',
                     on_page=session.process_page, on_page_image=session.start_page_image,
                     on_page_error=session.fail_page,force_ocr=force_ocr,retain_pages=False)
                 if not getattr(result,'page_count',len(result.pages)) and not session.failed_pages:
                     raise ValueError('PlanA pipeline returned no document pages.')
-                session.finish()
+                if ocr_only and not session.failed_pages:
+                    session._save_progress('ocr_complete')
+                else:
+                    session.finish()
             return run
         except Exception as exc:
             progress.emit('pipeline', 'failed', error_type=type(exc).__name__)
@@ -2859,44 +2861,20 @@ class LayoutExtractionService:
                     pass
 
     def _index_plan_a_collections(self, run: LayoutExtractionRun, *, dense_only=False) -> None:
-        """Index the Surya text branch and ColPali visual branch concurrently.
-
-        Index failures are recorded independently and never discard the page/layout
-        extraction that has already completed successfully.
-        """
-        if dense_only:
-            run.dense_index_status='RUNNING'
-            run.dense_index_error=''
-            layout_repository.save_run(run,['dense_index_status','dense_index_error'])
-            indexed_run=layout_repository.indexed_run(run)
-            result=IndexResult.capture(lambda:PlanACollectionIndexer().index_dense(indexed_run,replace_existing=False))
-            layout_repository.save_run(run,result.apply_to(run,'dense'))
-            from .layout_service import retire_superseded_artifacts
-            retire_superseded_artifacts(run)
-            return
+        """Index the dense text branch."""
         run.dense_index_status = 'RUNNING'
-        run.colpali_index_status = 'RUNNING'
         run.dense_index_error = ''
-        run.colpali_index_error = ''
-        layout_repository.save_run(run, ['dense_index_status', 'colpali_index_status', 'dense_index_error', 'colpali_index_error'])
-        try:
-            indexer = PlanACollectionIndexer()
-            indexed_run = layout_repository.indexed_run(run)
-            with ThreadPoolExecutor(max_workers=2, thread_name_prefix='plan-a-index') as pool:
-                dense_future = pool.submit(IndexResult.capture, lambda:indexer.index_dense(indexed_run,replace_existing=False))
-                colpali_future = pool.submit(IndexResult.capture, indexer.index_colpali, indexed_run)
-                dense_result = dense_future.result()
-                colpali_result = colpali_future.result()
-        except Exception as exc:
-            failure = IndexResult('FAILED', error=str(exc))
-            dense_result = failure
-            colpali_result = failure
-        fields = dense_result.apply_to(run, 'dense') + colpali_result.apply_to(run, 'colpali')
-        from .document_graph_service import sync_graph
-        run.structure['graph_index'] = sync_graph(run)
-        layout_repository.save_run(run, [*fields, 'structure'])
-        from .layout_service import retire_superseded_artifacts
-        retire_superseded_artifacts(run)
+        layout_repository.save_run(run, ['dense_index_status', 'dense_index_error'])
+        indexed_run = layout_repository.indexed_run(run)
+        dense_result = IndexResult.capture(lambda: PlanACollectionIndexer().index_dense(indexed_run, replace_existing=False))
+        fields = dense_result.apply_to(run, 'dense')
+        if not dense_only:
+            from .document_graph_service import sync_graph
+            run.structure['graph_index'] = sync_graph(run)
+            fields = [*fields, 'structure']
+        layout_repository.save_run(run, fields)
+        from .layout_service import cleanup_old_run_data
+        cleanup_old_run_data(run)
 
     @staticmethod
     def _physical_path(file_path: str) -> Path:

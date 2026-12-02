@@ -12,6 +12,22 @@ def api_register_company(request):
 
 @api_manager_required
 @service_errors
+def api_update_company(request, company_id):
+    if request.method != 'POST':
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    return respond(request, identity_service.update_company(company_id, user=request.user, data=_body(request)))
+
+@api_manager_required
+@service_errors
+def api_delete_company(request, company_id):
+    if request.method not in ('DELETE', 'POST'):
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    return respond(request, identity_service.delete_company(company_id, user=request.user))
+
+@api_manager_required
+@service_errors
 def api_register_user(request):
     return respond(request, identity_service.register_user(user=request.user, method=request.method, data=_body(request), authorization_headers=_get_headers(request)))
 

@@ -103,7 +103,7 @@ class LayoutExtractionRun(models.Model):
         on_delete=models.CASCADE,
         related_name="layout_extraction_runs",
     )
-    pipeline_name = models.CharField(max_length=100, default="plan-a-surya-colpali")
+    pipeline_name = models.CharField(max_length=100, default="plan-a-surya-dense")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="RUNNING")
     total_pages = models.PositiveIntegerField(default=0)
     total_blocks = models.PositiveIntegerField(default=0)
@@ -113,11 +113,6 @@ class LayoutExtractionRun(models.Model):
     )
     dense_points_count = models.PositiveIntegerField(default=0)
     dense_index_error = models.TextField(blank=True)
-    colpali_index_status = models.CharField(
-        max_length=20, choices=INDEX_STATUS_CHOICES, default="PENDING"
-    )
-    colpali_points_count = models.PositiveIntegerField(default=0)
-    colpali_index_error = models.TextField(blank=True)
     error_message = models.TextField(blank=True)
     started_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(blank=True, null=True)

@@ -73,8 +73,8 @@ class WriteConnectionTests(SimpleTestCase):
     def test_cell_ocr_disagreement_is_kept_with_source_and_warning(self):
         from tempfile import TemporaryDirectory
         from PIL import Image
-        from ai.ai_extract.services.layout_service import refine_page_tables
-        from ai.ai_extract.services.surya_inference_service import TABLE_CELL_POLICY
+        from ai.ai_extract.services.layout_service import extract_page_tables
+        from ai.ai_extract.services.table_lines_service import TABLE_CELL_POLICY
         from ai.ai_extract.services.inference_runtime_service import PipelineProgress
         with TemporaryDirectory() as directory:
             Image.new('RGB',(200,100),'white').save(Path(directory)/'page.png')
@@ -87,7 +87,7 @@ class WriteConnectionTests(SimpleTestCase):
                     source_quotations_covered=0,missing_source_quotations=['32 mm'],structure_warnings=['source_quotations_not_covered_by_cell_ocr']))
             with override_settings(MEDIA_ROOT=directory,RAG_INFERENCE_URL='http://inference'), \
                  patch('requests.post',return_value=Mock(status_code=200,json=Mock(return_value=result))):
-                counts=refine_page_tables(page,PipelineProgress(1))
+                counts=extract_page_tables(page,PipelineProgress(1))
             self.assertEqual(counts['completed'],1)
             self.assertEqual(block.text,'33 mm')
             self.assertEqual(block.structure_metadata['table_original_text'],'32 mm')
@@ -98,8 +98,8 @@ class WriteConnectionTests(SimpleTestCase):
     def test_successful_cell_reconstruction_preserves_source_for_ner_and_embedding(self):
         from tempfile import TemporaryDirectory
         from PIL import Image
-        from ai.ai_extract.services.layout_service import refine_page_tables
-        from ai.ai_extract.services.surya_inference_service import TABLE_CELL_POLICY
+        from ai.ai_extract.services.layout_service import extract_page_tables
+        from ai.ai_extract.services.table_lines_service import TABLE_CELL_POLICY
         from ai.ai_extract.services.inference_runtime_service import PipelineProgress
         with TemporaryDirectory() as directory:
             Image.new('RGB',(200,100),'white').save(Path(directory)/'page.png')
@@ -112,20 +112,20 @@ class WriteConnectionTests(SimpleTestCase):
                 table_structure_review=dict(rows=1,columns=1,image_size=[200,100],source_quotations=1,source_quotations_covered=1))
             with override_settings(MEDIA_ROOT=directory,RAG_INFERENCE_URL='http://inference'), \
                  patch('requests.post',return_value=Mock(status_code=200,json=Mock(return_value=result))):
-                counts=refine_page_tables(page,PipelineProgress(1))
+                counts=extract_page_tables(page,PipelineProgress(1))
             self.assertEqual(counts,dict(completed=1,unresolved=0))
             self.assertEqual((block.text,page.text),(original,original))
             self.assertTrue(block.structure_metadata['table_source_text_retained'])
 
     def test_non_table_markup_is_not_promoted_and_source_text_is_preserved(self):
-        from ai.ai_extract.services.layout_service import refine_page_tables
+        from ai.ai_extract.services.layout_service import extract_page_tables
         from ai.ai_extract.services.inference_runtime_service import PipelineProgress
         for kind in ('list_group','page_header','page_footer','paragraph'):
             block=SimpleNamespace(text='Original source',layout_type=kind,
                 structure_metadata=dict(text_source='surya_ocr',table_rows=[['Candidate']],table_cells=[]))
             page=SimpleNamespace(page_number=1,blocks=[block],text=block.text)
             with self.subTest(kind=kind),patch('requests.post') as post:
-                counts=refine_page_tables(page,PipelineProgress(1))
+                counts=extract_page_tables(page,PipelineProgress(1))
             post.assert_not_called()
             self.assertEqual(counts,dict(completed=0,unresolved=0))
             self.assertEqual(block.text,'Original source')
@@ -148,65 +148,73 @@ class WriteConnectionTests(SimpleTestCase):
                 validate_table_cells(malformed,(200,100))
 
     def test_failed_physical_reconstruction_retains_source_without_candidate_grid(self):
-        from ai.ai_extract.services.layout_service import refine_page_tables
+        from ai.ai_extract.services.layout_service import extract_page_tables
         from ai.ai_extract.services.inference_runtime_service import PipelineProgress
         block=SimpleNamespace(text='Original OCR',layout_type='table',bbox=[0,0,1000,1000],
             structure_metadata=dict(text_source='surya_ocr',structure_image_path='../outside.png',
                 table_rows=[['Candidate']],table_cells=[dict(text='Candidate')]))
         page=SimpleNamespace(page_number=1,blocks=[block],text=block.text)
         with override_settings(MEDIA_ROOT=Path('/private/media')):
-            counts=refine_page_tables(page,PipelineProgress(1))
+            counts=extract_page_tables(page,PipelineProgress(1))
         self.assertEqual(counts,dict(completed=0,unresolved=1))
         self.assertEqual(block.text,'')
         self.assertEqual(block.structure_metadata['table_original_text'],'Original OCR')
         self.assertEqual(block.structure_metadata['table_structure_status'],'unresolved')
         self.assertNotIn('table_cells',block.structure_metadata)
 
-    def test_extraction_entry_defers_colpali_by_default(self):
+    def test_extraction_entry_defaults_to_non_forced_ocr(self):
         from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService
         service=LayoutExtractionService();version=object()
         with patch('ai.ai_extract.repositories.layout_repository.workflow_slot',return_value=nullcontext(True)), \
              patch.object(service,'_extract_version') as extract:
             service.extract_version(version)
-        extract.assert_called_once_with(version,force_ocr=False,defer_colpali=True)
+        extract.assert_called_once_with(version,force_ocr=False,ocr_only=False)
     def test_references_run_after_identity_and_before_graph_publication(self):
-        from ai.ai_extract.services.layout_service import prepare_document
+        from ai.ai_extract.services.layout_service import analyze_document
         from ai.ai_extract.services.inference_runtime_service import PipelineProgress
         tree=dict(source_fingerprint='source',leaves=[])
-        run=SimpleNamespace(id=1,total_pages=2,structure=tree)
+        run=SimpleNamespace(id=1,total_pages=2,structure=tree,version=None)
         events=[]
         def reading(run):
             events.append('reading')
             tree['reading_analysis']=dict(status='complete',source_ids=[])
-        def extract(tree):
-            events.append('entities')
-            return dict(status='complete',entities=[],relations=[],source_relations=[],
-                source_coverage=dict(completed_ids=[]))
+        table=dict(from_id='a',to_id='t',kind='references',reference_type='references_table',origin='gliner2_layout_reference')
+        clause=dict(from_id='a',to_id='c',kind='references',origin='gliner2_described_relation')
+        def layout(tree,knowledge):
+            events.append('layout_references')
+            return dict(knowledge,source_relations=[table],document_relations=dict(status='complete',accepted_reference_relations=1))
         def linked(tree,*args):
             events.append('references')
-            return [],dict(status='complete',accepted_reference_relations=1)
-        def identity(run,tree):
-            events.append('identity')
-            return dict(status='complete',mentions=0,linked=0,unresolved=0,canonical_entities=0)
+            return [clause],dict(status='complete',accepted_reference_relations=1)
         with patch('ai.ai_extract.services.document_structure_service.prepare_reading',side_effect=reading), \
-             patch('ai.ai_extract.services.gliner_entity_service.extract_graph_entities',side_effect=extract), \
+             patch('ai.ai_extract.services.gliner_entity_service.extract_graph_entities') as entities, \
              patch('ai.ai_extract.services.passage_reference_service.link_references',side_effect=linked) as references, \
-             patch('ai.ai_extract.services.gliner_identity_classifier.resolve_identities',side_effect=identity), \
+             patch('ai.ai_extract.services.gliner_entity_service.enrich_layout_references',side_effect=layout), \
+             patch('ai.ai_extract.services.gliner_identity_classifier.resolve_identities') as identity, \
+             patch('ai.ai_extract.repositories.extraction_repository.is_legal_document',return_value=False), \
              patch('ai.ai_extract.services.layout_service.layout_repository.save_run'), \
              patch('ai.ai_extract.services.document_graph_service.sync_graph') as sync:
-            prepare_document(run,PipelineProgress(1))
-        self.assertEqual(events,['reading','entities','identity','references'])
+            analyze_document(run,PipelineProgress(1))
+        self.assertEqual(events,['reading','layout_references','references'])
+        # As in MultiModelAndExtract, no generic entities: a contract keeps its parties, clauses and references.
+        entities.assert_not_called()
+        identity.assert_not_called()
+        self.assertEqual(tree['knowledge_graph']['entities'],[])
         self.assertIn('document_references',tree['pregraph_analysis']['stages'])
+        self.assertIn('layout_references',tree['pregraph_analysis']['stages'])
+        # Table references and clause references are kept side by side; neither linker removes the other's links.
+        self.assertEqual(tree['knowledge_graph']['source_relations'],[table,clause])
+        self.assertEqual(tree['knowledge_graph']['layout_references']['accepted_reference_relations'],1)
         self.assertEqual(tree['knowledge_graph']['document_relations']['accepted_reference_relations'],1)
         references.assert_called_once()
         sync.assert_not_called()
 
     def test_unavailable_reference_provider_does_not_block_entity_pipeline(self):
-        from ai.ai_extract.services.layout_service import prepare_document
+        from ai.ai_extract.services.layout_service import analyze_document
         from ai.ai_extract.services.inference_runtime_service import PipelineProgress
         tree=dict(source_fingerprint='source',leaves=[],pregraph_analysis=dict(status='complete'),
             identity_resolution=dict(status='complete'))
-        run=SimpleNamespace(id=1,total_pages=1,structure=tree)
+        run=SimpleNamespace(id=1,total_pages=1,structure=tree,version=None)
         def reading(run):tree['reading_analysis']=dict(status='complete',source_ids=[])
         knowledge=dict(status='complete',entities=[],relations=[],source_coverage=dict(completed_ids=[]))
         with patch('ai.ai_extract.services.document_structure_service.prepare_reading',side_effect=reading), \
@@ -214,12 +222,33 @@ class WriteConnectionTests(SimpleTestCase):
              patch('ai.ai_extract.services.passage_reference_service.link_references',side_effect=RuntimeError('provider down')) as references, \
              patch('ai.ai_extract.services.gliner_identity_classifier.resolve_identities',return_value=dict(
                  status='complete',mentions=0,linked=0,unresolved=0,canonical_entities=0)) as identity, \
+             patch('ai.ai_extract.repositories.extraction_repository.is_legal_document',return_value=False), \
              patch('ai.ai_extract.services.layout_service.layout_repository.save_run'):
-            prepare_document(run,PipelineProgress(1))
+            analyze_document(run,PipelineProgress(1))
         references.assert_called_once()
-        identity.assert_called_once()
+        identity.assert_not_called()
         self.assertEqual(tree['knowledge_graph']['document_relations']['status'],'unavailable')
         self.assertEqual(tree['pregraph_analysis']['status'],'complete')
+
+    def test_legal_document_keeps_entity_and_identity_stages(self):
+        from ai.ai_extract.services.layout_service import analyze_document
+        from ai.ai_extract.services.inference_runtime_service import PipelineProgress
+        tree=dict(source_fingerprint='source',leaves=[])
+        run=SimpleNamespace(id=1,total_pages=1,structure=tree,version=None)
+        def reading(run):tree['reading_analysis']=dict(status='complete',source_ids=[])
+        knowledge=dict(status='complete',entities=[],relations=[],source_coverage=dict(completed_ids=[]))
+        with patch('ai.ai_extract.services.document_structure_service.prepare_reading',side_effect=reading), \
+             patch('ai.ai_extract.services.gliner_entity_service.extract_graph_entities',return_value=knowledge) as entities, \
+             patch('ai.ai_extract.services.passage_reference_service.link_references',return_value=([],dict(status='complete',accepted_reference_relations=0))), \
+             patch('ai.ai_extract.services.gliner_identity_classifier.resolve_identities',return_value=dict(
+                 status='complete',mentions=0,linked=0,unresolved=0,canonical_entities=0)) as identity, \
+             patch('ai.ai_extract.repositories.extraction_repository.is_legal_document',return_value=True), \
+             patch('ai.ai_extract.services.layout_service.layout_repository.save_run'):
+            analyze_document(run,PipelineProgress(1))
+        # Laws keep named state bodies and legal terms so they can be linked across documents.
+        entities.assert_called_once()
+        identity.assert_called_once()
+        self.assertIn('whole_document_entities',tree['pregraph_analysis']['stages'])
 
     def test_stale_connection_reopens_before_a_write_without_replaying_it(self):
         from ai.ai_extract.repositories.layout_repository import ensure_write_connection
@@ -242,14 +271,6 @@ class WriteConnectionTests(SimpleTestCase):
 
 @override_settings(MEDIA_ROOT=Path('/test-media'))
 class PagePipelineTests(SimpleTestCase):
-    def test_deferred_visual_branch_does_not_submit_background_work(self):
-        with PageExtractionSession(self.run_object(),defer_colpali=True) as session:
-            with patch.object(session.executor,'submit') as submit:
-                session._submit_visual(1)
-                self.assertEqual(session.visual_tasks[1].result().status,'SKIPPED')
-                self.assertEqual(session.visual_tasks[1].result().error,'')
-                submit.assert_not_called()
-
     def test_duplicate_page_is_rejected_before_persistence(self):
         with PageExtractionSession(self.run_object()) as session:
             session.completed_pages.add(1)
@@ -271,21 +292,14 @@ class PagePipelineTests(SimpleTestCase):
         def related(run,progress):
             events.append('related');run.structure['related_passages']=dict(status='complete',links=[])
         indexer=Mock();indexer.index_dense.side_effect=lambda *a,**k:(events.append('dense') or IndexResult('COMPLETED',0))
-        with patch('ai.ai_extract.services.layout_service.prepare_document',side_effect=prepare), \
-             patch('ai.ai_extract.services.layout_service.prepare_related_passages',side_effect=related), \
+        with patch('ai.ai_extract.services.layout_service.analyze_document',side_effect=prepare), \
+             patch('ai.ai_extract.services.layout_service.build_related_passages',side_effect=related), \
              patch('ai.ai_extract.repositories.layout_repository.save_run'), \
              patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer',return_value=indexer), \
              patch('ai.ai_extract.services.document_graph_service.sync_graph',side_effect=lambda run:(events.append('graph') or dict(status='ready'))):
             with PageExtractionSession(run) as session:session.finish()
         self.assertEqual(events,['entities','dense','related','graph'])
         indexer.index_entities.assert_not_called()
-    def test_deferred_visual_branch_does_not_prepare_crops_or_call_colpali(self):
-        with PageExtractionSession(self.run_object(),defer_colpali=True) as session, \
-             patch('ai.ai_extract.services.layout_extractor.visual_sources') as sources, \
-             patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer') as indexer:
-            result=session._index_visual(1)
-        self.assertEqual(result.status,'SKIPPED')
-        sources.assert_not_called();indexer.assert_not_called()
 
     def setUp(self):
         for target in ('ai.legal_ai.services.knowledge_search_service.refresh_snapshot',
@@ -298,7 +312,7 @@ class PagePipelineTests(SimpleTestCase):
             run.structure['knowledge_graph'] = dict(status='complete', entities=[], relations=[])
         def related(run, progress):
             run.structure['related_passages'] = dict(status='disabled', links=[])
-        for target, effect in (('prepare_document', prepare), ('prepare_related_passages', related)):
+        for target, effect in (('analyze_document', prepare), ('build_related_passages', related)):
             patcher = patch(f'ai.ai_extract.services.layout_service.{target}', side_effect=effect)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -330,48 +344,33 @@ class PagePipelineTests(SimpleTestCase):
         self.assertTrue(all(call.kwargs == dict(incremental=True, cumulative=False)
                             for call in persist.call_args_list))
 
-    def test_colpali_overlaps_page_structure_but_dense_waits_for_complete_document(self):
-        started, structure_done = Event(), Event()
-        def visual(page_number):
-            started.set()
-            if not structure_done.wait(3):
-                raise AssertionError('Structure branch did not overlap ColPali')
-            return IndexResult('COMPLETED', 1)
-        def structure(*args):
-            self.assertTrue(started.wait(3))
-            structure_done.set()
-            return dict(leaves=[], structure_status='native_structure')
+    def test_dense_waits_for_complete_document(self):
         indexer = Mock()
         indexer.index_dense.return_value = IndexResult('COMPLETED', 4)
         with patch('ai.ai_extract.services.layout_service.transaction.atomic', side_effect=nullcontext), \
              patch('ai.ai_extract.repositories.layout_repository.persist_rendered_page'), \
              patch('ai.ai_extract.repositories.layout_repository.persist_pages', return_value=([], 0)), \
              patch('ai.ai_extract.repositories.layout_repository.save_run'), \
-             patch('ai.ai_extract.services.document_structure_service.analyze_document_structure', side_effect=structure), \
+             patch('ai.ai_extract.services.document_structure_service.analyze_document_structure',
+                   return_value=dict(leaves=[], structure_status='native_structure')), \
              patch('ai.ai_extract.services.document_graph_service.infer_relations', return_value={'status': 'disabled'}), \
              patch('ai.ai_extract.services.document_graph_service.sync_graph', return_value={'status': 'ready'}), \
              patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer', return_value=indexer):
             run = self.run_object()
             with PageExtractionSession(run) as session:
-                session._index_visual = visual
                 for number in (1, 2):
-                    started.clear()
-                    structure_done.clear()
                     session.start_page_image(number, Path('/test-media') / f'{number}.png', 100, 200)
-                    self.assertFalse(started.is_set(), 'ColPali must wait for confirmed Surya figures')
                     with self.assertRaisesRegex(RuntimeError, 'previous page'):
                         session.start_page_image(number + 1, Path('/test-media/other.png'), 100, 200)
                     session.process_page(SimpleNamespace(page_number=number, blocks=[]))
-                    self.assertFalse(session.visual_tasks)
                     self.assertEqual(session.page_states[-1]['dense'], 'DEFERRED')
-                    self.assertEqual(session.page_states[-1]['colpali'], 'COMPLETED')
                     indexer.index_dense.assert_not_called()
                 session.finish()
         indexer.index_dense.assert_called_once_with(run, replace_existing=False)
         self.assertEqual(run.total_pages, 2)
-        self.assertEqual((run.dense_points_count, run.colpali_points_count), (4, 2))
+        self.assertEqual(run.dense_points_count, 4)
 
-    def test_failure_in_one_index_does_not_erase_the_other(self):
+    def test_dense_failure_is_recorded(self):
         indexer = Mock()
         indexer.index_dense.return_value = IndexResult('FAILED', error='embedding unavailable')
         with patch('ai.ai_extract.services.layout_service.transaction.atomic', side_effect=nullcontext), \
@@ -384,95 +383,9 @@ class PagePipelineTests(SimpleTestCase):
              patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer', return_value=indexer):
             run = self.run_object()
             with PageExtractionSession(run) as session:
-                session._index_visual = lambda number: IndexResult('COMPLETED', 1)
                 session.process_page(SimpleNamespace(page_number=1, blocks=[]))
                 session.finish()
         self.assertEqual(run.dense_index_status, 'FAILED')
-        self.assertEqual(run.colpali_index_status, 'COMPLETED')
-        self.assertEqual(run.colpali_points_count, 1)
-
-    def test_visual_failure_continues_to_next_page_and_retries_only_at_finish(self):
-        calls = []
-        def visual(number):
-            calls.append(number)
-            if calls == [1]:
-                return IndexResult('FAILED', error='temporary connection failure')
-            return IndexResult('COMPLETED', 1, point_ids=(f'p{number}',))
-        indexer = Mock()
-        def dense(*args, **kwargs):
-            self.assertEqual(calls, [1, 2], 'Text indexing must not wait for the final visual retry')
-            return IndexResult('COMPLETED', 4)
-        indexer.index_dense.side_effect = dense
-        with patch('ai.ai_extract.services.layout_service.transaction.atomic', side_effect=nullcontext), \
-             patch('ai.ai_extract.repositories.layout_repository.persist_pages', return_value=([], 0)) as persist, \
-             patch('ai.ai_extract.repositories.layout_repository.save_run'), \
-             patch('ai.ai_extract.services.document_structure_service.analyze_document_structure',
-                   return_value=dict(leaves=[], structure_status='native_structure')) as structure, \
-             patch('ai.ai_extract.services.document_graph_service.infer_relations', return_value={'status': 'empty'}), \
-             patch('ai.ai_extract.services.document_graph_service.sync_graph', return_value={'status': 'ready'}), \
-             patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer', return_value=indexer):
-            run = self.run_object()
-            with PageExtractionSession(run) as session:
-                session._index_visual = visual
-                session.process_page(SimpleNamespace(page_number=1, blocks=[]))
-                self.assertEqual(run.colpali_index_status, 'FAILED')
-                session.process_page(SimpleNamespace(page_number=2, blocks=[]))
-                self.assertEqual(calls, [1, 2])
-                session.finish()
-                self.assertEqual(session.page_states[0]['colpali_attempts'], 2)
-                self.assertEqual(session.page_states[1]['colpali_attempts'], 1)
-                self.assertEqual(session.page_states[0]['colpali_error'], '')
-        self.assertEqual(calls, [1, 2, 1])
-        self.assertEqual(persist.call_count, 2)
-        self.assertEqual(structure.call_count, 2)
-        indexer.index_dense.assert_called_once_with(run, replace_existing=False)
-        self.assertEqual(run.colpali_index_status, 'COMPLETED')
-        self.assertEqual(run.colpali_points_count, 2)
-        self.assertEqual(run.colpali_index_error, '')
-        self.assertEqual(run.structure['processing']['colpali_missing_pages'], [])
-
-    def test_partial_retry_keeps_old_vectors_without_double_counting_or_looping(self):
-        run = self.run_object()
-        indexer = Mock()
-        indexer.index_dense.return_value = IndexResult('COMPLETED', 2)
-        with patch('ai.ai_extract.repositories.layout_repository.save_run'), \
-             patch('ai.ai_extract.services.document_graph_service.sync_graph', return_value={'status': 'ready'}), \
-             patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer', return_value=indexer):
-            with PageExtractionSession(run) as session:
-                session.records = [dict(page_number=1, text='source')]
-                run.structure = dict(leaves=session.records)
-                session.page_states = [dict(page_number=1, colpali_attempts=1),
-                                       dict(page_number=2, colpali_attempts=1),
-                                       dict(page_number=3, colpali_attempts=1)]
-                session.colpali_results = {1: IndexResult('COMPLETED', 1, point_ids=('good',)),
-                    2: IndexResult('PARTIAL', 2, 'first error', ('a', 'b')),
-                    3: IndexResult('SKIPPED')}
-                retry = Mock(return_value=IndexResult('PARTIAL', 2, 'still unavailable', ('b', 'c')))
-                session._index_visual = retry
-                session.finish()
-        retry.assert_called_once_with(2)
-        self.assertEqual(run.colpali_points_count, 4)  # good + a, b, c
-        self.assertEqual(run.colpali_index_status, 'PARTIAL')
-        self.assertEqual(run.colpali_index_error, 'still unavailable')
-        self.assertEqual(run.structure['processing']['colpali_missing_pages'], [2])
-        self.assertEqual(session.page_states[1]['colpali_attempts'], 2)
-
-    def test_all_failed_ocr_still_retries_visuals_without_claiming_ocr_success(self):
-        run = self.run_object()
-        with patch('ai.ai_extract.repositories.layout_repository.save_run'), \
-             patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer') as indexer:
-            with PageExtractionSession(run) as session:
-                session.failed_pages = [dict(page_number=1, stage='surya', error_type='RuntimeError')]
-                session.page_states = [dict(page_number=1, structure='FAILED', colpali_attempts=1)]
-                session.colpali_results = {1: IndexResult('FAILED', error='temporary network failure')}
-                retry = Mock(return_value=IndexResult('COMPLETED', 1, point_ids=('p1',)))
-                session._index_visual = retry
-                session.finish()
-        retry.assert_called_once_with(1)
-        indexer.assert_not_called()
-        self.assertEqual(run.status, 'FAILED')
-        self.assertEqual(run.colpali_index_status, 'COMPLETED')
-        self.assertEqual(session.page_states[0]['structure'], 'FAILED')
 
     def test_health_does_not_wait_for_ocr_lock(self):
         from concurrent.futures import ThreadPoolExecutor
@@ -506,41 +419,18 @@ class PagePipelineTests(SimpleTestCase):
                 task.result(timeout=2)
 
     def test_failed_ocr_is_recorded_and_all_failed_document_is_not_completed(self):
-        from concurrent.futures import Future
         run = self.run_object()
-        result = Future()
-        result.set_result(IndexResult('COMPLETED', 1))
         with patch('ai.ai_extract.repositories.layout_repository.save_run'), \
              patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer') as indexer:
             with PageExtractionSession(run) as session:
                 session.expected_pages = 1
                 session.page_states = [dict(page_number=1)]
-                session.visual_tasks[1] = result
                 session.fail_page(1, RuntimeError())
-                self.assertFalse(session.visual_tasks)
                 self.assertEqual(session.page_states[0]['structure'], 'FAILED')
-                self.assertEqual(run.colpali_points_count, 1)
                 session.finish()
         self.assertEqual(run.status, 'FAILED')
         self.assertEqual(run.structure['processing']['failed_pages'][0]['page_number'], 1)
         indexer.assert_not_called()
-
-    def test_prepared_pdf_visual_branch_does_not_reopen_neon(self):
-        run = self.run_object()
-        page = SimpleNamespace(id=24, page_number=14, image_path='p14.png')
-        visuals = [SimpleNamespace(page=page, block=None, image_path='p14.png')]
-        indexer = Mock()
-        indexer.index_colpali.return_value = IndexResult('COMPLETED', 1)
-        with PageExtractionSession(run) as session, \
-             patch('ai.ai_extract.repositories.layout_repository.indexed_run') as read, \
-             patch('ai.ai_extract.services.layout_extractor.visual_sources') as sources, \
-             patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer', return_value=indexer):
-            session.visual_inputs[14] = (run, visuals)
-            result = session._index_visual(14)
-        self.assertEqual(result.status, 'COMPLETED')
-        read.assert_not_called()
-        sources.assert_not_called()
-        indexer.index_colpali.assert_called_once_with(run, page_number=14, visuals=visuals)
 
     def test_incomplete_document_retains_sources_but_never_publishes_final_graph(self):
         indexer = Mock()
@@ -552,7 +442,6 @@ class PagePipelineTests(SimpleTestCase):
             with PageExtractionSession(run) as session:
                 session.records = [dict(page_number=1, text='good source'), dict(page_number=3, text='other source')]
                 session.failed_pages = [dict(page_number=2, stage='surya', error_type='RuntimeError')]
-                session.colpali_results = {1: IndexResult('COMPLETED', 3)}
                 run.structure = dict(leaves=session.records)
                 run.total_pages = 2
                 session.finish()
@@ -560,7 +449,6 @@ class PagePipelineTests(SimpleTestCase):
         self.assertEqual(run.total_pages, 2)
         indexer.index_dense.assert_not_called()
         publish.assert_not_called()
-        self.assertEqual(run.colpali_points_count, 3)
         self.assertIn('Failed pages: 2', run.error_message)
         self.assertEqual(run.structure['processing']['failed_pages'][0]['page_number'], 2)
 
@@ -625,7 +513,7 @@ class ProgressLogTests(SimpleTestCase):
         from ai.ai_extract.services.inference_runtime_service import PipelineProgress
         with self.assertLogs('ai_extract.pipeline', level='INFO') as logs:
             with self.assertRaises(RuntimeError):
-                with PipelineProgress(7).stage('colpali', page=2):
+                with PipelineProgress(7).stage('dense_index', page=2):
                     raise RuntimeError('Sensitive source content must not enter logs')
         record = json.loads(logs.records[-1].getMessage().removeprefix('AI Extract '))
         self.assertEqual(record['run'], 7)

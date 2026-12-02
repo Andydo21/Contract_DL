@@ -58,19 +58,6 @@ class GenericDocumentTests(SimpleTestCase):
         batches = review_batches(tree, budget_chars=10000)
         self.assertEqual([len(batch) for batch in batches], [3, 3, 1])
 
-    def test_visual_gate_requires_real_retrieval_provenance_and_keeps_numeric_guard(self):
-        evidence = [dict(text='', image_path='wiring.png', colpali_page_rank=1)]
-        coverage = dict(retrieval_streams=dict(colpali=dict(state='ready')))
-        self.assertTrue(retrieval_gate('Explain this wiring', evidence, coverage)['accepted'])
-        self.assertFalse(retrieval_gate('Explain this wiring', evidence, {})['accepted'])
-        self.assertFalse(retrieval_gate('Is the voltage 240 V?', evidence, coverage)['accepted'])
-
-    def test_structural_expansion_keeps_visual_rank_for_the_gate(self):
-        tree = build_document_structure([dict(chunk_id='image', text='', layout_type='figure', image_path='diagram.png')])
-        selected, coverage = structural_retrieve('wiring', tree, seeds=[dict(tree['leaves'][0], colpali_page_rank=1)])
-        coverage['retrieval_streams'] = dict(colpali=dict(state='ready'))
-        self.assertTrue(retrieval_gate('wiring', selected, coverage)['accepted'])
-
     def test_reference_words_alone_do_not_run_a_rule_based_resolver(self):
         tree = build_document_structure([dict(chunk_id='section', text='## Wiring\nSee Figure 9.')])
         selected, coverage = structural_retrieve('Wiring', tree)

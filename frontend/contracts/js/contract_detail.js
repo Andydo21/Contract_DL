@@ -193,6 +193,12 @@ document.addEventListener('DOMContentLoaded', () => {
                             reloadWithToast((item && item.error) || job.error || "Chưa phân tích được hợp đồng.", "error");
                             return;
                         }
+                        const waiting = !job || job.status === 'waiting' || (item && item.status === 'waiting');
+                        btns.forEach(b => {
+                            b.innerHTML = waiting
+                                ? `<i class="fa-regular fa-clock"></i> Đang xếp hàng chờ…`
+                                : `<i class="fa-solid fa-circle-notch fa-spin"></i> Đang phân tích…`;
+                        });
                         showRiskProgress(stageText(item));
                     } catch (err) {
                         console.error(err);

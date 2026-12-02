@@ -23,8 +23,7 @@ class SearchReuseTests(SimpleTestCase):
             inference.assert_called_once_with(['Whole question','Part question'],purpose='query')
 
     def test_parallel_documents_share_one_query_embedding(self):
-        for method, argument, value in [('embedding', ['camera'], [[1.0, 0.0]]),
-                                        ('colpali_embedding', 'camera', [[1.0]*128])]:
+        for method, argument, value in [('embedding', ['camera'], [[1.0, 0.0]])]:
             with self.subTest(method=method):
                 backend = SearchBackend()
                 callers, entered, release = Barrier(4), Event(), Event()
@@ -44,24 +43,10 @@ class SearchReuseTests(SimpleTestCase):
                         finally:
                             release.set()
                         self.assertEqual([task.result(timeout=3) for task in tasks], [value]*4)
-                inference.assert_called_once_with(argument, **({'purpose': 'query'} if method == 'embedding' else {}))
-
-    def test_colpali_embeds_once_but_queries_each_version_with_its_own_scope(self):
-        backend = SearchBackend()
-        client = Mock()
-        client.query_points.return_value = SimpleNamespace(points=[])
-        versions = [SimpleNamespace(pk=i, contract_id=i+10, contract=SimpleNamespace(company_id=i+20)) for i in (1, 2)]
-        with patch.object(HybridBackend, 'colpali_embedding', return_value=[[1.0]*128]) as embedding, \
-                patch('ai.ai_extract.services.contract_pipeline_service.PlanAQdrantClient.get', return_value=client):
-            for version in versions:
-                backend.colpali('camera', version, version.pk+30)
-        embedding.assert_called_once_with('camera')
-        self.assertEqual(client.query_points.call_count, 2)
-        self.assertNotEqual(client.query_points.call_args_list[0].kwargs['query_filter'],
-                            client.query_points.call_args_list[1].kwargs['query_filter'])
+                inference.assert_called_once_with(argument, purpose='query')
 
     def test_embedding_failure_is_reused_only_within_one_search(self):
-        for method, argument in [('colpali_embedding', 'camera'), ('embedding', ['camera'])]:
+        for method, argument in [('embedding', ['camera'])]:
             with self.subTest(method=method), patch.object(HybridBackend, method, side_effect=RuntimeError('offline')) as model:
                 backend = SearchBackend()
                 for _ in range(3):
@@ -100,7 +85,6 @@ class SearchOptimizationIntegrationTests(TestCase):
             return sorted([dict(c,neural_logit=4 if c['version_id']==self.new_version.pk else 1)
                            for c in candidates],key=lambda c:c['neural_logit'],reverse=True)
         with patch.object(SearchBackend,'dense_knowledge',return_value=[]), \
-             patch.object(SearchBackend,'colpali_knowledge',return_value=[]), \
              patch.object(SearchBackend,'rerank',side_effect=rerank), \
              patch('ai.legal_ai.services.knowledge_search_service.expand_retrieval_context',wraps=expand_retrieval_context) as expand:
             result=search_knowledge(self.user,'payment')
@@ -125,7 +109,6 @@ class SearchOptimizationIntegrationTests(TestCase):
         with patch('ai.legal_ai.services.knowledge_search_service.plan_retrieval_questions',
                    return_value=dict(status='ready',queries=[facet])), \
              patch.object(SearchBackend,'dense_knowledge',return_value=[]), \
-             patch.object(SearchBackend,'colpali_knowledge',return_value=[]), \
              patch.object(SearchBackend,'rerank',side_effect=rerank), \
              patch('ai.legal_ai.services.knowledge_answer_service.answer_from_sources',return_value={}):
             result=search_knowledge(self.user,'robot controller compatibility',generate=True)
@@ -142,7 +125,6 @@ class SearchOptimizationIntegrationTests(TestCase):
         with patch('ai.legal_ai.services.knowledge_search_service.plan_retrieval_questions',
                    return_value=dict(status='ready',queries=['payment'])), \
              patch.object(SearchBackend,'dense_knowledge',return_value=[]), \
-             patch.object(SearchBackend,'colpali_knowledge',return_value=[]), \
              patch.object(SearchBackend,'rerank',side_effect=lambda q,c:[dict(s,neural_logit=-4) for s in c]), \
              patch('ai.legal_ai.services.knowledge_answer_service.request_qwen',return_value=dict(answer='Payment is required [E1].')) as model:
             result=search_knowledge(self.user,'payment',generate=True)
@@ -156,7 +138,6 @@ class SearchOptimizationIntegrationTests(TestCase):
         with patch('ai.legal_ai.services.knowledge_search_service.plan_retrieval_questions',
                    return_value=dict(status='ready',queries=['payment'])), \
              patch.object(SearchBackend,'dense_knowledge',return_value=[]), \
-             patch.object(SearchBackend,'colpali_knowledge',return_value=[]), \
              patch.object(SearchBackend,'rerank',side_effect=RuntimeError('offline')), \
              patch('ai.legal_ai.services.knowledge_answer_service.answer_from_sources') as answer:
             result=search_knowledge(self.user,'payment',generate=True)
@@ -200,7 +181,6 @@ class SearchOptimizationIntegrationTests(TestCase):
             return expand_retrieval_context(*args)
         with patch.object(SearchBackend, 'dense_knowledge', return_value=[]), \
                 patch.object(SearchBackend, 'dense', return_value=[]), \
-                patch.object(SearchBackend, 'colpali', return_value=[]), \
                 patch.object(SearchBackend, 'rerank', side_effect=rerank) as rank, \
                 patch('ai.legal_ai.services.knowledge_search_service.expand_retrieval_context', side_effect=expand):
             result = search_knowledge(self.user, 'payment')
@@ -223,27 +203,18 @@ class SearchOptimizationIntegrationTests(TestCase):
         Clause.objects.create(version=self.foreign_version, clause_title='Payment', clause_content='Payment within 45 days.')
         for version in (self.new_version, self.foreign_version):
             LayoutExtractionRun.objects.create(version=version, status='COMPLETED',
-                dense_index_status='COMPLETED', colpali_index_status='COMPLETED')
+                dense_index_status='COMPLETED')
         self.user.is_superuser = True
         self.user.save(update_fields=['is_superuser'])
         from ai.legal_ai.repositories.contract_repository import latest_visible_versions
         versions, _ = latest_visible_versions(self.user)
         expected = [v.pk for v in versions if v.pk in {self.new_version.pk, self.foreign_version.pk}]
-        overlap = Barrier(2)
-        def retrieve(*args, **kwargs):
-            # This would time out if the two corpus streams ran sequentially.
-            overlap.wait(timeout=3)
-            return []
-        with patch.object(SearchBackend, 'dense_knowledge', side_effect=retrieve) as dense, \
-             patch.object(SearchBackend, 'colpali_knowledge', side_effect=retrieve) as visual, \
+        with patch.object(SearchBackend, 'dense_knowledge', return_value=[]) as dense, \
              patch.object(SearchBackend, 'dense') as per_document, \
-             patch.object(SearchBackend, 'colpali') as per_page, \
              patch.object(SearchBackend, 'rerank', side_effect=lambda q,c:c):
             result = search_knowledge(self.user, 'payment')
         dense.assert_called_once()
-        visual.assert_called_once()
         per_document.assert_not_called()
-        per_page.assert_not_called()
         self.assertEqual([d['version_id'] for d in result['context_coverage']['version_details']], expected)
         self.assertEqual({c['version_id'] for c in result['citations']}, set(expected))
 

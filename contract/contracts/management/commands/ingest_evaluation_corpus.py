@@ -43,8 +43,7 @@ def run_state(version):
         return dict(status='NOT_STARTED',run_id=None)
     return dict(run_id=run.pk,status=run.status,pages=run.total_pages,blocks=run.total_blocks,
         dense_status=run.dense_index_status,dense_points=run.dense_points_count,
-        dense_error=run.dense_index_error,colpali_status=run.colpali_index_status,
-        colpali_points=run.colpali_points_count,colpali_error=run.colpali_index_error,
+        dense_error=run.dense_index_error,
         graph=run.structure.get('graph_index',{}),processing=run.structure.get('processing',{}),
         error=run.error_message,started_at=run.started_at.isoformat() if run.started_at else None)
 
@@ -64,15 +63,12 @@ class Command(BaseCommand):
         parser.add_argument('--register-only',action='store_true')
         parser.add_argument('--force-reextract',action='store_true',
                             help='Create new A3 runs for completed PDFs; retain the previous run IDs in this batch report.')
-        parser.add_argument('--defer-colpali',action='store_true',help='Explicitly defer visual indexing while its remote service is unavailable.')
 
     def handle(self,*args,**options):
         from contract.contracts.services.contract_service import ContractService
         from contract.core.services.document_encryption_service import decrypt_pdf
         from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService
         root=Path(settings.BASE_DIR)
-        if options['defer_colpali']:
-            settings.COLPALI_ENABLED=False
         from contract.core.repositories import command_repository
         user=command_repository.active_user_with_company(options['username'])
         if not user.is_superuser and (not user.role or user.role.role_name.upper() not in ('MANAGER','ADMIN')):
@@ -80,7 +76,7 @@ class Command(BaseCommand):
         if user.company_id is None:
             raise CommandError('Select an existing account with a company; no company is fabricated')
         if options['preflight']:
-            self.check_services(require_colpali=not options['defer_colpali'])
+            self.check_services()
             return
         selection_config=json.loads((root/options['selection']).read_text(encoding='utf-8'))
         selection=selection_config['documents']
@@ -111,18 +107,13 @@ class Command(BaseCommand):
                     entry['a3']=run_state(version)
             self.stdout.write(json.dumps(report,ensure_ascii=False,indent=2))
             return
-        self.check_services(require_models=not options['register_only'],require_colpali=not options['defer_colpali'])
-        if options['defer_colpali']:
-            self.stdout.write('ColPali explicitly deferred: remote endpoint unavailable; visual indexing is not completed.')
+        self.check_services(require_models=not options['register_only'])
         report=dict(selection=options['selection'],username=user.username,company_id=user.company_id,
             started_at=timezone.now().isoformat(),status='REGISTERING',documents=[],
             log_path=options['log'],state_path=options['output'],
             source_policy='Production A3 only; PDF text-layer preparation is not ingested as OCR')
-        report['colpali_deferred']=options['defer_colpali']
         report['force_reextract']=options['force_reextract']
         report['max_document_pages']=selection_config.get('max_document_pages')
-        if options['defer_colpali']:
-            report['colpali_deferred_reason']='Remote ngrok endpoint unavailable; separate ColPali indexing required later'
         def save():
             report['updated_at']=timezone.now().isoformat()
             save_state(output,report)
@@ -211,18 +202,14 @@ class Command(BaseCommand):
                 report['status']='EXTRACTION_COMPLETED' if completed else 'FINISHED_WITH_FAILURES_OR_PENDING'
                 report['graph_or_index_issues']=[e['alias'] for e in report['documents']
                     if e['a3']['status']=='COMPLETED' and (e['a3'].get('graph',{}).get('status')!='ready'
-                        or e['a3'].get('dense_status')!='COMPLETED' or e['a3'].get('colpali_status')!='COMPLETED')]
+                        or e['a3'].get('dense_status')!='COMPLETED')]
                 report['finished_at']=timezone.now().isoformat()
                 save()
         self.stdout.write(str(output))
 
-    def check_services(self,require_models=True,require_colpali=True):
+    def check_services(self,require_models=True):
         import requests
-        from ai.ai_extract.services.contract_pipeline_service import PlanACollectionIndexer
-        checks={'a3':settings.RAG_INFERENCE_URL.rstrip('/')+'/rag/health',
-                'colpali':PlanACollectionIndexer._colpali_url().rstrip('/')+'/health'}
-        if not require_colpali:
-            checks.pop('colpali',None)
+        checks={'a3':settings.RAG_INFERENCE_URL.rstrip('/')+'/rag/health'}
         if not require_models:
             checks={}
         for name,url in checks.items():

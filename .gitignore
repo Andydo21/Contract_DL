@@ -27,6 +27,7 @@ ai/legal_ai/neo4j_storage/
 ai/legal_ai/qdrant_storage/
 explorer_logs/
 blockchain/fabric/crypto-config/
+blockchain_service/ca_store/
 blockchain/fabric/chaincode/package_id.txt
 blockchain/fabric/contracts-channel.block
 blockchain/fabric/gateway/node_modules/

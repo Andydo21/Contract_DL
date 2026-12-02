@@ -406,11 +406,12 @@
                                     <th>Status</th>
                                     <th>Block Number</th>
                                     <th>Tx Hash</th>
+                                    <th style="text-align:right;">Actions</th>
                                 </tr>
                             </thead>
                             <tbody id="companies-table-body">
                                 <tr>
-                                    <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
+                                    <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
                                         <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 20px; margin-bottom: 8px;"></i>
                                         <p>Loading registry from ledger...</p>
                                     </td>
@@ -555,8 +556,9 @@
                 const data = await resp.json();
                 const tbody = document.getElementById('companies-table-body');
                 
+                window._companiesCache = data || [];
                 if (data.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 30px 0;">No companies registered.</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 30px 0;">No companies registered.</td></tr>`;
                     return;
                 }
                 
@@ -583,12 +585,45 @@
                                 </div>
                             ` : '<span style="color: var(--text-muted);">N/A</span>'}
                         </td>
+                        <td style="text-align:right; white-space:nowrap;">
+                            <button type="button" onclick="editCompany(${c.id})" title="Sửa doanh nghiệp" style="background:#fff; border:1px solid #cbd5e1; color:#334155; border-radius:6px; padding:4px 7px; cursor:pointer; margin-right:4px;"><i class="fa-regular fa-pen-to-square"></i></button>
+                            <button type="button" onclick="deleteCompany(${c.id})" title="Xóa doanh nghiệp" style="background:#fff; border:1px solid #fecaca; color:#dc2626; border-radius:6px; padding:4px 7px; cursor:pointer;"><i class="fa-regular fa-trash-can"></i></button>
+                        </td>
                     </tr>
                 `).join('');
             } catch (err) {
                 console.error(err);
-                document.getElementById('companies-table-body').innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--accent-error); padding: 30px 0;">Error loading companies list.</td></tr>`;
+                document.getElementById('companies-table-body').innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--accent-error); padding: 30px 0;">Error loading companies list.</td></tr>`;
             }
+        }
+
+        async function editCompany(id) {
+            const c = (window._companiesCache || []).find(x => x.id === id);
+            if (!c) return;
+            const company_name = prompt('Tên doanh nghiệp:', c.company_name);
+            if (company_name === null) return;
+            const tax_code = prompt('Mã số thuế:', c.tax_code);
+            if (tax_code === null) return;
+            const resp = await fetch(`/api/identity/companies/${id}/update/`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+                body: JSON.stringify({ company_name, tax_code })
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) return alert(data.error || 'Không cập nhật được doanh nghiệp.');
+            loadCompanies();
+        }
+
+        async function deleteCompany(id) {
+            const c = (window._companiesCache || []).find(x => x.id === id);
+            if (!confirm(`Xác nhận xóa doanh nghiệp "${c ? c.company_name : id}"?`)) return;
+            const resp = await fetch(`/api/identity/companies/${id}/delete/`, {
+                method: 'DELETE',
+                headers: { 'X-CSRFToken': getCookie('csrftoken') }
+            });
+            const data = await resp.json().catch(() => ({}));
+            if (!resp.ok) return alert(data.error || 'Không xóa được doanh nghiệp.');
+            loadCompanies();
         }
 
         // Load Users List

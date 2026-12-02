@@ -1,6 +1,6 @@
 """Find contract clauses and parties with the models, without text patterns.
 
-A clause runs from one model-detected clause number to the next one. GLiNER
+A clause runs from one model-detected clause number to the next one. GLiNER relex
 reads clause numbers and party names in any language. A party's Bên A/B role
 comes from the role word the document writes beside its name; GLiNER2 links
 them only when that reading is ambiguous. A document without role words, such as
@@ -10,7 +10,7 @@ import collections
 import contextlib
 import re
 
-SCHEMA = 'contract-clauses-v5'
+SCHEMA = 'contract-clauses-v6'
 CLAUSE_LABEL = 'clause number'
 PARTY_LABEL = 'contracting party'
 # Offered so GLiNER does not report the words "Bên A" themselves as a party.
@@ -129,6 +129,9 @@ def link_roles(text, parties, predictor=None):
         for party in parties:
             party['role'] = None
         return parties
+    if predictor is None:
+        from . import gliner_entity_service as entity_service
+        entity_service.unload()
     return run_with_classifier(lambda model: assign_roles(text, parties, model), predictor)
 
 
@@ -148,7 +151,7 @@ def infer_contract_clauses(text, units=None, predictor=None, network=None):
     """Runtime side: return raw clause-number and party spans for one document.
 
     Parties are read from the opening passage together, because one block alone
-    lacks the two-party context. GLiNER leaves the GPU before GLiNER2 loads.
+    lacks the two-party context.
     """
     if not isinstance(text, str):
         raise ValueError('Invalid contract text')
@@ -164,21 +167,16 @@ def infer_contract_clauses(text, units=None, predictor=None, network=None):
         network = entity_service.runtime()
     else:
         precision = contextlib.nullcontext()
-    try:
-        with precision:
-            starts = find_clause_numbers(text, units, network)
-            first = clause_starts(starts, text)
-            # Parties are introduced before the first clause; a heading-first
-            # contract still gets one passage of opening text to search.
-            opening = text[:first[0]['start']] if first and first[0]['start'] > 0 else text[:OPENING_CHARS]
-            opening = opening[:PARTY_SEARCH_CHARS]
-            parties = find_parties(opening, network)
-    finally:
-        if owned:
-            del network
-            entity_service.unload()
+    with precision:
+        starts = find_clause_numbers(text, units, network)
+        first = clause_starts(starts, text)
+        # Parties are introduced before the first clause; a heading-first
+        # contract still gets one passage of opening text to search.
+        opening = text[:first[0]['start']] if first and first[0]['start'] > 0 else text[:OPENING_CHARS]
+        opening = opening[:PARTY_SEARCH_CHARS]
+        parties = find_parties(opening, network)
     parties = link_roles(opening, parties, predictor) if parties else parties
-    return dict(schema=SCHEMA, model=entity_service.MODEL_ID, role_model=MODEL_ID, role_revision=REVISION,
+    return dict(schema=SCHEMA, model=entity_service.RELEX_MODEL_ID, role_model=MODEL_ID, role_revision=REVISION,
                 starts=starts, parties=parties)
 
 

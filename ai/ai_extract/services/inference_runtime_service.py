@@ -5,6 +5,7 @@ import os
 import time
 import json
 import struct
+import weakref
 from pathlib import Path
 from contextlib import contextmanager
 from threading import RLock
@@ -191,14 +192,42 @@ def gpu_stage(timeout=None):
             GPU_LOCK.release()
 
 
+# fp16 weights of bge-m3, its reranker and both GLiNER checkpoints are each at most about 1.1 GB.
+MODEL_BYTES = int(1.2e9)
+# Room left for one request's activations (embedding and rerank batches, GLiNER2 windows).
+ACTIVATION_BYTES = int(1e9)
+_cuda_runtimes = weakref.WeakSet()
+
+
+def make_room(name=None, weights=0):
+    """Free CUDA for `weights` more bytes plus activations, and only when the GPU lacks it.
+
+    A rerun alternates bge-m3, the reranker and GLiNER2 hundreds of times; evicting the others on every switch
+    reloaded bge-m3 17 and the reranker 27 times for one law (evidence/perf). They now stay resident together
+    and are evicted only when free memory runs short (or OCR calls TextModelRuntime.park())."""
+    import torch
+    if not torch.cuda.is_available():
+        return
+    torch.cuda.empty_cache()
+    if torch.cuda.mem_get_info()[0] >= weights + ACTIVATION_BYTES:
+        return
+    if name != 'gliner2':
+        from .gliner_identity_classifier import release_classifier
+        release_classifier()
+    for text_runtime in list(_cuda_runtimes):
+        text_runtime._park_text(except_name=name)
+
+
 class TextModelRuntime:
-    """Cache checkpoints in RAM; only the active text model occupies CUDA."""
+    """Cache checkpoints; text models stay on CUDA until memory runs short or OCR needs the GPU."""
 
     def __init__(self, device=None):
         self.models = {}
         self.loads = {}
         # A fixed device, such as 'cpu' for short query embeddings, overrides RAG_TEXT_DEVICE.
         self.device = device
+        if device != 'cpu':
+            _cuda_runtimes.add(self)
 
     def _device(self, torch):
         requested = (self.device or os.getenv('RAG_TEXT_DEVICE', 'cuda')).lower()
@@ -213,9 +242,10 @@ class TextModelRuntime:
         return 'cuda'
 
     def get(self, name, classification=False):
-        self.park(except_name=name)
+        import torch
+        if self._device(torch) == 'cuda':
+            make_room(name, 0 if name in self.models else MODEL_BYTES)
         if name in self.models:
-            import torch
             network = self.models[name][1]
             device = self._device(torch)
             if str(network.device).split(':')[0] != device:
@@ -254,6 +284,12 @@ class TextModelRuntime:
         return self.models[name]
 
     def park(self, except_name=None):
+        """Free the GPU for OCR or GLiNER relex: text models and the kept GLiNER2 classifier."""
+        from .gliner_identity_classifier import release_classifier
+        release_classifier()
+        self._park_text(except_name)
+
+    def _park_text(self, except_name=None):
         """Keep weights in host memory during OCR/Docling; inference stays on CUDA."""
         if os.getenv('RAG_STREAM_CHECKPOINTS','0')=='1':
             # Avoid copying inactive CUDA weights back into the exhausted Windows
@@ -278,6 +314,8 @@ class TextModelRuntime:
             torch.cuda.empty_cache()
 
     def unload_all(self):
+        from .gliner_identity_classifier import release_classifier
+        release_classifier()
         if not self.models:
             return
         self.models.clear()
@@ -288,8 +326,8 @@ class TextModelRuntime:
 
     def health(self):
         return dict(device_policy=os.getenv('RAG_TEXT_DEVICE', 'cuda'),
-                    residency_policy='active_model_only_streamed_reload' if os.getenv('RAG_STREAM_CHECKPOINTS','0')=='1'
-                        else 'active_model_on_cuda_inactive_weights_in_ram',
+                    residency_policy='resident_until_memory_short' if os.getenv('RAG_STREAM_CHECKPOINTS','0')=='1'
+                        else 'resident_until_memory_short_then_weights_in_ram',
                     loaded={name: str(model.device) for name, (_, model) in self.models.copy().items()},
                     loads=dict(self.loads))
 

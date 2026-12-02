@@ -5,7 +5,7 @@ from django.contrib.auth import get_user_model
 from contract.contracts.models import Company, Contract, ContractVersion
 from ai.ai_extract.models import LayoutExtractionRun, LayoutExtractionPage, LayoutExtractionBlock
 from ai.ai_extract.services.document_structure_service import build_document_structure
-from ai.ai_extract.services.graph_visualization_service import tree_payload, page_payload
+from ai.ai_extract.services.document_graph_service import tree_payload, page_payload
 from ai.ai_extract.services.layout_service import inspect_page
 from ai.ai_extract.views.layout_views import page_inspector
 from ai.ai_extract.services.contract_pipeline_service import _request_openai_compatible, structural_retrieve

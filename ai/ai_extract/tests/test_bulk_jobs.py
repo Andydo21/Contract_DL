@@ -40,17 +40,17 @@ class BulkJobTests(SimpleTestCase):
             if item['contract_id'] in cancelled:
                 item['status'] = bulk_service.SKIPPED
         bulk_service.write_job(job)
-        with patch('ai.ai_extract.repositories.layout_repository.contracts_by_ids', return_value={i: contract(i) for i in ids}),                 patch('ai.ai_extract.repositories.layout_repository.contract_exists', side_effect=lambda pk: pk not in gone),                 patch('ai.ai_extract.services.layout_service.purge_index', side_effect=lambda company, pk, keys=(): self.purged.append(pk)), \
+        with patch('ai.ai_extract.repositories.layout_repository.contracts_by_ids', return_value={i: contract(i) for i in ids}),                 patch('ai.ai_extract.repositories.layout_repository.contract_exists', side_effect=lambda pk: pk not in gone),                 patch('ai.ai_extract.services.layout_service.delete_indexes', side_effect=lambda company, pk, keys=(): self.purged.append(pk)), \
                 patch('ai.ai_extract.repositories.layout_repository.latest_run',
                       side_effect=lambda version, completed=False: SimpleNamespace(pk=version.pk//10) if completed and completed_runs else None), \
                 patch('ai.ai_extract.repositories.layout_repository.run_with_contract', side_effect=lambda pk: SimpleNamespace(pk=pk)), \
-                patch('ai.ai_extract.services.layout_service.enrich_entity_graph', side_effect=enrich), \
-                patch('ai.ai_extract.services.layout_service.reindex_versions', return_value=[]), \
-                patch('ai.ai_extract.services.layout_service.link_other_documents', side_effect=lambda run, progress: relinked.append(run.pk)), \
+                patch('ai.ai_extract.services.layout_service.rebuild_document_graph', side_effect=enrich), \
+                patch('ai.ai_extract.services.layout_service.rebuild_vector_indexes', return_value=[]), \
+                patch('ai.ai_extract.services.layout_service.link_related_documents', side_effect=lambda run, progress: relinked.append(run.pk)), \
                 patch('ai.ai_extract.services.inference_runtime_service.PipelineProgress'), \
                 patch('ai.ai_extract.services.layout_service.LayoutExtractionService') as service:
             completed_runs = completed
-            service.return_value.extract_version.side_effect = lambda version: SimpleNamespace(pk=version.pk//10, status='COMPLETED')
+            service.return_value.extract_version.side_effect = lambda version, **kw: SimpleNamespace(pk=version.pk//10, status='COMPLETED')
             job = bulk_service.run_job('a'*32)
         return job, calls, relinked, service
 
@@ -98,6 +98,42 @@ class BulkJobTests(SimpleTestCase):
         self.assertEqual([c.args[0].pk for c in service.return_value.extract_version.call_args_list], [40, 50])
         self.assertEqual([i['run_id'] for i in job['items']], [4, 5])
 
+    def test_multi_document_extract_runs_stage_by_stage_across_batch(self):
+        events = []
+        job = self.job([4, 5], mode='extract')
+        runs = {
+            40: SimpleNamespace(pk=4, status='RUNNING', total_pages=1, structure={}, error_message=''),
+            50: SimpleNamespace(pk=5, status='RUNNING', total_pages=1, structure={}, error_message=''),
+        }
+        def fake_ocr(version, *, ocr_only=False, **kw):
+            self.assertTrue(ocr_only)
+            events.append(('ocr', version.pk // 10))
+            return runs[version.pk]
+        def fake_finish(batch_runs, *, on_phase=None):
+            for phase in ('clauses', 'analysis', 'dense', 'graph'):
+                for r in batch_runs:
+                    if on_phase:
+                        on_phase(r, phase)
+                    events.append((phase, r.pk))
+            for r in batch_runs:
+                r.status = 'COMPLETED'
+            return {}
+        with patch('ai.ai_extract.repositories.layout_repository.contracts_by_ids', return_value={4: contract(4), 5: contract(5)}), \
+             patch('ai.ai_extract.repositories.layout_repository.contract_exists', return_value=True), \
+             patch('ai.ai_extract.services.layout_service.LayoutExtractionService') as service, \
+             patch('ai.ai_extract.services.layout_service.finish_extraction_batch', side_effect=fake_finish):
+            service.return_value.extract_version.side_effect = fake_ocr
+            result = bulk_service.run_job('a'*32)
+        self.assertEqual(result['status'], 'complete')
+        self.assertEqual(result['done'], 2)
+        self.assertEqual(events, [
+            ('ocr', 4), ('ocr', 5),
+            ('clauses', 4), ('clauses', 5),
+            ('analysis', 4), ('analysis', 5),
+            ('dense', 4), ('dense', 5),
+            ('graph', 4), ('graph', 5),
+        ])
+
     def test_start_checks_its_input_and_runs_one_job_at_a_time(self):
         user = SimpleNamespace(pk=1, is_superuser=True, role=None)
         with self.assertRaises(ValueError):
@@ -122,6 +158,22 @@ class BulkJobTests(SimpleTestCase):
             bulk_service.active_job()
         self.assertEqual(launch.call_args.args[0]['id'], queued['id'])
 
+    def test_bulk_extract_rejects_multiple_non_legal_contracts(self):
+        user = SimpleNamespace(pk=1, is_superuser=True)
+        with patch('ai.ai_extract.repositories.layout_repository.is_legal_contract', side_effect=lambda cid: cid == 1):
+            with self.assertRaises(ValueError):
+                bulk_service.start(user, [1, 2], 'extract')
+            with self.assertRaises(ValueError):
+                bulk_service.start(user, [1, 2], 'rerun')
+
+    def test_cancel_job_marks_waiting_items_skipped_and_fails_job(self):
+        job = self.job([1, 2])
+        job['user_id'] = 1
+        bulk_service.write_job(job)
+        cancelled = bulk_service.cancel_job(SimpleNamespace(pk=1, is_superuser=False), job['id'])
+        self.assertEqual(cancelled['status'], 'failed')
+        self.assertTrue(all(i['status'] == bulk_service.SKIPPED for i in cancelled['items']))
+
     def test_job_ids_cannot_reach_other_files(self):
         with self.assertRaises(ValueError):
             bulk_service.job_path('../../settings')
@@ -141,17 +193,18 @@ class LegalDocumentAdminTests(SimpleTestCase):
         start.assert_called_once_with('admin', [7, 3], 'rerun')
         self.assertIn('2 văn bản', messages[0])
 
-    def test_admin_re_extracts_selected_laws_and_contracts_in_the_background(self):
+    def test_admin_bulk_extract_only_applies_to_legal_documents(self):
         from django.contrib import admin
         from ai.ai_extract.admin import LegalDocumentAdmin
         from ai.ai_extract.models import LegalDocument
         from contract.contracts.admin import ContractAdmin
         from contract.contracts.models import Contract
         queryset = SimpleNamespace(order_by=lambda *a: SimpleNamespace(values_list=lambda *a, **k: [7, 3]))
-        for model_admin, action in ((LegalDocumentAdmin(LegalDocument, admin.site), 'bulk_extract'),
-                                    (ContractAdmin(Contract, admin.site), 'reextract')):
-            messages = []
-            with patch.object(bulk_service, 'start', return_value=dict(id='c'*32, items=[{}, {}])) as start,                     patch.object(model_admin, 'message_user', side_effect=lambda request, text, level: messages.append(text)):
-                getattr(model_admin, action)(SimpleNamespace(user='admin'), queryset)
-            start.assert_called_once_with('admin', [7, 3], 'extract')
-            self.assertIn('trích xuất lại 2 văn bản', messages[0])
+        model_admin = LegalDocumentAdmin(LegalDocument, admin.site)
+        messages = []
+        with patch.object(bulk_service, 'start', return_value=dict(id='c'*32, items=[{}, {}])) as start, \
+                patch.object(model_admin, 'message_user', side_effect=lambda request, text, level: messages.append(text)):
+            model_admin.bulk_extract(SimpleNamespace(user='admin'), queryset)
+        start.assert_called_once_with('admin', [7, 3], 'extract')
+        self.assertIn('trích xuất lại 2 văn bản', messages[0])
+        self.assertFalse(hasattr(ContractAdmin(Contract, admin.site), 'reextract'))

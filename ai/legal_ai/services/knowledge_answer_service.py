@@ -441,11 +441,22 @@ def answer_source_pods(sources, graph, *, include_spatial=False):
     return dict(pods=list(pods.values()),source_links=links,documents=documents)
 
 
+def _compact_merged_cells(spans):
+    out = []
+    for span in spans:
+        if isinstance(span, dict) and 'row' in span and 'column' in span:
+            out.append(f"r{span['row']}c{span['column']}:{span.get('rowspan', 1)}x{span.get('colspan', 1)}")
+        else:
+            out.append(span)
+    return out
+
+
 def render_source_pods(pods):
     """Readable source scopes and grids, without serializing graph machinery."""
     blocks=[]
     identities={}
     links_by_source={}
+    seen_texts=set()
     for link in pods['source_links']:
         # Keep direction, evidence IDs and review status. A navigation proposal
         # is not proof that a nearby note qualifies a particular table value.
@@ -456,38 +467,37 @@ def render_source_pods(pods):
         scope=pod['scope']
         identity=tuple(scope.get(k) for k in ('document_id','version_id','original_name'))
         title=scope.get('original_name') or 'Unnamed source'
-        if identity not in identities:
-            identities[identity]=len(identities)+1
-            facts=dict(documents.get(json.dumps(list(identity),ensure_ascii=False),{}))
-            if facts.get('legal_status') and facts['legal_status'] in facts.get('legal_note',''):facts.pop('legal_status')
-            blocks.append(f'# Document/version {identities[identity]}: {title}'
-                +''.join(f'\n{DOCUMENT_FIELD_LABELS[k]}: {facts[k]}' for k in DOCUMENT_FIELDS if facts.get(k)))
-        label=identities[identity]
-        path=list(scope.get('heading_path',[]))
-        # The document header already names the document; its title opens most heading paths.
-        if path and path[0] in title:path.pop(0)
-        heading=' > '.join(path)
-        blocks.append(f'## Source scope {ordinal} | Document/version {label}'
-            +(f'\nHeading: {heading}' if heading else ''))
+        pod_blocks=[]
         for source in pod['sources']:
-            blocks.append('### ['+source['id']+']')
+            # Deduplicate identical plain-text passages within the same prompt.
+            if 'table_rows' not in source and source.get('layout_type') != 'figure':
+                norm=' '.join((source.get('text') or '').split())
+                if norm and norm in seen_texts:
+                    continue
+                if norm:
+                    seen_texts.add(norm)
+            pod_blocks.append('### ['+source['id']+']')
             # Internal locations and IDs stay in the trace/UI. Keep semantic
             # qualifiers, review state and table structure in the model input.
             fields={k:v for k,v in source.items() if k not in {'id','text','title','table_rows','source_location','caption_text','in_image_text','summary_description','layout_type'}}
-            if fields:blocks.append(json.dumps(fields,ensure_ascii=False,separators=(',',':')))
-            if source.get('title'):blocks.append('#### '+source['title'])
+            if fields.get('evidence_kind') == 'document':
+                fields.pop('evidence_kind', None)
+            if isinstance(fields.get('merged_cells'), list):
+                fields['merged_cells'] = _compact_merged_cells(fields['merged_cells'])
+            if fields:pod_blocks.append(json.dumps(fields,ensure_ascii=False,separators=(',',':')))
+            if source.get('title'):pod_blocks.append('#### '+source['title'])
             if 'table_rows' in source:
                 rows=source['table_rows']
                 width=max(len(row) for row in rows)
                 first_header=1 in source.get('table_header_rows',[])
                 if not first_header:
-                    blocks.append('Column labels below indicate positions only; no source header has been inferred.')
-                    blocks.append('| '+' | '.join(f'Column {i+1}' for i in range(width))+' |')
-                    blocks.append('| '+' | '.join(['---']*width)+' |')
+                    pod_blocks.append('Column labels below indicate positions only; no source header has been inferred.')
+                    pod_blocks.append('| '+' | '.join(f'Column {i+1}' for i in range(width))+' |')
+                    pod_blocks.append('| '+' | '.join(['---']*width)+' |')
                 for index,row in enumerate(rows):
                     cells=[str(value if value is not None else '').replace('|','\\|').replace('\n','<br>') for value in row]
-                    blocks.append('| '+' | '.join(cells+['']*(width-len(cells)))+' |')
-                    if index==0 and first_header:blocks.append('| '+' | '.join(['---']*width)+' |')
+                    pod_blocks.append('| '+' | '.join(cells+['']*(width-len(cells)))+' |')
+                    if index==0 and first_header:pod_blocks.append('| '+' | '.join(['---']*width)+' |')
             elif source.get('layout_type') == 'figure':
                 caption = source.get('caption_text') or 'Hình ảnh / Sơ đồ kỹ thuật'
                 labels = source.get('in_image_text') or []
@@ -503,10 +513,10 @@ def render_source_pods(pods):
                     fig_parts.append(f"- Mô tả nội dung sơ đồ: {desc}")
                 elif not labels and raw_text and raw_text != caption and not raw_text.startswith('[Hình ảnh kỹ thuật'):
                     fig_parts.append(f"- Nội dung trích xuất: {raw_text}")
-                blocks.append('\n'.join(fig_parts))
-            else:blocks.append(source.get('text',''))
+                pod_blocks.append('\n'.join(fig_parts))
+            else:pod_blocks.append(source.get('text',''))
             if links_by_source.get(source['id']):
-                blocks.append('Outgoing source links (proposals; source text takes precedence):')
+                pod_blocks.append('Outgoing source links (proposals; source text takes precedence):')
                 for link in links_by_source[source['id']]:
                     left=', '.join('['+i+']' for i in link['from_sources'])
                     right=', '.join('['+i+']' for i in link['to_sources'])
@@ -514,8 +524,24 @@ def render_source_pods(pods):
                     target=json.dumps(link['target'],ensure_ascii=False) if 'target' in link else right
                     qualifiers={k:v for k,v in link.items() if k not in
                         {'from_sources','to_sources','subject','target','type'}}
-                    blocks.append(f'- {subject} --{link["type"]}--> {target}; sources {left} -> {right}; '
+                    pod_blocks.append(f'- {subject} --{link["type"]}--> {target}; sources {left} -> {right}; '
                         +json.dumps(qualifiers,ensure_ascii=False,separators=(',',':')))
+        if not pod_blocks:
+            continue
+        if identity not in identities:
+            identities[identity]=len(identities)+1
+            facts=dict(documents.get(json.dumps(list(identity),ensure_ascii=False),{}))
+            if facts.get('legal_status') and facts['legal_status'] in facts.get('legal_note',''):facts.pop('legal_status')
+            blocks.append(f'# Document/version {identities[identity]}: {title}'
+                +''.join(f'\n{DOCUMENT_FIELD_LABELS[k]}: {facts[k]}' for k in DOCUMENT_FIELDS if facts.get(k)))
+        label=identities[identity]
+        path=list(scope.get('heading_path',[]))
+        # The document header already names the document; its title opens most heading paths.
+        if path and path[0] in title:path.pop(0)
+        heading=' > '.join(path)
+        blocks.append(f'## Source scope {ordinal} | Document/version {label}'
+            +(f'\nHeading: {heading}' if heading else ''))
+        blocks.extend(pod_blocks)
         blocks.append('--- End source scope ---')
     return '\n\n'.join(blocks)
 
@@ -581,7 +607,7 @@ def generate_checked_answer(payload, request_model=None, progress=None):
             answer=response['answer']
             if response.get('insufficient_evidence'):
                 if not attempt and evidence:
-                    feedback='Re-examine the supplied passages and table headers. Answer supported parts and state the remaining gaps, without inventing facts.'
+                    feedback='Re-examine the supplied passages and table headers. If the exact entity, metric, or premise asked about is absent, keep claims=[] instead of substituting a different entity; otherwise answer only supported parts and state the remaining gaps.'
                     continue
                 result.update(answer=answer,answer_text=answer,generation_status='abstained',
                     generation_diagnostics=dict(state='insufficient_evidence'))
@@ -630,6 +656,8 @@ def generate_checked_answer(payload, request_model=None, progress=None):
             claim_support='checked_by_model' if getattr(settings,'A2_VERIFY_CLAIMS',True) else 'not_checked')
         missing=[p['question'] for p in response.get('answer_part_coverage',[]) if p.get('status')!='answered']
         if missing:diagnostics['completeness_warning']=dict(complete=False,missing_parts=missing)
+        values=unsupported_values(claims,evidence)
+        if values:diagnostics['value_warning']=dict(claims=values,scope='numbers_not_found_in_cited_sources')
         if notes:diagnostics['review_warning']=dict(reason='\n'.join(n['text'] for n in notes),
             claim_checks=[],unavailable=False,scope='inline_model_uncertainty_not_proof_of_truth')
         result.update(answer=answer,answer_text='\n\n'.join(labelled(c) for c in claims) if claims
@@ -687,11 +715,35 @@ def answer_from_sources(query, citations, coverage, progress=None, instruction=N
     return result
 
 
+NUMBER = re.compile(r'\d+(?:[.,]\d+)*')
+
+
+def unsupported_values(claims, evidence):
+    """Numbers in a claim that appear in none of the sources it cites."""
+    def forms(text):
+        found = NUMBER.findall(text)
+        return {n.replace(',', '.') for n in found} | {re.sub('[.,]', '', n) for n in found}
+    texts = {}
+    for source in evidence:
+        meta = source.get('structure_metadata') or {}
+        parts = (source.get('text'), source.get('caption_text'), meta.get('caption_text'), meta.get('in_image_text'))
+        texts[source['evidence_id']] = ' '.join(p if isinstance(p, str) else ' '.join(map(str, p)) for p in parts if p)
+    flagged = []
+    for claim in claims:
+        known = set().union(*(forms(texts.get(identity, '')) for identity in claim.get('evidence_ids', [])), set())
+        missing = [n for n in dict.fromkeys(NUMBER.findall(re.sub(r'\[E\d+\]', '', claim.get('text', ''))))
+                   if n.replace(',', '.') not in known and re.sub('[.,]', '', n) not in known]
+        if missing:
+            flagged.append(dict(text=claim.get('text', ''), evidence_ids=claim.get('evidence_ids', []), values=missing))
+    return flagged
+
+
 def unresolved_table_image(source):
-    """An unresolved table needs its original pixels, even when OCR produced text."""
+    """An unresolved table needs its original pixels, even when OCR produced text; so does a table holding image cells."""
     metadata = source.get('structure_metadata') or {}
     return (source.get('layout_type') == 'table'
-            and metadata.get('table_structure_status') in {'unresolved','unavailable','rejected','failed'}
+            and (metadata.get('table_structure_status') in {'unresolved','unavailable','rejected','failed'}
+                 or bool(metadata.get('table_image_cells')))
             and bool(source.get('image_path') or metadata.get('structure_image_path')))
 
 
@@ -700,12 +752,12 @@ def needs_source_images(planning, evidence):
     visual = planning.get('intent',{}).get('needs_images') is True
     figures={source['evidence_id'] for source in evidence
              if source.get('layout_type')=='figure' and source.get('image_path')}
-    caption_context=any(link.get('kind') in {'nearby_caption_candidate','nearby_text_candidate'} and link.get('figure_evidence_id') in figures
+    caption_context=any(link.get('kind')=='nearby_caption_candidate' and link.get('figure_evidence_id') in figures
         for source in evidence for link in source.get('visual_context',[]))
     matches = [source for source in evidence if source.get('evidence_kind')!='expert_opinion'
                and source.get('expansion_reason','query_match')=='query_match']
     visual_hits=any(source.get('layout_type')=='figure' and source.get('image_path')
-                    and source.get('colpali_point_id') and source.get('expansion_reason','query_match')=='query_match'
+                    and source.get('expansion_reason','query_match')=='query_match'
                     for source in evidence)
     return bool(visual_hits or caption_context or any(unresolved_table_image(source) for source in evidence) or
                 (any(source.get('image_path') for source in evidence) and
@@ -728,14 +780,15 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=''):
         'APPEARS_IN':'Element to the page where it occurs.',
         'NEXT':'Order within one reading stream only; not semantic continuation. Child-region streams and supplementary streams are separate.',
         'HAS_VISUAL':'Link to the source visual region.',
-        'HAS_EMBEDDING':'Link to the retrieval index representation; not a factual assertion.',
-        'MENTIONS':'Source passage mentions the entity; not a predicate between entities.',
+            'MENTIONS':'Source passage mentions the entity; not a predicate between entities.',
         'HAS_ROW':'Table to a source row.', 'HAS_CELL':'Row or table to a source cell.',
         'HAS_CAPTION':'Visual element to its caption; respect candidate/review status.',
         'HAS_FIGURE_TEXT':'Surya-supplied figure-to-child text structure, unreviewed; not proof of a reference.',
-        'FIGURE_CAPTION_CANDIDATE':'Nearby caption is a layout candidate, not a verified caption for this image.',
-        'FIGURE_NEAR_TEXT_CANDIDATE':'Nearby text is a layout candidate, not a verified description or reference for this image.',
-        'REFERENCES':'Source points to the target; respect the recorded evidence and review status.',
+        'FIGURE_CAPTION_CANDIDATE':'Nearby caption or text is a layout candidate, not a verified caption for this image.',
+        'REFERENCES':'Source mention (quote) points to the target labelled target_quote, matched by kind and number only; '
+                     'if the mention names a different item (e.g. "Figure 1 parts 2 & 3" vs "Fig. 3"), ignore the edge.',
+        'REFERENCES_UNCERTAIN':'Source may point to the target (matched by wording or similarity, no shared number); '
+                               'not verified, may be wrong; do not rely on it unless the passages themselves agree.',
         'DEFINES':'Source proposes a definition of the target.',
         'OBLIGATES':'Proposed obligation; preserve its subject, polarity, modality and conditions.',
         'DEPENDS_ON':'Proposed dependency from source to target.',
@@ -762,7 +815,7 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=''):
         'CONTAINS':2, 'HAS_CAPTION':2, 'NEXT':3,
         'MENTIONS':4, 'HAS_VISUAL':5, 'APPEARS_IN':5, 'RELATED':6,
         'RELATED_PASSAGE':3,
-        'LEFT_OF':8, 'ABOVE':8, 'NEAR':8, 'HAS_EMBEDDING':9,
+        'LEFT_OF':8, 'ABOVE':8, 'NEAR':8,
     }
     def append(item, nodes, budget, count_omitted=True):
         endpoints = [item['from_id'],item['to_id']]
@@ -833,12 +886,14 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=''):
                             direction_semantics='undirected_navigation_storage_direction_is_not_reference_direction')
             elif edge.get('type') == 'HAS_FIGURE_TEXT':
                 item.update(role='source_structure',meaning='surya_parent_not_verified_semantic_reference')
-            elif edge.get('type') in {'FIGURE_CAPTION_CANDIDATE','FIGURE_NEAR_TEXT_CANDIDATE'}:
+            elif edge.get('type') == 'FIGURE_CAPTION_CANDIDATE':
                 item.update(role='retrieval_candidate',meaning='layout_proximity_only_not_verified_caption')
             elif edge.get('type') in {'LEFT_OF','ABOVE','NEAR'}:
                 item.update(role='supplementary',meaning='bbox_position_only_not_reading_order_ownership_or_explanation')
             elif edge.get('origin')=='surya_heading_sequence':
                 item.update(role='candidate',meaning='possible_section_scope_from_model_order_not_verified_ownership')
+            elif edge.get('type')=='REFERENCES_UNCERTAIN':
+                item.update(role='candidate',meaning='possible_reference_not_verified')
             elif edge.get('predicate')=='caption_candidate':
                 item.update(role='candidate',meaning='possible_caption_not_verified_visual_description')
             else:
@@ -949,7 +1004,7 @@ def claim_verification_context(graph, sources, claims):
         # Shared page/section parents aggregate many sources. Their bindings
         # must not admit every sibling edge when just one leaf is requested.
         structural=edge.get('type') in {'CONTAINS','HAS_EVIDENCE','HAS_ROW','HAS_CELL',
-            'NEXT','HAS_VISUAL','APPEARS_IN','HAS_EMBEDDING','LEFT_OF','ABOVE','NEAR'}
+            'NEXT','HAS_VISUAL','APPEARS_IN','LEFT_OF','ABOVE','NEAR'}
         bindings=set(edge.get('evidence_ids',[]))
         if bound and (structural or not bindings):
             include=all(ids.intersection(selected) for ids in bound)

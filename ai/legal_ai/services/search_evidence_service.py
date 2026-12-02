@@ -66,9 +66,8 @@ def visual_source_context(seeds, leaves):
                     visual_context_links=[dict(figure_chunk_id=target, kind='surya_child')]))
         for candidate_figure,caption,edge in figure_caption_candidates(page):
             if candidate_figure['chunk_id']==target:
-                kind='nearby_caption_candidate' if caption.get('layout_type')=='figure_caption' else 'nearby_text_candidate'
                 output.append(dict(caption, expansion_reason='visual_caption_candidate',
-                    visual_context_links=[dict(figure_chunk_id=target, kind=kind,
+                    visual_context_links=[dict(figure_chunk_id=target, kind='nearby_caption_candidate',
                                                spatial_relation=edge['kind'])]))
     return output
 

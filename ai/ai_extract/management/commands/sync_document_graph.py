@@ -22,10 +22,10 @@ class Command(BaseCommand):
         from ai.ai_extract.services.document_structure_service import attach_reading_streams
         run.structure=attach_reading_streams(run.structure)
         if options['analyze_relations']:
-            from ai.ai_extract.services.layout_service import enrich_entity_graph
+            from ai.ai_extract.services.layout_service import rebuild_document_graph
             with layout_repository.workflow_slot() as available:
                 if not available:raise CommandError('Another document workflow is active.')
-                enrich_entity_graph(run)
+                rebuild_document_graph(run)
         else:
             run.structure['graph_index'] = sync_graph(run)
             layout_repository.save_run(run, ['structure'])

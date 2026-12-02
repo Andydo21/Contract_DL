@@ -65,10 +65,9 @@ class ExtractedEntityAdmin(admin.ModelAdmin):
 class LayoutExtractionRunAdmin(admin.ModelAdmin):
     list_display = (
         "version", "pipeline_name", "status", "total_pages", "total_blocks",
-        "dense_index_status", "dense_points_count", "colpali_index_status",
-        "colpali_points_count", "started_at",
+        "dense_index_status", "dense_points_count", "started_at",
     )
-    list_filter = ("status", "dense_index_status", "colpali_index_status", "pipeline_name")
+    list_filter = ("status", "dense_index_status", "pipeline_name")
     readonly_fields = ("started_at", "completed_at")
 
 

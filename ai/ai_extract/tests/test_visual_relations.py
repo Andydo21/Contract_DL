@@ -126,7 +126,7 @@ class VisualRelationsTests(SimpleTestCase):
         self.assertEqual(rejected['source_relations'],[])
 
     def test_embedded_image_objects_are_not_drawn_in_page_coordinate_frame(self):
-        from ai.ai_extract.services.graph_visualization_service import page_payload
+        from ai.ai_extract.services.document_graph_service import page_payload
         from types import SimpleNamespace
         page=SimpleNamespace(page_number=1,image_path='different-page.png',blocks=SimpleNamespace(all=lambda:[]))
         result=page_payload(self.run,page)

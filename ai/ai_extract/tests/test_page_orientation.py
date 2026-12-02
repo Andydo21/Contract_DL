@@ -7,7 +7,7 @@ import fitz
 from django.test import SimpleTestCase, override_settings
 from PIL import Image
 
-from ai.ai_extract.services import page_orientation_service as orientation
+from ai.ai_extract.services import ocr_service as orientation
 
 
 def found(angle, confidence=.99):

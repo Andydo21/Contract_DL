@@ -2,7 +2,7 @@
 documents just uploaded, one after another in a background process.
 
 A rerun goes in order and each document links only to the documents already done in the job and to those outside it;
-the later ones link back when their turn comes (see cross_document_service.link_documents), so every pair of documents
+the later ones link back when their turn comes (see passage_reference_service.link_documents), so every pair of documents
 is linked once, on both sides' new trees. One job runs at a time: the GPU runtime serves one document anyway.
 The job's state is a JSON file the background process rewrites as it goes; the dashboard polls it."""
 import json
@@ -118,6 +118,28 @@ def cancel_contract(contract_id):
     return processing
 
 
+def cancel_job(user, job_id):
+    """Cancel a waiting or running bulk job (owner or superuser). Marks waiting items skipped so no further items start."""
+    import signal
+    from django.core.exceptions import PermissionDenied
+    job = read_job(job_id)
+    if job.get('user_id') != user.pk and not user.is_superuser:
+        raise PermissionDenied('Bạn không có quyền hủy job này')
+    if job['status'] in TERMINAL:
+        return job
+    for item in job['items']:
+        if item['status'] == 'waiting':
+            item.update(status=SKIPPED, error='Đã hủy bởi người dùng', finished_at=time.time())
+    if job.get('pid') and job.get('host', socket.gethostname()) == socket.gethostname() and alive(job['pid']):
+        try:
+            os.kill(job['pid'], signal.SIGTERM)
+        except OSError:
+            pass
+    job.update(status='failed', error='Đã hủy bởi người dùng')
+    write_job(job)
+    return job
+
+
 def _cancelled(job_id, contract_id):
     """Whether the item was dropped since the job read its file (the web process writes the cancellation)."""
     try:
@@ -131,9 +153,9 @@ def _clean_deleted(contract):
     from ai.ai_extract.repositories import layout_repository
     if contract is None or layout_repository.contract_exists(contract.pk):
         return False
-    from .layout_service import purge_index
+    from .layout_service import delete_indexes
     try:
-        purge_index(contract.company_id, contract.pk)
+        delete_indexes(contract.company_id, contract.pk)
     except Exception:
         import logging
         logging.getLogger(__name__).exception('Could not clean the index of deleted contract %s', contract.pk)
@@ -160,7 +182,7 @@ def latest_job(user):
 
 
 def start(user, contract_ids, mode, options=None):
-    """Queue documents for one background job and start it. options: extraction options (force_ocr, defer_colpali)."""
+    """Queue documents for one background job and start it. options: extraction options (force_ocr)."""
     from django.core.exceptions import PermissionDenied
     from ai.legal_ai.services.case_rules import can_review
     from ai.ai_extract.repositories import layout_repository
@@ -172,8 +194,12 @@ def start(user, contract_ids, mode, options=None):
     if not isinstance(contract_ids, list) or not contract_ids or len(contract_ids) > 200 \
             or any(type(i) is not int or i <= 0 for i in contract_ids):
         raise ValueError('contract_ids must be a list of 1 to 200 positive integers')
+    unique_ids = list(dict.fromkeys(contract_ids))
+    if mode in ('extract', 'rerun') and len(unique_ids) > 1:
+        if any(not layout_repository.is_legal_contract(cid) for cid in unique_ids):
+            raise ValueError('Trích xuất hàng loạt chỉ áp dụng cho văn bản pháp luật')
     items = []
-    for contract_id in dict.fromkeys(contract_ids):
+    for contract_id in unique_ids:
         contract = layout_repository.contract_for(user, contract_id)
         if not contract.latest_version:
             raise ValueError(f'Contract {contract_id} has no version')
@@ -206,15 +232,96 @@ def extract_after_upload(user, contract_id):
         return None
 
 
+def _run_staged_extract(job_id, job, contracts):
+    """Run multi-document extraction stage-by-stage so each GPU model loads once per batch."""
+    from ai.ai_extract.repositories import layout_repository
+    from .layout_service import LayoutExtractionService, finish_extraction_batch
+    service = LayoutExtractionService()
+    options = job.get('options', {})
+    staged, by_run, failed = [], {}, set()
+    done_count = 0
+    # Phase 1: OCR all documents while Surya + VietOCR stay loaded on GPU.
+    for item in job['items']:
+        contract = contracts.get(item['contract_id'])
+        if item['status'] == SKIPPED or _cancelled(job_id, item['contract_id']) \
+                or not layout_repository.contract_exists(item['contract_id']):
+            item.update(status=SKIPPED, error=item.get('error') or 'Hợp đồng đã bị xoá', finished_at=time.time())
+            done_count += 1
+            job['done'] = done_count
+            write_job(job)
+            continue
+        item.update(status='running', started_at=time.time(), progress=dict(stage='ocr'))
+        write_job(job)
+        try:
+            if contract is None or contract.latest_version is None:
+                raise ValueError('Contract or version no longer exists')
+            run = service.extract_version(contract.latest_version, ocr_only=True, **options)
+            if run.status == 'COMPLETED':
+                item.update(status='complete', run_id=run.pk, finished_at=time.time())
+                done_count += 1
+            elif run.status == 'FAILED':
+                raise RuntimeError(run.error_message or 'Extraction ended FAILED')
+            else:
+                item['run_id'] = run.pk
+                item['progress'] = dict(stage='ocr_done')
+                staged.append(run)
+                by_run[run.pk] = (item, contract)
+        except Exception as error:
+            failed.add(item['contract_id'])
+            item.update(status='failed', error=f'{type(error).__name__}: {str(error)[:300]}', finished_at=time.time())
+            done_count += 1
+        if _clean_deleted(contract):
+            failed.discard(item['contract_id'])
+            if item.get('run_id') in by_run:
+                staged = [r for r in staged if r.pk != item['run_id']]
+                by_run.pop(item['run_id'], None)
+                done_count += 1
+            item.update(status=SKIPPED, error='Hợp đồng đã bị xoá trong lúc xử lý', finished_at=time.time())
+        job['done'] = done_count
+        write_job(job)
+    # Phases 2–4: GLiNER Relex -> GLiNER2 -> BGE-M3 -> Neo4j across the batch.
+    if staged:
+        def on_phase(run, phase):
+            item, _ = by_run[run.pk]
+            item['progress'] = dict(stage=phase)
+            write_job(job)
+        errors = finish_extraction_batch(staged, on_phase=on_phase)
+        for run in staged:
+            item, contract = by_run[run.pk]
+            if run.pk in errors:
+                err = errors[run.pk]
+                failed.add(item['contract_id'])
+                item.update(status='failed', error=f'{type(err).__name__}: {str(err)[:300]}')
+            elif run.status != 'COMPLETED':
+                failed.add(item['contract_id'])
+                item.update(status='failed', error=run.error_message or f'Extraction ended {run.status}')
+            else:
+                item.update(status='complete', run_id=run.pk)
+            if _clean_deleted(contract):
+                failed.discard(item['contract_id'])
+                item.update(status=SKIPPED, error='Hợp đồng đã bị xoá trong lúc xử lý')
+            item['finished_at'] = time.time()
+            done_count += 1
+            job['done'] = done_count
+            write_job(job)
+    processed = [i for i in job['items'] if i['status'] != SKIPPED]
+    job['status'] = 'failed' if processed and len(failed) == len(processed) else 'partial' if failed else 'complete'
+    write_job(job)
+    active_job()
+    return job
+
+
 def run_job(job_id):
     """Background side: process each document in order and record its outcome."""
     from ai.ai_extract.repositories import layout_repository
     from .inference_runtime_service import PipelineProgress
-    from .layout_service import LayoutExtractionService, enrich_entity_graph, link_other_documents, reindex_versions
+    from .layout_service import LayoutExtractionService, rebuild_document_graph, link_related_documents, rebuild_vector_indexes
     job = read_job(job_id)
     job.update(status='running', pid=os.getpid())
     write_job(job)
     contracts = layout_repository.contracts_by_ids(i['contract_id'] for i in job['items'])
+    if job['mode'] == 'extract' and len(job['items']) > 1:
+        return _run_staged_extract(job_id, job, contracts)
     finished, failed = [], set()
     for index, item in enumerate(job['items']):
         contract = contracts.get(item['contract_id'])
@@ -247,9 +354,9 @@ def run_job(job_id):
             elif job['mode'] == 'rerun' and run is not None:
                 # Documents later in this job that already have a graph link back to this one when they run.
                 waiting = {i['contract_id'] for i in job['items'][index+1:]} - {contract.pk}
-                enrich_entity_graph(layout_repository.run_with_contract(run.pk),
+                rebuild_document_graph(layout_repository.run_with_contract(run.pk),
                                     deferred_contract_ids=waiting)
-                list(reindex_versions(contract.latest_version.pk, dense_only=True))
+                list(rebuild_vector_indexes(contract.latest_version.pk, dense_only=True))
                 finished.append((run.pk, waiting))
             else:
                 run = LayoutExtractionService().extract_version(contract.latest_version, **job.get('options', {}))
@@ -269,7 +376,7 @@ def run_job(job_id):
     for run_id, waiting in finished:
         if waiting & failed:
             run = layout_repository.run_with_contract(run_id)
-            link_other_documents(run, PipelineProgress(run.pk))
+            link_related_documents(run, PipelineProgress(run.pk))
     processed = [i for i in job['items'] if i['status'] != SKIPPED]
     job['status'] = 'failed' if processed and len(failed) == len(processed) else 'partial' if failed else 'complete'
     write_job(job)

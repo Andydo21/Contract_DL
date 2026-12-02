@@ -38,11 +38,11 @@ def api_run_layout_extraction(request, contract_id):
             try:body=json.loads(request.body)
             except (ValueError,UnicodeDecodeError):raise ValueError('Invalid JSON request')
             if not isinstance(body,dict):raise ValueError('Expected a JSON object')
-            for key in ('force_ocr','defer_colpali'):
+            for key in ('force_ocr',):
                 if key in body:
                     if type(body[key]) is not bool:raise ValueError(key+' must be a boolean')
                     options[key]=body[key]
-        return JsonResponse(layout_service.extract(request.user, contract_id,**options))
+        return JsonResponse(layout_service.start_extraction(request.user, contract_id,**options))
     except (ObjectDoesNotExist, ValueError):
         raise
     except Exception as error:
@@ -54,28 +54,11 @@ def api_run_layout_extraction(request, contract_id):
         return JsonResponse({'success': False, 'error': str(error)}, status=500)
 
 
-@require_POST
-@login_required
-@page_errors
-def api_resolve_entities(request, contract_id):
-    return JsonResponse(layout_service.queue_identity(request.user,contract_id),status=202)
-
-
 @require_GET
 @login_required
 @page_errors
 def api_extraction_status(request,contract_id):
-    return JsonResponse(layout_service.extraction_status(request.user,contract_id))
-
-
-@require_POST
-@login_required
-@page_errors
-def api_reset_graph(request,contract_id):
-    from ai.ai_extract.services.contract_pipeline_service import WorkflowBusyError
-    try:return JsonResponse(layout_service.reset_graph(request.user,contract_id))
-    except WorkflowBusyError as error:
-        return JsonResponse(dict(success=False,error=str(error),code='workflow_busy'),status=409)
+    return JsonResponse(layout_service.get_extraction_status(request.user,contract_id))
 
 
 def bulk_payload(job):
@@ -115,4 +98,17 @@ def api_bulk_status(request, job_id=None):
     job = bulk_service.read_job(job_id)
     if job.get('user_id') != request.user.pk and not request.user.is_superuser:
         raise Http404('Bulk job not found')
+    return JsonResponse(bulk_payload(job))
+
+
+@require_POST
+@login_required
+@page_errors
+def api_cancel_bulk(request, job_id):
+    from django.core.exceptions import PermissionDenied
+    from ai.ai_extract.services import bulk_service
+    try:
+        job = bulk_service.cancel_job(request.user, job_id)
+    except PermissionDenied as error:
+        return JsonResponse(dict(success=False, error=str(error)), status=403)
     return JsonResponse(bulk_payload(job))

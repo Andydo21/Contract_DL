@@ -255,7 +255,7 @@ class DocumentGraphTests(SimpleTestCase):
         fig.update(layout_type='figure',text='',page_number=1,bbox=[100,100,300,300])
         text.update(layout_type='paragraph',page_number=1,bbox=[110,305,290,325])
         _,_,edges=graph.projection(run,tree)
-        found=[e for e in edges if e['type']=='FIGURE_NEAR_TEXT_CANDIDATE']
+        found=[e for e in edges if e['type']=='FIGURE_CAPTION_CANDIDATE']
         self.assertEqual(len(found),1)
         self.assertEqual(found[0]['review_status'],'candidate')
 
@@ -550,7 +550,7 @@ class DocumentGraphTests(SimpleTestCase):
                 reading_analysis=dict(status='complete',source_fingerprint='abc'),
                 identity_resolution=dict(schema='test',status='complete',source_fingerprint='abc',model='test',
                     revision='test',mentions=0,linked=0,unresolved=0,canonical_entities=0))
-        with patch('ai.ai_extract.services.layout_service.prepare_document',side_effect=prepare), \
+        with patch('ai.ai_extract.services.layout_service.analyze_document',side_effect=prepare), \
              patch.object(repository,'replace_snapshot') as write:
             write.side_effect=lambda *args:order.append('publish')
             graph.enrich_and_sync(run)

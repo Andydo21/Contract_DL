@@ -69,7 +69,7 @@ class Command(BaseCommand):
                 self.stdout.write(f'{index}/{len(rows)} {row["number"]}: already extracted')
                 continue
             started = time.time()
-            run = LayoutExtractionService().extract_version(version, defer_colpali=True)
+            run = LayoutExtractionService().extract_version(version)
             tree = run.structure or {}
             self.stdout.write(f'{index}/{len(rows)} {row["number"]}: {run.status} {round(time.time()-started)}s pages={run.total_pages} '
                               f'clauses={len(tree.get("contract_clauses", {}).get("clauses", []))} graph={tree.get("graph_index", {}).get("status")} dense={run.dense_index_status}')

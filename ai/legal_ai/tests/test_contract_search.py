@@ -29,7 +29,7 @@ class ContractSearchTests(TestCase):
         return self.client.post('/api/newidea/ask/',json.dumps(data),content_type='application/json')
 
     def persist_source(self, version=None, text='Article 1. Payment\nPay within 15 days.'):
-        run=LayoutExtractionRun.objects.create(version=version or self.version,status='COMPLETED',dense_index_status='COMPLETED',colpali_index_status='COMPLETED')
+        run=LayoutExtractionRun.objects.create(version=version or self.version,status='COMPLETED',dense_index_status='COMPLETED')
         page=LayoutExtractionPage.objects.create(run=run,page_number=1,extracted_text=text)
         block=LayoutExtractionBlock.objects.create(page=page,block_order=1,text=text,bbox=[10,20,900,400])
         return run,block
@@ -43,8 +43,7 @@ class ContractSearchTests(TestCase):
                 return [dict(page_number=1,text=Path(doc.file.path).read_text(),
                              bbox=[10,20,900,400],layout_type='paragraph')]
             extractor=SimpleNamespace(surya_layout_model=None,extract_document=extract)
-            indexer=SimpleNamespace(index_dense=lambda run:IndexResult('COMPLETED',1),
-                                    index_colpali=lambda run:IndexResult('SKIPPED'))
+            indexer=SimpleNamespace(index_dense=lambda run:IndexResult('COMPLETED',1))
             with patch('ai.ai_extract.services.layout_extractor.SuryaExtractor',return_value=extractor), \
                  patch('ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer',return_value=indexer), \
                  patch('ai.ai_extract.services.contract_pipeline_service.request_qwen',side_effect=RuntimeError('Model offline')):
@@ -62,19 +61,17 @@ class ContractSearchTests(TestCase):
             self.assertIn('version_id='+str(self.version.pk),body['citations'][0]['source_url'])
 
     @override_settings(A3_HYBRID_ENABLED=True)
-    def test_newidea_uses_dense_and_colpali_of_the_same_completed_a3_run(self):
+    def test_newidea_uses_dense_of_the_same_completed_a3_run(self):
         run,block=self.persist_source()
         point=SimpleNamespace(score=.9,payload=dict(source_app='contract_dl',company_id=self.company.pk,
             contract_id=self.contract.pk,version_id=self.version.pk,contract_dl_run_id=run.pk,
             chunk_id=block.pk,page_number=1))
         with patch('ai.ai_extract.services.contract_pipeline_service.HybridBackend.dense',return_value=[point]) as dense, \
-             patch('ai.ai_extract.services.contract_pipeline_service.HybridBackend.colpali',return_value=[point]) as visual, \
              patch('ai.ai_extract.services.contract_pipeline_service.HybridBackend.rerank',side_effect=lambda q,c:c):
             body=self.post().json()
         self.assertEqual(body['context_coverage']['retrieval_mode'],'hybrid')
-        self.assertEqual(body['context_coverage']['fusion_weights'],dict(keyword=1.0,dense=1.0,colpali=1.0))
+        self.assertEqual(body['context_coverage']['fusion_weights'],dict(keyword=1.0,dense=1.0))
         self.assertEqual(dense.call_args.args[1].pk,self.version.pk)
-        self.assertEqual(visual.call_args.args[2],run.pk)
 
     def test_other_company_contract_is_rejected_before_retrieval(self):
         with patch('ai.legal_ai.services.contract_search_service.retrieve_hybrid') as retrieval:

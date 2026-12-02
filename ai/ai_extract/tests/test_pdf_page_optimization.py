@@ -45,7 +45,7 @@ class PDFPageOptimizationTests(SimpleTestCase):
         self.settings_override.enable()
         self.addCleanup(self.settings_override.disable)
         # Pages here are upright; turning pages is tested in OrientationTests.
-        upright = patch('ai.ai_extract.services.page_orientation_service.detect',
+        upright = patch('ai.ai_extract.services.ocr_service.detect',
                         return_value=dict(angle=0, confidence=1., model='test'))
         upright.start()
         self.addCleanup(upright.stop)

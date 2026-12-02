@@ -9,8 +9,13 @@ import time
 from pathlib import Path
 from ai.ai_extract import STRUCTURE_REVIEW_SCHEMA
 
-MODEL_ID='knowledgator/gliner-relex-multi-v1.0'
-ENTITY_SCHEMA='gliner-source-entities-only-v16-vietnamese-specific-names'
+from .gliner_identity_classifier import MODEL_ID as GLINER2_MODEL_ID  # noqa: E402
+# Each task takes the model that measured best on the same text and labels (evidence/legal_entities/README.md):
+# GLiNER relex finds clause numbers and party names (contract_clause_service); GLiNER2 reads the long, described labels
+# of legal entities (363 mentions and 19 names shared across 9 laws, against 157 and 3 for relex).
+RELEX_MODEL_ID='knowledgator/gliner-relex-multi-v1.0'
+MODEL_ID=GLINER2_MODEL_ID
+ENTITY_SCHEMA='gliner-source-entities-only-v18-legal-bodies-and-terms'
 ENTITY_SOURCE_BATCH_SIZE=64  # GPU windows stay bounded independently inside infer_entities.
 CONTEXT_SEPARATOR='\n\n[Source boundary]\n\n'
 ENTITY_LABELS={
@@ -26,7 +31,11 @@ ENTITY_LABELS={
     'tên riêng của một cơ quan nhà nước cụ thể như Quốc hội, Chính phủ, Bộ Tư pháp, Ủy ban nhân dân cấp xã':'ENTITY',
     'tên riêng của một tổ chức hoặc doanh nghiệp cụ thể':'ENTITY',
     'họ tên đầy đủ của một người cụ thể':'ENTITY',
+    'thuật ngữ pháp lý được văn bản giải thích nghĩa':'ENTITY',
 }
+# Only legal documents extract entities (layout_service.analyze_document), so their search cues name what links one law
+# to another: a named state body and a legal term. Person names, businesses and technical names linked laws only through
+# words such as họ, tên, tổ chức (before.json in evidence/legal_entities: 168 links of 9 laws).
 # These are decoder search cues, not output classes. Their model labels are
 # discarded in validate_mentions; neither merging nor graph storage uses them.
 # Short Vietnamese labels, measured on the arbitration law and decree 123 against the English set they replace:
@@ -34,13 +43,13 @@ ENTITY_LABELS={
 # 9 to 8, and Bộ Tư pháp 12/12, Chính phủ 13/16, Quốc hội 3/5 were kept. Kinds of body the law sets up
 # (Trung tâm trọng tài, Viện kiểm sát) now count as roles and are mostly left out, as chosen. Longer labels with
 # more examples, English ones, and a separate law-name label (which added "luật", "nghị định") all did worse.
-# The last three are decoys: spans they take are dropped, as they are not in ENTITY_LABELS.
+# The last four are decoys: spans they take are dropped, as they are not in ENTITY_LABELS.
 ENTITY_DETECTION_LABELS=[
     'tên riêng của một cơ quan nhà nước cụ thể như Quốc hội, Chính phủ, Bộ Tư pháp, Ủy ban nhân dân cấp xã',
-    'tên riêng của một tổ chức hoặc doanh nghiệp cụ thể','họ tên đầy đủ của một người cụ thể',
-    'specific product or model name','specific named technical component or tool','standard or communication protocol name',
+    'thuật ngữ pháp lý được văn bản giải thích nghĩa',
     'từ chung chung, không chỉ một đối tượng cụ thể',
     'vai trò hoặc loại người, loại cơ quan nói chung như cha, mẹ, vợ, chồng, con, cá nhân, công dân, nguyên đơn, bị đơn',
+    'họ, tên, giới tính hoặc đặc điểm của một người',
     'số điều, khoản, điểm hoặc ngày tháng']
 
 
@@ -64,9 +73,7 @@ def source_retrieval_eligible(leaf):
     """Page furniture stays searchable, including older trees with its legacy exclusion flag."""
     return source_text_eligible(leaf) and (not leaf.get('retrieval_excluded') or source_layout_excluded(leaf))
 
-_runtime=None
-RELATION_LABELS={'part of':'part_of','located in':'located_in','designed by':'designed_by',
-    'supports':'supports','integrates with':'integrates_with'}
+RELATION_LABELS={'part of':'part_of'}
 
 
 def relation_review_claim(rel,entities,sources,identity):
@@ -135,32 +142,6 @@ def mention_key(item):
     return hashlib.sha256(json.dumps([item['source_id'],item['start'],item['end'],item['entity_type']],ensure_ascii=False).encode()).hexdigest()
 
 
-def unload():
-    global _runtime
-    if _runtime is None:return dict(model=MODEL_ID,loaded=False)
-    _runtime=None;gc.collect()
-    import torch
-    if torch.cuda.is_available():torch.cuda.empty_cache()
-    return dict(model=MODEL_ID,loaded=False)
-
-
-def runtime():
-    global _runtime
-    if _runtime is None:
-        import torch
-        from gliner import GLiNER
-        if not torch.cuda.is_available():raise RuntimeError('GLiNER requires configured CUDA GPU')
-        path=Path(os.getenv('GLINER_MODEL_PATH','runtime/models/gliner-relex-multi-v1.0'))
-        if not (path/'gliner_config.json').is_file() or not (path/'model.safetensors').is_file():
-            raise RuntimeError('GLiNER checkpoint not installed')
-        _runtime=GLiNER.from_pretrained(str(path),
-            cache_dir=os.getenv('GLINER_ENCODER_CACHE','runtime/models/gliner-encoder-cache'),
-            local_files_only=True,map_location='cuda',strict=True,
-            dtype=torch.float16,low_cpu_mem_usage=True).eval()
-        print(json.dumps(dict(event='gliner_load',model=MODEL_ID,device='cuda',task='entity_extraction')),flush=True)
-    return _runtime
-
-
 def text_windows(text, words_per_window=160, overlap=24):
     """Keep exact character offsets; overlap protects entities at window boundaries."""
     if not 0<=overlap<words_per_window:raise ValueError('Invalid entity window overlap')
@@ -172,6 +153,58 @@ def text_windows(text, words_per_window=160, overlap=24):
         yield a,text[a:b]
         if stop==len(tokens):break
         start=stop-overlap
+
+
+_runtime=None
+
+
+def unload():
+    """Release GLiNER relex; GLiNER2 already leaves the GPU after every call (run_with_classifier)."""
+    global _runtime
+    if _runtime is None:return dict(model=RELEX_MODEL_ID,loaded=False)
+    _runtime=None;gc.collect()
+    import torch
+    if torch.cuda.is_available():torch.cuda.empty_cache()
+    return dict(model=RELEX_MODEL_ID,loaded=False)
+
+
+def runtime():
+    global _runtime
+    if _runtime is None:
+        import torch
+        from gliner import GLiNER
+        if not torch.cuda.is_available():raise RuntimeError('GLiNER requires configured CUDA GPU')
+        from .inference_runtime_service import MODEL_BYTES,make_room
+        make_room('relex',MODEL_BYTES)
+        path=Path(os.getenv('GLINER_MODEL_PATH','runtime/models/gliner-relex-multi-v1.0'))
+        if not (path/'gliner_config.json').is_file() or not (path/'model.safetensors').is_file():
+            raise RuntimeError('GLiNER checkpoint not installed')
+        _runtime=GLiNER.from_pretrained(str(path),
+            cache_dir=os.getenv('GLINER_ENCODER_CACHE','runtime/models/gliner-encoder-cache'),
+            local_files_only=True,map_location='cuda',strict=True,
+            dtype=torch.float16,low_cpu_mem_usage=True).eval()
+        print(json.dumps(dict(event='gliner_load',model=RELEX_MODEL_ID,device='cuda',task='entity_extraction')),flush=True)
+    return _runtime
+
+
+class Gliner2Spans:
+    """GLiNER2 answering GLiNER's flat-NER call, so callers keep reading spans the same way."""
+    def __init__(self,model):
+        self.model=model;self.device=getattr(model,'device','cuda')
+
+    def inference(self,texts,labels,threshold,**_):
+        results=[]
+        # One call per text: fp16 batches pad texts together and moved 6 of 200 borderline spans (evidence/perf).
+        for text in texts:
+            found=self.model.extract_entities(text,labels,threshold=threshold,include_spans=True,
+                                              include_confidence=True).get('entities',{})
+            spans=sorted((dict(start=s['start'],end=s['end'],text=s['text'],label=label,score=float(s['confidence']))
+                          for label,rows in found.items() for s in rows),key=lambda s:-s['score'])
+            kept=[]
+            for span in spans:  # flat NER: the surer label wins an overlap, so a decoy label can drop a span
+                if not any(span['start']<k['end'] and k['start']<span['end'] for k in kept):kept.append(span)
+            results.append(sorted(kept,key=lambda s:s['start']))
+        return results
 
 
 def validate_mentions(text,mentions,threshold=.65):
@@ -227,9 +260,13 @@ def infer_entities(units,predictor=None,*,include_relations=False):
         else:
             for offset,text in text_windows(unit['text']):
                 pending.append((unit['id'],text,[(0,len(text),unit['id'],offset)]))
+    if pending and predictor is None:
+        if include_relations:raise ValueError('GLiNER2 extracts source entities only')
+        from .gliner_identity_classifier import run_with_classifier
+        return run_with_classifier(lambda model:infer_entities(units,Gliner2Spans(model)))
     entities={};relations={}
     if pending:
-        network=predictor or runtime()
+        network=predictor
         for index in range(0,len(pending),8):
             batch=pending[index:index+8]
             output=network.inference(texts=[r[1] for r in batch],labels=ENTITY_DETECTION_LABELS,
@@ -281,11 +318,7 @@ def infer_entities(units,predictor=None,*,include_relations=False):
     metrics=dict(windows=len(pending),sources=len(units),entities=len(entities),relations=len(relations),
                              flat_ner=not include_relations,window_overlap_withheld=candidates-len(entities),
                              elapsed_s=round(time.perf_counter()-started,3),threshold=threshold,
-                             device=str(getattr(predictor or _runtime,'device','cuda')) if pending else None)
-    if predictor is None and pending:
-        import torch
-        metrics.update(cuda_allocated_gb=round(torch.cuda.memory_allocated()/1e9,3),
-                       cuda_peak_allocated_gb=round(torch.cuda.max_memory_allocated()/1e9,3))
+                             device=str(getattr(predictor,'device','cuda')) if pending else None)
     return dict(model=MODEL_ID,provider='gliner',entity_schema=ENTITY_SCHEMA,
                 extraction_mode='entities_and_relations' if include_relations else 'entities_only',entities=list(entities.values()),
                 relations=list(relations.values()),metrics=metrics)
@@ -304,76 +337,11 @@ def _request_runtime(route,payload,timeout=600,*,expected_model=MODEL_ID):
 
 def request_entities(units):
     result=_request_runtime('gliner_entities',dict(units=units),timeout=(5,None))
-    if result.get('model')!=MODEL_ID or result.get('provider')!='gliner':raise ValueError('Invalid GLiNER provider')
+    if result.get('provider')!='gliner':raise ValueError('Invalid GLiNER provider')
     if result.get('entity_schema')!=ENTITY_SCHEMA:
         raise ValueError('GLiNER runtime is outdated; restart AI Extract to load the entity schema')
     if result.get('extraction_mode')!='entities_only' or result.get('relations')!=[]:
         raise ValueError('Source extraction must return entities only, without semantic relations')
-    return result
-
-
-def infer_identity_pairs(pairs, predictor=None):
-    """Ask the existing multilingual RelEx model about bounded source pairs.
-
-    Both endpoints must be literal names inside their own supplied source.
-    Similar names or embeddings alone never produce an identity decision.
-    """
-    if (not isinstance(pairs,list) or len(pairs)>16 or any(
-            not isinstance(p,dict) or not isinstance(p.get('id'),str)
-            or not isinstance(p.get('left'),dict) or not isinstance(p.get('right'),dict) for p in pairs)
-            or len({p['id'] for p in pairs})!=len(pairs)):
-        raise ValueError('Invalid identity batch')
-    texts, ranges, input_spans = [], [], []
-    for pair in pairs:
-        left,right=pair['left'],pair['right']
-        if any(not isinstance(v.get('name'),str) or not v['name'] or not isinstance(v.get('context'),str)
-               or v['name'] not in v['context'] or len(v['context'])>2500 for v in (left,right)):
-            raise ValueError('Identity endpoints require their source quotations')
-        text=left['context']+CONTEXT_SEPARATOR+right['context']
-        texts.append(text);ranges.append((len(left['context']),len(left['context'])+len(CONTEXT_SEPARATOR)))
-        a=left['context'].index(left['name'])
-        b=len(left['context'])+len(CONTEXT_SEPARATOR)+right['context'].index(right['name'])
-        input_spans.append([dict(start=a,end=a+len(left['name'])),dict(start=b,end=b+len(right['name']))])
-    if not texts:return dict(model=MODEL_ID,decisions=[])
-    detected,proposals=(predictor or runtime()).inference(texts=texts,labels=list(ENTITY_LABELS),
-        relations=['same entity as','different entity from'],threshold=.5,adjacency_threshold=0.,
-        input_spans=input_spans,relation_threshold=0.,return_relations=True,batch_size=2)
-    if len(proposals)!=len(pairs) or len(detected)!=len(pairs):raise ValueError('Incomplete identity pair inference')
-    decisions=[]
-    for pair,text,links,(end,start),entities in zip(pairs,texts,proposals,ranges,detected):
-        scores={'same entity as':0.,'different entity from':0.}
-        grounded_links=0
-        def grounded(endpoint,side):
-            low,high=(0,end) if side=='left' else (start,len(text))
-            a,b=endpoint.get('start'),endpoint.get('end')
-            return (type(a) is int and type(b) is int and low<=a<b<=high
-                and endpoint.get('text')==pair[side]['name']
-                and text[a:b]==pair[side]['name'])
-        detected_sides={side:any(grounded(e,side) for e in entities) for side in ('left','right')}
-        for link in links:
-            # Preserve actual low confidence. The acceptance threshold below is
-            # unchanged; hiding scores below .5 made missing inference and low
-            # confidence indistinguishable in persisted audit decisions.
-            if link.get('relation') not in scores or not valid_score(link.get('score'),0.):continue
-            endpoints=[link.get('head',{}),link.get('tail',{})]
-            if not ((grounded(endpoints[0],'left') and grounded(endpoints[1],'right'))
-                    or (grounded(endpoints[1],'left') and grounded(endpoints[0],'right'))):continue
-            grounded_links+=1
-            scores[link['relation']]=max(scores[link['relation']],float(link['score']))
-        same,different=scores.values()
-        status='same' if same>=.9 and same-different>=.1 else 'different' if different>=.9 and different-same>=.1 else 'unresolved'
-        reason=('accepted_model_identity' if status=='same' else 'accepted_model_difference' if status=='different'
-                else 'low_confidence' if grounded_links else 'endpoint_not_detected' if not all(detected_sides.values())
-                else 'no_grounded_relation')
-        decisions.append(dict(id=pair['id'],same=same,different=different,status=status,reason=reason,
-            detected_endpoints=detected_sides,raw_relations=len(links),grounded_relations=grounded_links))
-    return dict(model=MODEL_ID,decisions=decisions,policy='model_inference_not_verified_identity',schema='identity-diagnostics-v2')
-
-
-def request_identity_pairs(pairs):
-    result=_request_runtime('gliner_identity',dict(pairs=pairs))
-    if len(result['decisions'])!=len(pairs) or {r['id'] for r in result['decisions']}!={p['id'] for p in pairs}:
-        raise ValueError('Invalid identity runtime response')
     return result
 
 
@@ -509,6 +477,9 @@ def document_context_units(tree,embedding=None):
 
 
 REFERENCE_SCHEMA='gliner2-layout-competing-targets-v4'
+# Its own origin: clause references (passage_reference_service) use gliner2_described_relation, and each linker
+# replaces only the links it made itself.
+LAYOUT_REFERENCE_ORIGIN='gliner2_layout_reference'
 REFERENCE_DESCRIPTIONS={
     'references_figure':'The head explicitly refers to the figure identified by the tail.',
     'references_table':'The head explicitly refers to the table or previously stated values in the tail.',
@@ -830,7 +801,7 @@ def enrich_document_relations(tree,knowledge,request_model=None,embedding=None):
         pairs.append(pair);groups.setdefault(pair['context_group']['id'],[]).append(pair)
     # A rerun replaces earlier model references instead of keeping stale ones beside them.
     links={(r['from_id'],r['to_id'],r.get('from_char_start'),r.get('to_char_start')):r
-           for r in knowledge.get('source_relations',[]) if r.get('origin')!='gliner2_described_relation'}
+           for r in knowledge.get('source_relations',[]) if r.get('origin')!=LAYOUT_REFERENCE_ORIGIN}
     decisions=[];errors=[];proposals=[]
     batches=[];batch=[]
     for group in groups.values():
@@ -880,7 +851,7 @@ def enrich_document_relations(tree,knowledge,request_model=None,embedding=None):
                         from_char_end=p['from_offset']+evidence['source_span']['end'],
                         to_char_start=p['to_offset']+evidence['target_span']['start'],
                         to_char_end=p['to_offset']+evidence['target_span']['end'],
-                        origin='gliner2_described_relation',review_status='unreviewed')
+                        origin=LAYOUT_REFERENCE_ORIGIN,review_status='unreviewed')
                     # Published unreviewed: both endpoints and the competing target were validated above.
                     proposals.append(link)
                     links[(link['from_id'],link['to_id'],link['from_char_start'],link['to_char_start'])]=link
@@ -970,3 +941,281 @@ def extract_graph_entities(tree,request_model=None,context_units=None):
                 entities=list(entities.values()),relations=[],source_relations=[],errors=errors,metrics=metrics,
                 relation_proposals=[],relation_reviews=[],
                 source_count=len(units),source_coverage=coverage,validation_scope='source_region_spans_and_allowlist_not_semantic_accuracy')
+
+
+# ---------------------------------------------------------------------------
+# Layout-grounded reference linker v7 (GLiNER2 label identification + exact
+# label/number matching; numberless mentions become REFERENCES_UNCERTAIN).
+# ---------------------------------------------------------------------------
+LAYOUT_REFERENCE_SCHEMA = 'gliner2-identified-entities-linked-v7'
+REFERENCE_PART_LABELS = [
+    'number of a table, figure, equation or section',
+    'label of a part or panel inside a figure or table',
+]
+REFERENCE_MENTION_LABELS = [
+    'reference to a table',
+    'reference to a figure',
+    'reference to an equation or section',
+    'reference to a footnote',
+    'reference to an earlier step, instruction or passage',
+]
+REFERENCE_MENTION_THRESHOLD = .4
+REFERENCE_SELF_LABELS = ['table number', 'figure number']
+SELF_LABEL_LAYOUTS = {'figure_caption', 'caption', 'table', 'figure'}
+KIND_LAYOUTS = {'table': {'table'}, 'figure': {'figure', 'figure_caption'}, 'section': {'title'}, 'footnote': {'footnote'}}
+REFERENCE_IDENTIFIER_SCHEMA = {'identifier': [
+    'kind::[table|figure|equation|section|step|footnote|clause|reference]::str::what kind of item the label names',
+    'number::str::the number or code of the item, e.g. 3, 3a, IV, 5.2.3, (4), [12], *1',
+]}
+REFERENCE_DIRECTIONS = {
+    'earlier': 'points back to something stated before it',
+    'later': 'points ahead to something that follows',
+}
+LABELLED_LAYOUTS = {'figure_caption', 'caption', 'table', 'figure', 'footnote', 'formula', 'equation'}
+SELF_LABEL_KINDS = {'step', 'section', 'clause'}
+REFERENCE_DESCRIPTION_MARGIN = .03
+CHECKED_LINK_METHODS = ('described_similarity',)
+CJK_CHARACTER = re.compile(r'[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]')
+FOOTNOTE_MARK = re.compile(r'(?<![\w)\]^*†‡])[*†‡]\s?(\d{1,2})(?!\d)')
+
+
+def layout_reference_policy():
+    from .gliner_identity_classifier import MODEL_ID as model, REVISION
+    return dict(
+        model=model, revision=REVISION, schema=LAYOUT_REFERENCE_SCHEMA,
+        mention_labels=REFERENCE_MENTION_LABELS, mention_threshold=REFERENCE_MENTION_THRESHOLD,
+        self_labels=REFERENCE_SELF_LABELS, identifier_schema=REFERENCE_IDENTIFIER_SCHEMA,
+        directions=REFERENCE_DIRECTIONS, part_labels=REFERENCE_PART_LABELS,
+        linking='same_kind_and_number_else_bge_m3_closest_same_kind_in_reading_direction',
+        description_margin=REFERENCE_DESCRIPTION_MARGIN,
+    )
+
+
+def cjk_aware_splitter(default):
+    """Give every CJK character its own word while keeping Latin diacritics intact."""
+    def split(text, lower=True):
+        for token, start, end in default(text, lower):
+            if not CJK_CHARACTER.search(token):
+                yield token, start, end
+                continue
+            run = start
+            for i in range(start, end):
+                if CJK_CHARACTER.match(text[i]):
+                    if run < i:
+                        yield (text[run:i].lower() if lower else text[run:i]), run, i
+                    yield text[i], i, i+1
+                    run = i+1
+            if run < end:
+                yield (text[run:end].lower() if lower else text[run:end]), run, end
+    return split
+
+
+def infer_reference_entities(blocks, predictor=None):
+    """Runtime: GLiNER2 identifies reference expressions and item labels without linking."""
+    from .gliner_identity_classifier import run_with_classifier
+    if (not isinstance(blocks, list) or any(not isinstance(b, dict) or not isinstance(b.get('id'), str)
+            or not isinstance(b.get('text'), str) for b in blocks) or len({b['id'] for b in blocks}) != len(blocks)):
+        raise ValueError('Invalid reference source blocks')
+    policy = layout_reference_policy()
+
+    def read_spans(model):
+        identities = {}; spans = []
+
+        def identify(text):
+            if text not in identities:
+                found = []; kind = None
+                for row in model.extract_json(text, REFERENCE_IDENTIFIER_SCHEMA, threshold=.3).get('identifier', []):
+                    kind = row.get('kind') or kind
+                    number = str(row['number']).strip('()[]*. ').upper() if row.get('number') else ''
+                    if number:
+                        found.append([kind, number])
+                if len(found) > 1:
+                    entities = model.extract_entities(text, REFERENCE_PART_LABELS, threshold=.3, include_spans=True).get('entities', {})
+                    parts = [(e['start'], e['end']) for e in entities.get(REFERENCE_PART_LABELS[1], [])]
+                    if parts:
+                        items = [set(re.findall(r'[0-9A-Z]+', e['text'].upper())) for e in entities.get(REFERENCE_PART_LABELS[0], [])
+                                 if not any(a <= e['start'] and e['end'] <= b for a, b in parts)]
+                        found = [f for f in found if any(f[1] in i for i in items)] or found[:1]
+                identities[text] = found or [[kind, None]]
+            return identities[text]
+
+        for block in blocks:
+            text = block['text'][:2000]; seen = set()
+            labels = REFERENCE_MENTION_LABELS + (REFERENCE_SELF_LABELS if block.get('layout') in SELF_LABEL_LAYOUTS else [])
+            found = model.extract_entities(text, labels, threshold=REFERENCE_MENTION_THRESHOLD,
+                                           include_spans=True, include_confidence=True)
+            for entity_type, rows in found.get('entities', {}).items():
+                role = 'label' if entity_type in REFERENCE_SELF_LABELS else 'reference'
+                for span in rows:
+                    key = (span.get('start'), span.get('end'))
+                    if key in seen or type(key[0]) is not int or text[key[0]:key[1]] != span.get('text'):
+                        continue
+                    seen.add(key); identifiers = identify(span['text'])
+                    if role == 'label':
+                        kind = entity_type.split()[0]
+                        identifiers = [[kind, n] for _, n in identifiers if n] or [[kind, None]]
+                    item = dict(block_id=block['id'], start=key[0], end=key[1], text=span['text'],
+                                kind=identifiers[0][0], number=identifiers[0][1], identifiers=identifiers,
+                                confidence=float(span['confidence']), direction=None, role=role)
+                    if role == 'label':
+                        spans.append(item)
+                        continue
+                    if not item['number']:
+                        raw = model.classify_text(
+                            'Reference: ' + span['text'] + '\nPassage: ' + text[:400],
+                            {'direction': dict(labels=REFERENCE_DIRECTIONS, multi_label=True, class_act='softmax',
+                                               cls_threshold=0., top_k=2)},
+                            include_confidence=True,
+                        )
+                        votes = raw['direction'] if isinstance(raw['direction'], list) else [raw['direction']]
+                        item['direction'] = max(votes, key=lambda v: v['confidence'])['label']
+                    spans.append(item)
+        return dict(model=policy['model'], revision=policy['revision'], schema=LAYOUT_REFERENCE_SCHEMA, spans=spans)
+
+    if not blocks:
+        return dict(model=policy['model'], revision=policy['revision'], schema=LAYOUT_REFERENCE_SCHEMA, spans=[])
+
+    def read_all(model):
+        processor = getattr(model, 'processor', None); default = getattr(processor, 'word_splitter', None)
+        if default is None:
+            return read_spans(model)
+        processor.word_splitter = cjk_aware_splitter(default)
+        try:
+            return read_spans(model)
+        finally:
+            processor.word_splitter = default
+
+    return run_with_classifier(read_all, predictor)
+
+
+def footnote_mark_spans(blocks):
+    """Footnote marks as spans; a mark opening a non-table block makes it a footnote line."""
+    return [dict(block_id=b['id'], start=m.start(), end=m.end(), text=m.group(), kind='footnote', number=m.group(1),
+                 identifiers=[['footnote', m.group(1)]], confidence=1., direction=None, role='reference')
+            for b in blocks if b.get('layout') not in ('formula', 'equation')
+            for m in FOOTNOTE_MARK.finditer(b['text'][:2000])]
+
+
+def _reference_link(span, target, label, method):
+    return dict(
+        from_id=span['block_id'], to_id=target, kind='references',
+        reference_type='references_' + str(label['kind'] or 'item'),
+        from_quote=span['text'], to_quote=label['text'],
+        from_char_start=span['start'], from_char_end=span['end'],
+        to_char_start=label['start'], to_char_end=label['end'],
+        link_method=method, relation_confidence=None,
+        endpoint_confidences=dict(head=span['confidence'], tail=label['confidence']),
+        score_semantics='endpoint_spans_only', origin=LAYOUT_REFERENCE_ORIGIN, review_status='unreviewed',
+    )
+
+
+def link_reference_entities(blocks, spans, embed=None):
+    """Link numbered mentions by exact (kind, number) and numberless mentions via BGE-M3 similarity."""
+    order = {b['id']: i for i, b in enumerate(blocks)}; layout = {b['id']: b.get('layout') for b in blocks}
+    texts = {b['id']: b['text'][:2000] for b in blocks}
+    by_block = {}
+    for span in spans:
+        by_block.setdefault(span['block_id'], []).append(span)
+    registry = {}; label_blocks = {}; labelled = set()
+
+    def register(span, block):
+        registry.setdefault((span['kind'], span['number']), []).append((block, span))
+        label_blocks.setdefault(block, span); labelled.add(id(span))
+
+    for block, items in by_block.items():
+        items.sort(key=lambda s: s['start'])
+        numbered = [s for s in items if s['number'] and s['kind'] != 'footnote']
+        own = [s for s in numbered if s['kind'] in ('table', 'figure') or s['kind'] is None and s['start'] <= 3] \
+            if layout[block] in SELF_LABEL_LAYOUTS else numbered
+        if layout[block] in LABELLED_LAYOUTS and own:
+            closing = [s for s in own if s['end'] >= len(texts[block].rstrip())-3]
+            register(closing[-1] if layout[block] in ('formula', 'equation') and closing else own[0], block)
+        for span in numbered:
+            if span['start'] <= 3 and span['kind'] in SELF_LABEL_KINDS and id(span) not in labelled:
+                register(span, block)
+        markers = [s for s in items if s['kind'] == 'footnote' and s['number']]
+        if markers and markers[0]['start'] <= 3 and layout[block] not in ('table',):
+            for span in markers:
+                register(span, block)
+
+    links = {}; pending = []
+    for span in spans:
+        if id(span) in labelled or span.get('role') == 'label':
+            continue
+        source = span['block_id']; position = order[source]
+        if span['number']:
+            for kind, number in span.get('identifiers') or [[span['kind'], span['number']]]:
+                targets = [(b, s) for b, s in registry.get((kind, number), []) if b != source]
+                if targets:
+                    target, label = min(targets, key=lambda t: (t[1]['start'] > 3, abs(order[t[0]]-position)))
+                    links.setdefault((source, target), _reference_link(span, target, label, 'identifier'))
+            continue
+        if layout[source] in SELF_LABEL_LAYOUTS:
+            continue
+        later = span.get('direction') == 'later'
+        owners = {**{b: dict(kind=span['kind'], text=texts[b][:120], start=0, end=min(len(texts[b]), 120), confidence=None)
+                     for b in order if layout[b] in KIND_LAYOUTS.get(span['kind'], ())}, **label_blocks}
+        same_kind = [(b, s) for b, s in owners.items() if s['kind'] == span['kind'] and b != source]
+        candidates = ([(b, s) for b, s in same_kind if (order[b] > position if later else order[b] < position)]
+                      or [(b, s) for b, s in same_kind if (order[b] < position if later else order[b] > position)])
+        if candidates:
+            pending.append((span, candidates))
+
+    if pending:
+        wanted = list(dict.fromkeys([s['text'] for s, _ in pending] + [texts[b][:200] for _, c in pending for b, _ in c]))
+        vectors = dict(zip(wanted, embed(wanted)))
+        for span, candidates in pending:
+            query = vectors[span['text']]; position = order[span['block_id']]
+            score = {b: sum(x*y for x, y in zip(query, vectors[texts[b][:200]])) for b, _ in candidates}
+            best = max(score.values())
+            target, label = min(((b, s) for b, s in candidates if score[b] >= best-REFERENCE_DESCRIPTION_MARGIN),
+                                key=lambda t: abs(order[t[0]]-position))
+            links.setdefault((span['block_id'], target), _reference_link(span, target, label, 'described_similarity'))
+    return list(links.values()), len(registry)
+
+
+def request_reference_entities(blocks):
+    policy = layout_reference_policy()
+    result = _request_runtime('gliner2_references', dict(blocks=blocks), expected_model=policy['model'], timeout=(5, 600))
+    if (result.get('schema') != LAYOUT_REFERENCE_SCHEMA or result.get('revision') != policy['revision']
+            or not isinstance(result.get('spans'), list)):
+        raise ValueError('Invalid reference entity response; restart A3 to load the reference linker')
+    return result
+
+
+def enrich_layout_references(tree, knowledge, request_model=None, embedding=None):
+    """Run v7 GLiNER2 label-matching reference linking while preserving clause references of passage_reference_service."""
+    leaves = [l for l in tree['leaves'] if source_text_eligible(l) and not source_layout_excluded(l)]
+    leaves.sort(key=lambda l: (type(l.get('reading_document_position')) is not int, l.get('reading_document_position') or 0))
+    blocks = [dict(id=l['chunk_id'], text=l['text'], layout=l.get('layout_type')) for l in leaves]
+    kept = [r for r in knowledge.get('source_relations', []) if r.get('origin') != LAYOUT_REFERENCE_ORIGIN]
+    report = dict(
+        schema=LAYOUT_REFERENCE_SCHEMA, inference_policy=layout_reference_policy(),
+        accepted_reference_relations=0, reference_publication='published_unreviewed_after_validation',
+        scope='direct_source_references_without_creating_entities',
+    )
+    marks = footnote_mark_spans(blocks)
+    has_layout_targets = bool(marks) or any(
+        b.get('layout') in {'table', 'figure', 'figure_caption', 'table_caption', 'footnote'}
+        for b in blocks
+    )
+    if not blocks or (request_model is None and not has_layout_targets):
+        return dict(knowledge, source_relations=kept, document_relations=dict(
+            report, status='empty', metrics=dict(pairs=0, spans=0, labels=0), reference_proposals=[]))
+    if embedding is None:
+        from .contract_pipeline_service import _BgeM3Embedding
+        embedding = _BgeM3Embedding.embed_batch
+    result = (request_model or request_reference_entities)(blocks)
+    taken = {(m['block_id'], m['start']) for m in marks}
+    model_spans = [x for x in result['spans'] if not (x['kind'] == 'footnote' and any(
+        (x['block_id'], p) in taken for p in range(x['start']-1, x['end'])))]
+    proposals, labels = link_reference_entities(blocks, model_spans+marks, embedding)
+    return dict(
+        knowledge,
+        source_relations=kept + proposals,
+        document_relations=dict(
+            report, status='complete', accepted_reference_relations=len(proposals),
+            metrics=dict(pairs=len(proposals), spans=len(result['spans']), labels=labels),
+            reference_proposals=proposals,
+        ),
+    )

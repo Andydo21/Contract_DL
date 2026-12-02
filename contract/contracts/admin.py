@@ -44,17 +44,11 @@ class ContractAdmin(admin.ModelAdmin):
     list_filter = ('status', 'contract_type', 'company', 'created_at')
     search_fields = ('contract_code', 'title', 'contract_type')
     filter_horizontal = ('tags',)
-    actions = ('reextract',)
 
     @admin.display(description='Trích xuất')
     def extraction(self, contract):
         from ai.ai_extract.admin import extraction_label
         return extraction_label(contract)
-
-    @admin.action(description='Trích xuất lại các hợp đồng đã chọn (đọc lại tệp, chạy ngầm)')
-    def reextract(self, request, queryset):
-        from ai.ai_extract.admin import start_background_job
-        start_background_job(self, request, queryset.order_by('pk').values_list('pk', flat=True), 'extract')
 
 
 

@@ -44,9 +44,7 @@ def indexed_corpus(versions, runs, knowledge):
 class SearchBackend(HybridBackend):
     def __init__(self):
         self.embeddings = {}
-        self.visual_embeddings = {}
         self.embedding_lock = Lock()
-        self.visual_lock = Lock()
 
     @staticmethod
     def _cached(cache, key, lock, operation, argument):
@@ -67,9 +65,6 @@ class SearchBackend(HybridBackend):
         # This backend embeds only questions and their planned parts.
         parent = super().embedding
         return self._cached(self.embeddings, tuple(texts), self.embedding_lock, lambda t: parent(t, purpose='query'), texts)
-
-    def colpali_embedding(self, query):
-        return self._cached(self.visual_embeddings, query, self.visual_lock, super().colpali_embedding, query)
 
     def prime_embeddings(self, queries):
         """One BGE batch for the question and all model-planned parts."""
@@ -260,15 +255,13 @@ def search_knowledge(user, query, generate=False, existing_receipt=None, corpus=
         update_progress(receipt, 'retrieving')
         versions, total = contract_repository.latest_visible_versions(user, indexed_only=False, limit=None, load_sources=False, legal=legal)
         by_version = {v.pk: v for v in versions}
-        dense_runs, visual_runs, runs = {}, {}, {}
+        dense_runs, runs = {}, {}
         for version in versions:
             run = contract_repository.completed_extraction_run(version)
             if run:
                 runs[version.pk] = run
                 if run.dense_index_status == 'COMPLETED':
                     dense_runs[version.pk] = run.pk
-                if run.colpali_index_status == 'COMPLETED':
-                    visual_runs[version.pk] = run.pk
         knowledge = [] if legal else visible_text_records(user)
         by_key = {r['knowledge_key']: r for r in knowledge}
         # Keyword lookup is one corpus stream, not a separate expert-case path.
@@ -279,50 +272,36 @@ def search_knowledge(user, query, generate=False, existing_receipt=None, corpus=
             streams = {'keyword': trees.keyword_search(query, limit=60)}
             diagnostics = {'keyword': dict(state='ready', candidates=len(streams['keyword']))}
             if getattr(settings, 'A3_HYBRID_ENABLED', True):
-                with ThreadPoolExecutor(max_workers=2, thread_name_prefix='a2-corpus') as pool:
-                    futures = {}
-                    if dense_runs or knowledge:
-                        futures['dense'] = pool.submit(backend.dense_knowledge, query, versions, dense_runs, records=knowledge)
-                    if visual_runs:
-                        futures['colpali'] = pool.submit(backend.colpali_knowledge, query, versions, visual_runs)
-                    for name, task in futures.items():
-                        try:
-                            hits = task.result()
-                            selected = []
-                            document_hits = {}
-                            for hit in hits:
-                                payload = hit.payload or {}
-                                if payload.get('source_kind') == 'knowledge_text':
-                                    record = by_key.get(payload.get('knowledge_key'))
-                                    if (name == 'dense' and record and payload.get('source_app') == 'contract_dl'
-                                        and payload.get('company_id') == record['company_id']
-                                        and payload.get('content_sha256') == record['content_sha256']):
-                                        selected.append(dict(record, vector_rank_score=float(hit.score)))
-                                    continue
-                                version = by_version.get(payload.get('version_id'))
-                                expected = dense_runs if name == 'dense' else visual_runs
-                                if (version and version.pk in expected and payload.get('source_app') == 'contract_dl'
-                                    and payload.get('company_id') == version.contract.company_id
-                                    and payload.get('contract_id') == version.contract_id
-                                    and payload.get('contract_dl_run_id') == expected.get(version.pk)):
-                                    document_hits.setdefault(version.pk, []).append(hit)
-                            for identity, points in document_hits.items():
-                                selected.extend(hydrate(points, trees[identity]['leaves'], by_version[identity],
-                                    runs[identity].pk, visual=name=='colpali', query=query))
-                            # Preserve the global figure rank across documents and same-page images.
-                            if name == 'colpali':
-                                page_ranks = {(h.payload.get('version_id'), h.payload.get('page_number'), h.payload.get('visual_block_id')): i
-                                              for i, h in reversed(list(enumerate(hits, 1)))}
-                                selected = [dict(r, colpali_page_rank=page_ranks.get((r['version_id'], r['page_number'], r.get('visual_block_id')), r['colpali_page_rank']))
-                                            for r in selected]
-                            else:
-                                selected.sort(key=lambda r: r.get('vector_rank_score', 0), reverse=True)
-                            streams[name] = selected
-                            diagnostics[name] = dict(state='ready' if selected else 'empty', candidates=len(selected))
-                        except Exception as error:
-                            diagnostics[name] = dict(state='unavailable', error_type=type(error).__name__, candidates=0)
-            for name in ('dense', 'colpali'):
-                diagnostics.setdefault(name, dict(state='not_indexed' if getattr(settings, 'A3_HYBRID_ENABLED', True) else 'disabled', candidates=0))
+                import qdrant_client.models  # Avoid concurrent cold-import cycles.
+                if dense_runs or knowledge:
+                    try:
+                        hits = backend.dense_knowledge(query, versions, dense_runs, records=knowledge)
+                        selected = []
+                        document_hits = {}
+                        for hit in hits:
+                            payload = hit.payload or {}
+                            if payload.get('source_kind') == 'knowledge_text':
+                                record = by_key.get(payload.get('knowledge_key'))
+                                if (record and payload.get('source_app') == 'contract_dl'
+                                    and payload.get('company_id') == record['company_id']
+                                    and payload.get('content_sha256') == record['content_sha256']):
+                                    selected.append(dict(record, vector_rank_score=float(hit.score)))
+                                continue
+                            version = by_version.get(payload.get('version_id'))
+                            if (version and version.pk in dense_runs and payload.get('source_app') == 'contract_dl'
+                                and payload.get('company_id') == version.contract.company_id
+                                and payload.get('contract_id') == version.contract_id
+                                and payload.get('contract_dl_run_id') == dense_runs.get(version.pk)):
+                                document_hits.setdefault(version.pk, []).append(hit)
+                        for identity, points in document_hits.items():
+                            selected.extend(hydrate(points, trees[identity]['leaves'], by_version[identity],
+                                runs[identity].pk, visual=False, query=query))
+                        selected.sort(key=lambda r: r.get('vector_rank_score', 0), reverse=True)
+                        streams['dense'] = selected
+                        diagnostics['dense'] = dict(state='ready' if selected else 'empty', candidates=len(selected))
+                    except Exception as error:
+                        diagnostics['dense'] = dict(state='unavailable', error_type=type(error).__name__, candidates=0)
+            diagnostics.setdefault('dense', dict(state='not_indexed' if getattr(settings, 'A3_HYBRID_ENABLED', True) else 'disabled', candidates=0))
             candidates = LexicalOnlyReranker.reciprocal_rank_fusion(streams)
             requested = identifiers(query)
             matched_documents = trees.identifier_documents(requested)
@@ -478,7 +457,7 @@ def search_knowledge(user, query, generate=False, existing_receipt=None, corpus=
                 versions_total=total, versions_scanned=len(versions), indexed_only=False,
                 versions_with_sources=sum(bool(s.passage_count) for s in trees.snapshots.values()),
                 retrieval_index=dict(rebuilt_versions=trees.rebuilt, hydrated_versions=len(trees.loaded)),
-                indexed_versions=len(set(dense_runs)|set(visual_runs)),
+                indexed_versions=len(set(dense_runs)),
                 query_planning=planning, requested_parts=[p['question'] for p in planning.get('answer_parts',[])] or planning['queries'],
                 answer_parts=planning.get('answer_parts',[]),retrieval_questions=question_results,
                 source_selection=dict(policy='part_coverage_ranked_novelty_before_graph',

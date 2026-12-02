@@ -7,5 +7,7 @@ urlpatterns = [
     path('book/verifications/', book_views.record_verification, name='book_verification'),
     path('book/credentials/', book_views.record_credential, name='book_credential'),
     path('book/users/', book_views.register_user, name='book_user'),
+    path('ca/root.pem', views.ca_root_pem, name='ca_root_pem'),
+    path('ca/crl.pem', views.ca_crl_pem, name='ca_crl_pem'),
     path('health/', views.health_check, name='health_check'),
 ]

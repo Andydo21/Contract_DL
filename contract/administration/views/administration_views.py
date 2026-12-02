@@ -12,6 +12,35 @@ def api_admin_stats(request):
     return respond(request, administration_service.admin_stats(query=request.GET))
 
 @api_manager_required
+def api_admin_export_logs(request):
+    import csv
+    from django.http import HttpResponse
+    rows = administration_service.admin_export_logs_rows(query=request.GET)
+    resp = HttpResponse(content_type='text/csv; charset=utf-8-sig')
+    resp['Content-Disposition'] = 'attachment; filename="audit_logs.csv"'
+    writer = csv.writer(resp)
+    writer.writerow(['ID', 'Time', 'Operator', 'Action', 'Contract Code', 'IP Address', 'Payload'])
+    for r in rows:
+        writer.writerow(r)
+    return resp
+
+@api_manager_required
+@service_errors
+def api_admin_create_user(request):
+    if request.method != 'POST':
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    return respond(request, administration_service.admin_create_user(user=request.user, data=_body(request)))
+
+@api_manager_required
+@service_errors
+def api_admin_update_user(request, user_id):
+    if request.method != 'POST':
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    return respond(request, administration_service.admin_update_user(user_id, user=request.user, data=_body(request)))
+
+@api_manager_required
 @service_errors
 def api_admin_delete_user(request, user_id):
     return respond(request, administration_service.admin_delete_user(user_id, user=request.user))
@@ -38,6 +67,36 @@ def admin_dashboard(request):
 @service_errors
 def api_admin_legal_documents(request):
     return respond(request, administration_service.admin_legal_documents(user=request.user))
+
+
+@api_manager_required
+@service_errors
+def api_admin_create_legal(request):
+    if request.method != 'POST':
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    return respond(request, administration_service.admin_create_legal(
+        user=request.user, data=request.POST, uploads=request.FILES))
+
+
+@api_manager_required
+@service_errors
+def api_admin_update_legal(request, document_id):
+    if request.method != 'POST':
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    data = request.POST if request.FILES or request.POST else _body(request)
+    return respond(request, administration_service.admin_update_legal(
+        document_id, user=request.user, data=data, uploads=request.FILES))
+
+
+@api_manager_required
+@service_errors
+def api_admin_delete_legal(request, document_id):
+    if request.method not in ('DELETE', 'POST'):
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    return respond(request, administration_service.admin_delete_legal(document_id, user=request.user))
 
 
 @api_manager_required

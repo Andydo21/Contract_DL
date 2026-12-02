@@ -203,11 +203,13 @@ class ContextRelationTests(SimpleTestCase):
 
     def test_rerun_replaces_earlier_model_references(self):
         tree=dict(leaves=[dict(chunk_id='a',text='See earlier content.'),dict(chunk_id='b',text='Earlier content.')])
-        stale=dict(from_id='a',to_id='gone',origin='gliner2_described_relation')
+        stale=dict(from_id='a',to_id='gone',origin='gliner2_layout_reference')
+        clause=dict(from_id='a',to_id='c',origin='gliner2_described_relation')
         kept=dict(from_id='a',to_id='b',origin='other')
-        output=enrich_document_relations(tree,dict(status='complete',source_relations=[stale,kept]),self.reference_response,
+        output=enrich_document_relations(tree,dict(status='complete',source_relations=[stale,kept,clause]),self.reference_response,
             embedding=lambda texts:[[1.,0.] for _ in texts])
-        self.assertEqual(output['source_relations'],[kept])
+        # Clause references of passage_reference_service survive a layout-reference rerun.
+        self.assertEqual(output['source_relations'],[kept,clause])
 
     def test_context_does_not_add_entities_without_an_accepted_reference(self):
         a,b,unit,result=self.pair()

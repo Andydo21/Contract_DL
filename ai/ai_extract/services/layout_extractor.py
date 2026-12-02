@@ -10,7 +10,7 @@ class SuryaExtractor:
     """Surya OCR/layout for page images; native parsers for Office and text.
 
     Preserve original pixels and source regions. Real vectors are generated
-    separately by BGE and ColPali indexers; missing models are not simulated.
+    separately by the BGE dense indexer; missing models are not simulated.
     """
     from threading import Lock
     _shared_ocr_predictor = None
@@ -285,7 +285,7 @@ class SuryaExtractor:
                 self._visual_ocr_image = Image.frombytes('RGB', [sharp.width, sharp.height], sharp.samples)
                 # A page scanned sideways or upside down is turned before it is stored and read,
                 # so the stored image and the OCR coordinates describe the same upright page.
-                from .page_orientation_service import upright
+                from .ocr_service import upright
                 page_img, self._visual_ocr_image, self.page_rotation = upright(page_img, self._visual_ocr_image)
 
                 # Lưu ảnh PNG chuẩn hóa vào thư mục media để phục vụ cắt BBox và hiển thị UI
@@ -352,7 +352,7 @@ class SuryaExtractor:
             doc_filename = Path(file_path).name
             with Image.open(file_path) as img:
                 from PIL import ImageOps
-                from .page_orientation_service import upright
+                from .ocr_service import upright
                 # A phone photo stores its turn in EXIF; a scan sideways or upside down is turned by the model.
                 page_img, self.page_rotation = upright(ImageOps.exif_transpose(img).convert("RGB"))
                 page_img_filename = f"img_doc_{doc_id}.png"
@@ -435,52 +435,3 @@ def extraction_metadata(record, media_root):
         if path.is_relative_to(root) and path.is_file():
             metadata['image_path'] = path.relative_to(root).as_posix()
     return metadata
-
-
-def colpali_point_id(run_id, page_id, block_id):
-    from uuid import uuid5, NAMESPACE_URL
-    return str(uuid5(NAMESPACE_URL, f'contract-dl:colpali:{run_id}:{page_id}:block:{block_id}'))
-
-
-def visual_sources(run, *, page_number=None):
-    """Only confirmed figure blocks, cropped from rendered pixels; no page fallback."""
-    import math
-    from types import SimpleNamespace
-    from .document_structure_service import normalize_layout
-    root = Path(settings.MEDIA_ROOT).resolve()
-    from ai.ai_extract.repositories.layout_repository import pages_with_blocks
-    for page, page_blocks in pages_with_blocks(run, page_number):
-        for block in page_blocks:
-            if normalize_layout(block.layout_type) != 'figure':
-                continue
-            if page.image_path:
-                source = (root/page.image_path).resolve()
-                if not source.is_relative_to(root):
-                    raise ValueError('Visual source outside media root')
-                box = block.bbox
-                if (len(box) != 4 or any(isinstance(v,bool) or not isinstance(v,(float,int))
-                        or not math.isfinite(v) or not 0 <= v <= 1000 for v in box)
-                        or box[0] >= box[2] or box[1] >= box[3]):
-                    raise ValueError(f'Invalid figure bbox: block {block.pk}')
-                relative = f'extracted_images/colpali_run_{run.id}_block_{block.pk}.png'
-                target = root/relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with Image.open(source) as image:
-                    w,h = image.size
-                    bounds = (math.floor(box[0]*w/1000), math.floor(box[1]*h/1000),
-                              math.ceil(box[2]*w/1000), math.ceil(box[3]*h/1000))
-                    image.convert('RGB').crop(bounds).save(target, format='PNG')
-            else:
-                relative = (block.structure_metadata or {}).get('image_path')
-                if not relative:
-                    raise ValueError(f'Missing figure image: block {block.pk}')
-                source = (root/relative).resolve()
-                if not source.is_relative_to(root):
-                    raise ValueError('Visual source outside media root')
-                # Office assets are already individual images, but always send PNG.
-                relative = f'extracted_images/colpali_run_{run.id}_block_{block.pk}.png'
-                target = root/relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with Image.open(source) as image:
-                    image.convert('RGB').save(target, format='PNG')
-            yield SimpleNamespace(page=page, block=block, image_path=relative)

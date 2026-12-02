@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from django.test import SimpleTestCase
 
-from ai.ai_extract.services import cross_document_service as cross
+from ai.ai_extract.services import passage_reference_service as cross
 
 
 def document(pk, title, leaves=(), clauses=(), citations=()):
