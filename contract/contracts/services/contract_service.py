@@ -48,7 +48,7 @@ class ContractService:
         data = []
         for c in contracts:
             latest_analysis = data_repository.first_ai_analyses_for_list_all_contracts(c)
-            data.append({'id': c.id, 'contract_code': c.contract_code, 'title': c.title, 'contract_type': c.contract_type, 'start_date': c.start_date.isoformat() if c.start_date else None, 'end_date': c.end_date.isoformat() if c.end_date else None, 'contract_value': float(c.contract_value) if c.contract_value else None, 'status': c.status, 'risk_score': int(latest_analysis.overall_score) if latest_analysis and latest_analysis.overall_score is not None else None, 'risk_level': latest_analysis.risk_level if latest_analysis else None, 'created_at': c.created_at.isoformat()})
+            data.append({'id': c.id, 'contract_code': c.contract_code, 'title': c.title, 'contract_type': c.contract_type, 'start_date': c.start_date.isoformat() if c.start_date else None, 'end_date': c.end_date.isoformat() if c.end_date else None, 'contract_value': float(c.contract_value) if c.contract_value is not None else None, 'status': c.status, 'risk_score': int(latest_analysis.overall_score) if latest_analysis and latest_analysis.overall_score is not None else None, 'risk_level': latest_analysis.risk_level if latest_analysis else None, 'created_at': c.created_at.isoformat()})
         return data
 
     def get_contract_details(self, contract_id, version_id=None):
@@ -117,7 +117,7 @@ class ContractService:
                 workflow_id = wf_status.get('workflow_id')
         except Exception:
             pass
-        return {'id': c.id, 'contract_code': c.contract_code, 'title': c.title, 'contract_type': c.contract_type, 'start_date': c.start_date.isoformat() if c.start_date else None, 'end_date': c.end_date.isoformat() if c.end_date else None, 'contract_value': float(c.contract_value) if c.contract_value else None, 'status': c.status, 'file_path': f'/api/contracts/{c.id}/download-pdf/?version_id={version.id}', 'raw_content': raw_content, 'clauses': clauses_data, 'parties': parties_data, 'tags': tags_data, 'analysis': analysis_data, 'findings': findings_data, 'reviews': reviews_data, 'active_version_id': version.id, 'active_version_number': version.version_number, 'active_version_change_summary': version.change_summary, 'versions': versions_list, 'ai_summary': summary_data, 'has_workflow': has_workflow, 'workflow_id': workflow_id, 'legal': legal_data, 'legal_statuses': STATUSES}
+        return {'id': c.id, 'contract_code': c.contract_code, 'title': c.title, 'contract_type': c.contract_type, 'start_date': c.start_date.isoformat() if c.start_date else None, 'end_date': c.end_date.isoformat() if c.end_date else None, 'contract_value': float(c.contract_value) if c.contract_value is not None else None, 'status': c.status, 'file_path': f'/api/contracts/{c.id}/download-pdf/?version_id={version.id}', 'raw_content': raw_content, 'clauses': clauses_data, 'parties': parties_data, 'tags': tags_data, 'analysis': analysis_data, 'findings': findings_data, 'reviews': reviews_data, 'active_version_id': version.id, 'active_version_number': version.version_number, 'active_version_change_summary': version.change_summary, 'versions': versions_list, 'ai_summary': summary_data, 'has_workflow': has_workflow, 'workflow_id': workflow_id, 'legal': legal_data, 'legal_statuses': STATUSES}
 
     def create_and_analyze_contract(self, code, title, contract_type, start_date, end_date, contract_value, file_obj=None, raw_content=None, company=None):
         if not code or not title:

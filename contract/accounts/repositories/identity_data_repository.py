@@ -1,7 +1,5 @@
 """Database operations for identity workflows."""
-from contract.contracts.models import Company
-from contract.contracts.models import User
-from contract.contracts.models import Role
+from contract.contracts.models import Company, Contract, User, Role
 
 def find_company_by_tax_code(tax_code):
     return Company.objects.filter(tax_code=tax_code).first()
@@ -54,3 +52,15 @@ def order_by_role_for_roles_list():
 def create_registered_user(username, email, password, company, role):
     return User.objects.create_user(username=username, email=email, password=password,
         company=company, role=role, status='ACTIVE')
+
+
+def find_company_by_id(company_id):
+    return Company.objects.filter(pk=company_id).first()
+
+
+def tax_code_taken_by_other(company_id, tax_code):
+    return Company.objects.exclude(pk=company_id).filter(tax_code=tax_code).exists()
+
+
+def company_has_members_or_contracts(company):
+    return User.objects.filter(company=company).exists() or Contract.objects.filter(company=company).exists()

@@ -109,16 +109,15 @@ def roles_list(data):
 
 def update_company(company_id, user, data):
     """POST -> Update company name / tax code (superuser: any company; manager: own company only)."""
-    from contract.contracts.models import Company
     data = data if isinstance(data, dict) else {}
-    company = Company.objects.filter(pk=company_id).first()
+    company = data_repository.find_company_by_id(company_id)
     if company is None or (not user.is_superuser and company.pk != user.company_id):
         return ServiceResult({'error': 'Không tìm thấy doanh nghiệp.'}, status=404)
     name = (data.get('company_name') or '').strip()
     tax_code = (data.get('tax_code') or '').strip()
     if not name or not tax_code:
         return ServiceResult({'error': 'Cần nhập tên doanh nghiệp và mã số thuế.'}, status=400)
-    if Company.objects.exclude(pk=company.pk).filter(tax_code=tax_code).exists():
+    if data_repository.tax_code_taken_by_other(company.pk, tax_code):
         return ServiceResult({'error': f'Mã số thuế "{tax_code}" đã tồn tại.'}, status=400)
     company.company_name = name
     company.tax_code = tax_code
@@ -128,13 +127,12 @@ def update_company(company_id, user, data):
 
 def delete_company(company_id, user):
     """DELETE -> Remove an empty company (superuser only; refuses companies with users or contracts)."""
-    from contract.contracts.models import Company, Contract, User
     if not user.is_superuser:
         return ServiceResult({'error': 'Chỉ quản trị hệ thống mới được xóa doanh nghiệp.'}, status=403)
-    company = Company.objects.filter(pk=company_id).first()
+    company = data_repository.find_company_by_id(company_id)
     if company is None:
         return ServiceResult({'error': 'Không tìm thấy doanh nghiệp.'}, status=404)
-    if User.objects.filter(company=company).exists() or Contract.objects.filter(company=company).exists():
+    if data_repository.company_has_members_or_contracts(company):
         return ServiceResult({'error': 'Không thể xóa doanh nghiệp đang có người dùng hoặc tài liệu.'}, status=409)
     company.delete()
     return ServiceResult({'status': 'success', 'deleted_id': company_id})

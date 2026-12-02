@@ -1,5 +1,5 @@
 """Database operations for administration workflows."""
-from contract.contracts.models import User, Company, Contract, AuditLog
+from contract.contracts.models import User, Company, Contract, AuditLog, Role
 
 def count_user_for_admin_stats():
     return User.objects.count()
@@ -44,3 +44,15 @@ def create_audit_log_for_admin_toggle_ocr(metadata, skip_ocr, user):
 def create_audit_log_for_admin_switch_legal(metadata, document, user):
     return AuditLog.objects.create(user=user, contract=document.contract, ip_address=metadata.get('REMOTE_ADDR'),
                                    action=f'Legal text {document.number}: status set to "{document.status}"')
+
+
+def username_exists(username):
+    return User.objects.filter(username=username).exists()
+
+
+def company_exists(company_id):
+    return Company.objects.filter(pk=company_id).exists()
+
+
+def role_exists(role_id):
+    return Role.objects.filter(pk=role_id).exists()

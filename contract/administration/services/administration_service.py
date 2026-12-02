@@ -69,22 +69,22 @@ def admin_export_logs_rows(query):
 
 def admin_create_user(user, data):
     """POST -> Create a new user account from the admin dashboard."""
-    from contract.contracts.models import User, Company, Role
+    from contract.contracts.models import User
     data = data if isinstance(data, dict) else {}
     username = (data.get('username') or '').strip()
     password = data.get('password') or ''
     email = (data.get('email') or '').strip()
     if not username or not password:
         return ServiceResult({'error': 'Cần nhập tên đăng nhập và mật khẩu.'}, status=400)
-    if User.objects.filter(username=username).exists():
+    if data_repository.username_exists(username):
         return ServiceResult({'error': f'Tên đăng nhập "{username}" đã tồn tại.'}, status=400)
     company_id = data.get('company_id') or None
     if not user.is_superuser:
         company_id = user.company_id
-    elif company_id and not Company.objects.filter(pk=company_id).exists():
+    elif company_id and not data_repository.company_exists(company_id):
         return ServiceResult({'error': 'Doanh nghiệp không tồn tại.'}, status=400)
     role_id = data.get('role_id') or None
-    if role_id and not Role.objects.filter(pk=role_id).exists():
+    if role_id and not data_repository.role_exists(role_id):
         return ServiceResult({'error': 'Vai trò không tồn tại.'}, status=400)
     is_active = bool(data.get('is_active', True))
     is_staff = bool(data.get('is_staff', False)) if user.is_superuser else False
@@ -99,7 +99,7 @@ def admin_create_user(user, data):
 
 def admin_update_user(user_id, user, data):
     """POST -> Update an existing user's email, company, role, active state, privileges, or password."""
-    from contract.contracts.models import User, Company, Role
+    from contract.contracts.models import User
     data = data if isinstance(data, dict) else {}
     try:
         target = data_repository.get_user_for_admin_delete_user(user_id)
@@ -111,12 +111,12 @@ def admin_update_user(user_id, user, data):
         target.email = (data.get('email') or '').strip()
     if 'company_id' in data and user.is_superuser:
         cid = data.get('company_id') or None
-        if cid and not Company.objects.filter(pk=cid).exists():
+        if cid and not data_repository.company_exists(cid):
             return ServiceResult({'error': 'Doanh nghiệp không tồn tại.'}, status=400)
         target.company_id = cid
     if 'role_id' in data:
         rid = data.get('role_id') or None
-        if rid and not Role.objects.filter(pk=rid).exists():
+        if rid and not data_repository.role_exists(rid):
             return ServiceResult({'error': 'Vai trò không tồn tại.'}, status=400)
         target.role_id = rid
     if 'is_active' in data:
