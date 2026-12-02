@@ -31,7 +31,7 @@
             </div>
             <div class="cg-actions">
                 <button class="cg-btn" id="btn-open-risks-mgmt"><i class="fa-solid fa-triangle-exclamation"></i> Danh mục rủi ro</button>
-                <button class="cg-btn cg-btn-primary" id="btn-open-upload"><i class="fa-solid fa-plus"></i> Tải hợp đồng lên</button>
+                {% if user.is_superuser or user.role.role_name|upper == 'MANAGER' or user.role.role_name|upper == 'ADMIN' %}<button class="cg-btn cg-btn-primary" id="btn-open-upload"><i class="fa-solid fa-plus"></i> Tải hợp đồng lên</button>{% endif %}
             </div>
         </div>
         <div class="cg-kpis">

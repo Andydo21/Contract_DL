@@ -90,7 +90,7 @@ def get_extraction_status(user, contract_id):
         identity=identity_status(graph_scope(run,dict(source_fingerprint=run.status_fingerprint)))
     from .inference_runtime_service import read_progress
     return dict(success=True,run_id=run.pk,status=run.status,pages=run.total_pages,
-        error=run.error_message,processing=run.status_processing or {},
+        error='Trích xuất gặp lỗi.' if run.error_message else '',processing=run.status_processing or {},
         dense_status=run.dense_index_status,
         graph=graph,identity=identity,progress=read_progress(run.pk,run.status),
         queued=_is_contract_queued(contract.pk))

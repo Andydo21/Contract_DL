@@ -695,7 +695,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Modal Interactions
-    openUploadBtn.addEventListener('click', () => {
+    openUploadBtn?.addEventListener('click', () => {
         uploadForm.reset();
         pageImages.clear();
         fileDropText.innerHTML = 'Drag and drop file here, or click to choose file';
@@ -911,7 +911,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const urlParams = new URLSearchParams(window.location.search);
     const initialContractId = urlParams.get('contract_id');
     const initialVersionId = urlParams.get('version_id');
-    if (urlParams.get('upload') === '1') {
+    if (openUploadBtn && urlParams.get('upload') === '1') {
         openUploadBtn.click();
         uploadForm.elements.contract_code.focus();
     }

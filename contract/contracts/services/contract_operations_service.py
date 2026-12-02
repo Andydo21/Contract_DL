@@ -13,7 +13,7 @@ def contract_detail_page(contract_id, user, query):
     try:
         contract_obj = data_repository.get_contract_for_contract_detail(contract_id)
         if not _check_contract_permission(user, contract_obj):
-            return ServiceResult({}, template='contracts/access_denied.html')
+            return ServiceResult({}, status=403, template='contracts/access_denied.html')
     except Contract.DoesNotExist:
         return ServiceResult({}, status=404, template='common/not_found.html')
     version_id = query.get('version_id')
@@ -148,7 +148,7 @@ def create_contract(user, method, form, uploads):
     contract_type = form.get('contract_type', '')
     start_date = form.get('start_date') or None
     end_date = form.get('end_date') or None
-    contract_value = form.get('contract_value') or '0.00'
+    contract_value = form.get('contract_value') or None
     raw_content = form.get('raw_content')
     if not code or not title:
         return ServiceResult({'error': 'Contract code and title are required.'}, status=400)

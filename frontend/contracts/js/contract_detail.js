@@ -245,7 +245,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     setButtons(true);
                     again = false;
                 } else if ((state.status === 'FAILED' || state.status === 'PARTIAL') && !state.queued) {
-                    label.textContent = `Trích xuất chưa hoàn tất: ${state.error || state.status}. Quản trị viên có thể trích xuất lại ở trang quản trị.`;
+                    label.textContent = 'Trích xuất chưa hoàn tất. Quản trị viên có thể xem lỗi và trích xuất lại ở trang quản trị.';
                     setButtons(false);
                     again = false;
                 } else if (state.status === 'NOT_STARTED') {
