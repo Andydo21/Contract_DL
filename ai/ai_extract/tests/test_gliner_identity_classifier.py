@@ -330,7 +330,7 @@ class WholeDocumentIdentityTests(TestCase):
         tree['leaves'][1]['text']='Alternate model name operates under condition 1'
         tree['knowledge_graph']['entities'][1]['name']='Alternate model name'
         model=Mock()
-        result=resolve_identities(run,tree,model)
+        result=resolve_identities(run,tree,model,propose_names=lambda _:[])
         model.assert_not_called()
         self.assertEqual(result['canonical_entities'],2)
         self.assertEqual(result['pairs'],[])

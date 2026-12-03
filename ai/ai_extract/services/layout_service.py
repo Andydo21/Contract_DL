@@ -66,6 +66,10 @@ def delete_contract_indexes(contract):
     return delete_indexes(contract.company_id, contract.pk, keys)
 
 
+# Alias kept for soft-delete/purge callers ported from Hung's CRUD branch.
+purge_contract_index = delete_contract_indexes
+
+
 def delete_indexes(company_id, contract_id, keys=()):
     """Drop a contract's graph and vectors; the whole-graph check runs only while no extraction holds the GPU slot."""
     from .contract_pipeline_service import PlanACollectionIndexer

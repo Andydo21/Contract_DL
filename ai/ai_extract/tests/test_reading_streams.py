@@ -179,7 +179,6 @@ class ContextRelationTests(SimpleTestCase):
 
     def test_reference_proposal_preserves_sources_without_adding_entity_nodes(self):
         a,b,unit,result=self.pair()
-        result['relations'].append(dict(result['relations'][0],predicate='depends_on'))
         tree=dict(nodes=[dict(id='root',kind='document',parent_id=None)],leaves=[
             dict(chunk_id='a',text=a,page_number=1,node_id='root',ancestor_ids=['root']),
             dict(chunk_id='b',text=b,page_number=8,node_id='root',ancestor_ids=['root'])])

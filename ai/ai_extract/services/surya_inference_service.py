@@ -82,6 +82,8 @@ def _bind_windows_child_lifetime(process):
                     ('ProcessMemoryLimit', ctypes.c_size_t), ('JobMemoryLimit', ctypes.c_size_t),
                     ('PeakProcessMemoryUsed', ctypes.c_size_t), ('PeakJobMemoryUsed', ctypes.c_size_t)]
 
+    if not isinstance(getattr(process, '_handle', None), int):
+        return None
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     kernel.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
     kernel.CreateJobObjectW.restype = wintypes.HANDLE

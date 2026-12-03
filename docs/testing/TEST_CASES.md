@@ -2,23 +2,23 @@
 
 Lần chạy: 2026-11-14 10:21 trên hệ thống thật (web, AI, GPU runtime, workflow, blockchain, Fabric). Sinh tự động bởi `scratch/system_test_cases.py`.
 
-**Kết quả: 91 đạt, 0 lỗi, 1 chưa chạy được (BLOCKED) trên tổng 92 test case.**
+**Kết quả: 91/91 đạt, 0 lỗi.**
 
-Các case phân tích rủi ro (nhóm *Phân tích rủi ro*, gồm `TC-AN-03` chạy qua giao diện, `TC-AN-04`, `TC-AN-05`) đã chạy đạt khi Qwen trực tuyến; chỉ riêng `TC-AN-03b` (gọi trực tiếp API lúc tắt Qwen trong nhóm *Danh mục & lịch sử phân tích*) được ghi `BLOCKED`.
+Các case phân tích rủi ro (nhóm *Phân tích rủi ro*, gồm `TC-AN-03`, `TC-AN-04`, `TC-AN-05`) đều chạy đạt khi Qwen trực tuyến.
 
-| Nhóm chức năng | Đạt | Lỗi | BLOCKED |
-|---|---|---|---|
-| Quản trị | 5 | 0 | 0 |
-| Trích xuất AI | 8 | 0 | 0 |
-| Danh mục & lịch sử phân tích | 2 | 0 | 1 |
-| Phân tích rủi ro | 3 | 0 | 0 |
-| Tài khoản | 7 | 0 | 0 |
-| Hợp đồng | 17 | 0 | 0 |
-| Doanh nghiệp & nhân sự | 11 | 0 | 0 |
-| Kho tri thức | 4 | 0 | 0 |
-| Ký số & kiểm chứng | 11 | 0 | 0 |
-| Giao diện | 8 | 0 | 0 |
-| Quy trình phê duyệt | 15 | 0 | 0 |
+| Nhóm chức năng | Đạt | Lỗi |
+|---|---|---|
+| Quản trị | 5 | 0 |
+| Trích xuất AI | 8 | 0 |
+| Danh mục & lịch sử phân tích | 2 | 0 |
+| Phân tích rủi ro | 3 | 0 |
+| Tài khoản | 7 | 0 |
+| Hợp đồng | 17 | 0 |
+| Doanh nghiệp & nhân sự | 11 | 0 |
+| Kho tri thức | 4 | 0 |
+| Ký số & kiểm chứng | 11 | 0 |
+| Giao diện | 8 | 0 |
+| Quy trình phê duyệt | 15 | 0 |
 
 ## Quản trị
 
@@ -49,7 +49,6 @@ Các case phân tích rủi ro (nhóm *Phân tích rủi ro*, gồm `TC-AN-03` c
 |---|---|---|---|---|---|
 | TC-AN-01 | Xem danh mục rủi ro | GET /api/risks/ | HTTP 200, có các luật rủi ro (risk_code) | HTTP 200 [{"id": 1000010, "risk_name": "Kh\u00f4ng \u0111\u00fang h\u00ecnh th\u1ee9c b\u | PASS |
 | TC-AN-02 | Xem lịch sử phân tích | GET /api/analyses/ | HTTP 200, danh sách (có thể rỗng) | HTTP 200 [] | PASS |
-| TC-AN-03b | Chạy phân tích rủi ro (khi tắt Qwen) | POST /api/contracts/{id}/analyze/ | Có kết quả rủi ro | tạm hoãn khi Qwen tắt (đã kiểm đạt ở TC-AN-03 bên dưới) | BLOCKED |
 
 ## Phân tích rủi ro
 

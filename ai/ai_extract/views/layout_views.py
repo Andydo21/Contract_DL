@@ -21,6 +21,18 @@ def page_errors(view):
 
 @login_required
 @page_errors
+def summary_lab(request):
+    """Test screen for the contract summary: a pasted text, an uploaded file, two versions or a stored contract.
+    Admins only: it shows the pipeline's internals (chunks, cache, confidence)."""
+    from contract.core.services.access_service import is_admin
+    from ai.ai_extract.services import summary_service
+    if not is_admin(request.user):
+        raise PermissionDenied('Summary Lab chỉ dành cho quản trị viên.')
+    return render(request, 'document_viewer/summary_lab.html', summary_service.summary_lab_page(request.user))
+
+
+@login_required
+@page_errors
 def page_inspector(request, contract_id, page_number):
     return render(request, 'document_viewer/page_inspector.html', layout_service.inspect_page(
         request.user, contract_id, page_number, request.GET.get('version_id'),

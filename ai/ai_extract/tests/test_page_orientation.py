@@ -50,6 +50,7 @@ class OrientationTests(SimpleTestCase):
             document = fitz.open()
             document.new_page(width=842, height=595)
             document.save(path)
+            document.close()
             seen = {}
 
             def read(extractor, **kwargs):
@@ -59,9 +60,9 @@ class OrientationTests(SimpleTestCase):
             extractor.surya_layout_model = Mock()
             with found(270), patch.object(SuryaExtractor, '_extract_logged_page', autospec=True, side_effect=read):
                 records = extractor._extract_pdf_pure_surya_vision(str(path), 1)
-            stored = Image.open(Path(directory)/'extracted_images'/'pdf_page_1_p1.png')
-            self.assertGreater(seen['page'][1], seen['page'][0])
-            self.assertEqual(stored.size, seen['page'])
+            with Image.open(Path(directory)/'extracted_images'/'pdf_page_1_p1.png') as stored:
+                self.assertGreater(seen['page'][1], seen['page'][0])
+                self.assertEqual(stored.size, seen['page'])
             # 300 and 150 dpi round their sizes apart by a pixel.
             for sharp, page in zip(seen['sharp'], seen['page']):
                 self.assertLessEqual(abs(sharp-2*page), 2)

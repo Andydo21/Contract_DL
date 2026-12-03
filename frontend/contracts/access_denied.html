@@ -1,19 +1,22 @@
 {% load static %}
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Contract Guard AI - Access Denied</title>
-    
+
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap"
+        rel="stylesheet">
+
     <!-- FontAwesome for Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    
+
     <style>
         :root {
             --bg-gradient: #f4f6fa;
@@ -68,6 +71,7 @@
                 opacity: 0;
                 transform: translateY(20px);
             }
+
             to {
                 opacity: 1;
                 transform: translateY(0);
@@ -142,6 +146,7 @@
         }
     </style>
 </head>
+
 <body>
 
     <div class="container">
@@ -149,20 +154,26 @@
             <i class="fa-solid fa-ban"></i>
         </div>
         <h1>Access Denied</h1>
-        <p>Your account does not have permission to view this contract. You can only open contracts that belong to your own company.</p>
-        
+        <p>Your account does not have permission to view contracts. Only staff members with the <strong>MANAGER</strong>
+            role are authorized to access contract documents and audits.</p>
+        <p>Your account does not have permission to view this contract. You can only open contracts that belong to your
+            own company.</p>
+
         <div style="display: flex; justify-content: center; gap: 16px;">
             <a href="/identity/" class="btn-action">
                 <i class="fa-solid fa-building-shield"></i> Go to Identity Registry
             </a>
-            <a href="/logout/" class="btn-action" style="background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.3); color: #af0606;">
+            <a href="/logout/" class="btn-action"
+                style="background: rgba(239, 68, 68, 0.15); border-color: rgba(239, 68, 68, 0.3); color: #af0606;">
                 <i class="fa-solid fa-right-from-bracket"></i> Log Out
             </a>
         </div>
 
         <div class="user-info">
-            Logged in as: <strong>{{ user.username }}</strong> (Role: <strong>{{ user.role.role_name|default:"None" }}</strong>)
+            Logged in as: <strong>{{ user.username }}</strong> (Role: <strong>{{ user.role.role_name|default:"None"
+                }}</strong>)
         </div>
     </div>
 </body>
+
 </html>

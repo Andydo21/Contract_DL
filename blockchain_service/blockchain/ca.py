@@ -17,7 +17,7 @@ CA_ORG = 'ContractGuard'
 
 
 def _ca_dir():
-    return Path(os.environ.get('CA_STORE_DIR', '/app/ca_store'))
+    return Path(os.environ.get('CA_STORE_DIR') or Path(__file__).resolve().parent.parent / 'ca_store')
 
 
 def _ca_passphrase():

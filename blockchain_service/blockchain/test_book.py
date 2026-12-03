@@ -1,6 +1,7 @@
 """The ledger book files what the contract web confirmed on Fabric, once per transaction."""
 import json
 import os
+import tempfile
 from unittest.mock import patch
 
 from cryptography import x509
@@ -24,6 +25,13 @@ def operation(**changes):
 
 
 class LedgerBookTests(TestCase):
+    def setUp(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        p = patch.dict(os.environ, {'CA_STORE_DIR': td.name})
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_an_anchor_files_proof_transaction_and_audit_once(self):
         self.assertTrue(book.record_operation(operation())['recorded'])
         self.assertFalse(book.record_operation(operation())['recorded'])

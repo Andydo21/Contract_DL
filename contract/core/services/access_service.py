@@ -8,6 +8,11 @@ def is_manager(user):
     return bool(user.is_superuser or (user.role and user.role.role_name.upper() in MANAGER_ROLES))
 
 
+def is_admin(user):
+    """A superuser, or a user whose role is ADMIN."""
+    return bool(user.is_superuser or (getattr(user, 'role', None) and user.role.role_name.upper() == 'ADMIN'))
+
+
 def check_contract_permission(user, contract):
     if not user or not user.is_authenticated:
         return False
@@ -18,7 +23,7 @@ def contract_access_error(user, contract_id):
     """Check scope before reading versions or contacting another service."""
     from contract.contracts.repositories.contract_repository import ContractRepository
     from contract.core.services.results import ServiceResult
-    contract = ContractRepository.get_contract_by_id(contract_id)
+    contract = ContractRepository.get_contract(contract_id)  # a scope check needs no versions or analyses
     if contract is None:
         return ServiceResult({'error': 'Contract not found.'}, status=404)
     if not check_contract_permission(user, contract):

@@ -19,9 +19,9 @@ class AdminBase(TestCase):
     def setUp(self):
         self.company = Company.objects.create(company_name='Cty A', tax_code='0100000001')
         self.other_company = Company.objects.create(company_name='Cty B', tax_code='0100000002')
-        self.manager_role = Role.objects.create(role_name='MANAGER')
-        self.admin_role = Role.objects.create(role_name='ADMIN')
-        self.staff_role = Role.objects.create(role_name='STAFF')
+        self.manager_role, _ = Role.objects.get_or_create(role_name='MANAGER')
+        self.admin_role, _ = Role.objects.get_or_create(role_name='ADMIN')
+        self.staff_role, _ = Role.objects.get_or_create(role_name='STAFF')
         self.manager = User.objects.create_user('manager', password='x', company=self.company, role=self.manager_role)
         self.admin = User.objects.create_user('adminrole', password='x', company=self.company, role=self.admin_role)
         self.staff = User.objects.create_user('staff', password='x', company=self.company, role=self.staff_role)
