@@ -68,7 +68,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    environment:
+    environment: &web-env
       <<: *django-db
       SECRET_KEY: ${SECRET_KEY}
       DB_NAME: ${DB_NAME:-contract_db}
@@ -104,6 +104,24 @@ services:
       AI_SUMMARY_WORKER: ${AI_SUMMARY_WORKER:-1}
     ports:
       - "127.0.0.1:8000:8000"
+    volumes:
+      - .:/app
+    networks:
+      - riskdl-net
+
+  # Tóm tắt nền: nhận bản chưa có tóm tắt (chỉ khi AI_SUMMARY_AUTO=1) và chạy lại các lần tóm tắt lỗi khi model offline.
+  summary-worker:
+    image: riskdl-web-local:latest
+    container_name: riskdl_summary_worker
+    restart: unless-stopped
+    working_dir: /app
+    command: python manage.py retry_summaries --watch
+    depends_on:
+      postgres:
+        condition: service_healthy
+      web:
+        condition: service_started
+    environment: *web-env
     volumes:
       - .:/app
     networks:
