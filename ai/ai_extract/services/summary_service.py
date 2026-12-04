@@ -21,6 +21,7 @@ from django.utils import timezone
 
 from ai.ai_extract.repositories import ContractSummaryRepository, extraction_repository
 from ai.ai_extract.services.extraction_service import ExtractionError
+from shared import ai_provider
 
 logger = logging.getLogger("ai_extract")
 EXPIRY_WINDOW_DAYS = 90
@@ -279,7 +280,18 @@ class SummarizeService:
             version.id, run_lease(), source["fingerprint"]
         ):
             raise SummaryBusy("Phiên bản này đang được tóm tắt, vui lòng đợi kết quả.", 409)
-        data, stored = self._run(version, source, force, options, metadata, tracked, default_view)
+        # Another view of the stored summary comes from the analysis of the model that wrote it.
+        provider = (
+            ai_provider.current()
+            if tracked
+            else "gemini"
+            if "gemini" in (current.model_id or "")
+            else "qwen"
+        )
+        with ai_provider.using(provider):
+            data, stored = self._run(
+                version, source, force, options, metadata, tracked, default_view
+            )
         saved = stored is not None
         if saved:
             obj = ContractSummaryRepository.create_or_update(
@@ -293,6 +305,7 @@ class SummarizeService:
                         if k not in ("summary", "facts", "cached", "elapsed_ms")
                     },
                     "origin": source["origin"],
+                    "provider": provider,
                 },
                 fingerprint=source["fingerprint"],
                 analysis_version=stored.get("analysis_version", ""),
@@ -335,7 +348,9 @@ class SummarizeService:
             RuntimeError
         ) as error:  # the model or the service is down, not a problem with this file
             if tracked:
-                ContractSummaryRepository.set_fallback(version.id, self._preliminary(files))
+                ContractSummaryRepository.set_fallback(
+                    version.id, self._preliminary(files), ai_provider.current()
+                )
                 set_status(version.id, "failed", str(error))
             raise
         except Exception as error:
@@ -405,6 +420,7 @@ def schedule_auto_summary(version, requested=None):
     if not (getattr(settings, "AI_SUMMARY_AUTO", False) if requested is None else requested):
         return
     version_id = version.id
+    ContractSummaryRepository.set_provider(version_id, ai_provider.current())
     set_status(version_id, "queued")
     if getattr(settings, "AI_SUMMARY_WORKER", False):
         # The summary worker (retry_summaries --watch) picks up queued runs: it survives web restarts, and its
@@ -435,7 +451,8 @@ def _auto_summary_now(version_id):
     _recycle_connection()
     try:
         version = ContractSummaryRepository.version_by_id(version_id)
-        SummarizeService().summarize_version(version)
+        with ai_provider.using(ContractSummaryRepository.stored_result(version_id).get("provider")):
+            SummarizeService().summarize_version(version)
     except SummaryBusy:
         logger.info("[summarize] version %s already being summarized", version_id)
     except Exception as error:
@@ -481,9 +498,10 @@ class SettleTracker:
 def _worker_run(version_id):
     _recycle_connection()
     try:
-        SummarizeService().summarize_version(
-            ContractSummaryRepository.version_by_id(version_id), refresh=True
-        )
+        with ai_provider.using(ContractSummaryRepository.stored_result(version_id).get("provider")):
+            SummarizeService().summarize_version(
+                ContractSummaryRepository.version_by_id(version_id), refresh=True
+            )
         return True
     except SummaryBusy:
         return False
@@ -498,13 +516,14 @@ def _worker_run(version_id):
 
 def retry_failed_runs(settle=None, parallel=1):
     """Summarize what is waiting, newest first: text with no summary or an out-of-date one, and runs that failed
-    while the model was down. Returns the number completed; nothing happens while the model is down."""
+    while the model was down. Returns the number completed; while the model is down only the runs asked of Gemini go
+    ahead."""
     info = model_info()
-    if not info:
-        return 0
     lost_before = timezone.now() - timedelta(seconds=QUEUED_LEASE)
-    version_ids = set(ContractSummaryRepository.retryable_version_ids(lost_before))
-    if getattr(settings, "AI_SUMMARY_AUTO", False):
+    version_ids = set(
+        ContractSummaryRepository.retryable_version_ids(lost_before, None if info else "gemini")
+    )
+    if info and getattr(settings, "AI_SUMMARY_AUTO", False):
         needed = ContractSummaryRepository.versions_needing_summary(
             info.get("analysis_version", "")
         )
@@ -553,6 +572,8 @@ def summary(user, contract_id, version_id=None):
                 obj.source_fingerprint, fingerprint, file_fingerprint
             )
         ),
+        # Whether the worker finishes a failed run by itself (a Gemini one waits for the person).
+        auto_retry=stored.get("retry", True),
         # Whether the worker brings a stale summary up to date by itself, or the person has to re-run it.
         auto_refresh=bool(getattr(settings, "AI_SUMMARY_AUTO", False)),
         model_id=obj.model_id if obj else "",

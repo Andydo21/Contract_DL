@@ -13,6 +13,8 @@ import time
 
 import requests
 
+from shared.ai_provider import GEMINI_BASE, GeminiKeysExhausted, current, gemini_model, post_gemini, simplify_json_schema
+
 logger = logging.getLogger(__name__)
 HEADERS = {'ngrok-skip-browser-warning': 'true'}
 DEFAULT_MODEL = 'Qwen/Qwen3-8B-AWQ'
@@ -26,6 +28,8 @@ class LLMError(RuntimeError):
 
 
 def model_id():
+    if current() == 'gemini':
+        return gemini_model()
     # Not the shared QWEN_MODEL_ID: the summary keeps Qwen3-8B whichever model the rest of the team serves.
     return os.getenv('SUMMARY_MODEL_ID') or DEFAULT_MODEL
 
@@ -51,6 +55,8 @@ def _serves(url, model):
 
 def endpoint(model=None):
     """(url, dedicated) of the server to call: the first serving the model, else the first configured."""
+    if current() == 'gemini':
+        return GEMINI_BASE, False
     servers = _servers()
     model = model or model_id()
     return next(((url, own) for url, own in servers if _serves(url, model)), servers[0] if servers else ('', False))
@@ -66,6 +72,8 @@ def is_dedicated():
 
 
 def is_connected():
+    if current() == 'gemini':
+        return True
     url = base_url()
     return bool(url) and _serves(url, model_id())
 
@@ -96,12 +104,20 @@ def chat_json(system, user, schema, max_tokens, model=None):
                 # Hybrid Qwen3 checkpoints would otherwise spend tokens on <think>; other templates ignore it.
                 chat_template_kwargs=dict(enable_thinking=False),
                 logprobs=os.getenv('SUMMARY_LOGPROBS', '1') == '1')
+    gemini = current() == 'gemini'
+    if gemini:
+        del body['chat_template_kwargs'], body['logprobs']
+        body['reasoning_effort'] = 'none'
+        body['response_format']['json_schema']['schema'] = simplify_json_schema(schema)
     timeout = float(os.getenv('SUMMARY_LLM_TIMEOUT', '180'))
     error = None
     for attempt in range(2):
         try:
-            response = requests.post(url + '/chat/completions', json=body, headers=HEADERS, timeout=timeout)
+            response = (post_gemini(body, timeout) if gemini else
+                        requests.post(url + '/chat/completions', json=body, headers=HEADERS, timeout=timeout))
             response.raise_for_status()
+        except GeminiKeysExhausted as exc:
+            raise LLMError(str(exc)) from exc
         except requests.RequestException as exc:
             status = getattr(exc.response, 'status_code', None)
             # A server stopped or unreachable (connection error, ngrok 404 for an offline tunnel, 502-504): forget that it served the model, so
@@ -109,12 +125,14 @@ def chat_json(system, user, schema, max_tokens, model=None):
             if attempt == 0 and (status in (404, 502, 503, 504) or (status is None and not isinstance(exc, requests.Timeout))):
                 _served.pop((url, model), None)
                 url, error = endpoint(model)[0], exc
+                if gemini:
+                    time.sleep(2)  # the same server again: it is overloaded for a moment
                 continue
             # The full error names the model server's URL (an ngrok tunnel): keep it in the log, out of the message,
             # which is stored with the run and shown to every user of the company.
             logger.warning('summary model request failed: %s', exc)
             reason = f'HTTP {status}' if status else type(exc).__name__
-            raise LLMError(f'summary model request failed: {reason}') from exc
+            raise LLMError(f"{'Gemini' if gemini else 'summary model'} request failed: {reason}") from exc
         try:
             choice = response.json()['choices'][0]
             if choice.get('finish_reason') == 'length':

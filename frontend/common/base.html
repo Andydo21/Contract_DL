@@ -11,7 +11,7 @@
     <link rel="stylesheet" href="{% static 'common/css/base.css' %}?v=2.1.3">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     {% block page_css %}{% endblock %}
-    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.1.6">
+    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.1.7">
 </head>
 <body class="cg-app">
     {% if request.path == '/contract-ledger/' %}{% include 'common/_sidebar.html' with active='ledger' %}{% elif request.path == '/ai-extract/summary-lab/' %}{% include 'common/_sidebar.html' with active='summary_lab' %}{% else %}{% include 'common/_sidebar.html' with active='contracts' %}{% endif %}

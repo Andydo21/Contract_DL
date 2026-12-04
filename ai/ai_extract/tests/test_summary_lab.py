@@ -14,6 +14,7 @@ from contract.contracts.models import ContractContext, ContractFile
 from contract.contracts.services.contract_service import ContractService
 from contract.core.services.document_encryption_service import encrypt_pdf
 from ai.analysis.tests import test_intelligence as intelligence_tests
+from shared import ai_provider
 
 SUMMARY = dict(summary='Giá trị hợp đồng: 100.000 đồng', structured={}, facts={}, unverified=[], checklist=None,
                model_id='test-model', cached=False, chunks=1, elapsed_ms=5,
@@ -250,6 +251,34 @@ class SummaryLabTests(TestCase):
             self.assertEqual(summary_service.retry_failed_runs(), 0)
         data = self.client.get(f'/api/ai/contracts/{self.contract.pk}/summary/').json()
         self.assertEqual((data['summary'], data['preliminary']), (SUMMARY['summary'], ''))
+
+    @patch.dict('os.environ', GEMINI_API_KEYS='k1')
+    @patch(POST)
+    def test_worker_runs_a_queued_gemini_summary_with_gemini_even_when_qwen_is_down(self, post):
+        used = []
+        post.side_effect = lambda url, **kwargs: used.append(ai_provider.current()) or reply(dict(SUMMARY, model_id='gemini-x'))
+        self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
+        with override_settings(AI_SUMMARY_WORKER=True), ai_provider.using('gemini'):
+            summary_service.schedule_auto_summary(self.new_version, True)
+        with patch('ai.ai_extract.services.summary_service.model_info', return_value=None):
+            self.assertEqual(summary_service.retry_failed_runs(), 1)
+            self.assertEqual(summary_service.retry_failed_runs(), 0)
+        self.assertEqual(used, ['gemini'])
+        # Read in another view by someone using Qwen: still from the analysis Gemini made.
+        self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', json.dumps({'length': 'short'}), content_type='application/json')
+        self.assertEqual(used, ['gemini', 'gemini'])
+
+    @patch.dict('os.environ', GEMINI_API_KEYS='k1')
+    @patch(POST)
+    def test_failed_gemini_run_waits_for_the_user(self, post):
+        post.side_effect = lambda url, **kwargs: (reply(dict(READ, preliminary='x', suggest={})) if url.endswith('/read')
+                                                  else reply({'detail': 'Gemini request failed'}, status=502))
+        self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
+        self.client.cookies[ai_provider.COOKIE] = 'gemini'
+        self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', '{}', content_type='application/json')
+        self.assertIs(self.client.get(f'/api/ai/contracts/{self.contract.pk}/summary/').json()['auto_retry'], False)
+        with patch('ai.ai_extract.services.summary_service.model_info', return_value=INFO):
+            self.assertEqual(summary_service.retry_failed_runs(), 0)
 
     @patch(POST)
     def test_unreadable_file_is_not_retried_by_the_worker(self, post):

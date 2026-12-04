@@ -1,6 +1,5 @@
 """Search the authorized knowledge corpus using BM25, A3 fusion and reranking."""
 
-from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 from threading import Lock
 import time
@@ -13,6 +12,7 @@ from ai.ai_extract.services.contract_pipeline_service import (
 )
 from ai.retrieval.retrieval import LexicalOnlyReranker, evidence_identity, identifiers
 from ai.legal_ai.repositories import contract_repository, knowledge_repository
+from shared.ai_provider import ContextPool
 from .search_job_service import reserve_search, finish_search, update_progress
 from .errors import KnowledgeError
 from .search_evidence_service import (
@@ -275,7 +275,7 @@ def collect_questions(queries, collect):
         finally:
             connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="a2-questions") as pool:
+    with ContextPool(max_workers=workers, thread_name_prefix="a2-questions") as pool:
         return list(pool.map(run, queries))
 
 

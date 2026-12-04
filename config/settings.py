@@ -76,6 +76,7 @@ MIDDLEWARE = [
     "shared.jwt_middleware.JWTUserMiddleware",
     "contract.contracts.middleware.AutoDemoLoginMiddleware",
     "contract.contracts.middleware.UserActionAuditMiddleware",
+    "shared.ai_provider.AIProviderMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]

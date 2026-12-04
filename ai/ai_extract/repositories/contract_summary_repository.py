@@ -32,13 +32,28 @@ class ContractSummaryRepository:
         )
 
     @staticmethod
-    def set_fallback(version_id, preliminary):
-        """Regex values to show until the model is back; marks the run for retry_summaries."""
+    def set_fallback(version_id, preliminary, provider="qwen"):
+        """Regex values to show until the model is back; marks the run for retry_summaries. A Gemini run has already
+        tried every key, and repeating it would use up their quota: the user retries it."""
         ContractSummary.objects.get_or_create(version_id=version_id)
         # Merged: when a re-run fails, the details of the summary still on screen must survive.
         result = ContractSummaryRepository.stored_result(version_id)
         ContractSummary.objects.filter(version_id=version_id).update(
-            result={**result, "preliminary": preliminary, "retry": True}
+            result={
+                **result,
+                "preliminary": preliminary,
+                "retry": provider == "qwen",
+                "provider": provider,
+            }
+        )
+
+    @staticmethod
+    def set_provider(version_id, provider):
+        """The model chosen for a run that starts later, in another process."""
+        ContractSummary.objects.get_or_create(version_id=version_id)
+        result = ContractSummaryRepository.stored_result(version_id)
+        ContractSummary.objects.filter(version_id=version_id).update(
+            result={**result, "provider": provider}
         )
 
     @staticmethod
@@ -47,16 +62,18 @@ class ContractSummaryRepository:
         return row["result"] if row else {}
 
     @staticmethod
-    def retryable_version_ids(lost_before):
+    def retryable_version_ids(lost_before, provider=None):
         """Runs that are queued (an upload asked for a summary), failed because the model was down, or died with
-        their process."""
+        their process; with provider, only those asked of it."""
         waiting = ContractSummary.objects.filter(run_status="failed", result__retry=True)
         queued = ContractSummary.objects.filter(run_status="queued")
         lost = ContractSummary.objects.filter(run_status="running", run_status_at__lt=lost_before)
+        rows = waiting | queued | lost
+        if provider:
+            rows = rows.filter(result__provider=provider)
         # A deleted contract is not summarized again.
         return list(
-            (waiting | queued | lost)
-            .filter(version__contract__deleted_at__isnull=True)
+            rows.filter(version__contract__deleted_at__isnull=True)
             .values_list("version_id", flat=True)
         )
 
@@ -154,6 +171,7 @@ class ContractSummaryRepository:
                 "source_fingerprint",
                 "analysis_version",
                 "attempted_fingerprint",
+                "result__provider",
             )
         }
         files = ContractSummaryRepository.file_fingerprints(list(fingerprints))
@@ -168,8 +186,10 @@ class ContractSummaryRepository:
             # A run refused for this same text (say, an unreadable source) would only be refused again.
             if row["run_status"] == "failed" and row["attempted_fingerprint"] in ("", fingerprint):
                 continue
+            # A summary the user had Gemini write is not outdated by the Qwen model it is compared with here.
             model_changed = bool(
-                row["analysis_version"]
+                row["result__provider"] != "gemini"
+                and row["analysis_version"]
                 and analysis_version
                 and row["analysis_version"] != analysis_version
             )

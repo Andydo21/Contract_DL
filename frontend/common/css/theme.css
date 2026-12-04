@@ -168,6 +168,20 @@ body.cg-app {
 .cg-nav a:hover i { color: #ffffff; }
 .cg-nav a.active { background: var(--cg-primary); color: #ffffff; }
 .cg-nav a.active i { color: #ffffff; }
+.cg-ai { padding: 0 16px 12px; }
+.cg-ai label { display: block; padding: 8px 0 6px; }
+.cg-ai select {
+    width: 100%;
+    padding: 7px 8px;
+    border: 1px solid var(--cg-navy-line);
+    border-radius: 8px;
+    background: var(--cg-navy-2);
+    color: #dbe4f3;
+    font: inherit;
+    font-size: 13px;
+}
+.cg-ai small { display: block; margin-top: 6px; color: #f5c97a; font-size: 11.5px; line-height: 1.35; }
+.cg-ai small[hidden] { display: none; }
 .cg-user {
     display: flex;
     align-items: center;
@@ -269,6 +283,9 @@ body.cg-app {
     .cg-nav { padding: 12px 10px; }
     .cg-nav a { justify-content: center; padding: 11px 0; margin: 4px 0; }
     .cg-nav a i { font-size: 16px; }
+    .cg-ai { padding: 0 5px 8px; }
+    .cg-ai label, .cg-ai small { display: none; }
+    .cg-ai select { padding: 6px 1px; font-size: 11px; }
     .cg-user { flex-direction: column; padding: 12px 0; gap: 8px; }
     .cg-page, .cg-main > .app-container, .cg-main > .registry-container,
     .cg-main > .admin-container, .cg-main > .page-shell { padding: 24px 22px 36px; }
@@ -281,6 +298,9 @@ body.cg-app {
     .cg-brand-org, .cg-nav-label, .cg-user-text, .cg-nav a span { display: none; }
     .cg-nav { display: flex; padding: 0 6px; overflow-x: auto; }
     .cg-nav a { padding: 9px 11px; }
+    .cg-ai { padding: 0; flex: none; }
+    .cg-ai label, .cg-ai small { display: none; }
+    .cg-ai select { width: 78px; }
     .cg-user { border: 0; padding: 0 12px; }
     .cg-main { margin-left: 0; }
     .cg-page { padding: 20px 16px 40px; }

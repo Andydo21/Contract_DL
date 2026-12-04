@@ -3,9 +3,10 @@
 import hashlib
 import logging
 import time
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from ai.ai_extract.services.contract_pipeline_service import current_model_id
+from shared.ai_provider import current, using
 from ai.legal_ai.repositories import knowledge_repository, contract_repository
 from .errors import KnowledgeError
 
@@ -64,7 +65,7 @@ def finish_search(log, data):
             dict(c, sha256=hashlib.sha256(c.get("text", "").encode("utf-8")).hexdigest())
             for c in citations
         ],
-        model=getattr(settings, "QWEN_MODEL_ID", "configured-Qwen") if log.generated else None,
+        model=current_model_id() if log.generated else None,
         prompt_policy="contract-evidence-v1",
         embedding_model="BAAI/bge-m3",
         reranker_model="BAAI/bge-reranker-v2-m3",
@@ -107,7 +108,9 @@ def enqueue_comparison(user, data):
     if receipt is None:
         raise KnowledgeError("Đã đạt giới hạn; thử lại sau một phút.", 429)
     receipt.status = "QUEUED"
-    receipt.result = {"request": dict(scope="legal_compare", version_id=version.pk)}
+    receipt.result = {
+        "request": dict(scope="legal_compare", version_id=version.pk, provider=current())
+    }
     knowledge_repository.save_search(receipt, "status", "result")
     return dict(success=True, search_id=receipt.pk, status="QUEUED")
 
@@ -134,6 +137,7 @@ def enqueue_search(user, data):
                 generate=True,
                 scope="contract_knowledge",
                 corpus=corpus,
+                provider=current(),
             ),
         }
         knowledge_repository.save_search(receipt, "status", "result")
@@ -149,7 +153,13 @@ def enqueue_search(user, data):
         receipt.status = "QUEUED"
         receipt.result = {
             "access": access_snapshot(user),
-            "request": dict(query=receipt.query, generate=True, scope="knowledge", corpus=corpus),
+            "request": dict(
+                query=receipt.query,
+                generate=True,
+                scope="knowledge",
+                corpus=corpus,
+                provider=current(),
+            ),
         }
         knowledge_repository.save_search(receipt, "status", "result")
         return dict(success=True, search_id=receipt.pk, status="QUEUED")
@@ -162,7 +172,13 @@ def enqueue_search(user, data):
         raise KnowledgeError("Đã đạt giới hạn; thử lại sau một phút.", 429)
     receipt.status = "QUEUED"
     receipt.result = {
-        "request": dict(query=receipt.query, version_id=version.pk, generate=True, mode=mode)
+        "request": dict(
+            query=receipt.query,
+            version_id=version.pk,
+            generate=True,
+            mode=mode,
+            provider=current(),
+        )
     }
     knowledge_repository.save_search(receipt, "status", "result")
     return dict(success=True, search_id=receipt.pk, status="QUEUED")
@@ -186,6 +202,11 @@ def process_next_job(search):
             return False
         receipt.status = "RUNNING"
         knowledge_repository.save_search(receipt, "status")
+    with using((receipt.result.get("request") or {}).get("provider")):
+        return _process_job(receipt, search)
+
+
+def _process_job(receipt, search):
     try:
         data = receipt.result["request"]
         if not receipt.user.is_active:

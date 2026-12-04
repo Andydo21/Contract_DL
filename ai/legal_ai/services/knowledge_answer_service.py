@@ -12,11 +12,11 @@ from ai.ai_extract.services.contract_pipeline_service import (
     QwenIncompleteAnswerError,
 )
 from ai.retrieval.retrieval import source_excerpt
+from shared.ai_provider import ContextPool
 from .search_evidence_service import EXPERT_INSTRUCTION
 import json
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
 from django.conf import settings
 from ai.ai_extract import SEMANTIC_EDGE_TYPES, RETRIEVAL_EDGE_TYPES, VISUAL_SOURCE_EDGE_TYPES
 
@@ -345,7 +345,7 @@ def request_answer_with_context_retry(request_model, payload, *, parallel=True, 
         )
 
     if workers > 1:
-        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="a2-source-map") as pool:
+        with ContextPool(max_workers=workers, thread_name_prefix="a2-source-map") as pool:
             responses = list(pool.map(read, children))
     else:
         responses = []

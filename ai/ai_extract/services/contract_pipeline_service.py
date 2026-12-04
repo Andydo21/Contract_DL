@@ -38,6 +38,7 @@ import tempfile
 import urllib.parse
 from django.utils import timezone
 from contract.core.services.document_encryption_service import decrypt_pdf
+from shared.ai_provider import GEMINI_BASE, current, gemini_model, post_gemini, simplify_json_schema
 
 if TYPE_CHECKING:
     from ai.ai_extract.models import LayoutExtractionRun
@@ -952,7 +953,7 @@ def plan_retrieval_questions(query):
 
         identity = [
             _vllm_base_url(),
-            getattr(settings, "QWEN_MODEL_ID", DEFAULT_MODEL),
+            current_model_id(),
             query,
             getattr(settings, "A2_INFERENCE_CACHE_VERSION", "1"),
             "semantic-routing-v1",
@@ -1146,8 +1147,7 @@ def _verify_cited_claims(
                     graph=bound_graph,
                     images=image_parts,
                     question=payload.get("query", ""),
-                    model=os.environ.get("QWEN_MODEL_ID")
-                    or getattr(settings, "QWEN_MODEL_ID", DEFAULT_MODEL),
+                    model=current_model_id(),
                     endpoint=base_url,
                     counterevidence=retrieved_passages
                     if payload.get("review_retrieved_context")
@@ -3097,7 +3097,11 @@ def post_reconnecting(url, body, timeout, headers=None):
     req_headers = headers if headers is not None else NGROK_HEADERS
     for wait in (*RECONNECT_WAITS, None):
         try:
-            response = requests.post(url, json=body, headers=req_headers, timeout=timeout)
+            response = (
+                post_gemini(body, timeout)
+                if current() == "gemini"
+                else requests.post(url, json=body, headers=req_headers, timeout=timeout)
+            )
         except (requests.ConnectionError, requests.exceptions.ChunkedEncodingError):
             if wait is None:
                 raise
@@ -3109,18 +3113,6 @@ def post_reconnecting(url, body, timeout, headers=None):
         return response
 
 
-def _simplify_json_schema(obj):
-    if isinstance(obj, dict):
-        return {
-            k: _simplify_json_schema(v)
-            for k, v in obj.items()
-            if k not in ("minItems", "maxItems", "minLength", "maxLength", "pattern")
-        }
-    if isinstance(obj, list):
-        return [_simplify_json_schema(x) for x in obj]
-    return obj
-
-
 def _chat(
     base_url: str,
     messages: list[dict],
@@ -3130,11 +3122,8 @@ def _chat(
     json_schema=None,
     model=None,
 ) -> str:
-    model = (
-        model
-        or os.environ.get("QWEN_MODEL_ID")
-        or getattr(settings, "QWEN_MODEL_ID", DEFAULT_MODEL)
-    )
+    # A model named by the caller is one the Qwen server serves (the risk LoRA); Gemini has only its own.
+    model = current_model_id() if current() == "gemini" else model or current_model_id()
     messages, json_schema = (
         _messages_in_answer_language(messages, _ANSWER_QUERY.get()),
         _in_answer_language(json_schema),
@@ -3152,8 +3141,10 @@ def _chat(
             # Qwen3 would otherwise think before every answer and spend the answer's token budget on it;
             # templates without the switch ignore it.
             body["chat_template_kwargs"] = {"enable_thinking": False}
+        elif current() == "gemini":
+            body["reasoning_effort"] = "none"  # the same: thinking would use up max_tokens
         if json_schema is not None:
-            effective_schema = _simplify_json_schema(json_schema) if is_google else json_schema
+            effective_schema = simplify_json_schema(json_schema) if is_google else json_schema
             body["response_format"] = {
                 "type": "json_schema",
                 "json_schema": dict(name="expert_semantics", strict=True, schema=effective_schema),
@@ -3328,7 +3319,16 @@ def _request_legacy(task: str, payload: dict) -> dict:
         raise QwenGatewayError(f"Qwen legacy endpoint {endpoint} error: {exc}") from exc
 
 
+def current_model_id():
+    """The model answering now: Gemini's when the user chose it, else the configured Qwen."""
+    if current() == "gemini":
+        return gemini_model()
+    return os.environ.get("QWEN_MODEL_ID") or getattr(settings, "QWEN_MODEL_ID", DEFAULT_MODEL)
+
+
 def _vllm_base_url() -> str:
+    if current() == "gemini":
+        return GEMINI_BASE
     configured = os.environ.get("VLLM_BASE_URL") or getattr(settings, "VLLM_BASE_URL", "")
     return configured.rstrip("/") if configured else ""
 
@@ -4429,7 +4429,7 @@ def confirm_described_references(tree, checks, request_model=None):
     for pair in pairs:
         identity = [
             _vllm_base_url(),
-            getattr(settings, "QWEN_MODEL_ID", DEFAULT_MODEL),
+            current_model_id(),
             pair,
             "reference-check-v2-single",
         ]
@@ -4619,7 +4619,7 @@ def query_in_document_language(query, tree):
     enabled = getattr(settings, "A2_INFERENCE_CACHE_ENABLED", False)
     identity = [
         base_url,
-        getattr(settings, "QWEN_MODEL_ID", DEFAULT_MODEL),
+        current_model_id(),
         query,
         target,
         "query-translation-v1",

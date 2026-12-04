@@ -14,7 +14,7 @@ from ai.ai_extract.services.gliner_entity_service import (
     link_reference_entities,
 )
 from ai.ai_extract.services.contract_pipeline_service import (
-    _simplify_json_schema,
+    simplify_json_schema,
     confirm_described_references,
 )
 from ai.ai_extract.services.surya_inference_service import surya_page
@@ -211,7 +211,7 @@ class JournalUpgradesTests(SimpleTestCase):
         self.assertIn("2", tokens)
         self.assertAlmostEqual(box_iou([0, 0, 10, 10], [0, 0, 10, 10]), 1.0)
         self.assertEqual(box_iou([0, 0, 10, 10], [20, 20, 30, 30]), 0.0)
-        simplified = _simplify_json_schema(
+        simplified = simplify_json_schema(
             dict(type="string", minLength=1, pattern="^x$", items=dict(maxItems=5, type="integer"))
         )
         self.assertEqual(simplified, dict(type="string", items=dict(type="integer")))

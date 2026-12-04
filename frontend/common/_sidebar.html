@@ -24,6 +24,15 @@
         <a href="/admin-dashboard/" class="{% if active == 'admin' %}active{% endif %}" title="Quản trị hệ thống"><i class="fa-solid fa-sliders"></i><span>Quản trị hệ thống</span></a>
         {% endif %}
     </nav>
+    <div class="cg-ai">
+        <label class="cg-nav-label" for="aiProvider">Mô hình AI</label>
+        <select id="aiProvider" aria-label="Mô hình AI" title="Mô hình trả lời mọi tính năng AI: tóm tắt, phân tích rủi ro, hỏi đáp"
+                onchange="document.cookie = 'ai_provider=' + this.value + '; path=/; max-age=31536000; samesite=lax'; document.getElementById('aiProviderNote').hidden = this.value !== 'gemini'">
+            <option value="qwen">Qwen (có sẵn)</option>
+            <option value="gemini" {% if request.ai_provider == 'gemini' %}selected{% endif %} {% if not request.gemini_ready %}disabled{% endif %}>Gemini{% if not request.gemini_ready %} (chưa có API key){% endif %}</option>
+        </select>
+        <small id="aiProviderNote" {% if request.ai_provider != 'gemini' %}hidden{% endif %}>Nội dung hợp đồng sẽ được gửi tới Google.</small>
+    </div>
     <div class="cg-user">
         <div class="cg-avatar">{{ u.username|slice:":1"|default:"?" }}</div>
         <div class="cg-user-text">

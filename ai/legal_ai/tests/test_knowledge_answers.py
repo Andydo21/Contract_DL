@@ -3,11 +3,13 @@ from unittest.mock import patch
 from django.test import TestCase, SimpleTestCase, override_settings
 from ai.analysis.tests.test_intelligence import ContractIntelligenceTests
 from ai.ai_extract.models import LayoutExtractionRun
+from contract.contracts.models import KnowledgeSearchLog
 from ai.legal_ai.services.knowledge_answer_service import (
     answer_from_sources,
     generation_coverage,
     generate_checked_answer,
 )
+from ai.ai_extract.services.contract_pipeline_service import current_model_id
 from ai.legal_ai.services.search_job_service import process_next_job
 
 
@@ -1368,6 +1370,18 @@ class CorpusKnowledgeAnswers(TestCase):
         self.assertEqual(
             {c["version_id"] for c in receipt["result"]["sources"]}, {self.foreign_version.pk}
         )
+
+    @patch.dict("os.environ", GEMINI_API_KEYS="k1")
+    def test_queued_search_is_answered_by_the_model_the_user_chose(self):
+        self.client.cookies["ai_provider"] = "gemini"
+        self.post("/api/newidea/jobs/", scope="knowledge", query="EVP2")
+        with patch(
+            "ai.legal_ai.services.knowledge_search_service.search_knowledge",
+            side_effect=lambda *args, **kwargs: dict(model=current_model_id()),
+        ):
+            process_next_job(lambda *args, **kwargs: self.fail("Unexpected version job"))
+        receipt = KnowledgeSearchLog.objects.latest("pk")
+        self.assertIn("gemini", receipt.result["response"]["model"])
 
     def test_revoking_admin_access_hides_corpus_job_and_prevents_execution(self):
         self.user.is_superuser = True

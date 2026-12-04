@@ -17,6 +17,8 @@ from pathlib import Path
 
 from django.conf import settings
 
+from shared.ai_provider import current, using
+
 MODES = ("rerun", "extract", "risk", "summary")
 TERMINAL = {"complete", "partial", "failed"}
 SKIPPED = "cancelled"
@@ -259,6 +261,7 @@ def start(user, contract_ids, mode, options=None):
         error=None,
         pid=None,
         options=dict(options or {}),
+        provider=current(),
     )
     write_job(job)
     # One job at a time: the GPU runtime serves one document anyway. A new job waits for the one running.
@@ -391,7 +394,13 @@ def _run_staged_extract(job_id, job, contracts):
 
 
 def run_job(job_id):
-    """Background side: process each document in order and record its outcome."""
+    """Background side: process each document in order, with the model chosen by whoever started the job."""
+    with using(read_job(job_id).get("provider")):
+        return _run_job(job_id)
+
+
+def _run_job(job_id):
+    """Process each document in order and record its outcome."""
     from ai.ai_extract.repositories import layout_repository
     from .inference_runtime_service import PipelineProgress
     from .layout_service import (

@@ -8,6 +8,7 @@ from django.test import RequestFactory, SimpleTestCase, override_settings
 from ai.ai_extract.services import ai_service_client, bulk_service
 from ai.ai_extract.services import contract_pipeline_service as qwen
 from ai.ai_extract.views import ai_internal_views
+from shared import ai_provider
 
 WEB = dict(
     AI_SERVICE_URL="http://ai:8000",
@@ -44,6 +45,37 @@ class DelegationTests(SimpleTestCase):
         self.assertEqual(
             (raised.exception.capacity, raised.exception.prompt_tokens), (16384, 17000)
         )
+
+    @patch.dict("os.environ", GEMINI_API_KEYS="k1")
+    def test_the_users_model_choice_goes_with_the_call_and_the_job(self):
+        seen = []
+        answer = Mock(ok=True, status_code=200, json=lambda: dict(result={}))
+        with ai_provider.using("gemini"):
+            with (
+                override_settings(**WEB),
+                patch.object(ai_service_client.requests, "post", return_value=answer) as post,
+            ):
+                qwen.request_qwen("summarize", {})
+        header = post.call_args.kwargs["headers"]["X-AI-Provider"]
+        request = RequestFactory().post(
+            "/internal/ai/qwen/",
+            data=json.dumps(dict(task="summarize", payload={})),
+            content_type="application/json",
+            HTTP_X_AI_TOKEN="t0ken",
+            HTTP_X_AI_PROVIDER=header,
+        )
+        with (
+            override_settings(**AI),
+            patch.object(qwen, "request_qwen", lambda *_: seen.append(qwen.current_model_id())),
+        ):
+            ai_internal_views.qwen(request)
+        with (
+            patch.object(bulk_service, "read_job", return_value=dict(provider="gemini")),
+            patch.object(bulk_service, "_run_job", lambda _: seen.append(qwen.current_model_id())),
+        ):
+            bulk_service.run_job("job")
+        self.assertEqual(seen, [ai_provider.gemini_model()] * 2)
+        self.assertNotEqual(qwen.current_model_id(), ai_provider.gemini_model())
 
     @override_settings(**AI)
     def test_the_ai_service_itself_runs_the_call(self):

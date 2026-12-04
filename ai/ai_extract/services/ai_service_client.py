@@ -10,6 +10,8 @@ import json
 import requests
 from django.conf import settings
 
+from shared.ai_provider import current
+
 
 def delegated():
     """Whether this process hands AI work to the AI service (the web container), rather than running it itself."""
@@ -29,7 +31,11 @@ def call(name, payload, timeout=None):
         response = requests.post(
             f"{settings.AI_SERVICE_URL}/internal/ai/{name}/",
             data=json.dumps(payload, ensure_ascii=False, default=str),
-            headers={"Content-Type": "application/json", "X-AI-Token": settings.AI_SERVICE_TOKEN},
+            headers={
+                "Content-Type": "application/json",
+                "X-AI-Token": settings.AI_SERVICE_TOKEN,
+                "X-AI-Provider": current(),
+            },
             timeout=timeout or settings.AI_SERVICE_TIMEOUT,
         )
     except requests.RequestException as error:

@@ -426,7 +426,7 @@
             else if (saved && !saved.preliminary) body.push(el('p', {class: 'sp-empty'}, saved.has_text || saved.file_name
                 ? 'Chưa có bản tóm tắt cho phiên bản này.' : 'Phiên bản này chưa có text hay file để tóm tắt.'));
             else if (saved && saved.preliminary && !running && !working) {
-                body.push(el('div', {class: 'sp-note warn'}, 'Bản sơ bộ: các giá trị chép nguyên từ văn bản, chưa qua AI. Bản đầy đủ sẽ tự chạy khi model hoạt động lại.'),
+                body.push(el('div', {class: 'sp-note warn'}, 'Bản sơ bộ: các giá trị chép nguyên từ văn bản, chưa qua AI. ' + (saved.auto_retry === false ? 'Hãy bấm thử lại để có bản đầy đủ.' : 'Bản đầy đủ sẽ tự chạy khi model hoạt động lại.')),
                           el('pre', {class: 'sp-text'}, saved.preliminary));
             }
             if (citation) {

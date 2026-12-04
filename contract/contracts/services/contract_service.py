@@ -288,10 +288,11 @@ class ContractService:
         if not clauses:
             raise ValueError('No clauses found in contract to analyze.')
         from django.db import connection, transaction
-        from ai.ai_extract.services.contract_pipeline_service import QwenGatewayError
+        from ai.ai_extract.services.contract_pipeline_service import QwenGatewayError, current_model_id
         from ai.analysis.services.risk_review_service import RiskReviewUnavailable
         from ai.analysis.services.clause_risk_service import review_version
         from ai.legal_ai.services.errors import KnowledgeError
+        from shared.ai_provider import current
         try:
             # Clause by clause against the stored law, then the contract as a whole.
             result = review_version(version, user, progress)
@@ -303,6 +304,8 @@ class ContractService:
                 raise RuntimeError(str(e))
             if isinstance(e, KnowledgeError):
                 raise RuntimeError('Chưa tìm được văn bản pháp luật để đối chiếu: ' + str(e))
+            if current() == 'gemini':
+                raise RuntimeError('Gemini chưa phân tích được hợp đồng. Các API key có thể đã hết hạn mức; hãy thử lại sau hoặc chuyển sang Qwen.')
             raise RuntimeError('Qwen chưa phân tích được hợp đồng. Hãy kiểm tra máy chủ Qwen rồi thử lại.')
         connection.close()
         overall_score = Decimal(str(result.get('overall_score', 0)))
@@ -311,7 +314,7 @@ class ContractService:
         # Earlier results stay until the complete new analysis can replace them.
         with transaction.atomic():
             data_repository.delete_ai_analyses_for_analyze_contract(version)
-            analysis = self.analysis_repo.create_analysis(contract_or_version=version, model_name=getattr(settings, 'QWEN_MODEL_ID', 'Qwen'), overall_score=overall_score, summary=summary)
+            analysis = self.analysis_repo.create_analysis(contract_or_version=version, model_name=current_model_id(), overall_score=overall_score, summary=summary)
             if result.get('risk_level') and analysis.risk_level != result['risk_level']:
                 analysis.risk_level = result['risk_level']
                 self.analysis_repo.save(analysis, ['risk_level'])

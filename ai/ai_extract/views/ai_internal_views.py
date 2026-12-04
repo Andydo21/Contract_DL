@@ -12,6 +12,8 @@ from django.http import Http404, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from shared.ai_provider import using
+
 
 def error_body(error):
     """Enough to raise the same exception class again on the web side."""
@@ -44,7 +46,8 @@ def internal(view):
                 status=403,
             )
         try:
-            return JsonResponse(dict(result=view(json.loads(request.body or b"{}"))))
+            with using(request.headers.get("X-AI-Provider")):
+                return JsonResponse(dict(result=view(json.loads(request.body or b"{}"))))
         except Exception as error:  # reported to the web side, which raises it again by type
             return JsonResponse(dict(error=error_body(error)), status=502)
 

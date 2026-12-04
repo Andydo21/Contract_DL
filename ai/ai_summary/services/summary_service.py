@@ -8,7 +8,6 @@ import re
 import tempfile
 import time
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
 
@@ -17,6 +16,7 @@ from ai.ai_summary.services import legal_service as legal
 from ai.ai_summary.services import reader_service as reader
 from ai.ai_summary.services import llm_service as llm
 from ai.ai_summary.schemas import SUMMARY_SCHEMA
+from shared.ai_provider import ContextPool, current
 from ai.ai_summary.services.text_service import (chunk_sections, dates_in, durations_in, effective_dates, extract_facts, money, normalize,
                         number_tokens, amount_in, party_details, split_sections, stated_insurance, stated_term, stated_termination, unsupported_numbers,
                         TERM_SENTENCE, sentences, split_long, stated_amendments, stated_amounts, unsent_sections)
@@ -643,14 +643,14 @@ def analyze(text, metadata=None, force=False, model=None):
     chunks = chunk_sections(sections, CHUNK_CHARS, MAX_CHUNKS)
     prompts = [_user_prompt(chunk, facts, metadata or {}) for chunk in chunks]
     # Chunks share the system prompt prefix, so vLLM prefix caching and batching serve them together.
-    with ThreadPoolExecutor(max_workers=max(1, min(workers(model), len(prompts)))) as pool:
+    with ContextPool(max_workers=max(1, min(workers(model), len(prompts)))) as pool:
         parts = list(pool.map(lambda pair: _extract_chunk(pair[0], pair[1], force, model), zip(chunks, prompts)))
     # A clause on its own is a much easier task than one among thousands of characters of boilerplate.
     missed = _uncovered_sections(sections, parts, legal.is_labor_contract('', source))
     again = split_long(missed, CHUNK_CHARS)[:MAX_FOCUSED]
     if again:
         logger.info('asking again for clauses the model skipped: %s', [s['label'] for s in again])
-        with ThreadPoolExecutor(max_workers=max(1, min(workers(model), len(again)))) as pool:
+        with ContextPool(max_workers=max(1, min(workers(model), len(again)))) as pool:
             parts += list(pool.map(lambda s: _extract_chunk([s], _user_prompt([s], facts, metadata or {}), force, model), again))
     omitted = unsent_sections(sections, chunks + [[s] for s in again], CHUNK_CHARS)
     if omitted:
@@ -675,6 +675,7 @@ def analyze(text, metadata=None, force=False, model=None):
 def summarize(text, metadata=None, force=False, model=None, perspective='general', length='detailed', explain=False):
     """model overrides SUMMARY_MODEL_ID for one request (model comparison and evaluation)."""
     started = time.monotonic()
+    model = None if current() == 'gemini' else model  # the override names a Qwen model
     analysis = analyze(text, metadata, force, model)
     summary = render(analysis, perspective, length, explain)
     return dict({k: v for k, v in analysis.items() if k not in ('labels', 'section_texts')}, summary=summary,
@@ -709,7 +710,8 @@ def _describe(old, new):
 def compare(old_text, new_text, force=False, model=None, perspective='general', length='detailed', explain=False):
     """Summarize two versions (each cached) and describe only what changed, computed field by field."""
     started = time.monotonic()
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    model = None if current() == 'gemini' else model
+    with ContextPool(max_workers=2) as pool:
         old, new = pool.map(lambda text: analyze(text, None, force, model), (old_text, new_text))
     a, b = old['structured'], new['structured']
 

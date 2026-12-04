@@ -10,7 +10,7 @@ confirmed by a second reading. Levels come from the model, the score from the le
 module.
 """
 
-from concurrent.futures import ThreadPoolExecutor
+from shared.ai_provider import ContextPool
 
 LEVELS = ("HIGH", "MEDIUM", "LOW")
 # The model's own reading of each risk, written after its explanation and quotes: a clause that breaks a mandatory rule
@@ -551,7 +551,7 @@ def analyze_clauses(
     codes = {rule["code"] for rule in rules}
     progress and progress("retrieving_law", 0, len(reviewed))
     reviews, findings, rejected, unresolved, done, supported = {}, [], 0, [], 0, {}
-    with ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="clause-risk") as pool:
+    with ContextPool(max_workers=WORKERS, thread_name_prefix="clause-risk") as pool:
         tasks = []
         for offset in range(0, len(reviewed), LAW_BATCH):
             batch = reviewed[offset : offset + LAW_BATCH]
@@ -666,7 +666,7 @@ def analyze_clauses(
         if plain(overall.get("summary"))
         else None
     )
-    with ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="clause-risk-final") as pool:
+    with ContextPool(max_workers=WORKERS, thread_name_prefix="clause-risk-final") as pool:
         summary_check = pool.submit(check, summary_claim) if summary_claim else None
         verdicts = list(pool.map(check, [claim for _, _, claim in wide]))
         if summary_check is not None and not summary_check.result():

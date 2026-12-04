@@ -7,8 +7,9 @@ literally and a second call must confirm each warning. Levels, score, summary an
 citations come from this checklist, so the model cannot invent them.
 """
 
-from concurrent.futures import ThreadPoolExecutor
 import json
+
+from shared.ai_provider import ContextPool
 
 LEVEL_POINTS = dict(HIGH=30, MEDIUM=15, LOW=5)
 LEVEL_NAMES = dict(HIGH="cao", MEDIUM="trung bình", LOW="thấp")
@@ -434,7 +435,7 @@ def analyze_contract(clauses, lookup_law, ask, title="", parties=()):
         for key in dict.fromkeys(key for check in CHECKS for key in check.get("laws", ()))
     }
     findings, rejected, unresolved = [], 0, []
-    with ThreadPoolExecutor(max_workers=CHECK_WORKERS, thread_name_prefix="risk-check") as pool:
+    with ContextPool(max_workers=CHECK_WORKERS, thread_name_prefix="risk-check") as pool:
         tasks = [
             (check, pool.submit(run_check, check, contract, by_id, laws, ask)) for check in CHECKS
         ]

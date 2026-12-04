@@ -21,6 +21,7 @@ ROOT_URLCONF = 'contract.contracts.tests.knowledge_urls'
 MIDDLEWARE = ['django.contrib.sessions.middleware.SessionMiddleware',
               'django.middleware.csrf.CsrfViewMiddleware',
               'django.contrib.auth.middleware.AuthenticationMiddleware',
+              'shared.ai_provider.AIProviderMiddleware',
               'django.contrib.messages.middleware.MessageMiddleware']
 TEMPLATES = [{'BACKEND': 'django.template.backends.django.DjangoTemplates', 'DIRS': [BASE_DIR / 'frontend'],
               'APP_DIRS': True, 'OPTIONS': {'context_processors':
