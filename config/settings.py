@@ -181,6 +181,22 @@ KAGGLE_QWEN_SERVICE_URL = os.environ.get(
     os.environ.get("KAGGLE_AI_URL", "http://kaggle-qwen-service:8000")
 )
 
+# Contract summary (ai.ai_summary, in-process): how long one run may take before another may start over it.
+AI_SUMMARY_TIMEOUT = int(os.environ.get("AI_SUMMARY_TIMEOUT", "600"))
+# Summarize every uploaded file in the background, independently of the extraction pipeline.
+AI_SUMMARY_AUTO = os.environ.get("AI_SUMMARY_AUTO", "0") == "1"
+# 1 = a separate `retry_summaries --watch` process runs the summaries; the web process only marks them as queued.
+# 0 (local runs without that worker) = the web process starts a background thread itself.
+AI_SUMMARY_WORKER = os.environ.get("AI_SUMMARY_WORKER", "0") == "1"
+# Model calls one account may start per minute through the summary endpoints (0 = no limit).
+AI_SUMMARY_RATE_PER_MINUTE = int(os.environ.get("AI_SUMMARY_RATE_PER_MINUTE", "10"))
+# Largest file or pasted text the summary endpoints accept.
+AI_SUMMARY_MAX_UPLOAD_MB = int(os.environ.get("AI_SUMMARY_MAX_UPLOAD_MB", "25"))
+AI_SUMMARY_MAX_TEXT_CHARS = int(os.environ.get("AI_SUMMARY_MAX_TEXT_CHARS", "500000"))
+
+# Largest single contract file accepted on upload (photos joined into a PDF have their own per-page limit).
+CONTRACT_UPLOAD_MAX_MB = int(os.environ.get("CONTRACT_UPLOAD_MAX_MB", "50"))
+
 VLLM_BASE_URL = os.environ.get("VLLM_BASE_URL", "")
 VLLM_API_KEY = os.environ.get("VLLM_API_KEY", "")
 A3_RELATED_PASSAGES_ENABLED = os.environ.get('A3_RELATED_PASSAGES_ENABLED','False').lower()=='true'

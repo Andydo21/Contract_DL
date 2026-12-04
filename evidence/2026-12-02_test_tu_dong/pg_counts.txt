@@ -1,0 +1,14 @@
+﻿
+Quản lí hợp đồng | Ran 92 tests in 39.756s | OK
+Tóm tắt (ai_summary) | Ran 82 tests in 0.735s | OK (skipped=1)
+Tóm tắt (ai_extract) | Ran 78 tests in 7.842s | OK
+ai_extract cả gói | Ran 851 tests in 30.171s | FAILED (errors=2, skipped=4)
+Phân tích rủi ro | Ran 52 tests in 2.214s | OK
+Kho luật | Ran 13 tests in 0.115s | OK
+Đánh giá AI | Ran 24 tests in 0.102s | FAILED (errors=1)
+Người dùng, quản trị | Ran 92 tests in 11.891s | FAILED (errors=40, expected failures=1)
+Quy trình duyệt (web) | Ran 36 tests in 0.836s | OK
+Ký số, sổ cái | Ran 70 tests in 3.098s | OK (skipped=2)
+Dùng chung | Ran 96 tests in 3.571s | OK
+workflow_service | Ran 72 tests in 1.014s | OK | 
+blockchain_service | Ran 8 tests in 0.211s | FAILED (errors=3) | ERROR: test_registration_answers_with_the_certificate (blockchain.test_book.BookEndpointTests.test_registration_answers_with_the_certificate)

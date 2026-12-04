@@ -78,11 +78,12 @@
             <div class="doc-panel">
                 <div class="panel-header">
                     <h3 class="panel-title"><i class="fa-solid fa-file-lines"></i> Original Contract Document</h3>
-                    {% if contract.file_path %}
+                    {% if contract.file_path %}{% if user.is_superuser or user.role.role_name|upper == 'MANAGER' or user.role.role_name|upper == 'ADMIN' %}
+                    {# The download API is for managers only (api_manager_required); members read the text in this panel. #}
                     <a href="{{ contract.file_path }}" target="_blank" download class="btn-download">
                         <i class="fa-solid fa-file-pdf"></i> Download PDF
                     </a>
-                    {% endif %}
+                    {% endif %}{% endif %}
                 </div>
                 <div class="doc-reader-body">
                     <pre class="doc-content-pre">{{ contract.raw_content }}</pre>

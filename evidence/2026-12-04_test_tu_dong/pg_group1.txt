@@ -1,0 +1,9 @@
+﻿commit 5bb17da, PostgreSQL trong container riskdl-web-local, 04/12/2026 09:17
+contract.contracts | Ran 92 tests in 25.559s | OK
+ai.ai_summary | Ran 83 tests in 0.695s | OK (skipped=1)
+test_summary_* | Ran 78 tests in 4.162s | OK
+contract.accounts | Ran 50 tests in 11.662s | OK (expected failures=1)
+contract.approvals | Ran 36 tests in 0.937s | OK
+contract.core shared | Ran 96 tests in 3.804s | OK
+workflow_service | Ran 118 tests in 1.249s | FAILED (failures=1)
+workflow_service (không gắn shared) | Ran 72 tests in 1.185s | OK

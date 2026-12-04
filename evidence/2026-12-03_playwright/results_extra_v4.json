@@ -1,0 +1,122 @@
+{
+ "results": [
+  {
+   "name": "chuẩn bị: tải lên HD-2026-103",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "lỗi 1: lúc bấm chưa có text trong DB",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "lỗi 1: model đang chạy",
+   "ok": true,
+   "detail": "Đang tóm tắt… 2s"
+  },
+  {
+   "name": "lỗi 1: text được lưu khi model vẫn đang chạy",
+   "ok": true,
+   "detail": "sau 7.3s, nhãn lúc đó: Đang tóm tắt… 9s"
+  },
+  {
+   "name": "lỗi 1: bản tóm tắt đọc từ file, model thật",
+   "ok": true,
+   "detail": "nguồn=file, ['Qwen/Qwen3-8B-AWQ · 16.7s']"
+  },
+  {
+   "name": "lỗi 1: nhãn Đã có tóm tắt, không phải Text đã đổi",
+   "ok": true,
+   "detail": "nhãn=Đã có tóm tắt, has_text=True, stale=False"
+  },
+  {
+   "name": "lỗi 1: thành viên tải được Word của bản đang xem",
+   "ok": true,
+   "detail": "tom-tat-HD-2026-103-v1.docx"
+  },
+  {
+   "name": "2.5 (3a) bản trước được giữ khi nội dung mới khác bản cũ",
+   "ok": true,
+   "detail": "nội dung khác nhau=True, có bản trước=True, hiện trên trang=1, nguồn mới=database"
+  },
+  {
+   "name": "chuẩn bị: tải lên HD-2026-411",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "2.4 (4a) đang chờ trích xuất thì không cho xóa",
+   "ok": true,
+   "detail": "HTTP 409 | Hợp đồng đang được trích xuất hoặc đang chờ xử lý. Hãy đợi xong rồi xóa."
+  },
+  {
+   "name": "2.4 (4a) hợp đồng vẫn còn",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.5 lao động, góc nhìn chung, ngắn: có trích dẫn bấm được",
+   "ok": true,
+   "detail": "['Điều 3', 'Điều 6', 'Điều 6', 'Điều 6', 'Điều 7']"
+  },
+  {
+   "name": "2.5 lao động: trích dẫn mở đúng điều khoản",
+   "ok": true,
+   "detail": "Điều 3 Đóng Điều 3. Tiền lương  Mức lương là 15.000.000 đồng/tháng, trả bằng chuyển khoản vào ngày 05 hằng tháng."
+  },
+  {
+   "name": "2.5 lao động: đổi sang employee/detailed hiện được kết quả",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "2.5 lao động: đổi sang hr/short hiện được kết quả",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "HD-2026-201: tải lên",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "HD-2026-201: tóm tắt xong bằng model thật",
+   "ok": true,
+   "detail": "10s"
+  },
+  {
+   "name": "HD-2026-201: điều khoản dài được đọc đủ, không có cảnh báo",
+   "ok": true,
+   "detail": "4 lượt, omitted=[]"
+  },
+  {
+   "name": "HD-2026-201: file Word không có cảnh báo",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "HD-2026-202: tải lên",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "HD-2026-202: tóm tắt xong bằng model thật",
+   "ok": true,
+   "detail": "16s"
+  },
+  {
+   "name": "HD-2026-202: cảnh báo AI chưa đọc hết",
+   "ok": true,
+   "detail": "['⚠ Văn bản quá dài nên AI chưa đọc hết. Hãy xem trực tiếp: Điều 33, Điều 34, Điều 35, Điều 36, Điều 37, Điều 38, Điều 39, Điều 40 và 20 mục khác.']"
+  },
+  {
+   "name": "HD-2026-202: file Word có cảnh báo",
+   "ok": true,
+   "detail": ""
+  }
+ ],
+ "problems": [
+  "[ui_quanli] HTTP 409 DELETE /api/contracts/92/"
+ ]
+}

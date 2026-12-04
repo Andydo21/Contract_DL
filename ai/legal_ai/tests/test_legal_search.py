@@ -210,9 +210,10 @@ class ClauseGateTests(LegalBase):
             created = Contract.objects.create(
                 company=self.company, contract_code=code, title="Tài liệu"
             )
+            ContractVersion.objects.create(contract=created, version_number=1)
             with patch(
                 "contract.contracts.services.contract_operations_service.contract_service.create_and_analyze_contract",
-                return_value=created,
+                side_effect=lambda after_create, **_: after_create(created) or created,
             ):
                 create_contract(self.user, "POST", form, {})
             self.assertEqual(bool(knowledge_repository.legal_document_for(created)), expected, kind)

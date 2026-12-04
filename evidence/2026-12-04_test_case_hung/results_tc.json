@@ -1,0 +1,177 @@
+{
+ "TC-TT-12a": {
+  "name": "Mô hình tắt: báo lỗi, lưu bản xem trước, không lưu bản tóm tắt",
+  "ok": true,
+  "expected": "Báo lỗi; trạng thái lỗi; có bản xem trước (giá trị, các bên, ngày); chưa có bản tóm tắt",
+  "actual": "HTTP 502 {\"error\": \"ai_summary: summary model request failed: 404 Client Error: Not Found for url: https://<địa chỉ ngrok, đã che> | state=failed | xem trước có 96.000.000: True | tab: 'Tóm tắt lỗi\\nTóm tắt hợp đồng\\nv1\\nTóm tắt lỗi\\n\\nChưa có text trong database nên đọc trực tiếp từ contract_HD-TC-OFF.txt.\\n\\nGóc nhìn chung\\nNgười lao động\\nHR / quản l'",
+  "at": "04/12/2026 08:54"
+ },
+ "TC-PQ-01": {
+  "name": "Đăng nhập đúng tài khoản và mật khẩu",
+  "ok": true,
+  "expected": "Vào trang Danh sách hợp đồng",
+  "actual": "http://127.0.0.1:8000/",
+  "at": "04/12/2026 08:59"
+ },
+ "TC-PQ-02": {
+  "name": "Đăng nhập sai mật khẩu",
+  "ok": true,
+  "expected": "Ở lại trang đăng nhập, báo \"Tài khoản hoặc mật khẩu không chính xác\"",
+  "actual": "http://127.0.0.1:8000/login/ | True",
+  "at": "04/12/2026 08:59"
+ },
+ "TC-PQ-03": {
+  "name": "Tài khoản bị khóa (is_active = False) không đăng nhập được",
+  "ok": true,
+  "expected": "Ở lại trang đăng nhập, không tạo phiên",
+  "actual": "http://127.0.0.1:8000/login/",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-PQ-04": {
+  "name": "Chưa đăng nhập: mở trang và gọi API",
+  "ok": true,
+  "expected": "Trang chuyển về /login/; API trả 401 hoặc 403",
+  "actual": "http://127.0.0.1:8000/login/?next=/ | API 401",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-PQ-05": {
+  "name": "Lấy token API (đúng và sai mật khẩu)",
+  "ok": true,
+  "expected": "Đúng: 200 kèm access token; sai: 401, không có token",
+  "actual": "đúng 200 ['token', 'user'], sai 401 {'error': 'Invalid credentials.'}",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-PQ-06": {
+  "name": "Đăng xuất",
+  "ok": true,
+  "expected": "Phiên bị hủy; mở lại trang chính thì về /login/",
+  "actual": "http://127.0.0.1:8000/login/?next=/",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-HD-01": {
+  "name": "Thêm hợp đồng bằng nội dung dán vào (không có file)",
+  "ok": true,
+  "expected": "Tạo hợp đồng Nháp, phiên bản 1; nội dung được lưu thành file .txt",
+  "actual": "HTTP 200 | phiên bản: [{\"id\": 89, \"version_number\": 1, \"change_summary\": \"Initial version\", \"created_at\": \"2026-12-04T02:00:07.215433+00:00\", \"file_hash\": \"4b80d7377d034556607c28b369",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-HD-02": {
+  "name": "Mã hợp đồng dài 51 ký tự",
+  "ok": true,
+  "expected": "Báo lỗi 400, không tạo hợp đồng",
+  "actual": "400 {'error': 'contract_code dài quá 50 ký tự.'}",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-HD-03": {
+  "name": "Thiếu tiêu đề",
+  "ok": true,
+  "expected": "Báo lỗi 400, không tạo hợp đồng",
+  "actual": "400 {'error': 'Cần nhập mã hợp đồng và tiêu đề.'}",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-HD-04": {
+  "name": "Giá trị hợp đồng âm",
+  "ok": true,
+  "expected": "Báo lỗi 400, không tạo hợp đồng",
+  "actual": "400 {'error': 'Giá trị hợp đồng phải là số không âm.'}",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-HD-05": {
+  "name": "Cập nhật hợp đồng bằng phiên bản mới",
+  "ok": true,
+  "expected": "Tạo phiên bản 2 kèm mô tả thay đổi; lịch sử có dòng tải phiên bản mới",
+  "actual": "HTTP 200 | 2 phiên bản | lịch sử: {\"history\": [{\"at\": \"2026-12-04T02:00:08.004724+00:00\", \"user\": \"ui_quanli\", \"label\": \"Thêm phiên bản\", \"detail\": \"v2\", \"changes\": []}, {\"at\": \"2026-12-04T02:00:07.221188+00:00\", \"user\": \"ui_quanli\", ",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-HD-06": {
+  "name": "Phiên bản mới không có file lẫn nội dung",
+  "ok": true,
+  "expected": "Báo lỗi 400, không tạo phiên bản",
+  "actual": "400 {'error': 'Either a file or text content is required for the new version.'}",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-HD-07": {
+  "name": "Thành viên sửa các bên của hợp đồng",
+  "ok": true,
+  "expected": "Lưu được Bên A, Bên B; vai trò không hợp lệ bị từ chối 400",
+  "actual": "lưu 200, đọc lại 2 bên, vai trò sai 400",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-HD-08": {
+  "name": "Gắn tag với dữ liệu sai kiểu",
+  "ok": true,
+  "expected": "Báo lỗi 400; danh sách tag vẫn đọc được",
+  "actual": "400 {'error': 'tag_ids phải là danh sách số.'} | GET tags 200",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-HD-09": {
+  "name": "Tải tệp hợp đồng về (chỉ quản lý)",
+  "ok": true,
+  "expected": "Quản lý tải được PDF; thành viên không thấy nút Download PDF, gọi thẳng API nhận 403",
+  "actual": "quản lý 200 application/pdf; thành viên API 403, số nút 0",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-PQ-07": {
+  "name": "Thành viên gọi thẳng API của quản lý",
+  "ok": true,
+  "expected": "Sửa, xóa, tải phiên bản mới, thùng rác, khôi phục, xóa vĩnh viễn, tóm tắt lại: đều 403; hợp đồng không đổi",
+  "actual": "sửa thông tin 403, xóa 403, tải phiên bản mới 403, xem thùng rác 403, khôi phục 403, xóa vĩnh viễn 403, tóm tắt lại (force) 403",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-PQ-08": {
+  "name": "Trang Summary Lab chỉ cho quản trị viên",
+  "ok": true,
+  "expected": "Thành viên và quản lý thường nhận 403",
+  "actual": "thành viên 403, quản lý 403",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-PQ-09": {
+  "name": "Quản lý công ty khác truy cập hợp đồng",
+  "ok": true,
+  "expected": "Mọi thao tác trả 403 hoặc 404, không lộ dữ liệu",
+  "actual": "xem 403, xem bản tóm tắt 404, xuất Word 404, tóm tắt 404, sửa 403, xóa 403",
+  "at": "04/12/2026 09:00"
+ },
+ "TC-TT-12b": {
+  "name": "Mô hình bật lại: worker tự chạy lại bản bị lỗi",
+  "ok": true,
+  "expected": "Không cần bấm lại; trong vài phút bản tóm tắt chuyển sang Đã có tóm tắt, đúng giá trị 96.000.000",
+  "actual": "10s | model=Qwen/Qwen3-8B-AWQ | có 96.000.000: True",
+  "at": "04/12/2026 09:05"
+ },
+ "TC-TT-08": {
+  "name": "So sánh hai phiên bản",
+  "ok": true,
+  "expected": "Chỉ nêu phần thay đổi: giá trị 150.000.000 → 180.000.000, ngày kết thúc 31/12/2026 → 30/06/2027",
+  "actual": "HTTP 200 | {\"previous_number\": 1, \"changes\": [{\"field\": \"value\", \"kind\": \"modified\", \"old\": \"150.000.000 đồng\", \"new\": \"180.000.000 đồng\", \"note\": \"tăng từ 150.000.000 đồng lên 180.000.000 đồng (+30.000.000)\"}, {\"field\": \"term\", \"kind\": \"modified\", \"old\": \"từ ngày 01/01/",
+  "at": "04/12/2026 09:06"
+ },
+ "TC-TT-05": {
+  "name": "Bật giải thích thuật ngữ",
+  "ok": true,
+  "expected": "Bản tóm tắt có thêm phần giải thích thuật ngữ (ví dụ phạt vi phạm, bất khả kháng); không bật thì không có",
+  "actual": "không bật 551 ký tự, bật 633 ký tự | 'ể từ ngày nhận hóa đơn (Điều 4)\\nPhạt vi phạm (nghĩa là: khoản tiền bên vi phạm phải trả theo mức đã thỏa thuận trong hợp đồng) / bồi thường:\\n  • Bên vi phạm nghĩa vụ chịu phạt 8% giá trị phần nghĩa vụ bị vi phạm (Điều 5)'",
+  "at": "04/12/2026 09:06"
+ },
+ "TC-TT-06": {
+  "name": "Tóm tắt nhanh trên form tải lên (chưa lưu)",
+  "ok": true,
+  "expected": "Trả bản tóm tắt có giá trị 75.000.000; không tạo hợp đồng nào",
+  "actual": "HTTP 200 | số hợp đồng 6 → 6",
+  "at": "04/12/2026 09:06"
+ },
+ "TC-TT-10": {
+  "name": "Văn bản dài quá 500.000 ký tự",
+  "ok": true,
+  "expected": "Báo lỗi 413 \"Văn bản dài quá 500.000 ký tự\", không gọi mô hình",
+  "actual": "413 {'error': 'Văn bản dài quá 500.000 ký tự.'}",
+  "at": "04/12/2026 09:06"
+ },
+ "TC-TT-11": {
+  "name": "Nhãn tóm tắt trên danh sách hợp đồng",
+  "ok": true,
+  "expected": "Thẻ hợp đồng hiện trạng thái tóm tắt (Đã tóm tắt)",
+  "actual": "{\"state\": \"done\", \"has_summary\": true, \"gaps\": 0, \"end_date\": \"2026-12-31\", \"days_left\": 27} | thẻ: HD-TC-OFF · BẢN NHÁP · Hợp đồng tóm tắt khi mô hình tắt · — · Chưa phân tích rủi ro",
+  "at": "04/12/2026 09:06"
+ }
+}

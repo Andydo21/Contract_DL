@@ -1,0 +1,44 @@
+rất dài: 190291 ký tự
+
+=== 2.5f Lỗi 1: text trích xuất đến giữa lúc model đang chạy
+docker pause riskdl_ai: 0 
+PASS chuẩn bị: tải lên HD-2026-103 | 200
+PASS lỗi 1: lúc bấm chưa có text trong DB
+PASS lỗi 1: model đang chạy | Đang tóm tắt… 2s
+docker unpause riskdl_ai: 0 
+PASS lỗi 1: text được lưu khi model vẫn đang chạy | sau 3.9s, nhãn lúc đó: Đang tóm tắt… 5s
+PASS lỗi 1: bản tóm tắt đọc từ file, model thật | nguồn=file, ['Qwen/Qwen3-8B-AWQ · 17.7s']
+PASS lỗi 1: nhãn Đã có tóm tắt, không phải Text đã đổi | nhãn=Đã có tóm tắt, has_text=True, stale=False
+PASS lỗi 1: thành viên tải được Word của bản đang xem | tom-tat-HD-2026-103-v1.docx
+PASS 2.5 (3a) bản trước được giữ khi nội dung mới khác bản cũ | nội dung khác nhau=True, có bản trước=True, hiện trên trang=1, nguồn mới=database
+
+=== 2.4d Xóa khi đang chờ trích xuất
+docker pause riskdl_ai: 0 
+PASS chuẩn bị: tải lên HD-2026-411 | 200
+PASS 2.4 (4a) đang chờ trích xuất thì không cho xóa | HTTP 409 | Hợp đồng đang được trích xuất hoặc đang chờ xử lý. Hãy đợi xong rồi xóa.
+PASS 2.4 (4a) hợp đồng vẫn còn
+docker unpause riskdl_ai: 0 
+
+=== 2.5g Hợp đồng lao động, góc nhìn chung
+general/short: HTTP 200, trích dẫn ['Điều 3', 'Điều 6', 'Điều 6', 'Điều 6', 'Điều 7']
+PASS 2.5 lao động, góc nhìn chung, ngắn: có trích dẫn bấm được | ['Điều 3', 'Điều 6', 'Điều 6', 'Điều 6', 'Điều 7']
+PASS 2.5 lao động: trích dẫn mở đúng điều khoản | Điều 3 Đóng Điều 3. Tiền lương  Mức lương là 15.000.000 đồng/tháng, trả bằng chuyển khoản vào ngày 05 hằng tháng.
+employee/detailed: HTTP 200, trích dẫn ['Điều 6', 'Điều 6', 'Điều 6', 'Điều 7']
+PASS 2.5 lao động: đổi sang employee/detailed hiện được kết quả | 200
+hr/short: HTTP 200, trích dẫn ['Điều 3', 'Điều 7']
+PASS 2.5 lao động: đổi sang hr/short hiện được kết quả | 200
+
+=== 2.5h Hợp đồng dài
+PASS HD-2026-201: tải lên | 200
+HD-2026-201: 10s, 4 lượt, 0 mục chưa đọc hết, nguồn=file, có '45 ngày': True, lỗi=[]
+PASS HD-2026-201: tóm tắt xong bằng model thật | 10s
+PASS HD-2026-201: điều khoản dài được đọc đủ, không có cảnh báo | 4 lượt, omitted=[]
+PASS HD-2026-201: file Word không có cảnh báo
+PASS HD-2026-202: tải lên | 200
+HD-2026-202: 17s, 16 lượt, 28 mục chưa đọc hết, nguồn=file, có '45 ngày': False, lỗi=[]
+PASS HD-2026-202: tóm tắt xong bằng model thật | 17s
+PASS HD-2026-202: cảnh báo AI chưa đọc hết | ['⚠ Văn bản quá dài nên AI chưa đọc hết. Hãy xem trực tiếp: Điều 33, Điều 34, Điều 35, Điều 36, Điều 37, Điều 38, Điều 39, Điều 40 và 20 mục khác.']
+PASS HD-2026-202: file Word có cảnh báo
+
+TỔNG bổ sung 23/23 đạt
+1x [ui_quanli] HTTP 409 DELETE /api/contracts/110/

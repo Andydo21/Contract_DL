@@ -444,7 +444,7 @@ def run_job(job_id):
                     progress=progress,
                 )
             elif job["mode"] == "summary":
-                from .extraction_service import SummarizeService, select_version
+                from .summary_service import SummarizeService, select_version
 
                 _, version = select_version(
                     layout_repository.user_by_id(job["user_id"]),
