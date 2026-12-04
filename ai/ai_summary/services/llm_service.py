@@ -6,12 +6,14 @@ or stopped without changing settings. It is the same model on both, so moving be
 up to date.
 """
 import json
+import logging
 import os
 import re
 import time
 
 import requests
 
+logger = logging.getLogger(__name__)
 HEADERS = {'ngrok-skip-browser-warning': 'true'}
 DEFAULT_MODEL = 'Qwen/Qwen3-8B-AWQ'
 # How long a server's model list is trusted; a server started or stopped is noticed within this time.
@@ -108,7 +110,11 @@ def chat_json(system, user, schema, max_tokens, model=None):
                 _served.pop((url, model), None)
                 url, error = endpoint(model)[0], exc
                 continue
-            raise LLMError(f'summary model request failed: {exc}') from exc
+            # The full error names the model server's URL (an ngrok tunnel): keep it in the log, out of the message,
+            # which is stored with the run and shown to every user of the company.
+            logger.warning('summary model request failed: %s', exc)
+            reason = f'HTTP {status}' if status else type(exc).__name__
+            raise LLMError(f'summary model request failed: {reason}') from exc
         try:
             choice = response.json()['choices'][0]
             if choice.get('finish_reason') == 'length':

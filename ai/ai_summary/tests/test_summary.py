@@ -467,5 +467,19 @@ class ServerChoiceTests(unittest.TestCase):
                     llm.chat_json('s', 'u', {}, 10)
             self.assertEqual(sent.call_count, 1)
 
+    def test_a_failed_request_does_not_put_the_server_url_in_the_error(self):
+        """The error is stored with the run and shown to every user; the ngrok address stays in the log."""
+        def post(url, **kwargs):
+            response = requests.Response()
+            response.status_code, response.url = 404, url
+            return response
+        with patch.dict(os.environ, self.ENV, clear=True):
+            with self.serving(own=['Qwen/Qwen3-8B-AWQ']), \
+                    patch('ai.ai_summary.services.llm_service.requests.post', side_effect=post):
+                with self.assertRaises(llm.LLMError) as raised, self.assertLogs('ai.ai_summary.services.llm_service', 'WARNING'):
+                    llm.chat_json('s', 'u', {}, 10)
+        self.assertEqual(str(raised.exception), 'summary model request failed: HTTP 404')
+        self.assertNotIn('own.test', str(raised.exception))
+
 if __name__ == '__main__':
     unittest.main()
