@@ -211,6 +211,7 @@
             <p>Enterprise Risk Management & Ledger Verification</p>
         </div>
 
+        {% if notice %}<div class="error-message" role="status" style="background:#ecfdf5; border-color:#a7f3d0; color:#065f46;"><i class="fa-solid fa-circle-check"></i><span>{{ notice }}</span></div>{% endif %}
         {% if error %}
         <div class="error-message">
             <i class="fa-solid fa-circle-exclamation"></i>

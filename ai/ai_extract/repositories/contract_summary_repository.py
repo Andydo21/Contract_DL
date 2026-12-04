@@ -25,7 +25,11 @@ class ContractSummaryRepository:
 
     @staticmethod
     def previous_version(version: ContractVersion):
-        return version.contract.versions.filter(version_number__lt=version.version_number).order_by("-version_number").first()
+        return (
+            version.contract.versions.filter(version_number__lt=version.version_number)
+            .order_by("-version_number")
+            .first()
+        )
 
     @staticmethod
     def set_fallback(version_id, preliminary):
@@ -33,7 +37,9 @@ class ContractSummaryRepository:
         ContractSummary.objects.get_or_create(version_id=version_id)
         # Merged: when a re-run fails, the details of the summary still on screen must survive.
         result = ContractSummaryRepository.stored_result(version_id)
-        ContractSummary.objects.filter(version_id=version_id).update(result={**result, "preliminary": preliminary, "retry": True})
+        ContractSummary.objects.filter(version_id=version_id).update(
+            result={**result, "preliminary": preliminary, "retry": True}
+        )
 
     @staticmethod
     def stored_result(version_id):
@@ -48,13 +54,20 @@ class ContractSummaryRepository:
         queued = ContractSummary.objects.filter(run_status="queued")
         lost = ContractSummary.objects.filter(run_status="running", run_status_at__lt=lost_before)
         # A deleted contract is not summarized again.
-        return list((waiting | queued | lost).filter(version__contract__deleted_at__isnull=True).values_list("version_id", flat=True))
+        return list(
+            (waiting | queued | lost)
+            .filter(version__contract__deleted_at__isnull=True)
+            .values_list("version_id", flat=True)
+        )
 
     @staticmethod
     def _text_rows():
         # The database hashes each row, so checking every version does not transfer the contract text.
-        return ContractContext.objects.filter(context_type="raw_text", content__regex=r"\S").annotate(
-            digest=MD5("content")).order_by("version_id", "id")
+        return (
+            ContractContext.objects.filter(context_type="raw_text", content__regex=r"\S")
+            .annotate(digest=MD5("content"))
+            .order_by("version_id", "id")
+        )
 
     @staticmethod
     def text_fingerprints(version_ids=None) -> dict:
@@ -65,7 +78,10 @@ class ContractSummaryRepository:
         digests = {}
         for version_id, digest in rows.values_list("version_id", "digest"):
             digests.setdefault(version_id, []).append(digest)
-        return {version_id: hashlib.sha256("|".join(parts).encode()).hexdigest() for version_id, parts in digests.items()}
+        return {
+            version_id: hashlib.sha256("|".join(parts).encode()).hexdigest()
+            for version_id, parts in digests.items()
+        }
 
     EXTRACTED_SOURCE = "plan-a:page:"  # raw_text rows written by extraction (layout_repository)
 
@@ -73,10 +89,18 @@ class ContractSummaryRepository:
     def file_fingerprints(version_ids) -> dict:
         """version id -> fingerprint of its latest file, while that file is all there is to the version: any text in
         the database was extracted from it. A version with other text, or without a file, is absent."""
-        other_text = ContractContext.objects.filter(version_id__in=version_ids, context_type="raw_text").exclude(
-            source__startswith=ContractSummaryRepository.EXTRACTED_SOURCE).values("version_id")
-        rows = ContractFile.objects.filter(version_id__in=version_ids).exclude(version_id__in=other_text)
-        return {row["version_id"]: f"file:{row['latest']}" for row in rows.order_by().values("version_id").annotate(latest=Max("id"))}
+        other_text = (
+            ContractContext.objects.filter(version_id__in=version_ids, context_type="raw_text")
+            .exclude(source__startswith=ContractSummaryRepository.EXTRACTED_SOURCE)
+            .values("version_id")
+        )
+        rows = ContractFile.objects.filter(version_id__in=version_ids).exclude(
+            version_id__in=other_text
+        )
+        return {
+            row["version_id"]: f"file:{row['latest']}"
+            for row in rows.order_by().values("version_id").annotate(latest=Max("id"))
+        }
 
     @staticmethod
     def is_stale(stored, text_fingerprint, file_fingerprint) -> bool:
@@ -97,11 +121,17 @@ class ContractSummaryRepository:
         (extraction deletes and re-creates rows) or removed is seen at once; an edit in place shows within the TTL."""
         from django.core.cache import cache
         from django.db.models import Count, Max
+
         ids = sorted(set(version_ids))
         if not ids:
             return {}
-        stamp = ContractContext.objects.filter(version_id__in=ids, context_type="raw_text").aggregate(top=Max("id"), n=Count("id"))
-        key = "summary-fingerprints:" + hashlib.sha256(f"{ids}|{stamp['top']}|{stamp['n']}".encode()).hexdigest()
+        stamp = ContractContext.objects.filter(
+            version_id__in=ids, context_type="raw_text"
+        ).aggregate(top=Max("id"), n=Count("id"))
+        key = (
+            "summary-fingerprints:"
+            + hashlib.sha256(f"{ids}|{stamp['top']}|{stamp['n']}".encode()).hexdigest()
+        )
         found = cache.get(key)
         if found is None:
             found = ContractSummaryRepository.text_fingerprints(ids)
@@ -111,10 +141,21 @@ class ContractSummaryRepository:
     @staticmethod
     def versions_needing_summary(analysis_version="") -> dict:
         """version id -> fingerprint, for text with no summary or a summary out of date with it."""
-        live = ContractVersion.objects.filter(contract__deleted_at__isnull=True).values("pk")  # not deleted contracts
+        live = ContractVersion.objects.filter(contract__deleted_at__isnull=True).values(
+            "pk"
+        )  # not deleted contracts
         fingerprints = ContractSummaryRepository.text_fingerprints(live)
-        rows = {row["version_id"]: row for row in ContractSummary.objects.filter(version_id__in=fingerprints).values(
-            "version_id", "summary", "run_status", "source_fingerprint", "analysis_version", "attempted_fingerprint")}
+        rows = {
+            row["version_id"]: row
+            for row in ContractSummary.objects.filter(version_id__in=fingerprints).values(
+                "version_id",
+                "summary",
+                "run_status",
+                "source_fingerprint",
+                "analysis_version",
+                "attempted_fingerprint",
+            )
+        }
         files = ContractSummaryRepository.file_fingerprints(list(fingerprints))
         needed = {}
         for version_id, fingerprint in fingerprints.items():
@@ -127,10 +168,19 @@ class ContractSummaryRepository:
             # A run refused for this same text (say, an unreadable source) would only be refused again.
             if row["run_status"] == "failed" and row["attempted_fingerprint"] in ("", fingerprint):
                 continue
-            model_changed = bool(row["analysis_version"] and analysis_version and row["analysis_version"] != analysis_version)
+            model_changed = bool(
+                row["analysis_version"]
+                and analysis_version
+                and row["analysis_version"] != analysis_version
+            )
             # The same rule as the page, so the worker never redoes a summary shown as current.
-            if not row["summary"] or model_changed or ContractSummaryRepository.is_stale(
-                    row["source_fingerprint"], fingerprint, files.get(version_id)):
+            if (
+                not row["summary"]
+                or model_changed
+                or ContractSummaryRepository.is_stale(
+                    row["source_fingerprint"], fingerprint, files.get(version_id)
+                )
+            ):
                 needed[version_id] = fingerprint
         return needed
 
@@ -138,21 +188,36 @@ class ContractSummaryRepository:
     def record_attempt(version_id, fingerprint):
         """A source refused before its run started: the worker leaves it alone until it changes."""
         ContractSummary.objects.get_or_create(version_id=version_id)
-        ContractSummary.objects.filter(version_id=version_id).update(attempted_fingerprint=fingerprint)
+        ContractSummary.objects.filter(version_id=version_id).update(
+            attempted_fingerprint=fingerprint
+        )
 
     @staticmethod
     def latest_versions(contracts) -> dict:
         """contract id -> id of its highest version."""
         latest = {}
-        for contract_id, version_id in ContractVersion.objects.filter(contract__in=contracts).order_by(
-                "contract_id", "version_number").values_list("contract_id", "id"):
+        for contract_id, version_id in (
+            ContractVersion.objects.filter(contract__in=contracts)
+            .order_by("contract_id", "version_number")
+            .values_list("contract_id", "id")
+        ):
             latest[contract_id] = version_id
         return latest
 
     @staticmethod
     def summary_rows(version_ids) -> dict:
-        return {row["version_id"]: row for row in ContractSummary.objects.filter(version_id__in=version_ids).values(
-            "version_id", "summary", "result", "run_status", "run_error", "run_status_at", "source_fingerprint")}
+        return {
+            row["version_id"]: row
+            for row in ContractSummary.objects.filter(version_id__in=version_ids).values(
+                "version_id",
+                "summary",
+                "result",
+                "run_status",
+                "run_error",
+                "run_status_at",
+                "source_fingerprint",
+            )
+        }
 
     @staticmethod
     def set_run_status(version_id, state, error=""):
@@ -161,30 +226,60 @@ class ContractSummaryRepository:
             return
         ContractSummary.objects.get_or_create(version_id=version_id)
         ContractSummary.objects.filter(version_id=version_id).update(
-            run_status=state, run_error=error, run_status_at=timezone.now())
+            run_status=state, run_error=error, run_status_at=timezone.now()
+        )
 
     @staticmethod
     def run_status(version_id):
-        return ContractSummary.objects.filter(version_id=version_id).exclude(run_status="").values(
-            "run_status", "run_error", "run_status_at").first()
+        return (
+            ContractSummary.objects.filter(version_id=version_id)
+            .exclude(run_status="")
+            .values("run_status", "run_error", "run_status_at")
+            .first()
+        )
 
     @staticmethod
     def try_start_run(version_id, lease_seconds, fingerprint="") -> bool:
         """Atomically claim the run; a 'running' state older than the lease belongs to a dead process."""
         ContractSummary.objects.get_or_create(version_id=version_id)
         now = timezone.now()
-        return ContractSummary.objects.filter(version_id=version_id).exclude(
-            run_status="running", run_status_at__gte=now - timedelta(seconds=lease_seconds),
-        ).update(run_status="running", run_error="", run_status_at=now, attempted_fingerprint=fingerprint) == 1
+        return (
+            ContractSummary.objects.filter(version_id=version_id)
+            .exclude(
+                run_status="running",
+                run_status_at__gte=now - timedelta(seconds=lease_seconds),
+            )
+            .update(
+                run_status="running",
+                run_error="",
+                run_status_at=now,
+                attempted_fingerprint=fingerprint,
+            )
+            == 1
+        )
 
     @staticmethod
-    def create_or_update(version: ContractVersion, summary: str, model_id: str = "", result=None, fingerprint="", analysis_version="") -> ContractSummary:
+    def create_or_update(
+        version: ContractVersion,
+        summary: str,
+        model_id: str = "",
+        result=None,
+        fingerprint="",
+        analysis_version="",
+    ) -> ContractSummary:
         # The text a new run replaces stays readable from the panel (one step back, not a full history).
         old = ContractSummary.objects.filter(version=version).exclude(summary="").first()
         if result is not None and old is not None:
             replaced = old.summary != summary
-            previous = dict(summary=old.summary, model_id=old.model_id, updated_at=old.updated_at.isoformat()) if replaced \
+            previous = (
+                dict(
+                    summary=old.summary,
+                    model_id=old.model_id,
+                    updated_at=old.updated_at.isoformat(),
+                )
+                if replaced
                 else (old.result or {}).get("previous")
+            )
             result = {**result, **({"previous": previous} if previous else {})}
         obj, _ = ContractSummary.objects.update_or_create(
             version=version,
@@ -218,7 +313,11 @@ class ContractSummaryRepository:
     @staticmethod
     def stored_text(version: ContractVersion) -> str:
         """The contract text kept in the database (one raw_text row per page or per manual entry)."""
-        rows = version.contexts.filter(context_type="raw_text").order_by("id").values_list("content", flat=True)
+        rows = (
+            version.contexts.filter(context_type="raw_text")
+            .order_by("id")
+            .values_list("content", flat=True)
+        )
         return "\n\n".join(row.strip() for row in rows if row and row.strip())
 
     @staticmethod
@@ -231,30 +330,38 @@ class ContractSummaryRepository:
         fingerprint = ContractSummaryRepository.text_fingerprints([version.id]).get(version.id)
         text = "" if from_upload else ContractSummaryRepository.stored_text(version)
         if text:
-            return {"name": "contract_text.txt", "data": text.encode("utf-8"), "origin": "database", "fingerprint": fingerprint}
+            return {
+                "name": "contract_text.txt",
+                "data": text.encode("utf-8"),
+                "origin": "database",
+                "fingerprint": fingerprint,
+            }
         record = ContractSummaryRepository.latest_file(version)
         if not record or not record.file_path:
             return None
         from contract.core.services.document_encryption_service import decrypt_pdf
+
         root = Path(settings.MEDIA_ROOT).resolve()
         relative = urllib.parse.unquote(record.file_path).lstrip("/\\")
         prefix = settings.MEDIA_URL.strip("/\\")
         if prefix and relative.startswith(f"{prefix}/"):
-            relative = relative[len(prefix) + 1:]
+            relative = relative[len(prefix) + 1 :]
         path = (root / relative).resolve()
         if not path.is_relative_to(root):
             raise ValueError("Đường dẫn file nằm ngoài kho hợp đồng.")
         try:
             data = decrypt_pdf(path.read_bytes())
         except (OSError, InvalidTag, ValueError) as error:
-            raise ValueError(f"Không đọc/giải mã được file {ContractSummaryRepository.display_name(record) or path.name}.") from error
-        return {"name": ContractSummaryRepository.display_name(record) or path.name, "data": data, "origin": "file",
-                "fingerprint": f"file:{record.id}"}
+            raise ValueError(
+                f"Không đọc/giải mã được file {ContractSummaryRepository.display_name(record) or path.name}."
+            ) from error
+        return {
+            "name": ContractSummaryRepository.display_name(record) or path.name,
+            "data": data,
+            "origin": "file",
+            "fingerprint": f"file:{record.id}",
+        }
 
     @staticmethod
     def get_all():
-        return (
-            ContractSummary.objects.select_related(
-                "version__contract"
-            ).order_by("-created_at")
-        )
+        return ContractSummary.objects.select_related("version__contract").order_by("-created_at")

@@ -1,4 +1,5 @@
 """Page-level OCR helpers: fastText language ID, docTR page orientation, and VietOCR Vietnamese text reader."""
+
 import base64
 import functools
 import io
@@ -9,17 +10,23 @@ import threading
 # ------------------------------------------------------------------ Language detection (fastText lid.176)
 _lang_lock = threading.Lock()
 _lang_model = []
-LETTER = re.compile(r'[^\W\d_]')
+LETTER = re.compile(r"[^\W\d_]")
 
 
 def _load_language():
     with _lang_lock:
         if not _lang_model:
             import fasttext
+
             # fastText prints a deprecation notice on every load.
             fasttext.FastText.eprint = lambda *args, **kwargs: None
-            _lang_model.append(fasttext.load_model(os.path.abspath(
-                os.getenv('LANGID_MODEL_PATH', 'runtime/models/langid/lid.176.ftz'))))
+            _lang_model.append(
+                fasttext.load_model(
+                    os.path.abspath(
+                        os.getenv("LANGID_MODEL_PATH", "runtime/models/langid/lid.176.ftz")
+                    )
+                )
+            )
     return _lang_model[0]
 
 
@@ -27,15 +34,15 @@ def language(text):
     """The ISO 639-1 code of a text, or None when it holds no letter, such as '30.000.000'.
     The text is lower-cased: on 599 benchmark blocks, capital headings such as 'HỢP ĐỒNG DỊCH VỤ'
     came back Swedish or Ukrainian 14 times; lower-cased, every block was told Vietnamese or not correctly."""
-    if not LETTER.search(text or ''):
+    if not LETTER.search(text or ""):
         return None
-    labels, _ = _load_language().predict(' '.join(text.split()).lower(), k=1)
-    return labels[0].removeprefix('__label__')
+    labels, _ = _load_language().predict(" ".join(text.split()).lower(), k=1)
+    return labels[0].removeprefix("__label__")
 
 
 # ------------------------------------------------------------------ Page orientation (docTR MobileNetV3)
-MODEL_ID = 'doctr-mobilenet_v3_small_page_orientation-8e60325c'
-MIN_CONFIDENCE = .9
+MODEL_ID = "doctr-mobilenet_v3_small_page_orientation-8e60325c"
+MIN_CONFIDENCE = 0.9
 # The model looks at the page at 512 pixels; a smaller copy is enough to send.
 SEND_SIZE = 1024
 ANGLES = {0, 90, 180, 270}
@@ -48,11 +55,16 @@ def _load_orientation():
         if not _orient_model:
             import torch
             from doctr.models import page_orientation_predictor
+
             predictor = page_orientation_predictor(pretrained=False)
-            path = os.getenv('PAGE_ORIENTATION_MODEL_PATH',
-                             'runtime/models/doctr/mobilenet_v3_small_page_orientation-8e60325c.pt')
+            path = os.getenv(
+                "PAGE_ORIENTATION_MODEL_PATH",
+                "runtime/models/doctr/mobilenet_v3_small_page_orientation-8e60325c.pt",
+            )
             # The checkpoint is downloaded; load tensors only, never pickled code.
-            predictor.model.load_state_dict(torch.load(os.path.abspath(path), map_location='cpu', weights_only=True))
+            predictor.model.load_state_dict(
+                torch.load(os.path.abspath(path), map_location="cpu", weights_only=True)
+            )
             predictor.model.eval()
             _orient_model.append(predictor)
     return _orient_model[0]
@@ -61,45 +73,55 @@ def _load_orientation():
 def infer(image):
     """Runtime side: the counter-clockwise turn that puts the page upright."""
     import numpy as np
+
     predictor = _load_orientation()
     with _orient_lock:
-        _, angles, confidences = predictor([np.asarray(image.convert('RGB'))])
+        _, angles, confidences = predictor([np.asarray(image.convert("RGB"))])
     return dict(angle=int(angles[0]) % 360, confidence=float(confidences[0]), model=MODEL_ID)
 
 
 def detect(image):
     from django.conf import settings
-    url = getattr(settings, 'RAG_INFERENCE_URL', '')
+
+    url = getattr(settings, "RAG_INFERENCE_URL", "")
     if not url:
         return infer(image)
     import requests
     from .contract_pipeline_service import NGROK_HEADERS
+
     small = image.copy()
     small.thumbnail((SEND_SIZE, SEND_SIZE))
     buffer = io.BytesIO()
-    small.save(buffer, format='PNG')
-    response = requests.post(url.rstrip('/')+'/rag/page_orientation', headers=NGROK_HEADERS, timeout=(5, 120),
-                             json=dict(image_base64=base64.b64encode(buffer.getvalue()).decode('ascii')))
+    small.save(buffer, format="PNG")
+    response = requests.post(
+        url.rstrip("/") + "/rag/page_orientation",
+        headers=NGROK_HEADERS,
+        timeout=(5, 120),
+        json=dict(image_base64=base64.b64encode(buffer.getvalue()).decode("ascii")),
+    )
     response.raise_for_status()
     result = response.json()
-    if result.get('model') != MODEL_ID or result.get('angle') not in ANGLES:
-        raise ValueError('Page orientation runtime is outdated or invalid')
+    if result.get("model") != MODEL_ID or result.get("angle") not in ANGLES:
+        raise ValueError("Page orientation runtime is outdated or invalid")
     return result
 
 
 def upright(image, *companions):
     """Turn the page and its sharper copies by the angle the model names; an unsure answer leaves them.
     Returns the images in the order given, then the angle applied."""
-    if os.getenv('PAGE_ORIENTATION', 'model').lower() == 'off':
+    if os.getenv("PAGE_ORIENTATION", "model").lower() == "off":
         return (image, *companions, 0)
     try:
         found = detect(image)
     except Exception as error:
         # A failed orientation call must not fail the whole document: the page is read as it lies, as before this step.
         import logging
-        logging.getLogger(__name__).warning('Page orientation unavailable, page kept as is: %s: %s', type(error).__name__, error)
+
+        logging.getLogger(__name__).warning(
+            "Page orientation unavailable, page kept as is: %s: %s", type(error).__name__, error
+        )
         return (image, *companions, 0)
-    angle = found['angle'] if found['confidence'] >= MIN_CONFIDENCE else 0
+    angle = found["angle"] if found["confidence"] >= MIN_CONFIDENCE else 0
     if not angle:
         return (image, *companions, 0)
     turned = []
@@ -126,15 +148,21 @@ def _load_vietocr():
             from surya.detection import DetectionPredictor
             from vietocr.tool.config import Cfg
             from vietocr.tool.predictor import Predictor
-            device = 'cuda' if torch.cuda.is_available() else 'cpu'
+
+            device = "cuda" if torch.cuda.is_available() else "cpu"
             detector = DetectionPredictor.local(
-                checkpoint=os.path.abspath(os.getenv('SURYA_TEXT_DETECTION_PATH', 'runtime/models/surya-text-detection')),
-                device=device)
+                checkpoint=os.path.abspath(
+                    os.getenv("SURYA_TEXT_DETECTION_PATH", "runtime/models/surya-text-detection")
+                ),
+                device=device,
+            )
             detector.disable_tqdm = True
-            config = Cfg.load_config_from_name('vgg_transformer')
-            config['weights'] = os.path.abspath(os.getenv('VIETOCR_WEIGHTS', 'runtime/models/vietocr/vgg_transformer.pth'))
-            config['device'] = 'cuda:0' if device == 'cuda' else 'cpu'
-            config['predictor']['beamsearch'] = False
+            config = Cfg.load_config_from_name("vgg_transformer")
+            config["weights"] = os.path.abspath(
+                os.getenv("VIETOCR_WEIGHTS", "runtime/models/vietocr/vgg_transformer.pth")
+            )
+            config["device"] = "cuda:0" if device == "cuda" else "cpu"
+            config["predictor"]["beamsearch"] = False
             # VietOCR loads its checkpoint with plain torch.load; refuse pickled code.
             original = torch.load
             torch.load = functools.partial(original, weights_only=True)
@@ -143,7 +171,7 @@ def _load_vietocr():
             finally:
                 torch.load = original
             _vietocr_models.update(detector=detector, reader=reader)
-    return _vietocr_models['detector'], _vietocr_models['reader']
+    return _vietocr_models["detector"], _vietocr_models["reader"]
 
 
 def unload():
@@ -152,20 +180,25 @@ def unload():
             return
         _vietocr_models.clear()
     import torch
+
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
 
 
 def lines_in_blocks(lines, blocks, width):
     """Give each detected line to one block and order that block's lines for reading."""
-    margin, row = max(4, width//300), max(8, width//124)
+    margin, row = max(4, width // 300), max(8, width // 124)
     used, grouped = set(), []
     for x0, y0, x1, y1 in blocks:
-        inside = [(index, line) for index, line in enumerate(lines) if index not in used
-                  and x0-margin <= (line[0]+line[2])/2 <= x1+margin
-                  and y0-margin <= (line[1]+line[3])/2 <= y1+margin]
+        inside = [
+            (index, line)
+            for index, line in enumerate(lines)
+            if index not in used
+            and x0 - margin <= (line[0] + line[2]) / 2 <= x1 + margin
+            and y0 - margin <= (line[1] + line[3]) / 2 <= y1 + margin
+        ]
         used.update(index for index, _ in inside)
-        inside.sort(key=lambda item: (round(item[1][1]/row), item[1][0]))
+        inside.sort(key=lambda item: (round(item[1][1] / row), item[1][0]))
         # A block with no detected line is still read whole rather than dropped.
         grouped.append([line for _, line in inside] or [[x0, y0, x1, y1]])
     return grouped
@@ -179,23 +212,43 @@ def read_lines(image, split=None, models=None):
     if split:
         boxes = split(boxes)
     width, height = image.size
-    crops = [image.crop((max(0, int(x0)-4), max(0, int(y0)-4), min(width, int(x1)+4), min(height, int(y1)+4)))
-             for x0, y0, x1, y1 in boxes]
+    crops = [
+        image.crop(
+            (
+                max(0, int(x0) - 4),
+                max(0, int(y0) - 4),
+                min(width, int(x1) + 4),
+                min(height, int(y1) + 4),
+            )
+        )
+        for x0, y0, x1, y1 in boxes
+    ]
     read, probability = [], []
     for offset in range(0, len(crops), LINE_BATCH):
-        texts, probs = reader.predict_batch(crops[offset:offset+LINE_BATCH], return_prob=True)
+        texts, probs = reader.predict_batch(crops[offset : offset + LINE_BATCH], return_prob=True)
         read.extend(texts)
         probability.extend(float(p) for p in probs)
-    return [dict(bbox=box, text=text.strip(), probability=p) for box, text, p in zip(boxes, read, probability) if text.strip()]
+    return [
+        dict(bbox=box, text=text.strip(), probability=p)
+        for box, text, p in zip(boxes, read, probability)
+        if text.strip()
+    ]
 
 
 def split_at_cell_edges(lines, blocks):
     """Cut a detected line where it runs from one block into the next at the same height."""
     pieces = []
     for x0, y0, x1, y1 in lines:
-        middle = (y0+y1)/2
-        edges = sorted({edge for bx0, by0, bx1, by1 in blocks if by0 <= middle <= by1 for edge in (bx0, bx1)
-                        if x0+CELL_PIECE < edge < x1-CELL_PIECE})
+        middle = (y0 + y1) / 2
+        edges = sorted(
+            {
+                edge
+                for bx0, by0, bx1, by1 in blocks
+                if by0 <= middle <= by1
+                for edge in (bx0, bx1)
+                if x0 + CELL_PIECE < edge < x1 - CELL_PIECE
+            }
+        )
         cuts = [x0, *edges, x1]
         pieces.extend([a, y0, b, y1] for a, b in zip(cuts, cuts[1:]))
     return pieces
@@ -211,20 +264,36 @@ def read_blocks(image, blocks, models=None, confidence=False, split_lines=False)
         lines = split_at_cell_edges(lines, blocks)
     width, height = image.size
     grouped = lines_in_blocks(lines, blocks, width)
-    crops = [image.crop((max(0, int(x0)-4), max(0, int(y0)-4), min(width, int(x1)+4), min(height, int(y1)+4)))
-             for block_lines in grouped for x0, y0, x1, y1 in block_lines]
+    crops = [
+        image.crop(
+            (
+                max(0, int(x0) - 4),
+                max(0, int(y0) - 4),
+                min(width, int(x1) + 4),
+                min(height, int(y1) + 4),
+            )
+        )
+        for block_lines in grouped
+        for x0, y0, x1, y1 in block_lines
+    ]
     read, probability = [], []
     for offset in range(0, len(crops), LINE_BATCH):
         if confidence:
-            texts, probs = reader.predict_batch(crops[offset:offset+LINE_BATCH], return_prob=True)
+            texts, probs = reader.predict_batch(
+                crops[offset : offset + LINE_BATCH], return_prob=True
+            )
             read.extend(texts)
             probability.extend(float(p) for p in probs)
         else:
-            read.extend(reader.predict_batch(crops[offset:offset+LINE_BATCH]))
+            read.extend(reader.predict_batch(crops[offset : offset + LINE_BATCH]))
     texts, cursor = [], 0
     for block_lines in grouped:
-        parts = read[cursor:cursor+len(block_lines)]
-        text = '\n'.join(part for part in parts if part.strip())
-        texts.append((text, min(probability[cursor:cursor+len(block_lines)], default=0.)) if confidence else text)
+        parts = read[cursor : cursor + len(block_lines)]
+        text = "\n".join(part for part in parts if part.strip())
+        texts.append(
+            (text, min(probability[cursor : cursor + len(block_lines)], default=0.0))
+            if confidence
+            else text
+        )
         cursor += len(block_lines)
     return texts

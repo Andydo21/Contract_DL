@@ -14,15 +14,16 @@ def get_company_for_register_account(company_id):
 
 
 def get_role_for_register_account(role_id):
-    return Role.objects.get(id=role_id)
+    return Role.objects.exclude(role_name__iexact='ADMIN').get(id=role_id)  # nobody signs up as an administrator
 
 
-def create_user_user_for_register_account(company, email, password, role, username):
-    return User.objects.create_user(username=username, email=email, password=password, company=company, role=role, status='ACTIVE')
+def create_user_user_for_register_account(company, email, password, role, username, waits):
+    return User.objects.create_user(username=username, email=email, password=password, company=company, role=role, status='PENDING' if waits else 'ACTIVE', is_active=not waits)
 
 
-def save_record_for_register_account(user):
-    return user.save()
+def ledger_failed_for_register_account(user):
+    user.status = 'ERROR'
+    user.save()
 
 
 def get_or_create_role_for_ensure_manager_role():
@@ -34,5 +35,5 @@ def order_by_company_for_registration_context():
 
 
 def order_by_role_for_registration_context():
-    return Role.objects.all().order_by('role_name')
+    return Role.objects.exclude(role_name__iexact='ADMIN').order_by('role_name')
 

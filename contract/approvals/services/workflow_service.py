@@ -9,6 +9,13 @@ def _service_headers():
     return {**get_system_auth_header(), 'X-Workflow-Service-Token': settings.WORKFLOW_SERVICE_TOKEN}
 
 
+class SignatureRequired(Exception):
+    """The manager has not digitally signed the version they are submitting."""
+    def __init__(self, version):
+        super().__init__('Cần ký số phiên bản hợp đồng trước khi đẩy lên quy trình phê duyệt.')
+        self.version_id = version.id
+
+
 class WorkflowService:
 
     def __init__(self):
@@ -26,8 +33,8 @@ class WorkflowService:
         except ContractVersion.DoesNotExist:
             raise ValueError('Version not found.')
 
-    def push_to_workflow(self, contract_id, version_id=None):
-        """Đẩy contract lên workflow-service để tạo quy trình phê duyệt."""
+    def push_to_workflow(self, contract_id, user, version_id=None):
+        """Đẩy contract lên workflow-service để tạo quy trình phê duyệt; người đẩy phải đã ký số phiên bản đó."""
         import requests
         from django.conf import settings
         contract = self.contract_repo.get_contract_by_id(contract_id)
@@ -36,6 +43,9 @@ class WorkflowService:
         version = self._version(contract, version_id)
         if not version:
             raise ValueError('Contract has no version to push.')
+        from blockchain.ledger.repositories.ledger_api_repository import submission_signed
+        if not submission_signed(user, version):
+            raise SignatureRequired(version)
         # The text the workflow rules read: the stored raw text, else the document's own text (a PDF's text layer,
         # never its bytes), else the extracted clauses.
         from contract.core.services.stored_file_service import document_text
@@ -62,8 +72,7 @@ class WorkflowService:
             raise RuntimeError(f'Workflow service error: {e}')
         # The service wraps a created workflow as {"success": true, "workflow": {...}}; a GET returns it bare.
         result = result.get('workflow', result) if isinstance(result, dict) else {}
-        admin_user = data_repository.first_user_for_push_to_workflow()
-        self.audit_repo.log_action(admin_user, 'PUSHED_TO_WORKFLOW', 'Contract', contract.id)
+        self.audit_repo.log_action(user, 'PUSHED_TO_WORKFLOW', 'Contract', contract.id)
         return {'contract_id': contract.id, 'workflow_id': result.get('workflow_id'), 'workflow_name': result.get('workflow_name'), 'status': result.get('status'), 'steps': result.get('steps', [])}
 
     def delete_workflows(self, version_ids):

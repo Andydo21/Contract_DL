@@ -68,6 +68,10 @@ def workflow_steps(request):
 def operation_action(request, operation_id):
     return respond(request, ledger_operations_service.operation_action(operation_id, user=request.user, data=body(request) if not request.content_type.startswith('multipart/') else {}))
 
+@api(['GET'])
+def integrity(request):
+    return respond(request, ledger_operations_service.integrity(user=request.user, query=request.GET))
+
 @api(['POST'])
 def verify(request):
     return respond(request, ledger_operations_service.verify(user=request.user, data=body(request) if not request.content_type.startswith('multipart/') else {}, form=request.POST, uploads=request.FILES, content_type=request.content_type))

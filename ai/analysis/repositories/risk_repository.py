@@ -4,16 +4,13 @@ from contract.contracts.models import RiskRule
 class RiskRepository:
     @staticmethod
     def get_all_risks():
-        return RiskRule.objects.all().order_by('rule_name')
-        
+        return RiskRule.objects.all().order_by("rule_name")
+
     @staticmethod
     def create_risk(name, description, severity_level):
         code = name.upper().replace(" ", "_").replace("-", "_")
         return RiskRule.objects.create(
-            rule_code=code,
-            rule_name=name,
-            description=description,
-            severity=severity_level
+            rule_code=code, rule_name=name, description=description, severity=severity_level
         )
 
     @staticmethod
@@ -23,21 +20,21 @@ class RiskRepository:
         existing = RiskRule.objects.filter(rule_name__iexact=name_clean).first()
         if existing:
             return existing, False
-            
+
         mapped_defaults = {}
         for k, v in defaults.items():
-            if k == 'severity_level':
-                mapped_defaults['severity'] = v
+            if k == "severity_level":
+                mapped_defaults["severity"] = v
             else:
                 mapped_defaults[k] = v
-        if 'rule_code' not in mapped_defaults:
+        if "rule_code" not in mapped_defaults:
             # Model names may be long or use any script, so the hash keeps codes unique.
             import hashlib
             import re
-            cleaned_code = re.sub(r'[^A-Z0-9_]', '', name_clean.upper().replace(" ", "_").replace("-", "_"))[:40]
+
+            cleaned_code = re.sub(
+                r"[^A-Z0-9_]", "", name_clean.upper().replace(" ", "_").replace("-", "_")
+            )[:40]
             digest = hashlib.sha256(name_clean.casefold().encode()).hexdigest()[:8]
-            mapped_defaults['rule_code'] = f'{cleaned_code}_{digest}'.lstrip('_')
-        return RiskRule.objects.get_or_create(
-            rule_name=name_clean,
-            defaults=mapped_defaults
-        )
+            mapped_defaults["rule_code"] = f"{cleaned_code}_{digest}".lstrip("_")
+        return RiskRule.objects.get_or_create(rule_name=name_clean, defaults=mapped_defaults)

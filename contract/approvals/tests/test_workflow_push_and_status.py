@@ -1,15 +1,17 @@
 """Pushing a contract version into workflow-service, reading its status, and the proxy's forwarding details."""
 import json
+import uuid
 from contextlib import contextmanager
 from unittest.mock import Mock, patch
 
 import requests
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from contract.approvals.services.workflow_service import WorkflowService
 from contract.contracts.models import (
-    Company, Contract, ContractContext, ContractVersion, Role,
+    Company, Contract, ContractContext, ContractLedgerOperation, ContractSigningCredential, ContractVersion, Role,
 )
 
 
@@ -46,8 +48,37 @@ class PushAndStatusTests(TestCase):
                                                 contract_type='SALE')
         self.version = ContractVersion.objects.create(contract=self.contract, version_number=1)
         ContractContext.objects.create(version=self.version, context_type='raw_text', source='s', content='Body text')
+        self.key = ContractSigningCredential.objects.create(owner=self.manager, company=self.company, public_key_pem='pem',
+                                                            fingerprint='f' * 64, status='ACTIVE')
+        self.sign(self.version)
         self.push_url = f'/api/contracts/{self.contract.id}/workflow/'
         self.status_url = f'/api/contracts/{self.contract.id}/workflow/status/'
+
+    def sign(self, version):
+        return ContractLedgerOperation.objects.create(
+            id=uuid.uuid4(), version=version, company=self.company, actor=self.manager, credential=self.key, kind='SIGN', step_id=0,
+            idempotency_key=uuid.uuid4().hex, manifest='{}', expires_at=timezone.now(), next_attempt_at=timezone.now(), accepted_at=timezone.now())
+
+    def test_push_without_the_pushers_valid_signature_asks_for_it(self):
+        self.client.force_login(self.manager)
+        second = ContractVersion.objects.create(contract=self.contract, version_number=2)
+        def push():
+            with SERVICE() as http:
+                http.post.return_value = self.created()
+                response = self.client.post(self.push_url)
+            return response, http.post.called
+        response, sent = push()  # the first version is signed, the latest is not
+        self.assertEqual((response.status_code, sent), (409, False))
+        self.assertEqual(response.json()['sign_url'], f'/contract-ledger/?version_id={second.id}&push=1')
+        op = self.sign(second)
+        self.assertEqual(push()[0].status_code, 200)
+        ContractLedgerOperation.objects.filter(pk=op.pk).update(accepted_at=None)
+        self.assertEqual(push()[0].status_code, 409)
+        ContractLedgerOperation.objects.filter(pk=op.pk).update(accepted_at=timezone.now(), step_id=3)
+        self.assertEqual(push()[0].status_code, 409)
+        ContractLedgerOperation.objects.filter(pk=op.pk).update(step_id=0)
+        ContractSigningCredential.objects.filter(pk=self.key.pk).update(status='REVOKED')
+        self.assertEqual(push()[0].status_code, 409)
 
     def created(self):
         return reply(201, {'success': True, 'workflow': {'workflow_id': 7, 'workflow_name': 'WF',
@@ -296,7 +327,6 @@ class ProxyForwardingTests(TestCase):
         self.assertEqual(response.status_code, 502)
 
     def test_workflow_board_page_redirects_to_public_url(self):
-        with override_settings(WORKFLOW_SERVICE_PUBLIC_URL='http://public:8003/'):
-            response = self.client.get('/workflows/')
+        response = self.client.get('/workflows/')
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response['Location'], 'http://public:8003/board/')
+        self.assertEqual(response['Location'], '/board/')

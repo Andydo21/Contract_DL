@@ -276,6 +276,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 });
                 const data = await res.json();
+                if (data.sign_url) { location.href = data.sign_url; return; }  // the version must be signed first
 
                 if (data.success) {
                     showToast('Contract đã được đẩy lên workflow thành công! Đang tải lại...', 'success');
@@ -315,6 +316,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 });
                 const data = await res.json();
+                if (data.sign_url) { location.href = data.sign_url; return; }  // the version must be signed first
 
                 if (data.success) {
                     showToast('Đã xóa và tái tạo workflow mới thành công! Đang tải lại...', 'success');
@@ -334,6 +336,31 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 5. Auto-load workflow status
+    // Is the stored file still the one whose hash is on Fabric? Checked on every visit; the badge opens the full verification.
+    const integrityBadge = document.getElementById('integrity-badge');
+    if (integrityBadge) {
+        const integrityTexts = {
+            intact: ['✓ Nguyên vẹn', 'File đang lưu khớp với hash đã ghi trên Fabric'],
+            changed: ['⚠ File đã bị sửa', 'File đang lưu không khớp với hash đã ghi trên Fabric'],
+            unreadable: ['⚠ File bị mất, hỏng hoặc đã bị sửa', 'Không đọc được file đang lưu để đối chiếu với Fabric'],
+            none: ['Chưa ghi hash', 'Chưa có hash trên Fabric để đối chiếu'],
+            pending: ['Đang ghi hash…', 'Hash đang chờ ghi lên Fabric'],
+            unknown: ['Chưa kiểm tra được', 'Không đọc được bằng chứng trên Fabric lúc này'],
+        };
+        const checkIntegrity = async () => {
+            const res = await fetch('/api/ledger/integrity/' + new URL(integrityBadge.href).search);
+            if (!res.ok) return; // e.g. a contract of another company: nothing to verify with this account
+            const data = await res.json();
+            const [text, title] = integrityTexts[data.state];
+            integrityBadge.textContent = text + (data.block_number != null ? ` · Block #${data.block_number}` : '');
+            integrityBadge.title = title + '. Bấm để xem chi tiết.';
+            integrityBadge.className = 'integrity-badge ' + data.state;
+            integrityBadge.hidden = false;
+            if (data.state === 'pending') setTimeout(() => checkIntegrity().catch(() => {}), 5000);
+        };
+        checkIntegrity().catch(() => {});
+    }
+
     const workflowContainer = document.getElementById('workflow-steps-container');
     if (workflowContainer) {
         const contractId = workflowContainer.dataset.contractId;
@@ -357,12 +384,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 const stepStatusIcon = { PENDING: 'fa-clock', APPROVED: 'fa-circle-check', REJECTED: 'fa-circle-xmark' };
                 const stepStatusColor = { PENDING: '#6b7280', APPROVED: '#10b981', REJECTED: '#ef4444' };
 
+                // A signing step is signed with the user's RSA key, once every earlier step is approved; a signed one can be verified.
+                const signingLink = st => {
+                    const signed = st.status !== 'PENDING';
+                    if (!signed && wf.status === 'REJECTED') return '';
+                    if (!signed && !st.can_sign)
+                        return '<span style="margin-left:auto;font-size:11.5px;color:var(--text-muted);">Chờ các bước trước</span>';
+                    return `<a href="/contract-ledger/?version_id=${wf.version_id}&step_id=${st.id}" style="margin-left:auto;font-size:12.5px;font-weight:600;color:#fff;background:${signed ? '#047857' : '#1d4ed8'};padding:7px 14px;border-radius:8px;text-decoration:none;white-space:nowrap;"><i class="fa-solid ${signed ? 'fa-shield-halved' : 'fa-signature'}"></i> ${signed ? 'Kiểm chứng' : st.requires_signature ? 'Ký hợp đồng' : 'Ký duyệt'}</a>`;
+                };
                 workflowContainer.innerHTML = `
                     <div style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
                         <div style="display:flex;align-items:center;gap:8px;">
                             <span style="font-size:12px;font-weight:600;background:${statusColor[wf.status]||'#2563eb'}22;color:${statusColor[wf.status]||'#2563eb'};padding:4px 10px;border-radius: 12px;">${wf.status}</span>
                             <span style="font-size:12px;color:var(--text-muted);">${escapeHtml(wf.workflow_name)}</span>
                         </div>
+                        <a href="/contract-ledger/?version_id=${wf.version_id}" style="margin-left:auto;font-size:11.5px;color:#047857;text-decoration:none;font-weight:600;background:rgba(16,185,129,0.12);padding:4px 10px;border-radius:6px;border:1px solid rgba(16,185,129,0.35);white-space:nowrap;"><i class="fa-solid fa-shield-halved"></i> Kiểm chứng</a>
                         <a href="/board/${wf.workflow_id}/" target="_blank" style="font-size:11.5px;color:#05359d;text-decoration:none;font-weight:600;background:rgba(37, 99, 235, 0.12);padding:4px 10px;border-radius:6px;border:1px solid rgba(37, 99, 235, 0.25);display:inline-flex;align-items:center;gap:4px;" title="Open standalone Workflow Detail page">
                             <i class="fa-solid fa-route"></i> Workflow Detail <i class="fa-solid fa-up-right-from-square" style="font-size:10px;"></i>
                         </a>
@@ -375,6 +411,7 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <div style="font-size:13px;font-weight:600;color:#171a21;">${escapeHtml(st.step_order)}. ${escapeHtml(st.step_name)}</div>
                                 <div style="font-size:11.5px;color:var(--text-muted);">${st.status}${st.completed_at ? ' · ' + new Date(st.completed_at).toLocaleDateString('vi-VN') : ''}</div>
                             </div>
+                            ${signingLink(st)}
                         </div>`).join('')}
                     </div>
                 `;
@@ -1046,7 +1083,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const status = document.getElementById('contract-qa-status');
     const answer = document.getElementById('contract-qa-answer');
     const sources = document.getElementById('contract-qa-sources');
-    const stages = {queued: 'Đang chờ xử lý', retrieving: 'Đang tìm trong hợp đồng', reranking: 'Đang xếp hạng nguồn',
+    const stages = {queued: 'Đang chờ xử lý', retrieving: 'Đang tìm trong hợp đồng và kho tri thức', reranking: 'Đang xếp hạng nguồn',
         reading_graph: 'Đang đọc cấu trúc hợp đồng', planning_questions: 'Đang phân tích câu hỏi',
         generating: 'Đang soạn câu trả lời', repairing_citations: 'Đang kiểm tra trích dẫn', verifying: 'Đang rà soát câu trả lời'};
     async function call(url, body) {
@@ -1066,7 +1103,7 @@ document.addEventListener('DOMContentLoaded', () => {
         sources.replaceChildren();
         status.textContent = stages.queued;
         try {
-            const job = await call('/api/newidea/jobs/', {query, version_id: Number(form.dataset.versionId), generate: true, mode: 'structural'});
+            const job = await call('/api/newidea/jobs/', {query, version_id: Number(form.dataset.versionId), generate: true, scope: 'contract_knowledge', corpus: 'knowledge'});
             let result = null;
             for (let attempt = 0; attempt < 300 && !result; attempt++) {
                 await new Promise(resolve => setTimeout(resolve, 2000));
@@ -1082,7 +1119,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 const row = document.createElement('div');
                 row.style.cssText = 'border-left: 3px solid rgba(37, 99, 235, 0.6); padding: 6px 10px; background: rgba(15, 23, 42, 0.025); border-radius: 4px; font-size: 13px;';
                 const head = document.createElement(source.source_url ? 'a' : 'strong');
-                head.textContent = `[${source.evidence_id}] ${source.source_location || source.original_name || ''}`;
+                const origin = source.evidence_kind === 'contract_under_review' ? 'Hợp đồng' : (source.evidence_kind === 'legal_provision' ? 'Pháp lý' : 'Kho tri thức');
+                head.textContent = `[${source.evidence_id} · ${origin}] ${source.original_name || ''} ${source.source_location || ''}`.trim();
                 if (source.source_url) { head.href = source.source_url; head.target = '_blank'; head.rel = 'noopener'; head.style.color = '#05359d'; }
                 const text = document.createElement('p');
                 text.textContent = source.text || '';

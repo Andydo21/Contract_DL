@@ -1,8 +1,8 @@
 from ai.analysis.repositories import analysis_history_data_repository as data_repository
 from ai.analysis.repositories.ai_analysis_repository import AIAnalysisRepository
 
-class AnalysisHistoryService:
 
+class AnalysisHistoryService:
     def __init__(self):
         self.analysis_repo = AIAnalysisRepository()
 
@@ -20,15 +20,40 @@ class AnalysisHistoryService:
                     continue  # drafting suggestions are not risks
                 if f.rule.rule_name not in risk_names_seen:
                     risk_names_seen.add(f.rule.rule_name)
-                    findings.append({'risk_name': f.rule.rule_name, 'risk_level': f.risk_level, 'severity_level': f.rule.severity})
+                    findings.append(
+                        {
+                            "risk_name": f.rule.rule_name,
+                            "risk_level": f.risk_level,
+                            "severity_level": f.rule.severity,
+                        }
+                    )
             score = int(a.overall_score) if a.overall_score is not None else 0
-            if a.risk_level in ('HIGH', 'MEDIUM', 'LOW'):
-                risk_label = a.risk_level  # the analysis's own level; the score only stands in for older rows
+            if a.risk_level in ("HIGH", "MEDIUM", "LOW"):
+                risk_label = (
+                    a.risk_level
+                )  # the analysis's own level; the score only stands in for older rows
             elif score >= 80:
-                risk_label = 'HIGH'
+                risk_label = "HIGH"
             elif score >= 50:
-                risk_label = 'MEDIUM'
+                risk_label = "MEDIUM"
             else:
-                risk_label = 'LOW'
-            result.append({'id': a.id, 'contract_id': a.version.contract.id, 'contract_code': a.version.contract.contract_code, 'contract_title': a.version.contract.title, 'contract_status': a.version.contract.status, 'model_name': a.model_name, 'overall_score': score, 'risk_label': risk_label, 'summary': a.summary, 'findings_count': data_repository.count_findings_for_list_all_analyses(a, risks_only=True), 'findings_preview': findings[:3], 'created_at': a.created_at.strftime('%Y-%m-%d %H:%M')})
+                risk_label = "LOW"
+            result.append(
+                {
+                    "id": a.id,
+                    "contract_id": a.version.contract.id,
+                    "contract_code": a.version.contract.contract_code,
+                    "contract_title": a.version.contract.title,
+                    "contract_status": a.version.contract.status,
+                    "model_name": a.model_name,
+                    "overall_score": score,
+                    "risk_label": risk_label,
+                    "summary": a.summary,
+                    "findings_count": data_repository.count_findings_for_list_all_analyses(
+                        a, risks_only=True
+                    ),
+                    "findings_preview": findings[:3],
+                    "created_at": a.created_at.strftime("%Y-%m-%d %H:%M"),
+                }
+            )
         return result

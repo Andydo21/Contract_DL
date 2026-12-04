@@ -1,6 +1,7 @@
 from contract.administration.repositories import administration_data_repository as data_repository
 import os as _os
 import requests as _req
+from contract.core.services.access_service import is_admin
 from contract.core.services.results import ServiceResult
 
 def admin_stats(query):
@@ -149,6 +150,8 @@ def admin_delete_user(user_id, user):
         target = data_repository.get_user_for_admin_delete_user(user_id)
         if not user.is_superuser and target.company_id != user.company_id:
             raise User.DoesNotExist  # another company's account: answered as not found
+        if is_admin(target) and not is_admin(user):
+            return ServiceResult({'error': 'Chỉ quản trị viên được xóa tài khoản quản trị.'}, status=403)
         data_repository.delete_user_for_admin_delete_user(target)
         return ServiceResult({'status': 'success', 'deleted_id': user_id})
     except User.DoesNotExist:
@@ -157,7 +160,7 @@ def admin_delete_user(user_id, user):
         return ServiceResult({'error': str(e)}, status=500)
 
 def admin_retry_user(user_id, user, data, authorization_headers):
-    """POST -> Issue the blockchain certificate of a user left in ERROR, then activate the user."""
+    """POST -> Issue the blockchain certificate of a user left in ERROR or waiting since sign-up, then activate the user."""
     from contract.contracts.models import User
     try:
         target = data_repository.get_user_for_admin_delete_user(user_id)
@@ -172,6 +175,7 @@ def admin_retry_user(user_id, user, data, authorization_headers):
             certificate = issue_certificate(user, user.company, user.role)
         except LedgerBookError as e:
             return ServiceResult({'error': f'Blockchain service: {str(e)}'}, status=502)
+        user.is_active = user.is_active or user.status == 'PENDING'  # a self-registered manager waiting for approval
         user.status = 'ACTIVE'
         data_repository.save_user_for_admin_retry_user(user)
         return ServiceResult({'status': 'success', 'user_id': user.id, 'certificate_serial': certificate.get('serial_number')})

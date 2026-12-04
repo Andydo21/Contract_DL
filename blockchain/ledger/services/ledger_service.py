@@ -74,26 +74,38 @@ def credential_for(user, key_id):
         raise PermissionDenied('Public key phải được người quản lý khác duyệt.')
     return key
 
-def workflow_step(user, version, step_id):
+def rejecting(op):
+    """The signed manifest says the manager rejects the step (a manifest without a decision approves it)."""
+    return json.loads(op.manifest).get('decision') == 'REJECTED'
+
+def workflow_step(user, version, step_id, reject=False):
+    if reject and not manager(user):
+        raise PermissionDenied('Chỉ quản lý được từ chối quy trình.')
     if not step_id:
+        if reject:
+            raise ValueError('Cần chọn bước để từ chối.')
         return
     row, blocked = ledger_workflow_repository.signing_step(step_id)
     if not row or row[2] != version.pk:
         raise PermissionDenied('Bước ký không thuộc phiên bản này.')
-    if row[1] == 'REJECTED' or (not user.is_superuser and row[0] and (row[0] != user.role_id)):
+    if row[1] == 'REJECTED' or (not manager(user) and row[0] and (row[0] != user.role_id)):
         raise PermissionDenied('Không được ký bước workflow này.')
+    if reject and row[1] != 'PENDING':
+        raise PermissionDenied('Bước này đã được duyệt, không từ chối được nữa.')
     if blocked:
-        raise PermissionDenied('Bước tiên quyết chưa được duyệt.')
+        raise PermissionDenied('Các bước trước của quy trình chưa được duyệt xong, hoặc quy trình đã bị từ chối.')
 
-def prepare(user, version, kind, credential_id=None, step_id=0):
+def prepare(user, version, kind, credential_id=None, step_id=0, rejection=None):
+    """rejection: the reason when the signature rejects the step instead of approving it."""
     if not user.company_id or user.company_id != version.contract.company_id:
         raise PermissionDenied('Cần tài khoản thuộc công ty của hợp đồng.')
     if not allowed(user, 'ledger.sign' if kind == 'SIGN' else 'ledger.anchor'):
         raise PermissionDenied('Không có quyền ký/ghi ledger.')
     key = credential_for(user, credential_id) if kind == 'SIGN' else None
-    workflow_step(user, version, step_id)
+    workflow_step(user, version, step_id, reject=rejection is not None)
     source = snapshot(version)
-    semantic = canonical({'version': version.pk, 'company': user.company_id, 'kind': kind, 'actor': user.pk, 'key': key.pk if key else None, 'step': step_id})
+    decision = {} if rejection is None else {'decision': 'REJECTED', 'comment': rejection}
+    semantic = canonical({**decision, 'version': version.pk, 'company': user.company_id, 'kind': kind, 'actor': user.pk, 'key': key.pk if key else None, 'step': step_id})
     idem = hashlib.sha256(semantic.encode()).hexdigest()
     with transaction.atomic():
         data_repository.get_record_for_prepare(version)
@@ -109,7 +121,7 @@ def prepare(user, version, kind, credential_id=None, step_id=0):
             return existing
         now = timezone.now()
         op_id = uuid.uuid4()
-        manifest = {'schema': 'contract-ledger-v1', 'operation_id': str(op_id), 'kind': kind, 'company_id': user.company_id, 'contract_id': version.contract_id, 'version_id': version.pk, 'version_number': version.version_number, 'signer_id': user.pk, 'step_id': step_id, 'credential_fingerprint': key.fingerprint if key else '', 'issued_at': now.isoformat(), 'expires_at': (now + timedelta(minutes=10)).isoformat(), **source}
+        manifest = {'schema': 'contract-ledger-v1', 'operation_id': str(op_id), 'kind': kind, 'company_id': user.company_id, 'contract_id': version.contract_id, 'version_id': version.pk, 'version_number': version.version_number, 'signer_id': user.pk, 'step_id': step_id, 'credential_fingerprint': key.fingerprint if key else '', 'issued_at': now.isoformat(), 'expires_at': (now + timedelta(minutes=10)).isoformat(), **decision, **source}
         op = data_repository.create_contract_ledger_operation_for_prepare(canonical, idem, key, kind, manifest, now, op_id, step_id, timedelta, user, version)
         audit(user, 'LEDGER_PREPARE', str(op.id))
         return op
@@ -132,7 +144,7 @@ def accept(user, op_id, signature=''):
             raise ValueError('Thông tin phiên bản đã thay đổi. Cần chuẩn bị lại trên phiên bản mới.')
         if snapshot(op.version)['document_hash'] != manifest['document_hash']:
             raise ValueError('File đã thay đổi. Cần tạo phiên bản mới.')
-        workflow_step(user, op.version, op.step_id)
+        workflow_step(user, op.version, op.step_id, reject=rejecting(op))
         if op.kind == 'SIGN':
             credential_for(user, op.credential_id)
             if not verify_signature(op.credential.public_key_pem, signature, op.manifest):
@@ -185,7 +197,7 @@ def commit(op):
             raise ValueError('File nguồn đã thay đổi; không ghi ledger.')
         if op.kind == 'SIGN':
             credential_for(op.actor, op.credential_id)
-        workflow_step(op.actor, op.version, op.step_id)
+        workflow_step(op.actor, op.version, op.step_id, reject=rejecting(op))
     except (PermissionDenied, ObjectDoesNotExist, ValueError) as exc:
         raise LedgerRejected(str(exc) or type(exc).__name__) from exc
     try:

@@ -25,38 +25,43 @@ def operation_for(user, operation_id):
     return operations_for(user).get(pk=operation_id)
 
 
-def workspace_versions(user, version_id=None):
-    qs = ContractVersion.objects.filter(
-        contract__in=visible_contracts(user),
-        contract__legal_document__isnull=True,
-    )
+def workspace_version(user, version_id):
+    """The version to sign or verify, with its state on the ledger. Laws are not signed."""
+    qs = ContractVersion.objects.filter(contract__in=visible_contracts(user), contract__legal_document__isnull=True)
     if user.company_id:
         qs = qs.filter(contract__company_id=user.company_id)
-    versions = list(qs.select_related('contract__company').order_by('-created_at'))
-    confirmed = {}
-    for row in ContractLedgerOperation.objects.filter(version__in=versions, state='CONFIRMED').values('version_id', 'kind', 'block_number').order_by('confirmed_at'):
-        prev = confirmed.get(row['version_id'])
-        # Prefer SIGN over ANCHOR when both exist on the same version.
-        if prev is None or row['kind'] == 'SIGN' or prev['kind'] != 'SIGN':
-            confirmed[row['version_id']] = row
-    for v in versions:
-        info = confirmed.get(v.pk)
-        if info and info['kind'] == 'SIGN':
-            v.ledger_state = 'signed'
-            v.ledger_badge = f"✓ Đã ký · Block #{info['block_number']}"
-        elif info:
-            v.ledger_state = 'anchored'
-            v.ledger_badge = f"✓ Đã ghi hash · Block #{info['block_number']}"
-        else:
-            v.ledger_state = 'none'
-            v.ledger_badge = 'Chưa ghi ledger'
-    selected = next((v for v in versions if str(v.pk) == str(version_id)), versions[0] if versions else None)
-    return versions, selected
+    version = qs.select_related('contract__company').get(pk=version_id)
+    confirmed = ContractLedgerOperation.objects.filter(version=version, state='CONFIRMED').order_by('-confirmed_at')
+    confirmed = confirmed.exclude(manifest__contains='"decision":"REJECTED"')  # a signed rejection does not make the version signed
+    # Prefer SIGN over ANCHOR when both exist on the same version.
+    info = confirmed.filter(kind='SIGN').first() or confirmed.first()
+    if info is None:
+        version.ledger_state, version.ledger_badge = 'none', 'Chưa ghi ledger'
+    elif info.kind == 'SIGN':
+        version.ledger_state, version.ledger_badge = 'signed', f'✓ Đã ký · Block #{info.block_number}'
+    else:
+        version.ledger_state, version.ledger_badge = 'anchored', f'✓ Đã ghi hash · Block #{info.block_number}'
+    return version
+
+
+def first_evidence(version):
+    """The earliest hash of the version on Fabric: a later one may have been written after the file was changed."""
+    return ContractLedgerOperation.objects.filter(version=version, state='CONFIRMED').order_by('confirmed_at').first()
+
+
+def evidence_pending(version):
+    return ContractLedgerOperation.objects.filter(version=version, accepted_at__isnull=False).exclude(state__in=['CONFIRMED', 'REJECTED']).exists()
+
+
+def submission_signed(user, version):
+    """The user signed this version itself (not a workflow step) with a key that still stands."""
+    return ContractLedgerOperation.objects.filter(version=version, actor=user, kind='SIGN', step_id=0, accepted_at__isnull=False,
+                                                  credential__status='ACTIVE').exclude(state='REJECTED').exists()
 
 
 def credentials_for(user, manager):
     from contract.contracts.models import ContractSigningCredential
-    keys = ContractSigningCredential.objects.select_related('owner').all()
+    keys = ContractSigningCredential.objects.select_related('owner', 'approved_by').order_by('-pk')
     if not user.is_superuser:
         keys = keys.filter(company_id=user.company_id) if manager and user.company_id else keys.filter(owner=user)
     return list(keys)

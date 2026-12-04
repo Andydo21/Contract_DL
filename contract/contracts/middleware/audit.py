@@ -93,8 +93,6 @@ class UserActionAuditMiddleware:
                 action = "Accessed Workflow Board"
             elif '/workflows/detail/' in path:
                 action = "Viewed workflow detail page"
-            elif '/approve/' in path:
-                action = "Approved/Rejected workflow step"
 
             # Fallback for any other write or page visit to satisfy "lưu tất cả các hành động"
             if not action:

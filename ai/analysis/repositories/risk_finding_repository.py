@@ -3,7 +3,16 @@ from contract.contracts.models import RiskFinding
 
 class RiskFindingRepository:
     @staticmethod
-    def create_finding(analysis, clause, risk, risk_level, explanation, recommendation, disadvantaged_party=None, is_suggestion=False):
+    def create_finding(
+        analysis,
+        clause,
+        risk,
+        risk_level,
+        explanation,
+        recommendation,
+        disadvantaged_party=None,
+        is_suggestion=False,
+    ):
         return RiskFinding.objects.create(
             analysis=analysis,
             clause=clause,
@@ -12,5 +21,5 @@ class RiskFindingRepository:
             explanation=explanation,
             recommendation=recommendation,
             disadvantaged_party=disadvantaged_party,
-            is_suggestion=is_suggestion
+            is_suggestion=is_suggestion,
         )

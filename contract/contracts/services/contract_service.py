@@ -289,8 +289,8 @@ class ContractService:
             raise ValueError('No clauses found in contract to analyze.')
         from django.db import connection, transaction
         from ai.ai_extract.services.contract_pipeline_service import QwenGatewayError
-        from ai.legal_ai.services.risk_review_service import RiskReviewUnavailable
-        from ai.legal_ai.services.clause_risk_service import review_version
+        from ai.analysis.services.risk_review_service import RiskReviewUnavailable
+        from ai.analysis.services.clause_risk_service import review_version
         from ai.legal_ai.services.errors import KnowledgeError
         try:
             # Clause by clause against the stored law, then the contract as a whole.

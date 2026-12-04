@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
     <!-- External CSS -->
-    <link rel="stylesheet" href="{% static 'contracts/css/contract_detail.css' %}?v=2.2.0">
+    <link rel="stylesheet" href="{% static 'contracts/css/contract_detail.css' %}?v=2.2.3">
     <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.1.6">
     <link rel="stylesheet" href="{% static 'contracts/css/contract_actions.css' %}?v=1.3.0">
     <link rel="stylesheet" href="{% static 'contracts/css/summary_panel.css' %}?v=1.7.0">
@@ -30,6 +30,7 @@
                 <div>
                     <div class="cg-crumbs"><a href="{% url 'dashboard' %}">Hợp đồng</a><i class="fa-solid fa-chevron-right" style="font-size:9px"></i><span>{{ contract.contract_code }}</span></div>
                     <h1 class="cg-title">{{ contract.title }}</h1>
+                    {% if not contract.legal %}<a class="integrity-badge" id="integrity-badge" role="status" href="/contract-ledger/?version_id={{ contract.active_version_id }}" hidden></a>{% endif %}
                 </div>
             </div>
             <div class="contract-header-info" id="contract-meta" style="display: flex; align-items: center; gap: 16px;"
@@ -93,9 +94,6 @@
                 <div class="panel-header" style="display: flex; justify-content: space-between; align-items: center;">
                     <h3 class="panel-title" style="margin: 0;"><i class="fa-solid fa-chart-line"></i> Risk Analysis & Actions</h3>
                     <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end;">
-                    <a href="{% url 'contract_ledger' %}?version_id={{ contract.active_version_id }}" id="btn-sign-verify" class="btn" style="padding: 7px 14px; font-size: 12.5px; border-radius: 8px; margin: 0; background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.35); color: #28bb85; font-weight: 600; display: flex; align-items: center; gap: 8px; text-decoration: none;">
-                        <i class="fa-solid fa-signature"></i> Ký và kiểm chứng
-                    </a>
                     <button class="btn" id="btn-detail-reanalyze" data-contract-id="{{ contract.id }}" disabled title="Chờ trích xuất xong" style="padding: 7px 14px; font-size: 12.5px; border-radius: 8px; margin: 0; background: #2563eb; color: #ffffff; border: none; font-weight: 600; display: flex; align-items: center; gap: 8px; cursor: pointer; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.105); opacity: .55;">
                         <i class="fa-solid fa-wand-magic-sparkles"></i> Phân tích rủi ro hợp đồng
                     </button>
@@ -312,10 +310,10 @@
                             <div class="workflow-push-section" id="workflow-push-container" style="margin-top: 24px; padding: 20px; background: rgba(37, 99, 235, 0.05); border: 1px solid rgba(37, 99, 235, 0.2); border-radius: 12px; {% if contract.has_workflow %}display: none;{% endif %}">
                                 <h4 class="section-title" style="margin-bottom: 12px;"><i class="fa-solid fa-diagram-project"></i> Approval Workflow</h4>
                                 <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 16px; line-height: 1.5;">
-                                    Hợp đồng đã sẵn sàng. Đẩy lên hệ thống workflow để khởi động quy trình ký kết và lưu trữ chính thức.
+                                    Ký số phiên bản này bằng khóa cá nhân để đẩy lên quy trình phê duyệt.
                                 </p>
                                 <button class="btn" id="btn-push-workflow" data-contract-id="{{ contract.id }}" style="background: #2563eb; border: none; display: flex; align-items: center; gap: 8px;">
-                                    <i class="fa-solid fa-paper-plane"></i> Push to Workflow
+                                    <i class="fa-solid fa-signature"></i> Ký số &amp; Push to Workflow
                                 </button>
                             </div>
 
@@ -439,7 +437,7 @@
                         <!-- Tab 4: Q&A on this contract -->
                         <div class="tab-pane" id="qa-tab" style="display: none;">
                             <form id="contract-qa-form" data-version-id="{{ contract.active_version_id }}" style="display: flex; flex-direction: column; gap: 10px;">
-                                <textarea id="contract-qa-question" rows="3" maxlength="2000" placeholder="Hỏi về nội dung hợp đồng này, ví dụ: thời hạn thanh toán là bao lâu?" style="width: 100%; resize: vertical; background: rgba(15, 23, 42, 0.027); border: 1px solid rgba(15, 23, 42, 0.168); border-radius: 8px; color: #171a21; padding: 10px; font-family: inherit; font-size: 13.5px;"></textarea>
+                                <textarea id="contract-qa-question" rows="3" maxlength="2000" placeholder="Hỏi về hợp đồng này dựa trên kho tri thức & quy định pháp lý, ví dụ: điều khoản thanh toán có phù hợp quy định không?" style="width: 100%; resize: vertical; background: rgba(15, 23, 42, 0.027); border: 1px solid rgba(15, 23, 42, 0.168); border-radius: 8px; color: #171a21; padding: 10px; font-family: inherit; font-size: 13.5px;"></textarea>
                                 <button type="submit" class="btn" style="align-self: flex-start; background: #2563eb; border: none; display: inline-flex; align-items: center; gap: 8px;">
                                     <i class="fa-solid fa-paper-plane"></i> Hỏi
                                 </button>
@@ -531,7 +529,7 @@
     <script src="{% static 'contracts/js/page_images.js' %}?v=2.1.3"></script>
     <script src="{% static 'contracts/js/summary_panel.js' %}?v=1.11.0"></script>
     <script src="{% static 'contracts/js/contract_actions.js' %}?v=1.3.0"></script>
-    <script src="{% static 'contracts/js/contract_detail.js' %}?v=2.5.0"></script>
+    <script src="{% static 'contracts/js/contract_detail.js' %}?v=2.5.5"></script>
     <script>
         (() => {
             const root = document.getElementById('detail-summary-panel');

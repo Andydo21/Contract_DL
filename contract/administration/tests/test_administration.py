@@ -1,4 +1,4 @@
-"""Administration endpoints: manager-only stats, user delete/retry and the OCR switch. No network is used."""
+"""Administration endpoints: administrator-only stats and OCR switch, user delete/retry for managers. No network is used."""
 import json
 import os
 import unittest
@@ -73,16 +73,34 @@ class AccessControlTests(AdminBase):
         self.client.force_login(self.staff)
         self.assertEqual(self.client.get(url).status_code, 403)
 
-    def test_dashboard_page_renders_for_manager(self):
+    def test_dashboard_is_for_administrators_not_managers(self):
         self.client.force_login(self.manager)
-        self.assertEqual(self.client.get(reverse('admin_dashboard')).status_code, 200)
+        for name in ('admin_dashboard', 'api_admin_stats', 'api_admin_export_logs', 'api_admin_create_user',
+                     'api_admin_toggle_ocr', 'api_admin_legal_documents', 'api_admin_create_legal'):
+            self.assertEqual(self.client.get(reverse(name)).status_code, 403, name)
+        self.assertEqual(self.client.post(reverse('api_admin_update_user', args=[self.target.id])).status_code, 403)
+        self.assertNotContains(self.client.get('/identity/'), '/admin-dashboard/')
+        for user in (self.admin, self.superuser):
+            self.client.force_login(user)
+            self.assertContains(self.client.get(reverse('admin_dashboard')), '/admin-dashboard/')
+
+    def test_a_manager_cannot_become_create_take_over_or_delete_an_administrator(self):
+        body = {'username': 'new', 'email': 'n@x.vn', 'password': 'x', 'company_id': self.company.pk, 'role_id': self.admin_role.pk}
+        self.client.force_login(self.manager)
+        for changed in (body, {**body, 'username': 'adminrole', 'role_id': self.staff_role.pk}):
+            response = self.client.post('/api/identity/users/register/', json.dumps(changed), content_type='application/json')
+            self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.client.post(self.delete_url(self.admin.id)).status_code, 403)
+        self.client.logout()
+        self.client.post('/signup/', body)
+        self.assertFalse(User.objects.filter(username='new').exists())
 
 
 @patch('contract.administration.services.administration_service._req')
 class StatsTests(AdminBase):
-    def test_stats_payload_shape_for_manager_role(self, req):
+    def test_stats_payload_shape_for_admin_role(self, req):
         req.get.return_value = fake_response(200)
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         response = self.client.get(reverse('api_admin_stats'))
         self.assertEqual(response.status_code, 200)
         body = response.json()
@@ -99,7 +117,7 @@ class StatsTests(AdminBase):
 
     def test_health_online_when_service_answers_below_500(self, req):
         req.get.return_value = fake_response(404)
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         health = self.client.get(reverse('api_admin_stats')).json()['health']
         self.assertEqual(len(health), 4)
         self.assertTrue(all(h['status'] == 'ONLINE' for h in health.values()))
@@ -107,13 +125,13 @@ class StatsTests(AdminBase):
 
     def test_health_offline_on_500_and_on_exception(self, req):
         req.get.side_effect = [fake_response(503), ConnectionError('down'), fake_response(500), fake_response(200)]
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         health = list(self.client.get(reverse('api_admin_stats')).json()['health'].values())
         self.assertEqual([h['status'] for h in health], ['OFFLINE', 'OFFLINE', 'OFFLINE', 'ONLINE'])
 
     def test_health_checks_use_timeout_and_only_mocked_requests(self, req):
         req.get.return_value = fake_response(200)
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         self.client.get(reverse('api_admin_stats'))
         self.assertEqual(req.get.call_count, 4)
         for call in req.get.call_args_list:
@@ -122,7 +140,7 @@ class StatsTests(AdminBase):
     def test_stats_lists_users_with_company_and_role(self, req):
         req.get.return_value = fake_response(200)
         loose = User.objects.create_user('loose', password='x')
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         users = {u['username']: u for u in self.client.get(reverse('api_admin_stats')).json()['users']}
         self.assertEqual(users['manager']['company_name'], 'Cty A')
         self.assertEqual(users['manager']['role_name'], 'MANAGER')
@@ -135,7 +153,7 @@ class StatsTests(AdminBase):
         contract = Contract.objects.create(contract_code='HD-1', title='T', company=self.company)
         for i in range(12):
             AuditLog.objects.create(user=self.manager, contract=contract, action=f'A{i}', ip_address='1.2.3.4')
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         page1 = self.client.get(reverse('api_admin_stats')).json()
         page2 = self.client.get(reverse('api_admin_stats'), {'page': 2}).json()
         self.assertEqual(len(page1['logs']), 10)
@@ -146,7 +164,7 @@ class StatsTests(AdminBase):
 
     def test_stats_invalid_page_falls_back_to_first(self, req):
         req.get.return_value = fake_response(200)
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         body = self.client.get(reverse('api_admin_stats'), {'page': 'abc'}).json()
         self.assertEqual(body['logs_pagination']['page'], 1)
         self.assertEqual(body['logs_pagination']['total_pages'], 1)
@@ -154,13 +172,13 @@ class StatsTests(AdminBase):
     def test_stats_log_without_user_is_reported_as_system(self, req):
         req.get.return_value = fake_response(200)
         AuditLog.objects.create(action='SYS')
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         log = self.client.get(reverse('api_admin_stats')).json()['logs'][0]
         self.assertEqual((log['user'], log['ip_address'], log['contract_code']), ('System', 'N/A', None))
 
     def test_stats_reports_skip_ocr_flag_from_environment(self, req):
         req.get.return_value = fake_response(200)
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
         with patch.dict(os.environ, {'SKIP_OCR': 'yes'}):
             self.assertTrue(self.client.get(reverse('api_admin_stats')).json()['skip_ocr'])
         with patch.dict(os.environ, {'SKIP_OCR': 'False'}):
@@ -263,7 +281,7 @@ class ToggleOcrTests(AdminBase):
     def setUp(self):
         super().setUp()
         self.url = reverse('api_admin_toggle_ocr')
-        self.client.force_login(self.manager)
+        self.client.force_login(self.admin)
 
     def post(self, body, **extra):
         return self.client.post(self.url, json.dumps(body), content_type='application/json', **extra)
@@ -279,7 +297,7 @@ class ToggleOcrTests(AdminBase):
         self.assertEqual(response.json(), {'status': 'success', 'skip_ocr': True})
         self.assertEqual(os.environ['SKIP_OCR'], 'True')
         log = AuditLog.objects.get(action__startswith='Changed system OCR')
-        self.assertEqual(log.user, self.manager)
+        self.assertEqual(log.user, self.admin)
         self.assertEqual(log.ip_address, '9.9.9.9')
         self.assertIn('SKIP_OCR=True', log.action)
 

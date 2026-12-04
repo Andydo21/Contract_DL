@@ -14,22 +14,51 @@ def serialize(op):
     return {'id': str(op.pk), 'kind': op.kind, 'state': op.state, 'version_id': op.version_id, 'actor': op.actor.username, 'manifest': op.manifest, 'signature': op.signature_base64, 'credential_id': op.credential_id, 'attempts': op.attempts, 'last_error': op.last_error, 'tx_id': op.tx_id, 'block_number': op.block_number, 'block_hash': op.block_hash, 'accepted': bool(op.accepted_at), 'workflow_synced': op.workflow_synced, 'created_at': op.created_at.isoformat()}
 
 def workspace(user, query):
-    versions, selected = ledger_api_repository.workspace_versions(user, query.get('version_id'))
-    return ServiceResult({'versions': versions, 'selected': selected, 'can_manage': ledger.manager(user), 'can_sign': ledger.allowed(user, 'ledger.sign')}, template='ledger/ledger.html')
+    """The signing keys of the user; with version_id (opened from a workflow), also signing and
+    verifying that version; with push, signing it submits it to the workflow."""
+    version_id, step_id = query.get('version_id', ''), query.get('step_id', '')
+    selected = ledger_api_repository.workspace_version(user, version_id) if version_id.isdigit() else None
+    return ServiceResult({'selected': selected, 'step_id': int(step_id) if step_id.isdigit() else 0, 'push': query.get('push') == '1' and ledger.manager(user), 'reject': query.get('reject') == '1' and ledger.manager(user), 'can_manage': ledger.manager(user), 'can_sign': ledger.allowed(user, 'ledger.sign')}, template='ledger/ledger.html')
+
+def approved_by_rule(user, key, data):
+    """A key needs no manager when it is the user's first and the login password is given again, or when a key the user
+    already has in use signs it. Otherwise (the old key is lost or revoked) it waits for a manager."""
+    others = workflow_repository.other_credentials(key)
+    if not others:
+        password = data.get('password')
+        if password and not user.check_password(password):
+            raise ValueError('Sai mật khẩu đăng nhập.')
+        return bool(password)
+    signature = data.get('old_signature')
+    if not signature:
+        return False
+    if not any(old.status == 'ACTIVE' and old.company_id == user.company_id
+               and ledger.verify_signature(old.public_key_pem, signature, 'contract-key-rotation-v1:' + key.fingerprint) for old in others):
+        raise ValueError('Chữ ký xác nhận không thuộc khóa đang dùng của bạn.')
+    return True
 
 def credentials(user, method, data):
     if method == 'GET':
         keys = ledger_api_repository.credentials_for(user, ledger.manager(user))
-        return ServiceResult({'keys': [{'id': k.pk, 'owner': k.owner.username, 'owner_id': k.owner_id, 'fingerprint': k.fingerprint, 'status': k.status, 'public_key_pem': k.public_key_pem, 'approved_by': k.approved_by_id, 'revoked_on_ledger': bool(k.revocation_tx_id), 'can_approve': ledger.manager(user) and k.owner_id != user.pk and (k.status == 'PENDING')} for k in keys]})
+        return ServiceResult({'keys': [{'id': k.pk, 'owner': k.owner.username, 'owner_id': k.owner_id, 'fingerprint': k.fingerprint, 'status': k.status, 'public_key_pem': k.public_key_pem, 'approved_by': k.approved_by_id, 'approved_by_name': (k.approved_by.first_name or k.approved_by.username) if k.approved_by_id else None, 'revoked_on_ledger': bool(k.revocation_tx_id), 'can_approve': ledger.manager(user) and k.owner_id != user.pk and (k.status == 'PENDING')} for k in keys]})
     if not user.company_id or not ledger.allowed(user, 'ledger.sign'):
         raise PermissionDenied('Cần quyền ký và công ty để đăng ký public key.')
     _, normalized, fingerprint = ledger.public_key(data['public_key_pem'])
     with transaction.atomic():
+        workflow_repository.lock_owner(user)
         key, created = workflow_repository.get_or_create_contract_signing_credential_for_credentials(fingerprint, normalized, user)
         if key.owner_id != user.pk or key.company_id != user.company_id:
             raise PermissionDenied('Public key đã thuộc tài khoản khác.')
         if created:
             ledger.audit(user, 'SIGNING_KEY_REGISTERED', str(key.pk))
+        approved = key.status == 'PENDING' and approved_by_rule(user, key, data)
+        if approved:
+            key.status, key.approved_by, key.approved_at = ('ACTIVE', workflow_repository.system_approver(), timezone.now())
+            workflow_repository.save_record_for_credential_action(key)
+            ledger.audit(user, 'SIGNING_KEY_AUTO_APPROVED', str(key.pk))
+    if approved:
+        from blockchain.ledger.services.ledger_book_service import record_credential
+        record_credential(key)
     return ServiceResult({'id': key.pk, 'status': key.status, 'fingerprint': key.fingerprint}, status=201 if created else 200)
 
 def credential_action(key_id, user, data):
@@ -71,14 +100,18 @@ def operations(user, method, data, query):
         raise ValueError('Step ID không hợp lệ.')
     if kind == 'ANCHOR' and step_id:
         raise ValueError('Bước workflow cần chữ ký, không chỉ anchor.')
-    op = ledger.prepare(user, version, kind, data.get('credential_id'), step_id)
+    decision = data.get('decision', 'APPROVED')
+    if decision not in {'APPROVED', 'REJECTED'} or (kind == 'ANCHOR' and decision == 'REJECTED'):
+        raise ValueError('Quyết định không hợp lệ.')
+    rejection = str(data.get('comment') or '').strip()[:1000] if decision == 'REJECTED' else None
+    op = ledger.prepare(user, version, kind, data.get('credential_id'), step_id, rejection)
     if kind == 'ANCHOR':
         op = ledger.accept(user, op.pk)
     return ServiceResult(serialize(op), status=200 if op.accepted_at else 201)
 
 def workflow_steps(user, query):
     version = version_for(user, query['version_id'])
-    steps = [{'id': row[0], 'name': row[1], 'status': row[2]} for row in ledger_workflow_repository.signature_steps(version) if user.is_superuser or not row[3] or row[3] == user.role_id]
+    steps = [{'id': row[0], 'name': row[1], 'status': row[2]} for row in ledger_workflow_repository.signature_steps(version) if ledger.manager(user) or not row[3] or row[3] == user.role_id]
     return ServiceResult({'steps': steps})
 
 def operation_action(operation_id, user, data):
@@ -100,6 +133,25 @@ def operation_action(operation_id, user, data):
             raise PermissionDenied('Chỉ người chuẩn bị yêu cầu được ký.')
         op = ledger.accept(user, op.pk, data.get('signature', ''))
     return ServiceResult(serialize(op))
+
+def integrity(user, query):
+    """Whether the stored file is still the one whose hash is on Fabric, for the badge on the contract page. The hash is read
+    from Fabric itself: whoever can change the stored file may also change our database."""
+    version = ledger_api_repository.workspace_version(user, query['version_id'])
+    op = ledger_api_repository.first_evidence(version)
+    if op is None:
+        return ServiceResult({'state': 'pending' if ledger_api_repository.evidence_pending(version) else 'none'})
+    try:
+        current = ledger.snapshot(version)['document_hash']
+    except ValueError:  # gone, or no longer decrypts because its bytes were changed
+        return ServiceResult({'state': 'unreadable', 'block_number': op.block_number})
+    try:
+        record = ledger.gateway('/enterprise/operations/' + str(op.pk))
+        manifest = json.loads(json.loads(record['payload'])['manifest'])
+    except Exception:
+        return ServiceResult({'state': 'unknown'})
+    intact = manifest['version_id'] == version.pk and manifest['document_hash'] == current
+    return ServiceResult({'state': 'intact' if intact else 'changed', 'block_number': record.get('block_number')})
 
 def verify(user, data, form, uploads, content_type):
     version_id = form.get('version_id') if content_type.startswith('multipart/') else data['version_id']
@@ -123,7 +175,7 @@ def verify(user, data, form, uploads, content_type):
         manifest = json.loads(op.manifest)
         file_id = form.get('file_id')
         expected = [f for f in manifest['files'] if not file_id or str(f['file_id']) == file_id]
-        item = {'operation_id': str(op.pk), 'kind': op.kind, 'state': op.state, 'actor': op.actor.username, 'approved_by': op.credential.approved_by.username if op.credential_id and op.credential.approved_by_id else None, 'credential_fingerprint': op.credential.fingerprint if op.credential_id else None, 'confirmed_at': op.confirmed_at.isoformat() if op.confirmed_at else None, 'file_integrity': current['document_hash'] == manifest['document_hash'] if current else None, 'uploaded_file_matches': any((f['sha256'] == uploaded_hash for f in expected)) if uploaded else None, 'signature_valid': ledger.verify_signature(op.credential.public_key_pem, op.signature_base64, op.manifest) if op.kind == 'SIGN' else None, 'credential_currently_active': op.credential.status == 'ACTIVE' if op.credential_id else None, 'ledger_verified': None, 'tx_id': op.tx_id, 'block_number': op.block_number}
+        item = {'operation_id': str(op.pk), 'kind': op.kind, 'decision': manifest.get('decision'), 'comment': manifest.get('comment'), 'state': op.state, 'actor': op.actor.username, 'approved_by': op.credential.approved_by.username if op.credential_id and op.credential.approved_by_id else None, 'credential_fingerprint': op.credential.fingerprint if op.credential_id else None, 'confirmed_at': op.confirmed_at.isoformat() if op.confirmed_at else None, 'file_integrity': current['document_hash'] == manifest['document_hash'] if current else None, 'uploaded_file_matches': any((f['sha256'] == uploaded_hash for f in expected)) if uploaded else None, 'signature_valid': ledger.verify_signature(op.credential.public_key_pem, op.signature_base64, op.manifest) if op.kind == 'SIGN' else None, 'credential_currently_active': op.credential.status == 'ACTIVE' if op.credential_id else None, 'ledger_verified': None, 'tx_id': op.tx_id, 'block_number': op.block_number}
         try:
             record = ledger.gateway('/enterprise/operations/' + str(op.pk))
             item['ledger_verified'] = ledger.valid_receipt(op, record) and (not op.tx_id or record.get('tx_id') == op.tx_id)

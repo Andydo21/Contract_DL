@@ -6,7 +6,6 @@
 // Global State
 let allWorkflows = [];
 let currentFilter = 'ALL';
-let activeStepId = null;
 let currentUserId = window.currentUserId || 1; // Default fallback user ID
 let currentUserRole = window.currentUserRole || '';
 let currentUserIsSuperuser = window.currentUserIsSuperuser || false;
@@ -70,24 +69,6 @@ function initEventListeners() {
         modalOverlay.addEventListener('click', (e) => {
             if (e.target === modalOverlay) closeModal();
         });
-    }
-
-    // Approve Action
-    const btnApprove = document.getElementById('btn-approve');
-    if (btnApprove) {
-        btnApprove.addEventListener('click', () => submitReview('APPROVED'));
-    }
-
-    // Reject Action
-    const btnReject = document.getElementById('btn-reject');
-    if (btnReject) {
-        btnReject.addEventListener('click', () => submitReview('REJECTED'));
-    }
-
-    // Force Complete Action
-    const btnForceComplete = document.getElementById('btn-force-complete');
-    if (btnForceComplete) {
-        btnForceComplete.addEventListener('click', () => submitReview('FORCE_COMPLETE'));
     }
 
     // Insert Step Modal Listeners
@@ -233,54 +214,6 @@ function renderWorkflows() {
         const sortedSteps = [...steps].sort((a, b) => a.step_order - b.step_order);
         const activeStep = sortedSteps.find(s => s.status === 'PENDING');
         
-        // Helper function for hybrid parallel/sequential gating + custom step dependencies
-        const isStepReviewable = (s) => {
-            if (s.status !== 'PENDING') return false;
-            if (w.status !== 'PENDING' && w.status !== 'IN_PROGRESS') return false;
-
-            // Check custom step dependencies (Thắt nối bước phụ thuộc)
-            const activeDeps = w.dependencies || [];
-            const blockingDeps = activeDeps.filter(d => d.dependent_step_id === s.id && (d.is_blocking || d.prerequisite_step_status !== 'APPROVED'));
-            if (blockingDeps.length > 0) {
-                return false; // Phụ thuộc vào bước chưa APPROVED
-            }
-
-            if (sortedSteps.length === 0) return false;
-
-            const firstStep = sortedSteps[0];
-
-            // 1. Initial Gate (Step 1): Always reviewable if PENDING
-            if (s.id === firstStep.id) return true;
-
-            // Step 1 MUST be APPROVED before any other step can start
-            if (firstStep.status !== 'APPROVED') return false;
-
-            const nameLower = (s.step_name || '').toLowerCase();
-            const isManagerStep = (s.role_id === 5 || s.role_id === 11 || nameLower.includes('phê duyệt cấp quản lý') || nameLower.includes('ban điều hành') || nameLower.includes('giám đốc phê duyệt'));
-            const isFinalSigningOrArchive = nameLower.includes('ký kết hợp đồng') || nameLower.includes('lưu trữ kho hồ sơ') || nameLower.includes('bàn giao bản cứng');
-
-            // 2. Manager Approval: Requires all middle verification steps to be APPROVED
-            if (isManagerStep) {
-                const middleSteps = sortedSteps.filter(st => 
-                    st.id !== firstStep.id && 
-                    st.id !== s.id && 
-                    !((st.step_name || '').toLowerCase().includes('ký kết hợp đồng')) &&
-                    !((st.step_name || '').toLowerCase().includes('lưu trữ kho hồ sơ'))
-                );
-                return middleSteps.every(st => st.status === 'APPROVED');
-            }
-
-            // 3. Final Signing / Archive: Requires all previous steps to be APPROVED
-            if (isFinalSigningOrArchive) {
-                const indexInSorted = sortedSteps.findIndex(st => st.id === s.id);
-                const previousSteps = sortedSteps.slice(0, indexInSorted);
-                return previousSteps.every(st => st.status === 'APPROVED');
-            }
-
-            // 4. Middle Verification Tasks (Security, Finance, Legal, Technical, Procurement, etc.): PARALLEL execution!
-            return true;
-        };
-
         const dateStr = w.started_at ? new Date(w.started_at).toLocaleString('vi-VN') : 'N/A';
         const completedStr = w.completed_at ? new Date(w.completed_at).toLocaleString('vi-VN') : '';
 
@@ -342,7 +275,7 @@ function renderWorkflows() {
             const activeDeps = w.dependencies || [];
             const blockingDeps = activeDeps.filter(d => d.dependent_step_id === s.id && (d.is_blocking || d.prerequisite_step_status !== 'APPROVED'));
             const isBlockedByDependency = blockingDeps.length > 0;
-            const canReview = isStepReviewable(s);
+            const canReview = s.can_sign;
             let statusClass = s.status.toLowerCase();
             let icon = '<i class="fa-regular fa-circle"></i>';
             if (s.status === 'APPROVED') {
@@ -391,7 +324,7 @@ function renderWorkflows() {
                                     ` : ''}
                                 </div>
                                 ${canReview ? `
-                                    <button class="btn-step-action" onclick="openReviewModal(${s.id}, '${s.step_name}', '${w.workflow_name}')">
+                                    <button class="btn-step-action" onclick="openReviewModal(${s.id}, '${s.step_name}', '${w.workflow_name}', ${w.version_id})">
                                         Review
                                     </button>
                                 ` : ''}
@@ -468,24 +401,19 @@ function renderErrorState() {
 /**
  * Open the Approve / Reject Modal
  */
-window.openReviewModal = function (stepId, stepName, workflowName) {
-    activeStepId = stepId;
+window.openReviewModal = function (stepId, stepName, workflowName, versionId) {
+    const signingPage = `/contract-ledger/?version_id=${versionId}&step_id=${stepId}`;
+    document.getElementById('btn-approve').href = signingPage;
+    const btnReject = document.getElementById('btn-reject');
+    btnReject.href = `${signingPage}&reject=1`;
+    btnReject.style.display = currentUserIsSuperuser || ['ADMIN', 'MANAGER'].includes(currentUserRole) ? '' : 'none';
 
     const modalStep = document.getElementById('modal-step-name');
     const modalWf = document.getElementById('modal-workflow-name');
-    const commentArea = document.getElementById('modal-comment');
     const modalOverlay = document.getElementById('approve-modal');
 
     if (modalStep) modalStep.innerText = stepName;
     if (modalWf) modalWf.innerText = workflowName;
-    if (commentArea) commentArea.value = '';
-
-
-    const isManagerOrAdmin = currentUserIsSuperuser || (currentUserRole === 'ADMIN') || (currentUserRole === 'MANAGER');
-    const btnForceComplete = document.getElementById('btn-force-complete');
-    if (btnForceComplete) {
-        btnForceComplete.style.display = isManagerOrAdmin ? 'flex' : 'none';
-    }
 
     if (modalOverlay) {
         modalOverlay.style.display = 'flex';
@@ -502,64 +430,7 @@ function closeModal() {
         modalOverlay.classList.remove('active');
         setTimeout(() => {
             modalOverlay.style.display = 'none';
-            activeStepId = null;
         }, 300);
-    }
-}
-
-/**
- * Submit Review status (APPROVED or REJECTED)
- */
-async function submitReview(action) {
-    if (!activeStepId) return;
-
-    const comment = document.getElementById('modal-comment')?.value || '';
-    const btnApprove = document.getElementById('btn-approve');
-    const btnReject = document.getElementById('btn-reject');
-    const btnForceComplete = document.getElementById('btn-force-complete');
-
-    // Disable buttons during submission
-    if (btnApprove) btnApprove.disabled = true;
-    if (btnReject) btnReject.disabled = true;
-    if (btnForceComplete) btnForceComplete.disabled = true;
-
-    try {
-        const response = await fetch(`/workflows/steps/${activeStepId}/approve/`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': getCookie('csrftoken')
-            },
-            body: JSON.stringify({
-                action: action,
-                comment: comment,
-                user_id: currentUserId
-            })
-        });
-
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
-
-        const data = await response.json();
-
-        if (data.success) {
-            let msg = `Step successfully Approved!`;
-            if (action === 'REJECTED') msg = `Step successfully Rejected!`;
-            else if (action === 'FORCE_COMPLETE') msg = `Step accepted and completed!`;
-            showToast(msg, 'success');
-            closeModal();
-            fetchWorkflows(); // Refresh list & stats
-        } else {
-            showToast(data.error || 'Failed to submit review.', 'error');
-        }
-    } catch (error) {
-        console.error('Error submitting step review:', error);
-        showToast('Error communicating with server.', 'error');
-    } finally {
-        if (btnApprove) btnApprove.disabled = false;
-        if (btnReject) btnReject.disabled = false;
-        if (btnForceComplete) btnForceComplete.disabled = false;
     }
 }
 

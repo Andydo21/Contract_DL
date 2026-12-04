@@ -16,19 +16,25 @@ def start_background_job(modeladmin, request, contract_ids, mode):
     from django.contrib import messages
     from django.core.exceptions import PermissionDenied
     from ai.ai_extract.services import bulk_service
+
     try:
         job = bulk_service.start(request.user, list(contract_ids), mode)
     except (ValueError, PermissionDenied) as error:
         modeladmin.message_user(request, str(error), messages.ERROR)
         return None
-    label = 'trích xuất lại' if mode == 'extract' else 'chạy lại'
-    modeladmin.message_user(request, f"Đã xếp hàng {label} {len(job['items'])} văn bản (job {job['id']}), chạy ngầm "
-                            "lần lượt từng văn bản; cột Trích xuất cho biết kết quả khi xong.", messages.SUCCESS)
+    label = "trích xuất lại" if mode == "extract" else "chạy lại"
+    modeladmin.message_user(
+        request,
+        f"Đã xếp hàng {label} {len(job['items'])} văn bản (job {job['id']}), chạy ngầm "
+        "lần lượt từng văn bản; cột Trích xuất cho biết kết quả khi xong.",
+        messages.SUCCESS,
+    )
     return job
 
 
 def extraction_label(contract):
     from ai.ai_extract.repositories import layout_repository
+
     version = contract.latest_version if contract else None
     run = layout_repository.latest_run(version) if version else None
     return f"{run.status} · {run.started_at:%d/%m %H:%M}" if run else "chưa trích xuất"
@@ -64,8 +70,14 @@ class ExtractedEntityAdmin(admin.ModelAdmin):
 @admin.register(LayoutExtractionRun)
 class LayoutExtractionRunAdmin(admin.ModelAdmin):
     list_display = (
-        "version", "pipeline_name", "status", "total_pages", "total_blocks",
-        "dense_index_status", "dense_points_count", "started_at",
+        "version",
+        "pipeline_name",
+        "status",
+        "total_pages",
+        "total_blocks",
+        "dense_index_status",
+        "dense_points_count",
+        "started_at",
     )
     list_filter = ("status", "dense_index_status", "pipeline_name")
     readonly_fields = ("started_at", "completed_at")
@@ -86,8 +98,18 @@ class LayoutExtractionBlockAdmin(admin.ModelAdmin):
 @admin.register(LegalDocument)
 class LegalDocumentAdmin(admin.ModelAdmin):
     """The legal texts of the knowledge base, with a bulk rerun of their graph, links and vectors."""
-    list_display = ("number_label", "short_title", "type_label", "status_label", "applied", "toggle", "effective_label",
-                    "extraction", "graph")
+
+    list_display = (
+        "number_label",
+        "short_title",
+        "type_label",
+        "status_label",
+        "applied",
+        "toggle",
+        "effective_label",
+        "extraction",
+        "graph",
+    )
     list_display_links = ("number_label",)
     list_filter = ("status", "doc_type", "public")
     search_fields = ("number", "title")
@@ -120,41 +142,56 @@ class LegalDocumentAdmin(admin.ModelAdmin):
     def toggle(self, document):
         """One-click switch for this row: it runs the same turn_off / turn_on action on this text alone."""
         from django.utils.html import format_html
+
         off = document.status != LegalDocument.REPEALED
-        script = ("var f=this.form;f.querySelectorAll('input.action-select').forEach(function(c){c.checked=false});"
-                  "this.closest('tr').querySelector('input.action-select').checked=true;"
-                  "f.elements['action'].value='%s';f.submit();" % ("turn_off" if off else "turn_on"))
-        return format_html('<button type="button" class="button" style="padding:4px 10px;white-space:nowrap" onclick="{}">{}</button>',
-                           script, "Tắt" if off else "Bật")
+        script = (
+            "var f=this.form;f.querySelectorAll('input.action-select').forEach(function(c){c.checked=false});"
+            "this.closest('tr').querySelector('input.action-select').checked=true;"
+            "f.elements['action'].value='%s';f.submit();" % ("turn_off" if off else "turn_on")
+        )
+        return format_html(
+            '<button type="button" class="button" style="padding:4px 10px;white-space:nowrap" onclick="{}">{}</button>',
+            script,
+            "Tắt" if off else "Bật",
+        )
 
     @admin.display(description="Dùng làm căn cứ", boolean=True)
     def applied(self, document):
         """Whether search and risk analysis read this text now (the same rule as legal_contracts)."""
         from ai.legal_ai.repositories import knowledge_repository
+
         return knowledge_repository.legal_applied(document)
 
     def set_status(self, request, queryset, status, label):
         from django.contrib import messages
         from ai.legal_ai.repositories import knowledge_repository
+
         changed = 0
         for document in queryset:
             # Off keeps the status the text had; on gives it back (a partly repealed or not-yet-in-force text stays so).
             if knowledge_repository.switch_legal(document, on=status != LegalDocument.REPEALED):
-                self.log_change(request, document, f'{label}: tình trạng → {document.status}')
+                self.log_change(request, document, f"{label}: tình trạng → {document.status}")
                 changed += 1
-        self.message_user(request, f'{label} {changed} văn bản. Có tác dụng ngay với các lần tìm kiếm '
-                                   'và phân tích rủi ro sau; kết quả đã phân tích trước đó giữ nguyên.', messages.SUCCESS)
+        self.message_user(
+            request,
+            f"{label} {changed} văn bản. Có tác dụng ngay với các lần tìm kiếm "
+            "và phân tích rủi ro sau; kết quả đã phân tích trước đó giữ nguyên.",
+            messages.SUCCESS,
+        )
 
-    @admin.action(description="Tắt các văn bản đã chọn (Hết hiệu lực: giữ trong kho, không dùng làm căn cứ)")
+    @admin.action(
+        description="Tắt các văn bản đã chọn (Hết hiệu lực: giữ trong kho, không dùng làm căn cứ)"
+    )
     def turn_off(self, request, queryset):
-        self.set_status(request, queryset, LegalDocument.REPEALED, 'Đã tắt')
+        self.set_status(request, queryset, LegalDocument.REPEALED, "Đã tắt")
 
     @admin.action(description="Bật lại các văn bản đã tắt (trả về tình trạng trước khi tắt)")
     def turn_on(self, request, queryset):
-        self.set_status(request, queryset, LegalDocument.FULLY_IN_FORCE, 'Đã bật')
+        self.set_status(request, queryset, LegalDocument.FULLY_IN_FORCE, "Đã bật")
 
     def latest_run(self, document):
         from ai.ai_extract.repositories import layout_repository
+
         return layout_repository.latest_run(document.contract.latest_version, completed=True)
 
     @admin.display(description="Trích xuất")
@@ -163,14 +200,20 @@ class LegalDocumentAdmin(admin.ModelAdmin):
 
     @admin.action(description="Trích xuất lại các văn bản đã chọn (đọc lại tệp, chạy ngầm)")
     def bulk_extract(self, request, queryset):
-        start_background_job(self, request, queryset.order_by("pk").values_list("contract_id", flat=True), "extract")
+        start_background_job(
+            self, request, queryset.order_by("pk").values_list("contract_id", flat=True), "extract"
+        )
 
     @admin.display(description="Đồ thị")
     def graph(self, document):
         run = self.latest_run(document)
         return ((run.structure or {}).get("graph_index") or {}).get("status", "—") if run else "—"
 
-    @admin.action(description="Chạy lại hàng loạt các văn bản đã chọn (cây mục, quan hệ, vector; không OCR lại)")
+    @admin.action(
+        description="Chạy lại hàng loạt các văn bản đã chọn (cây mục, quan hệ, vector; không OCR lại)"
+    )
     def bulk_rerun(self, request, queryset):
         # Each document links only to those already done in the job; the later ones link back on their turn.
-        start_background_job(self, request, queryset.order_by("pk").values_list("contract_id", flat=True), "rerun")
+        start_background_job(
+            self, request, queryset.order_by("pk").values_list("contract_id", flat=True), "rerun"
+        )

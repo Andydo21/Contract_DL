@@ -820,6 +820,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             body: JSON.stringify({ version_id: data.active_version_id || null })
                         });
                         const wfData = await wfRes.json();
+                        if (wfData.sign_url) { location.href = wfData.sign_url; return; }  // the version must be signed first
                         
                         if (wfData.success) {
                             showToast("Đã đẩy hợp đồng lên quy trình phê duyệt Workflow thành công!", "success");
@@ -1143,7 +1144,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (openRisksBtn) {
         openRisksBtn.addEventListener('click', () => {
-            addRiskForm.reset();
+            addRiskForm?.reset();  // managers only
             risksModal.classList.add('active');
             loadMasterRisks();
         });

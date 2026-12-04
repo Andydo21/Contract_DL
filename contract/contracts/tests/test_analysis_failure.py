@@ -23,7 +23,7 @@ class AnalysisFailureTests(TestCase):
         self.addCleanup(closing.stop)
 
     def test_failed_ai_call_keeps_the_previous_analysis(self):
-        with patch('ai.legal_ai.services.clause_risk_service.review_version', side_effect=QwenGatewayError('down')), self.assertRaises(RuntimeError):
+        with patch('ai.analysis.services.clause_risk_service.review_version', side_effect=QwenGatewayError('down')), self.assertRaises(RuntimeError):
             ContractService().analyze_contract(self.contract.pk, user=object())
         self.assertEqual(list(AIAnalysis.objects.filter(version=self.version)), [self.previous])
         self.contract.refresh_from_db()
@@ -39,6 +39,6 @@ class AnalysisFailureTests(TestCase):
 
     def test_successful_ai_call_replaces_the_previous_analysis(self):
         reply = dict(overall_score=7, summary='Kết quả mới', findings=[])
-        with patch('ai.legal_ai.services.clause_risk_service.review_version', return_value=reply):
+        with patch('ai.analysis.services.clause_risk_service.review_version', return_value=reply):
             ContractService().analyze_contract(self.contract.pk, user=object())
         self.assertEqual([a.summary for a in AIAnalysis.objects.filter(version=self.version)], ['Kết quả mới'])

@@ -1,4 +1,4 @@
-from contract.approvals.services.workflow_service import WorkflowService
+from contract.approvals.services.workflow_service import SignatureRequired, WorkflowService
 from contract.core.services.results import ServiceResult
 from contract.core.services.access_service import contract_access_error, is_manager
 workflow_service = WorkflowService()
@@ -15,8 +15,10 @@ def push_to_workflow(contract_id, user, method, data, query):
             return ServiceResult({'error': 'Manager role required to push contract to workflow.'}, status=403)
         version_id = query.get('version_id') or (data or {}).get('version_id')
         try:
-            result = workflow_service.push_to_workflow(contract_id, version_id=version_id)
+            result = workflow_service.push_to_workflow(contract_id, user, version_id=version_id)
             return ServiceResult({'success': True, **result})
+        except SignatureRequired as e:
+            return ServiceResult({'error': str(e), 'sign_url': f'/contract-ledger/?version_id={e.version_id}&push=1'}, status=409)
         except Exception as e:
             return ServiceResult({'error': str(e)}, status=400)
     return ServiceResult({'error': 'Method not allowed.'}, status=405)

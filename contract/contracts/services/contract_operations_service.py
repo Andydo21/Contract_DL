@@ -359,6 +359,17 @@ def _extract_after_upload(user, contract_id):
         logger.exception('Could not queue extraction of contract %s', contract_id)
         return None
 
+def _anchor_after_upload(user, version):
+    """The hash of an uploaded version goes to Fabric by itself (the ledger worker sends it); it is not a signature.
+    Laws are not anchored, and an upload never fails because of the ledger."""
+    from ai.legal_ai.repositories.knowledge_repository import legal_document_for
+    from blockchain.ledger.services import ledger_service
+    try:
+        if legal_document_for(version.contract) is None:
+            ledger_service.accept(user, ledger_service.prepare(user, version, 'ANCHOR').pk)
+    except Exception:
+        logger.exception('Could not queue the ledger hash of version %s', version.pk)
+
 def create_contract(user, method, form, uploads):
     """
     POST: Create a contract with its uploaded file or pasted text; extraction starts in the background.
@@ -402,6 +413,7 @@ def create_contract(user, method, form, uploads):
     except Exception:
         logger.exception('Creating contract %s failed', code)
         return ServiceResult({'error': INTERNAL_ERROR}, status=500)
+    _anchor_after_upload(user, contract.latest_version)
     job = _extract_after_upload(user, contract.id) if file_obj or raw_content else None
     return ServiceResult({'success': True, 'contract_id': contract.id, 'contract_code': contract.contract_code, 'status': contract.status,
                           'extraction_job_id': job and job['id']})
@@ -445,6 +457,7 @@ def contract_versions(contract_id, user, method, form, uploads):
         except Exception:
             logger.exception('Adding a version to contract %s failed', contract_id)
             return ServiceResult({'error': INTERNAL_ERROR}, status=500)
+        _anchor_after_upload(user, version)
         job = _extract_after_upload(user, int(contract_id))
         return ServiceResult({'success': True, 'version_id': version.id, 'version_number': version.version_number, 'change_summary': version.change_summary,
                               'extraction_job_id': job and job['id']})

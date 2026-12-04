@@ -87,21 +87,15 @@
                 <button class="modal-close" id="modal-close"><i class="fa-solid fa-xmark"></i></button>
             </div>
             <div class="modal-body">
-                <div class="form-group">
-                    <label class="form-label">Comment (optional)</label>
-                    <textarea class="form-textarea" id="modal-comment" placeholder="Add your review notes, conditions, or reasoning..."></textarea>
-                </div>
+                <p style="margin: 0; font-size: 13.5px; line-height: 1.5;">Duyệt hay từ chối đều cần chữ ký số của bạn. Từ chối dành cho quản lý và dừng cả quy trình.</p>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-reject" id="btn-reject">
-                    <i class="fa-solid fa-xmark"></i> Reject
-                </button>
-                <button class="btn btn-approve" id="btn-approve">
-                    <i class="fa-solid fa-check"></i> Approve
-                </button>
-                <button class="btn btn-approve" id="btn-force-complete" style="display: none; background: var(--accent); box-shadow: 0 4px 12px var(--accent-glow);">
-                    <i class="fa-solid fa-check-double"></i> Accept & Complete
-                </button>
+                <a class="btn btn-reject" id="btn-reject" style="text-decoration: none;">
+                    <i class="fa-solid fa-xmark"></i> Ký từ chối
+                </a>
+                <a class="btn btn-approve" id="btn-approve" style="text-decoration: none;">
+                    <i class="fa-solid fa-signature"></i> Ký duyệt
+                </a>
             </div>
         </div>
     </div>
@@ -200,6 +194,6 @@
         window.currentUserRole = _ctx.currentUserRole;
         window.currentUserIsSuperuser = _ctx.currentUserIsSuperuser;
     </script>
-    <script src="{% static 'approvals/js/workflow_board.js' %}?v=2.1.9"></script>
+    <script src="{% static 'approvals/js/workflow_board.js' %}?v=2.2.1"></script>
 </body>
 </html>

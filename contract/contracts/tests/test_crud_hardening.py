@@ -68,6 +68,24 @@ class CrudHardeningTests(TestCase):
         self.assertFalse(ContractVersion.objects.filter(contract__contract_code='R-1').exists())
         self.assertEqual(self.stored_files(), [], 'the encrypted upload is removed with the rolled-back rows')
 
+    def test_each_uploaded_version_queues_its_hash_for_the_ledger(self):
+        from contract.contracts.models import ContractLedgerOperation
+        self.assertEqual(self.create('L-1', file=SimpleUploadedFile('hd.pdf', PDF)).status_code, 200)
+        contract = Contract.objects.get(contract_code='L-1')
+        self.assertEqual(self.client.post(f'/api/contracts/{contract.pk}/versions/', {'raw_content': 'Điều 2'}).status_code, 200)
+        operations = ContractLedgerOperation.objects.order_by('version__version_number')
+        self.assertEqual([(op.version.version_number, op.kind, op.state, op.signature_base64, bool(op.accepted_at))
+                          for op in operations], [(1, 'ANCHOR', 'PENDING', '', True), (2, 'ANCHOR', 'PENDING', '', True)])
+        self.assertEqual(json.loads(operations[0].manifest)['document_hash'], contract.versions.get(version_number=1).file_hash)
+
+    def test_a_law_is_not_anchored_and_a_ledger_failure_keeps_the_upload(self):
+        from contract.contracts.models import ContractLedgerOperation
+        self.assertEqual(self.create('LAW-1', raw_content='Điều 1', document_kind='legal').status_code, 200)
+        with patch('blockchain.ledger.services.ledger_service.prepare', side_effect=RuntimeError('ledger')),                 self.assertLogs('contract.contracts.services.contract_operations_service', 'ERROR'):
+            self.assertEqual(self.create('L-2', raw_content='Điều 1').status_code, 200)
+        self.assertTrue(Contract.objects.filter(contract_code='L-2').exists())
+        self.assertFalse(ContractLedgerOperation.objects.exists())
+
     def test_the_upload_hash_is_recorded_on_the_version(self):
         import hashlib
         self.assertEqual(self.create('H-1', file=SimpleUploadedFile('hd.pdf', PDF)).status_code, 200)

@@ -81,7 +81,9 @@ class LedgerTests(TestCase):
 
     def test_a_high_risk_verdict_does_not_block_pushing_to_the_workflow(self):
         self.high_risk_verdict()
-        self.client.force_login(self.reviewer)
+        self.accepted()
+        self.user.role = self.reviewer.role
+        self.user.save()
         created = Mock(status_code=201, json=lambda: {'success': True, 'workflow': {'workflow_id': 9, 'status': 'PENDING', 'steps': []}})
         with patch('requests.post', return_value=created) as post:
             response = self.post(f'/api/contracts/{self.contract.pk}/workflow/', {'version_id': self.version.pk})
@@ -198,6 +200,31 @@ class LedgerTests(TestCase):
         op.refresh_from_db()
         self.assertEqual(op.state, 'FAILED')
 
+    def test_integrity_compares_the_stored_file_with_the_first_hash_on_fabric(self):
+        gateway = 'blockchain.ledger.services.ledger_service.gateway'
+        state = lambda: self.client.get(f'/api/ledger/integrity/?version_id={self.version.pk}').json()['state']
+        self.assertEqual(state(), 'none')
+        op = self.accepted()
+        self.assertEqual(state(), 'pending')
+        receipt = self.receipt(op)
+        ContractLedgerOperation.objects.filter(pk=op.pk).update(state='CONFIRMED', confirmed_at=timezone.now(), block_number=4)
+        with patch(gateway, return_value=receipt):
+            self.assertEqual(state(), 'intact')
+            self.path.write_bytes(encrypt_pdf(self.raw + b' changed'))
+            # Changing our own record along with the file, or anchoring the changed file again, does not hide it.
+            manifest = {**json.loads(op.manifest), 'document_hash': ledger.snapshot(self.version)['document_hash']}
+            ContractLedgerOperation.objects.filter(pk=op.pk).update(manifest=ledger.canonical(manifest))
+            again = ledger.prepare(self.reviewer, self.version, 'ANCHOR')
+            ContractLedgerOperation.objects.filter(pk=again.pk).update(state='CONFIRMED', confirmed_at=timezone.now(), block_number=5)
+            self.assertEqual(state(), 'changed')
+            self.path.write_bytes(self.path.read_bytes()[:-1] + b'x')
+            self.assertEqual(state(), 'unreadable')
+        self.path.write_bytes(encrypt_pdf(self.raw))
+        with patch(gateway, side_effect=requests.ConnectionError()):
+            self.assertEqual(state(), 'unknown')
+        self.client.force_login(self.other)
+        self.assertEqual(self.client.get(f'/api/ledger/integrity/?version_id={self.version.pk}').status_code, 404)
+
     def test_verify_separates_upload_signature_and_ledger(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
         op = self.accepted()
@@ -264,8 +291,100 @@ class LedgerTests(TestCase):
         client.force_login(self.user)
         self.assertEqual(client.post('/api/ledger/operations/', '{}', content_type='application/json').status_code, 403)
 
-    def test_workspace_renders(self):
-        self.assertEqual(self.client.get('/contract-ledger/').status_code, 200)
+    def test_workspace_shows_keys_alone_and_signing_only_for_a_version(self):
+        keys_only = self.client.get('/contract-ledger/')
+        self.assertContains(keys_only, 'id="generate"')
+        self.assertNotContains(keys_only, 'id="verify"')
+        page = self.client.get(f'/contract-ledger/?version_id={self.version.pk}&step_id=7')
+        self.assertContains(page, 'id="sign"')
+        self.assertContains(page, 'id="verify"')
+        self.assertContains(page, 'step.id===7')
+        push = f'/contract-ledger/?version_id={self.version.pk}&push=1'
+        self.assertNotContains(self.client.get(push), 'Ký và đẩy lên quy trình')  # a signer does not submit
+        self.client.force_login(self.reviewer)
+        self.assertContains(self.client.get(push), 'Ký và đẩy lên quy trình')
+        foreign = ContractVersion.objects.create(contract=Contract.objects.create(company=self.b, contract_code='B1', title='B'), version_number=1)
+        self.assertEqual(self.client.get(f'/contract-ledger/?version_id={foreign.pk}').status_code, 404)
+
+    def test_a_manager_signs_the_step_of_another_role(self):
+        from django.core.exceptions import PermissionDenied
+        row = (self.role.pk + 1000, 'PENDING', self.version.pk)
+        with patch('blockchain.ledger.repositories.ledger_workflow_repository.signing_step', return_value=(row, False)):
+            ledger.workflow_step(self.reviewer, self.version, 5)
+            with self.assertRaises(PermissionDenied): ledger.workflow_step(self.user, self.version, 5)
+        with patch('blockchain.ledger.repositories.ledger_workflow_repository.signing_step', return_value=(row, True)):
+            with self.assertRaises(PermissionDenied): ledger.workflow_step(self.reviewer, self.version, 5)
+
+    def step(self, status='PENDING', role=None):
+        return patch('blockchain.ledger.repositories.ledger_workflow_repository.signing_step', return_value=((role, status, self.version.pk), False))
+
+    def test_only_a_manager_rejects_a_step_and_the_decision_is_signed(self):
+        body = {'version_id': self.version.pk, 'credential_id': self.key.pk, 'step_id': 5, 'decision': 'REJECTED', 'comment': ' Thiếu phụ lục '}
+        with self.step():
+            self.assertEqual(self.post('/api/ledger/operations/', body).status_code, 403)
+            self.user.role = self.reviewer.role
+            self.user.save()
+            response = self.post('/api/ledger/operations/', body)
+            self.assertEqual(response.status_code, 201, response.content)
+            op = ContractLedgerOperation.objects.get()
+            manifest = json.loads(op.manifest)
+            self.assertEqual((manifest['decision'], manifest['comment'], manifest['step_id']), ('REJECTED', 'Thiếu phụ lục', 5))
+            self.assertEqual(self.post(f'/api/ledger/operations/{op.pk}/', {'signature': self.signature(op)}).status_code, 200)
+            approve = self.post('/api/ledger/operations/', {**body, 'decision': 'APPROVED'})  # another decision, another signature
+            self.assertNotEqual(approve.json()['id'], str(op.pk))
+            self.assertNotIn('decision', json.loads(approve.json()['manifest']))
+            self.assertEqual(self.post('/api/ledger/operations/', {**body, 'step_id': 0}).status_code, 400)
+        with self.step(status='APPROVED'):
+            self.assertEqual(self.post('/api/ledger/operations/', {**body, 'comment': 'muộn'}).status_code, 403)
+        ContractLedgerOperation.objects.filter(pk=op.pk).update(state='CONFIRMED', block_number=3, confirmed_at=timezone.now())
+        page = self.client.get(f'/contract-ledger/?version_id={self.version.pk}&step_id=5&reject=1')
+        self.assertContains(page, 'id="reject-reason"')
+        self.assertNotContains(page, 'Đã ký · Block')
+
+    def test_a_manager_who_lost_the_role_cannot_have_the_rejection_written(self):
+        self.user.role = self.reviewer.role
+        self.user.save()
+        with self.step():
+            op = ledger.prepare(self.user, self.version, 'SIGN', self.key.pk, 5, '')
+            ledger.accept(self.user, op.pk, self.signature(op))
+            self.user.role = self.role
+            self.user.save()
+            with patch('blockchain.ledger.services.ledger_service.gateway') as gateway, self.assertRaises(ledger.LedgerRejected):
+                ledger.commit(ContractLedgerOperation.objects.get(pk=op.pk))
+            gateway.assert_not_called()
+
+    def new_key(self):
+        private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        pem = private.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+        return private, pem, ledger.public_key(pem)[2]
+
+    def test_the_first_key_is_approved_by_the_login_password(self):
+        person = User.objects.create_user(username='newcomer', password='login-pass', company=self.a, role=self.role)
+        self.client.force_login(person)
+        _, pem, _ = self.new_key()
+        self.assertEqual(self.post('/api/ledger/credentials/', {'public_key_pem': pem, 'password': 'wrong'}).status_code, 400)
+        self.assertFalse(ContractSigningCredential.objects.filter(owner=person).exists())
+        self.assertEqual(self.post('/api/ledger/credentials/', {'public_key_pem': pem}).json()['status'], 'PENDING')
+        self.assertEqual(self.post('/api/ledger/credentials/', {'public_key_pem': pem, 'password': 'login-pass'}).json()['status'], 'ACTIVE')
+        key = ContractSigningCredential.objects.get(owner=person)
+        self.assertEqual((key.approved_by.username, key.approved_by.is_active), ('he_thong_tu_duyet', False))
+        self.assertEqual(ledger.credential_for(person, key.pk), key)
+        _, second, _ = self.new_key()  # the password alone never approves another key, not even after a revocation
+        self.post(f'/api/ledger/credentials/{key.pk}/', {'action': 'revoke'})
+        self.assertEqual(self.post('/api/ledger/credentials/', {'public_key_pem': second, 'password': 'login-pass'}).json()['status'], 'PENDING')
+
+    def test_a_later_key_is_approved_by_a_signature_of_the_key_in_use(self):
+        _, pem, fingerprint = self.new_key()
+        sign = lambda private, text: base64.b64encode(private.sign(text.encode(), padding.PKCS1v15(), hashes.SHA256())).decode()
+        send = lambda signature: self.post('/api/ledger/credentials/', {'public_key_pem': pem, 'old_signature': signature})
+        self.assertEqual(send(sign(self.new_key()[0], 'contract-key-rotation-v1:' + fingerprint)).status_code, 400)
+        self.assertEqual(send(sign(self.private, 'contract-key-rotation-v1:' + 'a' * 64)).status_code, 400)
+        self.key.status = 'REVOKED'
+        self.key.save()
+        self.assertEqual(send(sign(self.private, 'contract-key-rotation-v1:' + fingerprint)).status_code, 400)
+        self.key.status = 'ACTIVE'
+        self.key.save()
+        self.assertEqual(send(sign(self.private, 'contract-key-rotation-v1:' + fingerprint)).json()['status'], 'ACTIVE')
 
     def test_small_rsa_key_is_rejected(self):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)

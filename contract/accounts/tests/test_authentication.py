@@ -6,6 +6,7 @@ import jwt
 from django.conf import settings
 from django.test import TestCase, override_settings
 
+from blockchain.ledger.services.ledger_book_service import LedgerBookError
 from contract.contracts.models import Company, Role, User
 
 LEDGER_REGISTER = 'blockchain.ledger.services.ledger_book_service.register_user'
@@ -124,20 +125,38 @@ class SignupTests(TestCase):
         self.assertIn(self.role, list(response.context['roles']))
 
     @patch(LEDGER_REGISTER, return_value={'serial_number': 'S1'})
-    def test_signup_valid_creates_active_user_and_logs_in(self, ledger):
-        response = self.client.post('/signup/', self.form)
-        self.assertRedirects(response, '/', fetch_redirect_response=False)
+    def test_signup_is_ready_at_once(self, ledger):
+        self.assertRedirects(self.client.post('/signup/', self.form), '/', fetch_redirect_response=False)
         user = User.objects.get(username='newbie')
-        self.assertEqual(user.status, 'ACTIVE')
-        self.assertEqual(user.company, self.company)
-        self.assertEqual(int(self.client.session['_auth_user_id']), user.id)
+        self.assertEqual((user.status, user.is_active, user.company), ('ACTIVE', True, self.company))
+        self.assertIn('_auth_user_id', self.client.session)
         ledger.assert_called_once()
 
-    def test_signup_ledger_failure_marks_user_error(self):
-        from blockchain.ledger.services.ledger_book_service import LedgerBookError
-        with patch(LEDGER_REGISTER, side_effect=LedgerBookError('down')):
-            self.client.post('/signup/', self.form)
-        self.assertEqual(User.objects.get(username='newbie').status, 'ERROR')
+    @patch(LEDGER_REGISTER, side_effect=LedgerBookError('down'))
+    def test_signup_works_while_the_blockchain_service_is_down(self, ledger):
+        self.assertRedirects(self.client.post('/signup/', self.form), '/', fetch_redirect_response=False)
+        user = User.objects.get(username='newbie')
+        self.assertEqual((user.status, user.is_active), ('ERROR', True))
+
+    @patch(LEDGER_REGISTER, return_value={'serial_number': 'S1'})
+    def test_a_self_registered_manager_waits_for_approval(self, ledger):
+        manager_role, _ = Role.objects.get_or_create(role_name='MANAGER')
+        self.assertContains(self.client.post('/signup/', {**self.form, 'role_id': manager_role.id}), 'duyệt')
+        user = User.objects.get(username='newbie')
+        self.assertEqual((user.status, user.is_active), ('PENDING', False))
+        self.assertNotIn('_auth_user_id', self.client.session)
+        self.assertFalse(self.client.login(username='newbie', password='pw12345'))
+        ledger.assert_not_called()
+        other = Company.objects.create(company_name='Other', tax_code='222')
+        for name, company, status in (('outsider', other, 404), ('boss', self.company, 200)):
+            self.client.force_login(User.objects.create_user(name, password='x', company=company, role=manager_role))
+            self.assertEqual(self.client.post(f'/api/admin/users/{user.pk}/retry/', '{}', content_type='application/json').status_code, status)
+        self.client.logout()
+        self.assertTrue(self.client.login(username='newbie', password='pw12345'))
+
+    def test_signup_refuses_markup_in_the_username(self):
+        self.assertTrue(self.client.post('/signup/', {**self.form, 'username': '<img src=x>'}).context['error'])
+        self.assertFalse(User.objects.filter(company=self.company).exists())
 
     @patch(LEDGER_REGISTER, return_value={})
     def test_signup_duplicate_username_is_rejected(self, ledger):

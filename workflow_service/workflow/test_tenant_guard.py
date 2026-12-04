@@ -34,15 +34,24 @@ class WorkflowTenantTests(TestCase):
         r.jwt_user_id = 2
         self.assertEqual(self.guard(r).status_code, 404)
 
-    def test_body_cannot_choose_user_company_or_manager_privilege(self):
-        r = self.factory.post(f'/workflows/steps/{self.step.pk}/approve/', json.dumps({'user_id':2,'company_id':2,'is_manager':True}), content_type='application/json')
-        r.jwt_user_id = 1
-        response = self.guard(r)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(json.loads(response.content), {'user_id':1,'company_id':1,'is_manager':False})
+    def test_signing_keys_are_for_administrators(self):
+        for role, status in (('MANAGER', 403), ('ADMIN', 200)):
+            with connections['contract_db'].cursor() as c:
+                c.execute('UPDATE contracts_role SET role_name=%s WHERE id=4', [role])
+            for method, path in (('get', '/keys/'), ('post', '/keys/')):
+                r = getattr(self.factory, method)(path, *(['{}'] if method == 'post' else []), **({'content_type': 'application/json'} if method == 'post' else {}))
+                r.jwt_user_id = 1
+                self.assertEqual(self.guard(r).status_code, status, (role, method))
 
     def test_a_step_that_does_not_exist_is_not_found(self):
-        r = self.factory.post('/workflows/steps/999999/approve/', '{}', content_type='application/json')
+        with connections['contract_db'].cursor() as c:
+            c.execute("UPDATE contracts_role SET role_name='MANAGER' WHERE id=4")
+        r = self.factory.post('/workflows/steps/999999/delete/', '{}', content_type='application/json')
+        r.jwt_user_id = 1
+        self.assertEqual(self.guard(r).status_code, 404)
+
+    def test_an_address_that_does_not_exist_is_not_found(self):
+        r = self.factory.post('/workflows/steps/1/approve/', '{}', content_type='application/json')
         r.jwt_user_id = 1
         self.assertEqual(self.guard(r).status_code, 404)
 

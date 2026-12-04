@@ -3,10 +3,10 @@ import json
 
 from django.db import connections
 from django.test import RequestFactory, TestCase
-from django.urls import resolve
+from django.urls import Resolver404, resolve
 
 from . import views
-from .models import Approval, StepDependency, Workflow, WorkflowStep
+from .models import StepDependency, Workflow, WorkflowStep
 from .services import WorkflowService
 from .tenant_guard import WorkflowTenantGuard
 
@@ -203,7 +203,7 @@ class DependencyTests(WorkflowFixture, TestCase):
         self.assertTrue(detail['dependencies'][0]['is_blocking'])
         step_b = next(s for s in detail['steps'] if s['step_name'] == 'B')
         self.assertTrue(step_b['prerequisites'][0]['is_blocking'])
-        self.service.approve_step(self.a.pk, 1, 'APPROVED')
+        WorkflowStep.objects.filter(pk=self.a.pk).update(status='APPROVED')
         detail = self.service.get_workflow_detail_dict(self.workflow.pk)
         self.assertFalse(detail['dependencies'][0]['is_blocking'])
 
@@ -213,85 +213,22 @@ class ApproveTests(WorkflowFixture, TestCase):
         self.service = WorkflowService()
         self.workflow, (self.a, self.b, self.c) = self.make_workflow()
 
-    def test_dependent_step_waits_for_its_prerequisite(self):
-        self.service.add_dependency(self.workflow.pk, self.a.pk, self.b.pk)
-        with self.assertRaises(ValueError) as caught:
-            self.service.approve_step(self.b.pk, 1, 'APPROVED')
-        self.assertIn("'A'", str(caught.exception))
-        self.b.refresh_from_db()
-        self.assertEqual(self.b.status, 'PENDING')
-        self.assertFalse(Approval.objects.exists())
-        self.service.approve_step(self.a.pk, 1, 'APPROVED')
-        self.service.approve_step(self.b.pk, 1, 'APPROVED')
-        self.b.refresh_from_db()
-        self.assertEqual(self.b.status, 'APPROVED')
+    def can_sign(self):
+        return [s['step_name'] for s in self.service.get_workflow_detail_dict(self.workflow.pk)['steps'] if s['can_sign']]
 
-    def test_rejected_prerequisite_keeps_dependent_blocked(self):
-        self.service.add_dependency(self.workflow.pk, self.a.pk, self.b.pk)
-        self.service.approve_step(self.a.pk, 1, 'REJECTED')
-        with self.assertRaises(ValueError):
-            self.service.approve_step(self.b.pk, 1, 'APPROVED')
+    def test_there_is_no_unsigned_way_to_decide_a_step(self):
+        with self.assertRaises(Resolver404):
+            resolve(f'/workflows/steps/{self.a.pk}/approve/')
 
-    def test_force_complete_is_also_blocked_by_dependencies(self):
-        self.service.add_dependency(self.workflow.pk, self.a.pk, self.b.pk)
-        with self.assertRaises(ValueError):
-            self.service.approve_step(self.b.pk, 1, 'FORCE_COMPLETE', is_manager=True)
-
-    def test_rejecting_a_blocked_step_is_still_allowed(self):
-        self.service.add_dependency(self.workflow.pk, self.a.pk, self.b.pk)
-        self.service.approve_step(self.b.pk, 1, 'REJECTED')
-        self.b.refresh_from_db()
-        self.assertEqual(self.b.status, 'REJECTED')
-
-    def test_rejection_rejects_the_whole_workflow(self):
-        self.service.approve_step(self.a.pk, 1, 'REJECTED', comment='no')
-        self.workflow.refresh_from_db()
-        self.assertEqual(self.workflow.status, 'REJECTED')
-        self.assertIsNotNone(self.workflow.completed_at)
-
-    def test_approving_some_steps_keeps_workflow_in_progress_then_completes(self):
-        self.service.approve_step(self.a.pk, 1, 'APPROVED')
-        self.workflow.refresh_from_db()
-        self.assertEqual(self.workflow.status, 'IN_PROGRESS')
-        self.assertIsNone(self.workflow.completed_at)
-        self.service.approve_step(self.b.pk, 1, 'APPROVED')
-        self.service.approve_step(self.c.pk, 1, 'APPROVED')
-        self.workflow.refresh_from_db()
-        self.assertEqual(self.workflow.status, 'COMPLETED')
-        self.assertIsNotNone(self.workflow.completed_at)
-
-    def test_comment_and_user_are_stored_and_serialized(self):
-        self.service.approve_step(self.a.pk, 42, 'APPROVED', comment='looks fine')
-        approval = Approval.objects.get()
-        self.assertEqual((approval.user_id, approval.status, approval.comment), (42, 'APPROVED', 'looks fine'))
-        self.assertIsNotNone(approval.approved_at)
-        step = next(s for s in self.service.get_workflow_detail_dict(self.workflow.pk)['steps'] if s['id'] == self.a.pk)
-        self.assertEqual(step['comment'], 'looks fine')
-        self.assertEqual(step['approvals'][0]['user_id'], 42)
-
-    def test_manager_force_complete_uses_default_comment(self):
-        self.service.approve_step(self.a.pk, 1, 'FORCE_COMPLETE', is_manager=True)
-        approval = Approval.objects.get()
-        self.assertEqual(approval.status, 'APPROVED')
-        self.assertIn('Manager', approval.comment)
-
-    def test_unknown_action_and_unknown_step_are_refused(self):
-        with self.assertRaises(ValueError):
-            self.service.approve_step(self.a.pk, 1, 'MAYBE')
-        with self.assertRaises(ValueError):
-            self.service.approve_step(999999, 1, 'APPROVED')
-        self.assertFalse(Approval.objects.exists())
-
-    def test_view_returns_step_and_workflow_status_with_comment(self):
-        response = self.post(views.approve_step, {'action': 'APPROVED', 'user_id': 3, 'comment': 'ok'}, self.a.pk)
-        body = json.loads(response.content)
-        self.assertEqual((response.status_code, body['step_status'], body['workflow_status']), (200, 'APPROVED', 'IN_PROGRESS'))
-        self.assertEqual(Approval.objects.get().comment, 'ok')
-
-    def test_view_rejects_bad_json_and_get(self):
-        bad = views.approve_step(RequestFactory().post('/', 'not json', content_type='application/json'), self.a.pk)
-        get = views.approve_step(RequestFactory().get('/'), self.a.pk)
-        self.assertEqual((bad.status_code, get.status_code), (400, 405))
+    def test_serialized_steps_say_which_can_be_signed_now(self):
+        self.service.add_dependency(self.workflow.pk, self.b.pk, self.c.pk)
+        self.assertEqual(self.can_sign(), ['A'])
+        WorkflowStep.objects.filter(pk=self.a.pk).update(status='APPROVED')
+        self.assertEqual(self.can_sign(), ['B'])
+        StepDependency.objects.all().delete()
+        self.assertEqual(self.can_sign(), ['B', 'C'])
+        Workflow.objects.filter(pk=self.workflow.pk).update(status='REJECTED')
+        self.assertEqual(self.can_sign(), [])
 
 
 class CrossTenantTests(WorkflowFixture, TestCase):
@@ -348,13 +285,6 @@ class CrossTenantTests(WorkflowFixture, TestCase):
         self.b.refresh_from_db()
         self.assertIsNone(self.b.role_id)
 
-    def test_other_company_user_cannot_approve_even_with_matching_role(self):
-        response = self.call(6, 'POST', f'/workflows/steps/{self.a.pk}/approve/', {'action': 'APPROVED'})
-        self.assertEqual(response.status_code, 404)
-        self.a.refresh_from_db()
-        self.assertEqual(self.a.status, 'PENDING')
-        self.assertFalse(Approval.objects.exists())
-
     def test_other_company_cannot_delete_the_contracts_workflows(self):
         response = self.call(5, 'POST', '/workflows/versions/1/delete/')
         self.assertEqual(response.status_code, 404)
@@ -371,17 +301,6 @@ class CrossTenantTests(WorkflowFixture, TestCase):
         response = self.call(2, 'POST', f'/workflows/steps/{self.b.pk}/delete/')
         self.assertEqual(response.status_code, 403)
         self.assertEqual(self.workflow.steps.count(), 3)
-
-    def test_staff_with_the_wrong_role_cannot_approve_and_right_role_can(self):
-        WorkflowStep.objects.filter(pk=self.b.pk).update(role_id=5)
-        wrong = self.call(2, 'POST', f'/workflows/steps/{self.b.pk}/approve/', {'action': 'APPROVED'})
-        right = self.call(2, 'POST', f'/workflows/steps/{self.a.pk}/approve/', {'action': 'APPROVED', 'comment': 'fine'})
-        self.assertEqual((wrong.status_code, right.status_code), (403, 200))
-        self.assertEqual(Approval.objects.get().comment, 'fine')
-
-    def test_approver_identity_comes_from_the_token_not_the_body(self):
-        self.call(2, 'POST', f'/workflows/steps/{self.a.pk}/approve/', {'action': 'APPROVED', 'user_id': 77})
-        self.assertEqual(Approval.objects.get().user_id, 2)
 
     def test_superuser_can_reach_every_company(self):
         self.assertEqual(self.call(9, 'GET', '/workflows/1/').status_code, 200)
@@ -405,4 +324,3 @@ class CrossTenantTests(WorkflowFixture, TestCase):
                 return self.guard(request)
             self.assertEqual(system('GET', '/workflows/1/').status_code, 200)
             self.assertEqual(system('POST', f'/workflows/steps/{self.b.pk}/delete/').status_code, 403)
-            self.assertEqual(system('POST', f'/workflows/steps/{self.a.pk}/approve/').status_code, 403)

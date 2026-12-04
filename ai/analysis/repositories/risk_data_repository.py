@@ -1,14 +1,18 @@
 """Database operations for risk workflows."""
+
 from contract.contracts.models import RiskFinding, Contract
-from contract.contracts.models import User
+
 
 def distinct_risk_finding_for_list_all_risks(r):
-    return RiskFinding.objects.filter(rule=r).values_list('analysis__version__contract_id', flat=True).distinct()
+    return (
+        RiskFinding.objects.filter(rule=r)
+        .values_list("analysis__version__contract_id", flat=True)
+        .distinct()
+    )
 
 
-def only_contract_for_list_all_risks(contract_ids):
-    return Contract.objects.filter(id__in=contract_ids).only('id', 'title', 'contract_code')
-
-
-def first_user_for_create_new_risk():
-    return User.objects.filter(is_superuser=True).first()
+def only_contract_for_list_all_risks(user, contract_ids):
+    contracts = Contract.objects.filter(id__in=contract_ids)
+    if not user.is_superuser:
+        contracts = contracts.filter(company_id=user.company_id, company__isnull=False)
+    return contracts.only("id", "title", "contract_code")

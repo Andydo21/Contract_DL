@@ -1,4 +1,6 @@
 """Durable Qwen search jobs; PostgreSQL skip-locked claims support workers."""
+
+import logging
 import time
 from django.core.management.base import BaseCommand
 from ai.legal_ai.services import search_job_service
@@ -7,6 +9,8 @@ from ai.legal_ai.services.contract_search_service import search_contract
 
 from django.db import connection, close_old_connections
 
+logger = logging.getLogger(__name__)
+
 
 def process_one():
     close_old_connections()
@@ -14,10 +18,10 @@ def process_one():
 
 
 class Command(BaseCommand):
-    help = 'Process queued contract knowledge searches.'
+    help = "Process queued contract knowledge searches."
 
     def add_arguments(self, parser):
-        parser.add_argument('--once', action='store_true')
+        parser.add_argument("--once", action="store_true")
 
     def handle(self, *args, **options):
         # A crashed worker must not leave jobs polling forever. Avoid automatic
@@ -27,10 +31,11 @@ class Command(BaseCommand):
             try:
                 worked = process_one()
             except Exception:
+                logger.exception("Knowledge worker could not process a job")
                 worked = False
             finally:
                 connection.close()
-            if options['once']:
+            if options["once"]:
                 return
             if not worked:
                 time.sleep(1.0)

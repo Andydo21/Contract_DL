@@ -101,6 +101,25 @@ class LayeredEndpointTests(TestCase):
             self.assertIsInstance(response.json(), list)
         self.assertEqual(self.client.get('/api/risks/').status_code, 200)
 
+    def test_risk_rules_need_a_login_and_show_only_own_contracts(self):
+        from contract.contracts.models import AIAnalysis, AuditLog, RiskFinding, RiskRule
+        rule = RiskRule.objects.create(rule_code='R', rule_name='R')
+        for version in (self.new_version, self.foreign_version):
+            RiskFinding.objects.create(analysis=AIAnalysis.objects.create(version=version, overall_score=0), rule=rule, risk_level='LOW')
+        self.assertEqual([c['id'] for c in self.client.get('/api/risks/').json()[0]['contracts']], [self.contract.pk])
+        new = json.dumps({'risk_name': 'New rule'})
+        self.assertEqual(self.client.post('/api/risks/', new, content_type='application/json').status_code, 403)
+        self.client.logout()
+        self.assertEqual(self.client.get('/api/risks/').status_code, 401)
+        self.assertEqual(self.client.post('/api/risks/', new, content_type='application/json').status_code, 401)
+        self.assertFalse(RiskRule.objects.filter(rule_name='New rule').exists())
+        self.client.force_login(self.manager)
+        self.assertEqual(self.client.post('/api/risks/', new, content_type='application/json').status_code, 200)
+        self.assertEqual(AuditLog.objects.get(action='RISK_CREATED').user, self.manager)
+
+    def test_summary_lab_is_forbidden_to_non_admins(self):
+        self.assertEqual(self.client.get('/ai-extract/summary-lab/').status_code, 403)
+
     def test_invalid_json_is_rejected_by_controller(self):
         self.client.force_login(self.manager)
         response = self.client.post('/api/risks/', '{invalid', content_type='application/json')

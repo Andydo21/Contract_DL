@@ -18,9 +18,11 @@ class ExtractedEntityRepository:
 
     @staticmethod
     def get_by_version(version: ContractVersion):
-        return ExtractedEntity.objects.filter(
-            clause__version=version
-        ).select_related("clause").order_by("clause__id", "entity_type")
+        return (
+            ExtractedEntity.objects.filter(clause__version=version)
+            .select_related("clause")
+            .order_by("clause__id", "entity_type")
+        )
 
     @staticmethod
     def save_from_kaggle(clause: Clause, raw_entities: dict) -> list:
@@ -64,8 +66,11 @@ class ExtractedEntityRepository:
     def delete_kaggle_entities_for_version(version: ContractVersion) -> int:
         """Delete AI-sourced entities for all clauses in the version."""
         kaggle_types = [
-            "COMPANY_NAME", "TAX_CODE", "CONTRACT_VALUE",
-            "DATE_EFFECTIVE", "DATE_EXPIRE",
+            "COMPANY_NAME",
+            "TAX_CODE",
+            "CONTRACT_VALUE",
+            "DATE_EFFECTIVE",
+            "DATE_EXPIRE",
         ]
         count, _ = ExtractedEntity.objects.filter(
             clause__version=version,

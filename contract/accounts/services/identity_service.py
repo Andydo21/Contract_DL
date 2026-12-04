@@ -1,4 +1,5 @@
 from contract.accounts.repositories import identity_data_repository as data_repository
+from contract.core.services.access_service import is_admin
 from contract.core.services.results import ServiceResult
 
 def register_company(method, data, authorization_headers):
@@ -45,6 +46,8 @@ def register_user(user, method, data, authorization_headers):
         if user is not None and not user.is_superuser and company.pk != user.company_id:
             return ServiceResult({'error': 'Chỉ được đăng ký nhân sự cho doanh nghiệp của mình.'}, status=403)
         existing_user = data_repository.first_user_for_register_user(username)
+        if user is not None and not is_admin(user) and (role.role_name.upper() == 'ADMIN' or (existing_user and is_admin(existing_user))):
+            return ServiceResult({'error': 'Chỉ quản trị viên được tạo hoặc sửa tài khoản quản trị.'}, status=403)
         if existing_user:
             if existing_user.status == 'ACTIVE' and existing_user.block_number:
                 return ServiceResult({'error': f'Tài khoản "{username}" đã tồn tại và đã được Anchor trên Blockchain.'}, status=400)
@@ -55,6 +58,7 @@ def register_user(user, method, data, authorization_headers):
             user.set_password(password)
             user.company = company
             user.role = role
+            user.is_active = user.is_active or user.status == 'PENDING'
             user.status = 'ACTIVE'
             data_repository.save_user_for_register_user(user)
         else:

@@ -33,12 +33,13 @@ class LegalSwitchTests(AdminBase):
     def readable(self, user):
         return set(contract_repository.legal_contracts(user).values_list('contract_code', flat=True))
 
-    def test_only_managers_reach_the_switch(self):
+    def test_only_administrators_reach_the_switch(self):
         self.assertEqual(self.client.get(reverse('api_admin_legal_documents')).status_code, 401)
         self.assertEqual(self.switch(self.public, False).status_code, 401)
-        self.client.force_login(self.staff)
-        self.assertEqual(self.client.get(reverse('api_admin_legal_documents')).status_code, 403)
-        self.assertEqual(self.switch(self.own, False).status_code, 403)
+        for user in (self.staff, self.manager):
+            self.client.force_login(user)
+            self.assertEqual(self.client.get(reverse('api_admin_legal_documents')).status_code, 403)
+            self.assertEqual(self.switch(self.own, False).status_code, 403)
 
     def test_system_administrator_turns_public_law_off_and_on(self):
         self.client.force_login(self.superuser)
@@ -64,8 +65,8 @@ class LegalSwitchTests(AdminBase):
         self.partly.refresh_from_db()
         self.assertEqual(self.partly.status, LegalDocument.PARTLY_REPEALED)
 
-    def test_manager_sees_public_law_read_only_and_switches_only_own_texts(self):
-        self.client.force_login(self.manager)
+    def test_company_administrator_sees_public_law_read_only_and_switches_only_own_texts(self):
+        self.client.force_login(self.admin)
         rows = self.numbers()
         self.assertEqual(set(rows), {'91/2015/QH13', '123/2015/NĐ-CP', 'QC-01'})  # not the other company's
         self.assertEqual((rows['91/2015/QH13']['can_switch'], rows['QC-01']['can_switch']), (False, True))

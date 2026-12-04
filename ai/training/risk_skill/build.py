@@ -26,7 +26,7 @@ import django
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 django.setup()
 
-from ai.legal_ai.services import clause_risk_service as risk  # noqa: E402
+from ai.analysis.services import clause_risk_service as risk  # noqa: E402
 from ai.training.risk_skill.families import (CLAUSE_VARIANTS, COMBOS, COMPANIES, CONCEPT_OF, CONCEPTS, CROSS, DEFAULT,  # noqa: E402
                                           FILLERS, HOLDOUT,
                                           IN_FORCE, NEUTRAL, NUMERIC, PARTLY_REPEALED, ROLES, RULED, TITLES, TOPIC_TITLES,

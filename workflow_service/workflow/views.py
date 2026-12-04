@@ -120,37 +120,6 @@ def get_workflow_by_id_view(request, workflow_id):
     return JsonResponse(wf_dict)
 
 
-def approve_step(request, step_id):
-    """POST /workflows/steps/<step_id>/approve/"""
-    if request.method != "POST":
-        return JsonResponse({"error": "Method not allowed"}, status=405)
-    try:
-        body = json.loads(request.body)
-    except Exception:
-        return JsonResponse({"error": "Invalid JSON body"}, status=400)
-
-    try:
-        step = workflow_service.approve_step(
-            step_id=step_id,
-            user_id=body.get("user_id", 1),
-            action=body.get("action", "APPROVED"),
-            comment=body.get("comment", ""),
-            company_id=body.get("company_id"),
-            is_manager=body.get("is_manager", False),
-        )
-    except ValueError as ve:
-        # Only a missing step is 404; a blocked step (unmet dependency, signing step, permission) is a bad request.
-        return JsonResponse({"error": str(ve)}, status=404 if str(ve) == "Step not found" else 400)
-
-    return JsonResponse({
-        "success": True,
-        "step_id": step.id,
-        "step_status": step.status,
-        "workflow_status": step.workflow.status,
-        "version_id": step.workflow.version_id,
-    })
-
-
 # ─────────────────────────────────────────────────────────────────
 #  KEY MANAGEMENT VIEWS
 # ─────────────────────────────────────────────────────────────────

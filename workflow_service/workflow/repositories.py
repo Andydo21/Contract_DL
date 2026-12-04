@@ -1,5 +1,5 @@
 from django.utils import timezone
-from .models import Workflow, WorkflowStep, Approval, StepDependency, KeyManagement, DigitalSignature
+from .models import Workflow, WorkflowStep, StepDependency, KeyManagement, DigitalSignature
 
 class WorkflowRepository:
     @staticmethod
@@ -122,34 +122,6 @@ class WorkflowRepository:
             return None
 
     @staticmethod
-    def create_approval(step, user_id, action, comment=""):
-        """Create an Approval record for a step."""
-        return Approval.objects.create(
-            step=step,
-            user_id=user_id,
-            status=action,
-            comment=comment,
-            approved_at=timezone.now()
-        )
-
-    @staticmethod
-    def update_step_status(step, status):
-        """Update a step's status and completed_at timestamp."""
-        step.status = status
-        step.completed_at = timezone.now()
-        step.save()
-        return step
-
-    @staticmethod
-    def update_workflow_status(workflow, status):
-        """Update a workflow's status and completed_at timestamp (if ending)."""
-        workflow.status = status
-        if status in ("COMPLETED", "REJECTED"):
-            workflow.completed_at = timezone.now()
-        workflow.save()
-        return workflow
-
-    @staticmethod
     def insert_step(workflow, step_order, step_name, role_id=None, description=None):
         """Insert a step at a specific order, shifting subsequent steps."""
         from django.db import transaction
@@ -221,19 +193,10 @@ class WorkflowRepository:
         return list(workflow.dependencies.select_related('prerequisite_step', 'dependent_step').all())
 
     @staticmethod
-    def workflow_fully_approved(workflow):
-        return not workflow.steps.exclude(status='APPROVED').exists()
-
-    @staticmethod
     def count_workflows_by_version(version_id):
         return Workflow.objects.filter(version_id=version_id).count()
 
     # ------------------------------------------------------------------ step dependencies
-    @staticmethod
-    def unmet_dependencies(step):
-        return list(StepDependency.objects.filter(dependent_step=step).exclude(prerequisite_step__status='APPROVED')
-                    .select_related('prerequisite_step'))
-
     @staticmethod
     def get_or_create_dependency(workflow_id, prerequisite_step, dependent_step):
         dep, _ = StepDependency.objects.get_or_create(workflow_id=workflow_id, prerequisite_step=prerequisite_step,

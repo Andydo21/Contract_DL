@@ -27,7 +27,7 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
 django.setup()
 
 from ai.ai_extract.services.contract_pipeline_service import request_qwen  # noqa: E402
-from ai.legal_ai.services import clause_risk_service as risk  # noqa: E402
+from ai.analysis.services import clause_risk_service as risk  # noqa: E402
 from ai.training.risk_skill.families import HOLDOUT  # noqa: E402
 
 DATA = Path(__file__).resolve().parent / 'data'

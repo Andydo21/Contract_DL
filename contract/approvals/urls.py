@@ -15,7 +15,6 @@ urlpatterns = [
     path('board/', workflow_proxy.proxy_to_workflow, {'path': 'board/'}, name='workflow_board_proxy'),
     path('board/<path:path>', proxy('board/{path}')),
     path('workflows/detail/<int:workflow_id>/', proxy('workflows/detail/{workflow_id}/')),
-    path('workflows/steps/<int:step_id>/approve/', proxy('workflows/steps/{step_id}/approve/')),
     path('workflows/steps/<int:step_id>/<path:path>', proxy('workflows/steps/{step_id}/{path}')),
     path('workflows/<int:workflow_id>/<path:path>', proxy('workflows/{workflow_id}/{path}')),
     path('workflows/<path:path>', proxy('workflows/{path}')),

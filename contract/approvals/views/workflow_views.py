@@ -18,8 +18,5 @@ def api_workflow_status(request, contract_id):
 
 @login_required
 def workflow_board(request):
-    """Chuyển hướng người dùng sang Workflow Board UI của microservice workflow_service."""
-    import os
-    from django.conf import settings
-    wf_url = getattr(settings, 'WORKFLOW_SERVICE_PUBLIC_URL', os.environ.get('WORKFLOW_SERVICE_PUBLIC_URL', 'http://localhost:8003'))
-    return redirect(f"{wf_url.rstrip('/')}/board/")
+    """The old address of the workflow board, which is served through the proxy (workflow_service has no CSS/JS of its own)."""
+    return redirect('/board/')

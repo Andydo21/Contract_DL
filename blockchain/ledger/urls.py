@@ -8,5 +8,6 @@ urlpatterns = [
     path('api/ledger/operations/', v.operations, name='ledger_operations'),
     path('api/ledger/operations/<uuid:operation_id>/', v.operation_action, name='ledger_operation_action'),
     path('api/ledger/verify/', v.verify, name='ledger_verify'),
+    path('api/ledger/integrity/', v.integrity, name='ledger_integrity'),
     path('api/ledger/workflow-steps/', v.workflow_steps, name='ledger_workflow_steps'),
 ]

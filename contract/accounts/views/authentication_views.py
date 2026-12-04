@@ -5,7 +5,6 @@ from django.shortcuts import render, redirect
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.contrib.auth import login, logout, authenticate
-from contract.core.views.access import _get_headers
 
 def login_user(request):
     """Render and handle the login page."""
@@ -22,7 +21,7 @@ def login_user(request):
             login(request, user)
             return redirect(next_url)
         else:
-            error = 'Tài khoản hoặc mật khẩu không chính xác.'
+            error = 'Tài khoản hoặc mật khẩu không chính xác, hoặc tài khoản quản lý chưa được duyệt.'
     next_url = request.GET.get('next', '/')
     return render(request, 'accounts/login.html', {'error': error, 'next': next_url})
 
@@ -30,7 +29,9 @@ def signup_user(request):
     account_registration_service.ensure_manager_role()
     if request.user.is_authenticated:
         return redirect('/')
-    user, error = account_registration_service.register_account(request.method, request.POST, _get_headers(request))
+    user, error = account_registration_service.register_account(request.method, request.POST)
+    if user and not user.is_active:
+        return render(request, 'accounts/login.html', {'notice': 'Đã gửi đăng ký. Tài khoản quản lý đăng nhập được sau khi quản lý khác của công ty hoặc quản trị viên duyệt.', 'next': '/'})
     if user:
         login(request, user)
         return redirect('/')

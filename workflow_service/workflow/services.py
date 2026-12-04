@@ -1,4 +1,5 @@
 from django.utils import timezone
+from shared.step_order import waiting_steps
 from .repositories import WorkflowRepository, KeyManagementRepository
 from .rules import recommend_workflow
 
@@ -31,7 +32,7 @@ def _step_to_dict(st):
 
     return {
         "id": st.id, "step_order": st.step_order, "step_name": st.step_name,
-        "role_id": st.role_id, "status": st.status,
+        "role_id": st.role_id, "status": st.status, "requires_signature": st.requires_signature,
         "completed_at": st.completed_at.isoformat() if st.completed_at else None,
         "comment": comment,
         "approvals": approvals_list,
@@ -84,6 +85,10 @@ class WorkflowService:
             }
             for dep in deps
         ]
+        waiting = waiting_steps([(s["id"], s["step_order"], s["role_id"], s["status"], s["requires_signature"]) for s in steps],
+                                [(dep.prerequisite_step_id, dep.dependent_step_id) for dep in deps])
+        for s in steps:
+            s["can_sign"] = wf.status in ("PENDING", "IN_PROGRESS") and s["status"] == "PENDING" and s["id"] not in waiting
 
         return {
             "workflow_id":   wf.id,
@@ -234,54 +239,6 @@ class WorkflowService:
     def update_step_role(self, step_id, role_id):
         """Update required role ID for a step via repository."""
         return self.repo.update_step_role(step_id, role_id)
-
-    def approve_step(self, step_id, user_id, action, comment="", company_id=None, is_manager=False):
-        """Approve reviews; signing steps advance only through verified ledger operations."""
-        from django.db import transaction
-
-        step = self.repo.get_step_by_id(step_id)
-        if not step:
-            raise ValueError("Step not found")
-
-        if action not in ("APPROVED", "REJECTED", "FORCE_COMPLETE"):
-            raise ValueError("action must be APPROVED, REJECTED, or FORCE_COMPLETE")
-
-        # Custom Step Dependency Check: Block approval if prerequisite steps are not APPROVED
-        if action in ("APPROVED", "FORCE_COMPLETE"):
-            unmet_deps = self.repo.unmet_dependencies(step)
-            if unmet_deps:
-                unmet_names = ", ".join([f"'{d.prerequisite_step.step_name}'" for d in unmet_deps])
-                raise ValueError(f"Không thể ký/duyệt bước '{step.step_name}' vì đang bị khóa bởi đường nối phụ thuộc: Bước {unmet_names} chưa hoàn thành.")
-
-        signing_step = step.requires_signature
-        if signing_step and action in ('APPROVED', 'FORCE_COMPLETE'):
-            raise ValueError('Use /contract-ledger/ to sign the exact version with an approved RSA key and Step ID.')
-        if action == 'FORCE_COMPLETE' and not is_manager:
-            raise ValueError('Manager permission required for FORCE_COMPLETE')
-
-        if action == "FORCE_COMPLETE":
-            with transaction.atomic():
-                self.repo.create_approval(step=step, user_id=user_id, action="APPROVED", comment=comment or "Accepted & Completed by Manager")
-                self.repo.update_step_status(step, "APPROVED")
-
-                workflow = step.workflow
-                if self.repo.workflow_fully_approved(workflow):
-                    self.repo.update_workflow_status(workflow, "COMPLETED")
-                else:
-                    self.repo.update_workflow_status(workflow, "IN_PROGRESS")
-            return step
-
-        # Review approval is separate from a cryptographic contract signature.
-        with transaction.atomic():
-            self.repo.create_approval(step=step, user_id=user_id, action=action, comment=comment)
-            self.repo.update_step_status(step, action)
-            workflow = step.workflow
-            if action == 'REJECTED':
-                self.repo.update_workflow_status(workflow, 'REJECTED')
-            else:
-                complete = self.repo.workflow_fully_approved(workflow)
-                self.repo.update_workflow_status(workflow, 'COMPLETED' if complete else 'IN_PROGRESS')
-        return step
 
     def add_dependency(self, workflow_id, prerequisite_step_id, dependent_step_id):
         if int(prerequisite_step_id) == int(dependent_step_id):
