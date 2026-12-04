@@ -1,0 +1,43 @@
+Creating test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...
+Found 8 test(s).
+Operations to perform:
+  Synchronize unmigrated apps: blockchain
+  Apply all migrations: auth, contenttypes
+Synchronizing apps without migrations:
+  Creating tables...
+    Creating table blockchain_signaturecertificate
+    Creating table blockchain_hashproof
+    Creating table blockchain_blockchaintransaction
+    Creating table blockchain_blockchainaudit
+    Creating table blockchain_digitalsignature
+    Running deferred SQL...
+Running migrations:
+  Applying contenttypes.0001_initial... OK
+  Applying contenttypes.0002_remove_content_type_name... OK
+  Applying auth.0001_initial... OK
+  Applying auth.0002_alter_permission_name_max_length... OK
+  Applying auth.0003_alter_user_email_max_length... OK
+  Applying auth.0004_alter_user_username_opts... OK
+  Applying auth.0005_alter_user_last_login_null... OK
+  Applying auth.0006_require_contenttypes_0002... OK
+  Applying auth.0007_alter_validators_add_error_messages... OK
+  Applying auth.0008_alter_user_username_max_length... OK
+  Applying auth.0009_alter_user_last_name_max_length... OK
+  Applying auth.0010_alter_group_name_max_length... OK
+  Applying auth.0011_update_proxy_permissions... OK
+  Applying auth.0012_alter_user_first_name_max_length... OK
+System check identified no issues (0 silenced).
+test_registration_answers_with_the_certificate (blockchain.test_book.BookEndpointTests.test_registration_answers_with_the_certificate) ... ok
+test_the_book_takes_only_the_service_token (blockchain.test_book.BookEndpointTests.test_the_book_takes_only_the_service_token) ... ok
+test_a_new_file_of_the_same_version_keeps_the_previous_hash (blockchain.test_book.LedgerBookTests.test_a_new_file_of_the_same_version_keeps_the_previous_hash) ... ok
+test_a_registration_is_audited_without_a_transaction (blockchain.test_book.LedgerBookTests.test_a_registration_is_audited_without_a_transaction) ... ok
+test_a_revoked_key_revokes_the_certificate_and_appears_in_crl (blockchain.test_book.LedgerBookTests.test_a_revoked_key_revokes_the_certificate_and_appears_in_crl) ... ok
+test_a_signature_binds_the_key_to_the_signers_certificate (blockchain.test_book.LedgerBookTests.test_a_signature_binds_the_key_to_the_signers_certificate) ... ok
+test_a_verification_is_kept_with_its_result (blockchain.test_book.LedgerBookTests.test_a_verification_is_kept_with_its_result) ... ok
+test_an_anchor_files_proof_transaction_and_audit_once (blockchain.test_book.LedgerBookTests.test_an_anchor_files_proof_transaction_and_audit_once) ... ok
+
+----------------------------------------------------------------------
+Ran 8 tests in 0.230s
+
+OK
+Destroying test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...

@@ -1,0 +1,137 @@
+Creating test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...
+Found 72 test(s).
+Operations to perform:
+  Synchronize unmigrated apps: staticfiles, workflow
+  Apply all migrations: auth, contenttypes
+Synchronizing apps without migrations:
+  Creating tables...
+    Creating table workflow_keymanagement
+    Creating table workflow_workflow
+    Creating table workflow_workflowstep
+    Creating table workflow_approval
+    Creating table workflow_digitalsignature
+    Creating table workflow_stepdependency
+    Running deferred SQL...
+Running migrations:
+  Applying contenttypes.0001_initial... OK
+  Applying contenttypes.0002_remove_content_type_name... OK
+  Applying auth.0001_initial... OK
+  Applying auth.0002_alter_permission_name_max_length... OK
+  Applying auth.0003_alter_user_email_max_length... OK
+  Applying auth.0004_alter_user_username_opts... OK
+  Applying auth.0005_alter_user_last_login_null... OK
+  Applying auth.0006_require_contenttypes_0002... OK
+  Applying auth.0007_alter_validators_add_error_messages... OK
+  Applying auth.0008_alter_user_username_max_length... OK
+  Applying auth.0009_alter_user_last_name_max_length... OK
+  Applying auth.0010_alter_group_name_max_length... OK
+  Applying auth.0011_update_proxy_permissions... OK
+  Applying auth.0012_alter_user_first_name_max_length... OK
+Creating test database for alias 'contract_db' ('file:memorydb_contract_db?mode=memory&cache=shared')...
+Operations to perform:
+  Synchronize unmigrated apps: staticfiles, workflow
+  Apply all migrations: auth, contenttypes
+Synchronizing apps without migrations:
+  Creating tables...
+    Creating table workflow_keymanagement
+    Creating table workflow_workflow
+    Creating table workflow_workflowstep
+    Creating table workflow_approval
+    Creating table workflow_digitalsignature
+    Creating table workflow_stepdependency
+    Running deferred SQL...
+Running migrations:
+  Applying contenttypes.0001_initial... OK
+  Applying contenttypes.0002_remove_content_type_name... OK
+  Applying auth.0001_initial... OK
+  Applying auth.0002_alter_permission_name_max_length... OK
+  Applying auth.0003_alter_user_email_max_length... OK
+  Applying auth.0004_alter_user_username_opts... OK
+  Applying auth.0005_alter_user_last_login_null... OK
+  Applying auth.0006_require_contenttypes_0002... OK
+  Applying auth.0007_alter_validators_add_error_messages... OK
+  Applying auth.0008_alter_user_username_max_length... OK
+  Applying auth.0009_alter_user_last_name_max_length... OK
+  Applying auth.0010_alter_group_name_max_length... OK
+  Applying auth.0011_update_proxy_permissions... OK
+  Applying auth.0012_alter_user_first_name_max_length... OK
+System check identified no issues (0 silenced).
+test_a_non_manager_may_not_delete (workflow.test_delete_workflows.DeleteWorkflowsTests.test_a_non_manager_may_not_delete) ... ok
+test_the_system_token_may_delete (workflow.test_delete_workflows.DeleteWorkflowsTests.test_the_system_token_may_delete) ... ok
+test_the_versions_workflows_go_with_their_steps_and_signatures (workflow.test_delete_workflows.DeleteWorkflowsTests.test_the_versions_workflows_go_with_their_steps_and_signatures) ... ok
+test_force_complete_requires_manager (workflow.test_signing_policy.SigningPolicyTests.test_force_complete_requires_manager) ... ok
+test_new_signing_step_is_marked_explicitly (workflow.test_signing_policy.SigningPolicyTests.test_new_signing_step_is_marked_explicitly) ... ok
+test_renaming_signing_step_cannot_bypass_signature (workflow.test_signing_policy.SigningPolicyTests.test_renaming_signing_step_cannot_bypass_signature) ... ok
+test_review_approval_does_not_create_fake_signature (workflow.test_signing_policy.SigningPolicyTests.test_review_approval_does_not_create_fake_signature) ... ok
+test_signing_step_cannot_be_deleted (workflow.test_signing_policy.SigningPolicyTests.test_signing_step_cannot_be_deleted) ... ok
+test_approving_some_steps_keeps_workflow_in_progress_then_completes (workflow.test_step_management.ApproveTests.test_approving_some_steps_keeps_workflow_in_progress_then_completes) ... ok
+test_comment_and_user_are_stored_and_serialized (workflow.test_step_management.ApproveTests.test_comment_and_user_are_stored_and_serialized) ... ok
+test_dependent_step_waits_for_its_prerequisite (workflow.test_step_management.ApproveTests.test_dependent_step_waits_for_its_prerequisite) ... ok
+test_force_complete_is_also_blocked_by_dependencies (workflow.test_step_management.ApproveTests.test_force_complete_is_also_blocked_by_dependencies) ... ok
+test_manager_force_complete_uses_default_comment (workflow.test_step_management.ApproveTests.test_manager_force_complete_uses_default_comment) ... ok
+test_rejected_prerequisite_keeps_dependent_blocked (workflow.test_step_management.ApproveTests.test_rejected_prerequisite_keeps_dependent_blocked) ... ok
+test_rejecting_a_blocked_step_is_still_allowed (workflow.test_step_management.ApproveTests.test_rejecting_a_blocked_step_is_still_allowed) ... ok
+test_rejection_rejects_the_whole_workflow (workflow.test_step_management.ApproveTests.test_rejection_rejects_the_whole_workflow) ... ok
+test_unknown_action_and_unknown_step_are_refused (workflow.test_step_management.ApproveTests.test_unknown_action_and_unknown_step_are_refused) ... ok
+test_view_rejects_bad_json_and_get (workflow.test_step_management.ApproveTests.test_view_rejects_bad_json_and_get) ... ok
+test_view_returns_step_and_workflow_status_with_comment (workflow.test_step_management.ApproveTests.test_view_returns_step_and_workflow_status_with_comment) ... ok
+test_approver_identity_comes_from_the_token_not_the_body (workflow.test_step_management.CrossTenantTests.test_approver_identity_comes_from_the_token_not_the_body) ... ok
+test_malformed_body_is_a_bad_request (workflow.test_step_management.CrossTenantTests.test_malformed_body_is_a_bad_request) ... ok
+test_other_company_cannot_delete_the_contracts_workflows (workflow.test_step_management.CrossTenantTests.test_other_company_cannot_delete_the_contracts_workflows) ... ok
+test_other_company_manager_cannot_change_steps_or_dependencies (workflow.test_step_management.CrossTenantTests.test_other_company_manager_cannot_change_steps_or_dependencies) ... ok
+test_other_company_manager_cannot_read_the_workflow (workflow.test_step_management.CrossTenantTests.test_other_company_manager_cannot_read_the_workflow) ... ok
+test_other_company_user_cannot_approve_even_with_matching_role (workflow.test_step_management.CrossTenantTests.test_other_company_user_cannot_approve_even_with_matching_role) ... ok
+test_own_company_manager_can_insert_and_delete_steps (workflow.test_step_management.CrossTenantTests.test_own_company_manager_can_insert_and_delete_steps) ... ok
+test_own_company_staff_cannot_administer_steps (workflow.test_step_management.CrossTenantTests.test_own_company_staff_cannot_administer_steps) ... ok
+test_staff_with_the_wrong_role_cannot_approve_and_right_role_can (workflow.test_step_management.CrossTenantTests.test_staff_with_the_wrong_role_cannot_approve_and_right_role_can) ... ok
+test_superuser_can_reach_every_company (workflow.test_step_management.CrossTenantTests.test_superuser_can_reach_every_company) ... ok
+test_system_identity_with_token_may_read_but_not_administer (workflow.test_step_management.CrossTenantTests.test_system_identity_with_token_may_read_but_not_administer) ... ok
+test_unknown_user_is_denied (workflow.test_step_management.CrossTenantTests.test_unknown_user_is_denied) ... ok
+test_add_dependency_creates_the_link (workflow.test_step_management.DependencyTests.test_add_dependency_creates_the_link) ... ok
+test_adding_the_same_link_twice_keeps_one (workflow.test_step_management.DependencyTests.test_adding_the_same_link_twice_keeps_one) ... ok
+test_delete_dependency_removes_only_that_link (workflow.test_step_management.DependencyTests.test_delete_dependency_removes_only_that_link) ... ok
+test_delete_unknown_dependency_fails (workflow.test_step_management.DependencyTests.test_delete_unknown_dependency_fails) ... ok
+test_dependency_views (workflow.test_step_management.DependencyTests.test_dependency_views) ... ok
+test_diamond_shape_is_not_a_cycle (workflow.test_step_management.DependencyTests.test_diamond_shape_is_not_a_cycle) ... ok
+test_direct_and_transitive_cycles_are_rejected (workflow.test_step_management.DependencyTests.test_direct_and_transitive_cycles_are_rejected) ... ok
+test_self_dependency_is_rejected (workflow.test_step_management.DependencyTests.test_self_dependency_is_rejected) ... ok
+test_serialized_workflow_shows_blocking_links (workflow.test_step_management.DependencyTests.test_serialized_workflow_shows_blocking_links) ... ok
+test_steps_from_another_workflow_are_rejected (workflow.test_step_management.DependencyTests.test_steps_from_another_workflow_are_rejected) ... ok
+test_unknown_step_is_rejected (workflow.test_step_management.DependencyTests.test_unknown_step_is_rejected) ... ok
+test_delete_from_finished_workflow_fails (workflow.test_step_management.StepManagementTests.test_delete_from_finished_workflow_fails) ... ok
+test_delete_last_step_keeps_the_others_unchanged (workflow.test_step_management.StepManagementTests.test_delete_last_step_keeps_the_others_unchanged) ... ok
+test_delete_removes_dependencies_of_the_step (workflow.test_step_management.StepManagementTests.test_delete_removes_dependencies_of_the_step) ... ok
+test_delete_renumbers_the_remaining_steps (workflow.test_step_management.StepManagementTests.test_delete_renumbers_the_remaining_steps) ... ok
+test_delete_unknown_step_fails (workflow.test_step_management.StepManagementTests.test_delete_unknown_step_fails) ... ok
+test_delete_view_reports_signing_step_as_bad_request (workflow.test_step_management.StepManagementTests.test_delete_view_reports_signing_step_as_bad_request) ... ok
+test_insert_at_the_end_leaves_existing_steps (workflow.test_step_management.StepManagementTests.test_insert_at_the_end_leaves_existing_steps) ... ok
+test_insert_at_the_front_shifts_every_step (workflow.test_step_management.StepManagementTests.test_insert_at_the_front_shifts_every_step) ... ok
+test_insert_does_not_touch_other_workflows (workflow.test_step_management.StepManagementTests.test_insert_does_not_touch_other_workflows) ... ok
+test_insert_in_the_middle_shifts_later_steps_down (workflow.test_step_management.StepManagementTests.test_insert_in_the_middle_shifts_later_steps_down) ... ok
+test_insert_into_finished_workflow_fails (workflow.test_step_management.StepManagementTests.test_insert_into_finished_workflow_fails) ... ok
+test_insert_into_unknown_workflow_fails (workflow.test_step_management.StepManagementTests.test_insert_into_unknown_workflow_fails) ... ok
+test_insert_view_returns_the_created_step (workflow.test_step_management.StepManagementTests.test_insert_view_returns_the_created_step) ... ok
+test_insert_view_validates_input_and_method (workflow.test_step_management.StepManagementTests.test_insert_view_validates_input_and_method) ... ok
+test_signing_step_cannot_be_deleted_and_orders_stay (workflow.test_step_management.StepManagementTests.test_signing_step_cannot_be_deleted_and_orders_stay) ... ok
+test_update_role_changes_only_that_step (workflow.test_step_management.StepManagementTests.test_update_role_changes_only_that_step) ... ok
+test_update_role_of_unknown_step_fails (workflow.test_step_management.StepManagementTests.test_update_role_of_unknown_step_fails) ... ok
+test_update_role_view (workflow.test_step_management.StepManagementTests.test_update_role_view) ... ok
+test_a_blocked_step_is_a_bad_request_and_unlinking_frees_it (workflow.test_step_order.StepOrderTests.test_a_blocked_step_is_a_bad_request_and_unlinking_frees_it) ... ok
+test_a_longer_cycle_is_refused_too (workflow.test_step_order.StepOrderTests.test_a_longer_cycle_is_refused_too) ... ok
+test_a_missing_step_is_not_found (workflow.test_step_order.StepOrderTests.test_a_missing_step_is_not_found) ... ok
+test_an_unknown_user_or_company_lists_no_workflow (workflow.test_step_order.StepOrderTests.test_an_unknown_user_or_company_lists_no_workflow) ... ok
+test_links_cannot_form_a_cycle_or_point_at_themselves (workflow.test_step_order.StepOrderTests.test_links_cannot_form_a_cycle_or_point_at_themselves) ... ok
+test_a_step_that_does_not_exist_is_not_found (workflow.test_tenant_guard.WorkflowTenantTests.test_a_step_that_does_not_exist_is_not_found) ... ok
+test_anonymous_request_is_denied (workflow.test_tenant_guard.WorkflowTenantTests.test_anonymous_request_is_denied) ... ok
+test_body_cannot_choose_user_company_or_manager_privilege (workflow.test_tenant_guard.WorkflowTenantTests.test_body_cannot_choose_user_company_or_manager_privilege) ... ok
+test_database_failure_does_not_return_other_companies_workflows (workflow.test_tenant_guard.WorkflowTenantTests.test_database_failure_does_not_return_other_companies_workflows) ... ok
+test_foreign_company_version_is_denied (workflow.test_tenant_guard.WorkflowTenantTests.test_foreign_company_version_is_denied) ... ok
+test_inactive_user_is_denied (workflow.test_tenant_guard.WorkflowTenantTests.test_inactive_user_is_denied) ... ok
+test_system_jwt_without_service_token_is_denied (workflow.test_tenant_guard.WorkflowTenantTests.test_system_jwt_without_service_token_is_denied) ... ok
+
+----------------------------------------------------------------------
+Ran 72 tests in 0.286s
+
+OK
+Destroying test database for alias 'default' ('file:memorydb_default?mode=memory&cache=shared')...
+Destroying test database for alias 'contract_db' ('file:memorydb_contract_db?mode=memory&cache=shared')...

@@ -1,0 +1,14 @@
+Commit b834e8b, nhánh NoOCR(LayoutM+SuryaTable), 03/12/2026. SQLite trong bộ nhớ (settings sqlite_test.py: bảng tạo từ model, không chạy migration).
+Lệnh: PYTHONPATH=<thư mục chứa sqlite_test.py> DJANGO_SETTINGS_MODULE=sqlite_test python manage.py test <gói> --noinput
+contract.contracts | Ran 92 tests | OK
+ai.ai_summary | Ran 82 tests | OK (skipped=1: test_scanned_pages_are_ocred cần Tesseract)
+ai.ai_extract.tests.test_summary_job/_lab/_limits | Ran 78 tests | OK
+contract.accounts | Ran 50 tests | OK (expected failures=1: test_token_login_error_status_user_should_be_rejected)
+contract.approvals | Ran 36 tests | OK
+workflow_service (config.test_settings) | Ran 72 tests | OK
+contract.core shared | Ran 96 tests | OK
+contract.administration | Ran 39 tests | OK
+blockchain.ledger | Ran 70 tests | OK (skipped=2)
+ai.evaluation | Ran 24 tests | FAILED (errors=1)
+ai.analysis | Ran 52 tests | FAILED (errors=3)
+Toàn bộ ứng dụng web (sqlite_full.txt): Ran 1392 tests | FAILED (failures=1, errors=26, skipped=12, expected failures=1); 27 ca hỏng đều ở ai.ai_extract, ai.analysis, ai.evaluation.

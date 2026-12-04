@@ -1,0 +1,19 @@
+﻿Found 118 test(s).
+Creating test database for alias 'default'...
+Creating test database for alias 'contract_db'...
+System check identified no issues (0 silenced).
+.F....................................................................................................................
+======================================================================
+FAIL: test_token_of_a_real_user_attaches_that_user (shared.tests.test_jwt_middleware.MainWebMiddlewareTests.test_token_of_a_real_user_attaches_that_user)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/app/shared/tests/test_jwt_middleware.py", line 223, in test_token_of_a_real_user_attaches_that_user
+    self.assertEqual(request.user, user)
+AssertionError: <shared.jwt_middleware.JWTMiddleware.__cal[49 chars]aa90> != <User: erin>
+
+----------------------------------------------------------------------
+Ran 118 tests in 1.159s
+
+FAILED (failures=1)
+Destroying test database for alias 'default'...
+Destroying test database for alias 'contract_db'...
