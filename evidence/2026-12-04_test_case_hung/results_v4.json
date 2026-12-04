@@ -1,0 +1,440 @@
+{
+ "results": [
+  {
+   "name": "chuẩn bị: hợp đồng lao động HD-2026-090",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "2.1 danh sách ban đầu có 3 hợp đồng",
+   "ok": true,
+   "detail": "['HD-2026-090', 'HD-2026-081', 'HD-2026-095']"
+  },
+  {
+   "name": "2.1 ô tóm tắt ngay được chọn sẵn",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.1 không có file lẫn nội dung bị từ chối",
+   "ok": true,
+   "detail": "Hãy tải file hợp đồng lên hoặc dán nội dung hợp đồng."
+  },
+  {
+   "name": "2.1 (6a) ngày kết thúc trước ngày bắt đầu",
+   "ok": true,
+   "detail": "Ngày kết thúc phải sau ngày bắt đầu."
+  },
+  {
+   "name": "2.1 tải hợp đồng lên thành công",
+   "ok": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "name": "2.1 hợp đồng mới đứng đầu, đủ 4 hợp đồng",
+   "ok": true,
+   "detail": "['HD-2026-099', 'HD-2026-090', 'HD-2026-081', 'HD-2026-095']"
+  },
+  {
+   "name": "2.1 trạng thái Bản nháp",
+   "ok": true,
+   "detail": "HD-2026-099 · BẢN NHÁP · Hợp đồng cung cấp dịch vụ · 150.000.000 đ · Chưa phân tích rủi ro · Đang chờ tóm tắt · Còn 27 ngày"
+  },
+  {
+   "name": "2.1 (6b mã trùng) báo lỗi và không tạo hợp đồng",
+   "ok": true,
+   "detail": "Mã hợp đồng \"HD-2026-099\" đã tồn tại. Hãy dùng mã khác."
+  },
+  {
+   "name": "2.1 (6c sai loại file) báo lỗi và không tạo hợp đồng",
+   "ok": true,
+   "detail": "Không nhận loại file \".exe\". Hãy tải PDF, DOCX, DOC, TXT hoặc ảnh."
+  },
+  {
+   "name": "2.1 (6c nội dung không phải PDF) báo lỗi và không tạo hợp đồng",
+   "ok": true,
+   "detail": "Nội dung file gia.pdf không phải PDF."
+  },
+  {
+   "name": "2.2 thành viên không thấy nút Tải hợp đồng lên",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.2 thẻ hiện mã, trạng thái, tiêu đề, giá trị, rủi ro",
+   "ok": true,
+   "detail": "HD-2026-099 · BẢN NHÁP · Hợp đồng cung cấp dịch vụ · 150.000.000 đ · Chưa phân tích rủi ro · Đang chờ tóm tắt · Còn 27 ngày"
+  },
+  {
+   "name": "2.2 thẻ hiện trạng thái tóm tắt",
+   "ok": true,
+   "detail": "HD-2026-099 · BẢN NHÁP · Hợp đồng cung cấp dịch vụ · 150.000.000 đ · Chưa phân tích rủi ro · Đang chờ tóm tắt · Còn 27 ngày"
+  },
+  {
+   "name": "2.2 tìm \"099\" còn 1/4",
+   "ok": true,
+   "detail": "1 / 4 hợp đồng"
+  },
+  {
+   "name": "2.2 (4a) không có kết quả",
+   "ok": true,
+   "detail": "Không có hợp đồng nào khớp với tìm kiếm và bộ lọc.  Xóa tìm kiếm và bộ lọc"
+  },
+  {
+   "name": "2.2 xóa từ khóa hiện lại đủ 4",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.2 bấm thẻ mở khung chi tiết bên phải (có loại, thời hạn)",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.2 Mở trang đầy đủ sang trang chi tiết",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.2 thành viên không thấy nút Sửa/Xóa",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.2 thành viên không thấy nút New Version",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.2 tab Tóm tắt đứng đầu",
+   "ok": true,
+   "detail": "['Tóm tắt', 'Risk Analysis', 'Clauses & Entities', 'Hỏi đáp']"
+  },
+  {
+   "name": "2.2 lịch sử có \"Tạo hợp đồng\"",
+   "ok": true,
+   "detail": "Tạo hợp đồng · HD-2026-099 · ui_quanli · 09:07 04/12/2026"
+  },
+  {
+   "name": "2.2 (6b) hợp đồng không tồn tại trả 404",
+   "ok": true,
+   "detail": "404"
+  },
+  {
+   "name": "2.2 phiên bản không thuộc hợp đồng trả 404",
+   "ok": true,
+   "detail": "404"
+  },
+  {
+   "name": "2.2 ?upload=1 không mở form cho thành viên",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.1 (TH-12) máy chủ từ chối thành viên tạo hợp đồng",
+   "ok": true,
+   "detail": "{'status': 403, 'text': '{\"error\": \"Permission Denied: Only Managers can create contracts.\"}'}"
+  },
+  {
+   "name": "2.2 (6a) công ty khác không xem được nội dung",
+   "ok": true,
+   "detail": "Access Denied  Your account does not have permission to view this contract. You can only open contracts that belong to your own company.  Go to Identity Registr"
+  },
+  {
+   "name": "2.2 (6a) trang không có quyền trả HTTP 403",
+   "ok": true,
+   "detail": "HTTP 403"
+  },
+  {
+   "name": "2.1 tóm tắt nền chạy xong với model thật",
+   "ok": true,
+   "detail": "state=done, model=Qwen/Qwen3-8B-AWQ, nhãn=Đã có tóm tắt, error="
+  },
+  {
+   "name": "2.3 quản lí thấy nút New Version",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.3 lỗi trích xuất không lộ địa chỉ nội bộ",
+   "ok": true,
+   "detail": "Trích xuất chưa hoàn tất. Quản trị viên có thể xem lỗi và trích xuất lại ở trang quản trị. 70%"
+  },
+  {
+   "name": "2.3 (5a) không đổi gì",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.3 (6a) để trống tiêu đề bị chặn",
+   "ok": true,
+   "detail": "Cần nhập mã hợp đồng và tiêu đề."
+  },
+  {
+   "name": "2.3 gợi ý đọc được từ PDF",
+   "ok": true,
+   "detail": "Đã điền 0 ô trống và đề xuất 4 giá trị khác với hiện tại. Hãy kiểm tra rồi mới lưu. | ['Văn bản ghi: Cung cấp dịch vụ Dùng giá trị này', 'Văn bản ghi: HỢP ĐỒNG CUNG CẤP DỊCH VỤ Dùng giá trị này', 'Văn bản ghi: 30/06/2027 Dùng giá trị này', 'Văn bản ghi: 180.000.000 đ Dùng giá trị này']"
+  },
+  {
+   "name": "2.3 lưu thành công",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "2.3 thông báo Đã lưu thay đổi",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.3 lưu đúng 2 trường",
+   "ok": true,
+   "detail": "[{'field': 'end_date', 'label': 'Ngày kết thúc', 'before': '2026-12-31', 'after': '2027-06-30'}, {'field': 'contract_value', 'label': 'Giá trị', 'before': '150000000.00', 'after': '180000000.00'}]"
+  },
+  {
+   "name": "2.3 lịch sử có giá trị trước và sau",
+   "ok": true,
+   "detail": "Sửa thông tin ui_quanli · 09:08 04/12/2026 Ngày kết thúc: 2026-12-31 → 2027-06-30 Giá trị: 150000000.00 → 180000000.00 Tạo hợp đồng HD-2026-099 ui_quanli · 09:07 04/12/2026"
+  },
+  {
+   "name": "2.5 chuẩn bị: hợp đồng không chọn tóm tắt ngay",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "lỗi 1: bắt đầu tóm tắt khi chưa có text trong DB",
+   "ok": true,
+   "detail": "has_text=False"
+  },
+  {
+   "name": "2.5 trạng thái đầu là Chưa tóm tắt",
+   "ok": true,
+   "detail": "Chưa tóm tắt"
+  },
+  {
+   "name": "2.5 độ dài có đủ 3 lựa chọn",
+   "ok": true,
+   "detail": "['Chi tiết', 'Ngắn', '1 câu']"
+  },
+  {
+   "name": "2.5 hiện trạng thái đang chạy và khóa nút",
+   "ok": true,
+   "detail": "Đang tóm tắt… 2s"
+  },
+  {
+   "name": "2.5 tóm tắt xong bằng model thật",
+   "ok": true,
+   "detail": "18.3s (từ lúc bấm) | ['Qwen/Qwen3-8B-AWQ · 17.6s'] | []"
+  },
+  {
+   "name": "2.5 đúng giá trị hợp đồng trong văn bản",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.5 khung tóm tắt không hiện chữ \"null\"",
+   "ok": true,
+   "detail": "0 dòng \"null\""
+  },
+  {
+   "name": "2.5 có ngày quan trọng",
+   "ok": true,
+   "detail": "['Bắt đầu / hiệu lực\\n1/1/2026', 'Kết thúc\\n31/12/2026\\ncòn 27 ngày']"
+  },
+  {
+   "name": "2.5 hợp đồng dịch vụ không có danh mục bắt buộc",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "lỗi 1: text trích xuất đã có mà bản tóm tắt không bị coi là cũ",
+   "ok": true,
+   "detail": "has_text=True, stale=False, nhãn=Đã có tóm tắt, nguồn=file"
+  },
+  {
+   "name": "2.5 thành viên không thấy nút Tóm tắt lại",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.5 bấm trích dẫn mở điều khoản gốc",
+   "ok": true,
+   "detail": "Điều 5 Đóng Điều 5. Giá trị hợp đồng và phương thức thanh toán  5.1. Tổng giá trị hợp đồng là 150.000.000 đồng.  5.2. Bên A thanh toán cho Bên B theo quý bằng chuyển khoản."
+  },
+  {
+   "name": "2.5 tải được file Word đúng tên",
+   "ok": true,
+   "detail": "tom-tat-HD-2026-100-v1.docx, 922 ký tự"
+  },
+  {
+   "name": "2.5 tải lại trang vẫn còn bản tóm tắt",
+   "ok": true,
+   "detail": "Đã có tóm tắt"
+  },
+  {
+   "name": "2.5 (3a) quản lí được hỏi xác nhận",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.5 (3a) đang chạy lại",
+   "ok": true,
+   "detail": "Đang tóm tắt… 2s"
+  },
+  {
+   "name": "2.5 (3a) tóm tắt lại xong",
+   "ok": true,
+   "detail": "17.7s | []"
+  },
+  {
+   "name": "2.5 (3a) bản trước chỉ được giữ khi nội dung đổi",
+   "ok": true,
+   "detail": "nội dung đổi=True, hiện bản trước=True"
+  },
+  {
+   "name": "2.5 lao động: trạng thái đầu là Chưa tóm tắt",
+   "ok": true,
+   "detail": "Chưa tóm tắt"
+  },
+  {
+   "name": "2.5 lao động: đang chạy",
+   "ok": true,
+   "detail": "Đang tóm tắt… 2s"
+  },
+  {
+   "name": "2.5 lao động: xong bằng model thật, không từ cache",
+   "ok": true,
+   "detail": "18.8s từ lúc bấm | ['Qwen/Qwen3-8B-AWQ · 18.3s'] | []"
+  },
+  {
+   "name": "2.5 lao động: đúng mức lương",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.5 lao động: có danh mục nội dung bắt buộc",
+   "ok": true,
+   "detail": "['Thiếu 4/10 nội dung bắt buộc · Điều 21 khoản 1 BLLĐ 2019, đối chiếu theo từ khóa\\n✓ thông tin người sử dụng lao động và người giao kết: có (Điều 1, Phần mở đầu)\\n◐ thông tin người lao động: thiếu một phần (Phần mở đầu) — thiếu nơi cư trú, số CCCD/CMND/hộ chiếu\\n✓ công việc và địa điểm làm việc: có (Điều 1)\\n✓ thời hạn hợp đồng lao động: có (Điều 2)\\n✓ tiền lương: có (Điều 3)\\n✗ chế độ nâng bậc, "
+  },
+  {
+   "name": "2.5 lao động: không hiện chữ \"null\"",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.5 lao động: có ngày quan trọng",
+   "ok": true,
+   "detail": "['Bắt đầu / hiệu lực\\n1/3/2026', 'Kết thúc\\n28/2/2027\\ntính từ thời hạn\\ncòn 86 ngày', 'Báo trước 30 ngày khi chấm dứt']"
+  },
+  {
+   "name": "2.5 lao động: trích dẫn mở điều khoản gốc",
+   "ok": true,
+   "detail": "Điều 6 Đóng Điều 6. Quyền và nghĩa vụ của người lao động  Người lao động được hưởng phụ cấp ăn trưa 730.000 đồng/tháng và 12 ngày nghỉ phép năm.  Người lao động phải giữ bí mật thông tin của công ty."
+  },
+  {
+   "name": "2.5 lao động: Word đúng góc nhìn và độ dài",
+   "ok": true,
+   "detail": "tom-tat-HD-2026-090-v1.docx | Tóm tắt hợp đồng HD-2026-090\nHợp đồng lao động – Nguyễn Văn B · phiên bản 1 · góc nhìn người lao động, bản ngắn, có giải thích thuật ngữ\nCông việc của bạn: làm kế toán\nLương của bạn: 15.000.000 đồng/t"
+  },
+  {
+   "name": "2.4 hộp xác nhận chọn sẵn nút Hủy",
+   "ok": true,
+   "detail": "Hủy"
+  },
+  {
+   "name": "2.4 (3a) Esc đóng hộp, không xóa",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.4 xóa thành công",
+   "ok": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "name": "2.4 về danh sách, có thông báo Hoàn tác",
+   "ok": true,
+   "detail": "Đã xóa hợp đồng HD-2026-099. Hoàn tác ×"
+  },
+  {
+   "name": "2.4 hợp đồng biến mất khỏi danh sách",
+   "ok": true,
+   "detail": "['HD-2026-100', 'HD-2026-090', 'HD-2026-081', 'HD-2026-095']"
+  },
+  {
+   "name": "2.4 (4b) Hoàn tác khôi phục hợp đồng",
+   "ok": true,
+   "detail": "Đã khôi phục. ×"
+  },
+  {
+   "name": "2.4 xóa lần hai",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "2.4 mở lại hợp đồng đã xóa trả 404",
+   "ok": true,
+   "detail": "404"
+  },
+  {
+   "name": "2.4 dùng lại được mã của hợp đồng đã xóa",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "2.4 ô xác nhận xóa vĩnh viễn ẩn khi mở thùng rác",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.4 bấm Xóa vĩnh viễn mới hiện ô xác nhận",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.4 nhập sai mã thì không xóa vĩnh viễn",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.4 bấm lại thì ô xác nhận ẩn đi",
+   "ok": true,
+   "detail": ""
+  },
+  {
+   "name": "2.4 (4c) yêu cầu mã mới",
+   "ok": true,
+   "detail": "gợi ý: HD-2026-099-KP"
+  },
+  {
+   "name": "2.4 (4c) khôi phục với mã mới",
+   "ok": true,
+   "detail": "Đã khôi phục hợp đồng HD-2026-099-KP. ×"
+  },
+  {
+   "name": "2.5 (4b) chuẩn bị: tải lên file 26 MB",
+   "ok": true,
+   "detail": "200"
+  },
+  {
+   "name": "2.5 (4b) file trên 25 MB báo lỗi 413, không tạo lượt chạy",
+   "ok": true,
+   "detail": "HTTP 413 | File file-lon_ICjWxZa.pdf vượt quá 25 MB. | status=None"
+  },
+  {
+   "name": "2.5 (4b) quá 10 lượt một phút báo lỗi 429",
+   "ok": true,
+   "detail": "lượt 10: Bạn gửi quá nhiều yêu cầu. Hãy thử lại sau 8 giây."
+  }
+ ],
+ "problems": [
+  "[ui_quanli] HTTP 400 POST /api/contracts/",
+  "[ui_quanli] HTTP 400 POST /api/contracts/",
+  "[ui_quanli] HTTP 400 POST /api/contracts/",
+  "[ui_thanhvien] HTTP 404 GET /contracts/99999999/",
+  "[ui_thanhvien] HTTP 404 GET /contracts/104/?version_id=99999999",
+  "[ui_thanhvien] HTTP 403 POST /api/contracts/",
+  "[ui_quanli_b] HTTP 403 GET /contracts/104/",
+  "[ui_quanli] HTTP 413 POST /api/ai/contracts/108/summarize/",
+  "[ui_thanhvien] HTTP 429 POST /api/ai/contracts/103/summarize/"
+ ]
+}

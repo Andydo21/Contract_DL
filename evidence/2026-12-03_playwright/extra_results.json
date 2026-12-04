@@ -1,0 +1,82 @@
+[
+ {
+  "name": "danh sách hợp đồng của công ty thử",
+  "ok": true,
+  "detail": "['HD-2026-090', 'HD-2026-099', 'HD-2026-099-KP', 'HD-2026-100', 'HD-2026-103', 'HD-2026-201', 'HD-2026-202', 'HD-2026-411', 'HD-2026-413']"
+ },
+ {
+  "name": "Summary Lab: quản lý thường nhận 403 (không phải 500)",
+  "ok": true,
+  "detail": "403"
+ },
+ {
+  "name": "job tóm tắt hàng loạt: tạo được job",
+  "ok": true,
+  "detail": "202 {\"success\": true, \"job\": {\"id\": \"20a8a730a7c842b3af8b9ff7bdfc4602\", \"mode\": \"summary\", \"status\": \"waiting\", \"items\": [{\"contract_id\": 85, \"title\": \"H\\u1ee3p \\u0"
+ },
+ {
+  "name": "job tóm tắt hàng loạt: chạy xong, không lỗi import",
+  "ok": true,
+  "detail": "complete | "
+ },
+ {
+  "name": "job tóm tắt hàng loạt: lỗi (nếu có) là do mô hình tắt",
+  "ok": true,
+  "detail": ""
+ },
+ {
+  "name": "GET /api/ai/summaries/overview/ → 200",
+  "ok": true,
+  "detail": "200 application/json"
+ },
+ {
+  "name": "GET /api/ai/contracts/85/summary/ → 200",
+  "ok": true,
+  "detail": "200 application/json"
+ },
+ {
+  "name": "GET /api/ai/contracts/85/summary/sections/ → 200",
+  "ok": true,
+  "detail": "200 application/json"
+ },
+ {
+  "name": "GET /api/ai/contracts/85/summary/suggest/ → 200",
+  "ok": true,
+  "detail": "200 application/json"
+ },
+ {
+  "name": "GET /api/ai/contracts/85/summary/export/ → 200",
+  "ok": true,
+  "detail": "200 application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+ },
+ {
+  "name": "GET /api/ai/summary-lab/health/ → 200",
+  "ok": true,
+  "detail": "200 application/json"
+ },
+ {
+  "name": "GET /api/contracts/85/history/ → 200",
+  "ok": true,
+  "detail": "200 application/json"
+ },
+ {
+  "name": "GET /api/contracts/trash/ → 200",
+  "ok": true,
+  "detail": "200 application/json"
+ },
+ {
+  "name": "health không lộ địa chỉ server mô hình cho quản lý",
+  "ok": true,
+  "detail": "['analysis_version', 'llm_connected', 'model', 'ocr_available', 'status']"
+ },
+ {
+  "name": "tổng quan có nhãn cho hợp đồng",
+  "ok": true,
+  "detail": "['88', '85', '89', '86', '90']"
+ },
+ {
+  "name": "dashboard và trang chi tiết không có lỗi JS",
+  "ok": true,
+  "detail": "[]"
+ }
+]

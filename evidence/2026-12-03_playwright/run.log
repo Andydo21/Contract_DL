@@ -1,0 +1,164 @@
+Edge 158.0.4370.45
+PASS chuẩn bị: hợp đồng lao động HD-2026-090 | 200
+
+=== 2.1 Thêm hợp đồng
+FAIL 2.1 danh sách ban đầu có 3 hợp đồng | ['HD-2026-090']
+PASS 2.1 ô tóm tắt ngay được chọn sẵn
+PASS 2.1 không có file lẫn nội dung bị từ chối | Hãy tải file hợp đồng lên hoặc dán nội dung hợp đồng.
+PASS 2.1 (6a) ngày kết thúc trước ngày bắt đầu | Ngày kết thúc phải sau ngày bắt đầu.
+PASS 2.1 tải hợp đồng lên thành công | HTTP 200
+FAIL 2.1 hợp đồng mới đứng đầu, đủ 4 hợp đồng | ['HD-2026-099', 'HD-2026-090']
+PASS 2.1 trạng thái Bản nháp | HD-2026-099 · BẢN NHÁP · Hợp đồng cung cấp dịch vụ · 150.000.000 đ · Chưa phân tích rủi ro · Đang chờ tóm tắt · Còn 28 ngày
+
+=== 2.1b Ngoại lệ khi thêm
+PASS 2.1 (6b mã trùng) báo lỗi và không tạo hợp đồng | Mã hợp đồng "HD-2026-099" đã tồn tại. Hãy dùng mã khác.
+PASS 2.1 (6c sai loại file) báo lỗi và không tạo hợp đồng | Không nhận loại file ".exe". Hãy tải PDF, DOCX, DOC, TXT hoặc ảnh.
+PASS 2.1 (6c nội dung không phải PDF) báo lỗi và không tạo hợp đồng | Nội dung file gia.pdf không phải PDF.
+
+=== 2.2 Xem hợp đồng
+PASS 2.2 thành viên không thấy nút Tải hợp đồng lên
+PASS 2.2 thẻ hiện mã, trạng thái, tiêu đề, giá trị, rủi ro | HD-2026-099 · BẢN NHÁP · Hợp đồng cung cấp dịch vụ · 150.000.000 đ · Chưa phân tích rủi ro · Đang chờ tóm tắt · Còn 28 ngày
+PASS 2.2 thẻ hiện trạng thái tóm tắt | HD-2026-099 · BẢN NHÁP · Hợp đồng cung cấp dịch vụ · 150.000.000 đ · Chưa phân tích rủi ro · Đang chờ tóm tắt · Còn 28 ngày
+FAIL 2.2 tìm "099" còn 1/4 | 1 / 2 hợp đồng
+PASS 2.2 (4a) không có kết quả | Không có hợp đồng nào khớp với tìm kiếm và bộ lọc.  Xóa tìm kiếm và bộ lọc
+FAIL 2.2 xóa từ khóa hiện lại đủ 4
+PASS 2.2 bấm thẻ mở khung chi tiết bên phải (có loại, thời hạn)
+PASS 2.2 Mở trang đầy đủ sang trang chi tiết
+PASS 2.2 thành viên không thấy nút Sửa/Xóa
+PASS 2.2 thành viên không thấy nút New Version
+PASS 2.2 tab Tóm tắt đứng đầu | ['Tóm tắt', 'Risk Analysis', 'Clauses & Entities', 'Hỏi đáp']
+PASS 2.2 lịch sử có "Tạo hợp đồng" | Tạo hợp đồng · HD-2026-099 · ui_quanli · 17:34 03/12/2026
+PASS 2.2 (6b) hợp đồng không tồn tại trả 404 | 404
+PASS 2.2 phiên bản không thuộc hợp đồng trả 404 | 404
+
+=== 2.2c Thành viên tự gửi yêu cầu tạo hợp đồng
+PASS 2.2 ?upload=1 không mở form cho thành viên
+PASS 2.1 (TH-12) máy chủ từ chối thành viên tạo hợp đồng | {'status': 403, 'text': '{"error": "Permission Denied: Only Managers can create contracts."}'}
+
+=== 2.2b Công ty khác
+PASS 2.2 (6a) công ty khác không xem được nội dung | Access Denied  Your account does not have permission to view contracts. Only staff members with the MANAGER role are authorized to access contract documents and
+PASS 2.2 (6a) trang không có quyền trả HTTP 403 | HTTP 403
+
+=== 2.1c Tóm tắt nền sau khi tải lên
+PASS 2.1 tóm tắt nền chạy xong với model thật | state=done, model=Qwen/Qwen3-8B-AWQ, nhãn=Đã có tóm tắt, error=
+
+=== 2.3 Sửa thông tin
+PASS 2.3 quản lí thấy nút New Version
+PASS 2.3 lỗi trích xuất không lộ địa chỉ nội bộ | Trích xuất chưa hoàn tất. Quản trị viên có thể xem lỗi và trích xuất lại ở trang quản trị. 70%
+PASS 2.3 (5a) không đổi gì
+PASS 2.3 (6a) để trống tiêu đề bị chặn | Cần nhập mã hợp đồng và tiêu đề.
+PASS 2.3 gợi ý đọc được từ PDF | Đã điền 0 ô trống và đề xuất 4 giá trị khác với hiện tại. Hãy kiểm tra rồi mới lưu. | ['Văn bản ghi: Cung cấp dịch vụ Dùng giá trị này', 'Văn bản ghi: HỢP ĐỒNG CUNG CẤP DỊCH VỤ Dùng giá trị này', 'Văn bản ghi: 30/06/2027 Dùng giá trị này', 'Văn bản ghi: 180.00
+PASS 2.3 lưu thành công | 200
+PASS 2.3 thông báo Đã lưu thay đổi
+PASS 2.3 lưu đúng 2 trường | [{'field': 'end_date', 'label': 'Ngày kết thúc', 'before': '2026-12-31', 'after': '2027-06-30'}, {'field': 'contract_value', 'label': 'Giá trị', 'before': '150000000.00', 'after': '180000000.00'}]
+PASS 2.3 lịch sử có giá trị trước và sau | Sửa thông tin ui_quanli · 17:35 03/12/2026 Ngày kết thúc: 2026-12-31 → 2027-06-30 Giá trị: 150000000.00 → 180000000.00 Tạo hợp đồng HD-2026-099 ui_quanli · 17:34 03/12/2026
+PASS 2.5 chuẩn bị: hợp đồng không chọn tóm tắt ngay | 200
+
+=== 2.5 Tóm tắt hợp đồng
+PASS lỗi 1: bắt đầu tóm tắt khi chưa có text trong DB | has_text=False
+PASS 2.5 trạng thái đầu là Chưa tóm tắt | Chưa tóm tắt
+PASS 2.5 độ dài có đủ 3 lựa chọn | ['Chi tiết', 'Ngắn', '1 câu']
+PASS 2.5 hiện trạng thái đang chạy và khóa nút | Đang tóm tắt… 2s
+PASS 2.5 tóm tắt xong bằng model thật | 17.3s (từ lúc bấm) | ['Qwen/Qwen3-8B-AWQ · 17.0s'] | []
+--- bản tóm tắt ---
+Loại hợp đồng: Hợp đồng dịch vụ
+Các bên:
+  • Bên A: Công ty TNHH Minh An
+  • Bên B: Công ty Cổ phần Công nghệ Sao Việt
+Mục đích/đối tượng: Bảo trì hệ thống phần mềm
+Giá trị hợp đồng: 150.000.000 đồng
+Thời hạn: 01/01/2026 đến 31/12/2026
+Hiệu lực: 01/01/2026
+Thanh toán:
+  • Tổng giá trị hợp đồng là 150.000.000 đồng (Điều 5)
+  • Bên A thanh toán cho Bên B theo quý bằng chuyển khoản (Điều 5)
+Nghĩa vụ:
+  • Bên A: Cung cấp thông tin cần thiết (Điều 4)
+  • Bên B: Bảo mật thông tin của Bên A (Điều 4)
+Phạt vi phạm (nghĩa là: khoản tiền bên vi phạm phải trả theo mức đã thỏa thuận trong hợp đồng) / bồi thường:
+  • Bên vi phạm chịu phạt vi phạm bằng 8% giá trị phần nghĩa vụ bị vi phạm (Điều 6)
+-------------------
+PASS 2.5 đúng giá trị hợp đồng trong văn bản
+PASS 2.5 khung tóm tắt không hiện chữ "null" | 0 dòng "null"
+PASS 2.5 có ngày quan trọng | ['Bắt đầu / hiệu lực\n1/1/2026', 'Kết thúc\n31/12/2026\ncòn 28 ngày']
+PASS 2.5 hợp đồng dịch vụ không có danh mục bắt buộc
+PASS lỗi 1: text trích xuất đã có mà bản tóm tắt không bị coi là cũ | has_text=True, stale=False, nhãn=Đã có tóm tắt, nguồn=file
+PASS 2.5 thành viên không thấy nút Tóm tắt lại
+PASS 2.5 bấm trích dẫn mở điều khoản gốc | Điều 5 Đóng Điều 5. Giá trị hợp đồng và phương thức thanh toán  5.1. Tổng giá trị hợp đồng là 150.000.000 đồng.  5.2. Bên A thanh toán cho Bên B theo quý bằng chuyển khoản.
+PASS 2.5 tải được file Word đúng tên | tom-tat-HD-2026-100-v1.docx, 922 ký tự
+PASS 2.5 tải lại trang vẫn còn bản tóm tắt | Đã có tóm tắt
+
+=== 2.5b Quản lí tóm tắt lại
+PASS 2.5 (3a) quản lí được hỏi xác nhận
+PASS 2.5 (3a) đang chạy lại | Đang tóm tắt… 2s
+PASS 2.5 (3a) tóm tắt lại xong | 16.7s | []
+PASS 2.5 (3a) bản trước chỉ được giữ khi nội dung đổi | nội dung đổi=True, hiện bản trước=True
+
+=== 2.5c Hợp đồng lao động, góc nhìn người lao động
+PASS 2.5 lao động: trạng thái đầu là Chưa tóm tắt | Chưa tóm tắt
+PASS 2.5 lao động: đang chạy | Đang tóm tắt… 2s
+PASS 2.5 lao động: xong bằng model thật, không từ cache | 16.7s từ lúc bấm | ['Qwen/Qwen3-8B-AWQ · 16.2s'] | []
+--- tóm tắt lao động ---
+Công việc của bạn: làm kế toán
+Lương của bạn: 15.000.000 đồng/tháng
+Bạn được hưởng:
+  • được hưởng phụ cấp (nghĩa là: khoản tiền trả thêm ngoài lương chính) ăn trưa 730.000 đồng/tháng (Điều 6)
+  • được 12 ngày nghỉ phép năm (nghĩa là: ngày nghỉ vẫn được hưởng lương) (Điều 6)
+Thời giờ làm việc: làm việc 8 giờ/ngày, 5 ngày/tuần, nghỉ thứ Bảy và Chủ nhật
+Bảo hiểm: đóng bảo hiểm xã hội (nghĩa là: bảo hiểm bắt buộc chi trả khi ốm đau, thai sản, tai nạn lao động, hưu trí), bảo hiểm y tế và bảo hiểm thất nghiệp (nghĩa là: bảo hiểm hỗ trợ tiền khi mất việc) theo quy định
+Bạn phải:
+  • người lao động: phải giữ bí mật thông tin của công ty (Điều 6)
+Thời hạn: 12 tháng
+Hiệu lực: 01/03/2026
+Khi chấm dứt hợp đồng:
+  • người lao động muốn chấm dứt hợp đồng phải báo trước ít nhất 30 ngày (Điều 7)
+Hợp đồng chưa ghi rõ (bạn nên hỏi lại):
+  • Thiếu nơi cư trú, số CCCD/CMND/hộ chiếu (thông tin người lao động)
+  • Không thấy nội dung về chế độ nâng bậc, nâng lương
+  • … và 2 nội dung khác (xem bản chi tiết)
+-------------------
+PASS 2.5 lao động: đúng mức lương
+PASS 2.5 lao động: có danh mục nội dung bắt buộc | ['Thiếu 4/10 nội dung bắt buộc · Điều 21 khoản 1 BLLĐ 2019, đối chiếu theo từ khóa\n✓ thông tin người sử dụng lao động và người giao kết: có (Điều 1, Phần mở đầu)\n◐ thông tin người lao động: thiếu một phần (Phần mở đầu) — thiếu nơi cư trú, số CCCD/CMND/hộ chi
+PASS 2.5 lao động: không hiện chữ "null"
+PASS 2.5 lao động: có ngày quan trọng | ['Bắt đầu / hiệu lực\n1/3/2026', 'Kết thúc\n28/2/2027\ntính từ thời hạn\ncòn 87 ngày', 'Báo trước 30 ngày khi chấm dứt']
+PASS 2.5 lao động: trích dẫn mở điều khoản gốc | Điều 6 Đóng Điều 6. Quyền và nghĩa vụ của người lao động  Người lao động được hưởng phụ cấp ăn trưa 730.000 đồng/tháng và 12 ngày nghỉ phép năm.  Người lao động phải giữ bí mật thông tin của công ty.
+PASS 2.5 lao động: Word đúng góc nhìn và độ dài | tom-tat-HD-2026-090-v1.docx | Tóm tắt hợp đồng HD-2026-090
+Hợp đồng lao động – Nguyễn Văn B · phiên bản 1 · góc nhìn người lao động, bản ngắn, có giải thích thuật ngữ
+Công việc của bạn: làm kế toán
+Lương của bạn: 15.000.000 đồng/t
+
+=== 2.4 Xóa và hoàn tác
+PASS 2.4 hộp xác nhận chọn sẵn nút Hủy | Hủy
+PASS 2.4 (3a) Esc đóng hộp, không xóa
+PASS 2.4 xóa thành công | HTTP 200
+PASS 2.4 về danh sách, có thông báo Hoàn tác | Đã xóa hợp đồng HD-2026-099. Hoàn tác ×
+PASS 2.4 hợp đồng biến mất khỏi danh sách | ['HD-2026-100', 'HD-2026-090']
+PASS 2.4 (4b) Hoàn tác khôi phục hợp đồng | Đã khôi phục. ×
+PASS 2.4 xóa lần hai | 200
+PASS 2.4 mở lại hợp đồng đã xóa trả 404 | 404
+
+=== 2.4b Khôi phục khi mã đã bị dùng
+PASS 2.4 dùng lại được mã của hợp đồng đã xóa | 200
+PASS 2.4 ô xác nhận xóa vĩnh viễn ẩn khi mở thùng rác
+PASS 2.4 bấm Xóa vĩnh viễn mới hiện ô xác nhận
+PASS 2.4 nhập sai mã thì không xóa vĩnh viễn
+PASS 2.4 bấm lại thì ô xác nhận ẩn đi
+PASS 2.4 (4c) yêu cầu mã mới | gợi ý: HD-2026-099-KP
+PASS 2.4 (4c) khôi phục với mã mới | Đã khôi phục hợp đồng HD-2026-099-KP. ×
+
+=== 2.5e File trên 25 MB
+PASS 2.5 (4b) chuẩn bị: tải lên file 26 MB | 200
+PASS 2.5 (4b) file trên 25 MB báo lỗi 413, không tạo lượt chạy | HTTP 413 | File file-lon_Zt91Eab.pdf vượt quá 25 MB. | status=None
+
+=== 2.5d Giới hạn 10 lượt mỗi phút
+PASS 2.5 (4b) quá 10 lượt một phút báo lỗi 429 | lượt 11: Bạn gửi quá nhiều yêu cầu. Hãy thử lại sau 23 giây.
+
+TỔNG 81/85 đạt
+--- lỗi JS / HTTP >= 400 (gồm cả lỗi cố ý tạo ra)
+3x [ui_quanli] HTTP 400 POST /api/contracts/
+1x [ui_thanhvien] HTTP 404 GET /contracts/99999999/
+1x [ui_thanhvien] HTTP 404 GET /contracts/86/?version_id=99999999
+1x [ui_thanhvien] HTTP 403 POST /api/contracts/
+1x [ui_quanli_b] HTTP 403 GET /contracts/86/
+1x [ui_quanli] HTTP 413 POST /api/ai/contracts/90/summarize/
+1x [ui_thanhvien] HTTP 429 POST /api/ai/contracts/85/summarize/

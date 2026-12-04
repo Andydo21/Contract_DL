@@ -1,0 +1,18 @@
+PASS danh sách hợp đồng của công ty thử | ['HD-2026-090', 'HD-2026-099', 'HD-2026-099-KP', 'HD-2026-100', 'HD-2026-103', 'HD-2026-201', 'HD-2026-202', 'HD-2026-411', 'HD-2026-413']
+PASS Summary Lab: quản lý thường nhận 403 (không phải 500) | 403
+PASS job tóm tắt hàng loạt: tạo được job | 202 {"success": true, "job": {"id": "20a8a730a7c842b3af8b9ff7bdfc4602", "mode": "summary", "status": "waiting", "items": [{"contract_id": 85, "title": "H\u1ee3p \u0
+PASS job tóm tắt hàng loạt: chạy xong, không lỗi import | complete | 
+PASS job tóm tắt hàng loạt: lỗi (nếu có) là do mô hình tắt
+PASS GET /api/ai/summaries/overview/ → 200 | 200 application/json
+PASS GET /api/ai/contracts/85/summary/ → 200 | 200 application/json
+PASS GET /api/ai/contracts/85/summary/sections/ → 200 | 200 application/json
+PASS GET /api/ai/contracts/85/summary/suggest/ → 200 | 200 application/json
+PASS GET /api/ai/contracts/85/summary/export/ → 200 | 200 application/vnd.openxmlformats-officedocument.wordprocessingml.document
+PASS GET /api/ai/summary-lab/health/ → 200 | 200 application/json
+PASS GET /api/contracts/85/history/ → 200 | 200 application/json
+PASS GET /api/contracts/trash/ → 200 | 200 application/json
+PASS health không lộ địa chỉ server mô hình cho quản lý | ['analysis_version', 'llm_connected', 'model', 'ocr_available', 'status']
+PASS tổng quan có nhãn cho hợp đồng | ['88', '85', '89', '86', '90']
+PASS dashboard và trang chi tiết không có lỗi JS | []
+
+TỔNG 16/16 đạt
