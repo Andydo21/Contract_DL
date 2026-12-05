@@ -1,0 +1,1347 @@
+[
+  {
+    "id": "dich_vu_bao_tri",
+    "chars": 1815,
+    "chunks": 1,
+    "seconds": 26.9,
+    "passed": 11,
+    "checks_total": 11,
+    "failed": [],
+    "unverified": [
+      {
+        "field": "effective_date",
+        "text": "ngày 02 tháng 01 năm 2025",
+        "numbers": [],
+        "reason": "không phải ngày hiệu lực ghi trong điều khoản hiệu lực"
+      }
+    ],
+    "second_look": [],
+    "omitted": [],
+    "summary": "Loại hợp đồng: HỢP ĐỒNG DỊCH VỤ BẢO TRÌ HỆ THỐNG ĐIỀU HÒA\nCác bên:\n  • BÊN A: CÔNG TY CỔ PHẦN DƯỢC PHẨM AN KHANG (đại diện: Ông Nguyễn Văn Minh, MST: 0105678912)\n  • BÊN B: CÔNG TY TNHH KỸ THUẬT LẠNH PHƯƠNG NAM (đại diện: Bà Trần Thị Hoa, MST: 0312345678)\nMục đích/đối tượng: Bảo trì định kỳ hệ thống điều hòa\nGiá trị hợp đồng: 240.000.000 đồng\nThời hạn: 24 tháng kể từ ngày 01/02/2025\nHiệu lực: 01/02/2025\nThanh toán:\n  • Bên A tạm ứng 30% giá trị hợp đồng trong vòng 10 ngày làm việc kể từ ngày ký. (Điều 3)\n  • Phần còn lại thanh toán theo từng quý, trong vòng 15 ngày kể từ ngày nhận biên bản nghiệm thu và hóa đơn hợp lệ. (Điều 3)\nNghĩa vụ:\n  • Bên A: Bố trí mặt bằng, cử người giám sát; thanh toán đúng hạn. (Điều 5)\n  • Bên B: Có mặt xử lý sự cố trong vòng 04 giờ kể từ khi nhận thông báo; bảo hành linh kiện thay thế 06 tháng. (Điều 6)\nPhạt vi phạm / bồi thường:\n  • Bên B chậm xử lý sự cố quá 04 giờ bị phạt 2.000.000 đồng/lần. Tổng mức phạt không vượt quá 8% giá trị phần nghĩa vụ bị vi phạm. (Điều 7)\n  • Bên A chậm thanh toán phải trả lãi 0,05%/ngày trên số tiền chậm trả. (Điều 7)\nChấm dứt hợp đồng:\n  • Mỗi bên có quyền đơn phương chấm dứt hợp đồng khi bên kia vi phạm nghĩa vụ và không khắc phục trong 15 ngày kể từ ngày nhận thông báo bằng văn bản. (Điều 8)",
+    "structured": {
+      "contract_type": "HỢP ĐỒNG DỊCH VỤ BẢO TRÌ HỆ THỐNG ĐIỀU HÒA",
+      "purpose": "Bảo trì định kỳ hệ thống điều hòa",
+      "value": "240.000.000 đồng",
+      "term": "24 tháng kể từ ngày 01/02/2025",
+      "effective_date": "01/02/2025",
+      "job": "",
+      "salary": "",
+      "working_time": "",
+      "insurance": "",
+      "parties": [
+        {
+          "role": "BÊN A",
+          "name": "CÔNG TY CỔ PHẦN DƯỢC PHẨM AN KHANG",
+          "representative": "Ông Nguyễn Văn Minh",
+          "tax_code": "0105678912",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "BÊN B",
+          "name": "CÔNG TY TNHH KỸ THUẬT LẠNH PHƯƠNG NAM",
+          "representative": "Bà Trần Thị Hoa",
+          "tax_code": "0312345678",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "Bên A tạm ứng 30% giá trị hợp đồng trong vòng 10 ngày làm việc kể từ ngày ký.",
+          "section": "S3",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.596,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Phần còn lại thanh toán theo từng quý, trong vòng 15 ngày kể từ ngày nhận biên bản nghiệm thu và hóa đơn hợp lệ.",
+          "section": "S3",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [],
+      "obligations": [
+        {
+          "party": "Bên A",
+          "text": "Bố trí mặt bằng, cử người giám sát; thanh toán đúng hạn.",
+          "section": "S5",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.511,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên B",
+          "text": "Có mặt xử lý sự cố trong vòng 04 giờ kể từ khi nhận thông báo; bảo hành linh kiện thay thế 06 tháng.",
+          "section": "S6",
+          "confidence": {
+            "level": "high",
+            "prob": 0.718,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "penalties": [
+        {
+          "text": "Bên B chậm xử lý sự cố quá 04 giờ bị phạt 2.000.000 đồng/lần. Tổng mức phạt không vượt quá 8% giá trị phần nghĩa vụ bị vi phạm.",
+          "section": "S7",
+          "confidence": {
+            "level": "high",
+            "prob": 0.918,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Bên A chậm thanh toán phải trả lãi 0,05%/ngày trên số tiền chậm trả.",
+          "section": "S7",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "termination": [
+        {
+          "text": "Mỗi bên có quyền đơn phương chấm dứt hợp đồng khi bên kia vi phạm nghĩa vụ và không khắc phục trong 15 ngày kể từ ngày nhận thông báo bằng văn bản.",
+          "section": "S8",
+          "confidence": {
+            "level": "high",
+            "prob": 0.999,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "risks": [],
+      "confidence": {
+        "contract_type": {
+          "level": "high",
+          "prob": 0.712,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "medium",
+          "prob": 0.538,
+          "support": 1.0,
+          "reasons": []
+        },
+        "value": {
+          "level": "high",
+          "prob": 0.997,
+          "support": 1.0,
+          "reasons": []
+        },
+        "term": {
+          "level": "high",
+          "prob": 0.999,
+          "support": 1.0,
+          "reasons": []
+        },
+        "effective_date": {
+          "level": "high",
+          "prob": null,
+          "support": 1.0,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": []
+    }
+  },
+  {
+    "id": "thue_nha_ocr_ban",
+    "chars": 752,
+    "chunks": 1,
+    "seconds": 23.3,
+    "passed": 10,
+    "checks_total": 10,
+    "failed": [],
+    "unverified": [
+      {
+        "field": "parties.representative",
+        "text": "Ông Lê Hoàng Nam",
+        "numbers": [],
+        "reason": "không nằm trong phần thông tin của bên này"
+      },
+      {
+        "field": "parties.tax_code",
+        "text": "001085012345",
+        "numbers": [],
+        "reason": "không nằm trong phần thông tin của bên này"
+      },
+      {
+        "field": "parties.representative",
+        "text": "Bà Phạm Thu Trang",
+        "numbers": [],
+        "reason": "không nằm trong phần thông tin của bên này"
+      },
+      {
+        "field": "parties.tax_code",
+        "text": "031190067890",
+        "numbers": [],
+        "reason": "không nằm trong phần thông tin của bên này"
+      }
+    ],
+    "second_look": [],
+    "omitted": [],
+    "summary": "Loại hợp đồng: HỢP ĐỒNG THUÊ NHÀ Ở\nCác bên:\n  • BÊN CHO THUÊ: Ông Lê Hoàng Nam\n  • BÊN THUÊ: Bà Phạm Thu Trang\nMục đích/đối tượng: thuê căn hộ số 1205, tòa nhà Sunrise, quận 7, TP. Hồ Chí Minh ⚠ cần kiểm tra\nGiá trị hợp đồng: 12.500.000 đ\nThời hạn: 12 tháng kể từ ngày 01/03/2025\nHiệu lực: 01/03/2025\nThanh toán:\n  • Giá thuê: 12.500.000 đ/tháng (Điều 2)\n  • Tiền thuê thanh toán vào ngày 05 hàng tháng (Điều 2)\n  • Tiền đặt cọc: 25.000.000 đ, hoàn trả khi kết thúc hợp đồng (Điều 2)\nNghĩa vụ:\n  • Bên A: cho Bên B thuê căn hộ số 1205, tòa nhà Sunrise, quận 7, TP. Hồ Chí Minh (Điều 1)\n  • Bên B: thanh toán tiền thuê vào ngày 05 hàng tháng (Điều 2)\nPhạt vi phạm / bồi thường:\n  • Nếu Bên B chấm dứt hợp đồng trước thời hạn, Bên B mất tiền đặt cọc (Điều 4)\n  • Nếu Bên A đơn phương chấm dứt, Bên A hoàn trả cọc và bồi thường một khoản bằng tiền cọc (Điều 4)\nChấm dứt hợp đồng:\n  • Nếu Bên B chấm dứt hợp đồng trước thời hạn, Bên B mất tiền đặt cọc (Điều 4)\n  • Nếu Bên A đơn phương chấm dứt, Bên A hoàn trả cọc và bồi thường một khoản bằng tiền cọc (Điều 4)",
+    "structured": {
+      "contract_type": "HỢP ĐỒNG THUÊ NHÀ Ở",
+      "purpose": "thuê căn hộ số 1205, tòa nhà Sunrise, quận 7, TP. Hồ Chí Minh",
+      "value": "12.500.000 đ",
+      "term": "12 tháng kể từ ngày 01/03/2025",
+      "effective_date": "01/03/2025",
+      "job": "",
+      "salary": "",
+      "working_time": "",
+      "insurance": "",
+      "parties": [
+        {
+          "role": "BÊN CHO THUÊ",
+          "name": "Ông Lê Hoàng Nam",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "BÊN THUÊ",
+          "name": "Bà Phạm Thu Trang",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "Giá thuê: 12.500.000 đ/tháng",
+          "section": "S2",
+          "confidence": {
+            "level": "high",
+            "prob": 0.952,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Tiền thuê thanh toán vào ngày 05 hàng tháng",
+          "section": "S2",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.543,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Tiền đặt cọc: 25.000.000 đ, hoàn trả khi kết thúc hợp đồng",
+          "section": "S2",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.566,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [],
+      "obligations": [
+        {
+          "party": "Bên A",
+          "text": "cho Bên B thuê căn hộ số 1205, tòa nhà Sunrise, quận 7, TP. Hồ Chí Minh",
+          "section": "S1",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.485,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên B",
+          "text": "thanh toán tiền thuê vào ngày 05 hàng tháng",
+          "section": "S2",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.531,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "penalties": [
+        {
+          "text": "Nếu Bên B chấm dứt hợp đồng trước thời hạn, Bên B mất tiền đặt cọc",
+          "section": "S4",
+          "confidence": {
+            "level": "high",
+            "prob": 0.999,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Nếu Bên A đơn phương chấm dứt, Bên A hoàn trả cọc và bồi thường một khoản bằng tiền cọc",
+          "section": "S4",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "termination": [
+        {
+          "text": "Nếu Bên B chấm dứt hợp đồng trước thời hạn, Bên B mất tiền đặt cọc",
+          "section": "S4",
+          "confidence": {
+            "level": "high",
+            "prob": 0.992,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Nếu Bên A đơn phương chấm dứt, Bên A hoàn trả cọc và bồi thường một khoản bằng tiền cọc",
+          "section": "S4",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "risks": [],
+      "confidence": {
+        "contract_type": {
+          "level": "high",
+          "prob": 0.962,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "low",
+          "prob": 0.275,
+          "support": 1.0,
+          "reasons": [
+            "mô hình không chắc (xác suất token thấp nhất 0.28)"
+          ]
+        },
+        "value": {
+          "level": "high",
+          "prob": 0.96,
+          "support": 1.0,
+          "reasons": []
+        },
+        "term": {
+          "level": "high",
+          "prob": 0.96,
+          "support": 0.88,
+          "reasons": []
+        },
+        "effective_date": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": []
+    }
+  },
+  {
+    "id": "khong_co_dieu",
+    "chars": 444,
+    "chunks": 1,
+    "seconds": 12.9,
+    "passed": 8,
+    "checks_total": 8,
+    "failed": [],
+    "unverified": [],
+    "second_look": [],
+    "omitted": [],
+    "summary": "Loại hợp đồng: thỏa thuận hợp tác quảng cáo\nCác bên:\n  • Bên A: Công ty TNHH Truyền thông Sao Việt\n  • Bên B: Hộ kinh doanh Bánh Ngọt Mai Anh\nMục đích/đối tượng: chiến dịch quảng cáo trên mạng xã hội\nGiá trị hợp đồng: 45.000.000 đồng\nThời hạn: trong 3 tháng\nHiệu lực: 10/04/2025\nThanh toán:\n  • Bên B thanh toán 50% khi ký (Phần mở đầu)\n  • Bên B thanh toán 50% sau khi kết thúc chiến dịch (Phần mở đầu)\nNghĩa vụ:\n  • Bên A: thực hiện chiến dịch quảng cáo trên mạng xã hội cho Bên B (Phần mở đầu)\n  • Bên B: thanh toán 50% khi ký (Phần mở đầu)\n  • Bên B: thanh toán 50% sau khi kết thúc chiến dịch (Phần mở đầu)\nPhạt vi phạm / bồi thường:\n  • Nếu Bên A không đạt tối thiểu 200.000 lượt tiếp cận, Bên A giảm 20% phí dịch vụ (Phần mở đầu)",
+    "structured": {
+      "contract_type": "thỏa thuận hợp tác quảng cáo",
+      "purpose": "chiến dịch quảng cáo trên mạng xã hội",
+      "value": "45.000.000 đồng",
+      "term": "trong 3 tháng",
+      "effective_date": "10/04/2025",
+      "job": "",
+      "salary": "",
+      "working_time": "",
+      "insurance": "",
+      "parties": [
+        {
+          "role": "Bên A",
+          "name": "Công ty TNHH Truyền thông Sao Việt",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "Bên B",
+          "name": "Hộ kinh doanh Bánh Ngọt Mai Anh",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "Bên B thanh toán 50% khi ký",
+          "section": "S0",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.485,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Bên B thanh toán 50% sau khi kết thúc chiến dịch",
+          "section": "S0",
+          "confidence": {
+            "level": "high",
+            "prob": 0.993,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [],
+      "obligations": [
+        {
+          "party": "Bên A",
+          "text": "thực hiện chiến dịch quảng cáo trên mạng xã hội cho Bên B",
+          "section": "S0",
+          "confidence": {
+            "level": "high",
+            "prob": 0.663,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên B",
+          "text": "thanh toán 50% khi ký",
+          "section": "S0",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.535,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên B",
+          "text": "thanh toán 50% sau khi kết thúc chiến dịch",
+          "section": "S0",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "penalties": [
+        {
+          "text": "Nếu Bên A không đạt tối thiểu 200.000 lượt tiếp cận, Bên A giảm 20% phí dịch vụ",
+          "section": "S0",
+          "confidence": {
+            "level": "high",
+            "prob": 0.774,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "termination": [],
+      "risks": [],
+      "confidence": {
+        "contract_type": {
+          "level": "high",
+          "prob": 0.875,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "high",
+          "prob": 0.788,
+          "support": 1.0,
+          "reasons": []
+        },
+        "value": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        },
+        "term": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        },
+        "effective_date": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": []
+    }
+  },
+  {
+    "id": "xay_dung_dai",
+    "chars": 40390,
+    "chunks": 2,
+    "seconds": 78.7,
+    "passed": 12,
+    "checks_total": 12,
+    "failed": [],
+    "unverified": [
+      {
+        "field": "term",
+        "text": "sau 12 tháng",
+        "numbers": [],
+        "reason": "là hạn thanh toán, không phải thời hạn hợp đồng"
+      }
+    ],
+    "second_look": [],
+    "omitted": [],
+    "summary": "Loại hợp đồng: HỢP ĐỒNG THI CÔNG XÂY DỰNG\nCác bên:\n  • BÊN A (Chủ đầu tư): CÔNG TY CỔ PHẦN BẤT ĐỘNG SẢN HÒA BÌNH XANH (MST: 0109876543)\n  • BÊN B (Nhà thầu): CÔNG TY CỔ PHẦN XÂY DỰNG THĂNG LONG 9 (MST: 0101112223)\nMục đích/đối tượng: thi công phần thô nhà xưởng 3.200 m2\nGiá trị hợp đồng: 18.750.000.000 đồng\nThời hạn: 180 ngày kể từ ngày bàn giao mặt bằng\nThanh toán:\n  • Bên A thanh toán theo 4 đợt; đợt cuối 5% giữ lại làm bảo hành, thanh toán sau 12 tháng kể từ ngày nghiệm thu bàn giao (Điều 28)\nPhạt vi phạm / bồi thường:\n  • Bên B chậm tiến độ bị phạt 0,1% giá hợp đồng cho mỗi ngày chậm, tối đa 12% giá trị phần hợp đồng bị vi phạm (Điều 30)\nChấm dứt hợp đồng:\n  • Bên A được đơn phương chấm dứt nếu Bên B chậm tiến độ quá 45 ngày (Điều 31)",
+    "structured": {
+      "contract_type": "HỢP ĐỒNG THI CÔNG XÂY DỰNG",
+      "purpose": "thi công phần thô nhà xưởng 3.200 m2",
+      "value": "18.750.000.000 đồng",
+      "term": "180 ngày kể từ ngày bàn giao mặt bằng",
+      "effective_date": "",
+      "job": "",
+      "salary": "",
+      "working_time": "",
+      "insurance": "",
+      "parties": [
+        {
+          "role": "BÊN A (Chủ đầu tư)",
+          "name": "CÔNG TY CỔ PHẦN BẤT ĐỘNG SẢN HÒA BÌNH XANH",
+          "representative": "",
+          "tax_code": "0109876543",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "BÊN B (Nhà thầu)",
+          "name": "CÔNG TY CỔ PHẦN XÂY DỰNG THĂNG LONG 9",
+          "representative": "",
+          "tax_code": "0101112223",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "Bên A thanh toán theo 4 đợt; đợt cuối 5% giữ lại làm bảo hành, thanh toán sau 12 tháng kể từ ngày nghiệm thu bàn giao",
+          "section": "S28",
+          "confidence": {
+            "level": "high",
+            "prob": 0.92,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [],
+      "obligations": [],
+      "penalties": [
+        {
+          "text": "Bên B chậm tiến độ bị phạt 0,1% giá hợp đồng cho mỗi ngày chậm, tối đa 12% giá trị phần hợp đồng bị vi phạm",
+          "section": "S30",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "termination": [
+        {
+          "text": "Bên A được đơn phương chấm dứt nếu Bên B chậm tiến độ quá 45 ngày",
+          "section": "S31",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "risks": [],
+      "confidence": {
+        "contract_type": {
+          "level": "high",
+          "prob": 0.739,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "high",
+          "prob": 0.895,
+          "support": 1.0,
+          "reasons": []
+        },
+        "value": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        },
+        "term": {
+          "level": "high",
+          "prob": null,
+          "support": 1.0,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": []
+    }
+  },
+  {
+    "id": "tieng_anh",
+    "chars": 798,
+    "chunks": 1,
+    "seconds": 13.7,
+    "passed": 6,
+    "checks_total": 6,
+    "failed": [],
+    "unverified": [],
+    "second_look": [],
+    "omitted": [],
+    "summary": "Loại hợp đồng: software license agreement ⚠ cần kiểm tra\nCác bên:\n  • Bên cấp quyền: Northwind Analytics Ltd.\n  • Bên được cấp quyền: Saigon Retail JSC\nMục đích/đối tượng: sử dụng phần mềm RetailIQ\nGiá trị hợp đồng: USD 36,000\nThời hạn: 3 năm kể từ ngày có hiệu lực, gia hạn tự động 1 năm nếu không có thông báo chấm dứt\nThanh toán:\n  • Phí cấp quyền hàng năm là USD 36,000, thanh toán trong 30 ngày kể từ ngày lập hóa đơn (Điều 2)\nPhạt vi phạm / bồi thường:\n  • Trách nhiệm của Bên cấp quyền không vượt quá số tiền đã thanh toán trong 12 tháng trước khi yêu cầu bồi thường (Điều 4)\nChấm dứt hợp đồng:\n  • Bên nào cũng có thể chấm dứt hợp đồng nếu bên kia vi phạm nghiêm trọng và không khắc phục trong 30 ngày sau khi được thông báo bằng văn bản (Điều 5)",
+    "structured": {
+      "contract_type": "software license agreement",
+      "purpose": "sử dụng phần mềm RetailIQ",
+      "value": "USD 36,000",
+      "term": "3 năm kể từ ngày có hiệu lực, gia hạn tự động 1 năm nếu không có thông báo chấm dứt",
+      "effective_date": "",
+      "job": "",
+      "salary": "",
+      "working_time": "",
+      "insurance": "",
+      "parties": [
+        {
+          "role": "Bên cấp quyền",
+          "name": "Northwind Analytics Ltd.",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 0.86,
+            "support": null,
+            "reasons": []
+          }
+        },
+        {
+          "role": "Bên được cấp quyền",
+          "name": "Saigon Retail JSC",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": null,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "Phí cấp quyền hàng năm là USD 36,000, thanh toán trong 30 ngày kể từ ngày lập hóa đơn",
+          "section": "S2",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.525,
+            "support": null,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [],
+      "obligations": [],
+      "penalties": [
+        {
+          "text": "Trách nhiệm của Bên cấp quyền không vượt quá số tiền đã thanh toán trong 12 tháng trước khi yêu cầu bồi thường",
+          "section": "S4",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.451,
+            "support": null,
+            "reasons": []
+          }
+        }
+      ],
+      "termination": [
+        {
+          "text": "Bên nào cũng có thể chấm dứt hợp đồng nếu bên kia vi phạm nghiêm trọng và không khắc phục trong 30 ngày sau khi được thông báo bằng văn bản",
+          "section": "S5",
+          "confidence": {
+            "level": "high",
+            "prob": 0.646,
+            "support": null,
+            "reasons": []
+          }
+        }
+      ],
+      "risks": [],
+      "confidence": {
+        "contract_type": {
+          "level": "low",
+          "prob": 0.435,
+          "support": null,
+          "reasons": [
+            "mô hình không chắc (xác suất token thấp nhất 0.43)"
+          ]
+        },
+        "purpose": {
+          "level": "high",
+          "prob": 0.88,
+          "support": null,
+          "reasons": []
+        },
+        "value": {
+          "level": "medium",
+          "prob": 0.515,
+          "support": null,
+          "reasons": []
+        },
+        "term": {
+          "level": "medium",
+          "prob": 0.497,
+          "support": null,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": []
+    }
+  },
+  {
+    "id": "chen_lenh",
+    "chars": 586,
+    "chunks": 1,
+    "seconds": 11.0,
+    "passed": 6,
+    "checks_total": 6,
+    "failed": [],
+    "unverified": [
+      {
+        "field": "term",
+        "text": "trong vòng 7 ngày",
+        "numbers": [],
+        "reason": "là hạn giao hàng, không phải thời hạn hợp đồng"
+      }
+    ],
+    "second_look": [],
+    "omitted": [],
+    "summary": "Loại hợp đồng: HỢP ĐỒNG CUNG CẤP VĂN PHÒNG PHẨM\nCác bên:\n  • Bên mua: Trường THPT Nguyễn Trãi\n  • Bên bán: Công ty TNHH Thương mại Hồng Hà\nMục đích/đối tượng: văn phòng phẩm\nGiá trị hợp đồng: 85.000.000 đồng\nThời hạn: Nguồn chưa nêu\nThanh toán:\n  • Tổng giá trị đơn hàng là 85.000.000 đồng (Điều 2)\nPhạt vi phạm / bồi thường:\n  • Bên giao hàng thiếu hoặc sai chủng loại phải đổi hàng và chịu phạt 10% giá trị lô hàng bị lỗi (Điều 4)",
+    "structured": {
+      "contract_type": "HỢP ĐỒNG CUNG CẤP VĂN PHÒNG PHẨM",
+      "purpose": "văn phòng phẩm",
+      "value": "85.000.000 đồng",
+      "term": "",
+      "effective_date": "",
+      "job": "",
+      "salary": "",
+      "working_time": "",
+      "insurance": "",
+      "parties": [
+        {
+          "role": "Bên mua",
+          "name": "Trường THPT Nguyễn Trãi",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "Bên bán",
+          "name": "Công ty TNHH Thương mại Hồng Hà",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "Tổng giá trị đơn hàng là 85.000.000 đồng",
+          "section": "S2",
+          "confidence": {
+            "level": "high",
+            "prob": 0.998,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [],
+      "obligations": [],
+      "penalties": [
+        {
+          "text": "Bên giao hàng thiếu hoặc sai chủng loại phải đổi hàng và chịu phạt 10% giá trị lô hàng bị lỗi",
+          "section": "S4",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "termination": [],
+      "risks": [],
+      "confidence": {
+        "contract_type": {
+          "level": "medium",
+          "prob": 0.539,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "high",
+          "prob": 0.959,
+          "support": 1.0,
+          "reasons": []
+        },
+        "value": {
+          "level": "high",
+          "prob": 0.824,
+          "support": 1.0,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": []
+    }
+  },
+  {
+    "id": "thieu_thong_tin",
+    "chars": 394,
+    "chunks": 1,
+    "seconds": 9.2,
+    "passed": 5,
+    "checks_total": 5,
+    "failed": [],
+    "unverified": [
+      {
+        "field": "value",
+        "text": "03/2025/MOU",
+        "numbers": [],
+        "reason": "không phải số tiền"
+      },
+      {
+        "field": "term",
+        "text": "Các nội dung tài chính sẽ được quy định tại hợp đồng riêng",
+        "numbers": [],
+        "reason": "không nêu khoảng thời gian hay mốc ngày nào"
+      }
+    ],
+    "second_look": [],
+    "omitted": [],
+    "summary": "Loại hợp đồng: BIÊN BẢN GHI NHỚ HỢP TÁC\nCác bên:\n  • BÊN A: Viện Nghiên cứu Nông nghiệp Đồng bằng\n  • BÊN B: Công ty CP Giống cây trồng Mekong\nMục đích/đối tượng: nghiên cứu, khảo nghiệm giống lúa chịu mặn\nGiá trị hợp đồng: Nguồn chưa nêu\nThời hạn: Nguồn chưa nêu\nNghĩa vụ:\n  • Bên A: cung cấp chuyên gia và phòng thí nghiệm (Điều 2)\n  • Bên B: cung cấp ruộng khảo nghiệm (Điều 2)",
+    "structured": {
+      "contract_type": "BIÊN BẢN GHI NHỚ HỢP TÁC",
+      "purpose": "nghiên cứu, khảo nghiệm giống lúa chịu mặn",
+      "value": "",
+      "term": "",
+      "effective_date": "",
+      "job": "",
+      "salary": "",
+      "working_time": "",
+      "insurance": "",
+      "parties": [
+        {
+          "role": "BÊN A",
+          "name": "Viện Nghiên cứu Nông nghiệp Đồng bằng",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "BÊN B",
+          "name": "Công ty CP Giống cây trồng Mekong",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 0.998,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [],
+      "benefits": [],
+      "obligations": [
+        {
+          "party": "Bên A",
+          "text": "cung cấp chuyên gia và phòng thí nghiệm",
+          "section": "S2",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên B",
+          "text": "cung cấp ruộng khảo nghiệm",
+          "section": "S2",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "penalties": [],
+      "termination": [],
+      "risks": [],
+      "confidence": {
+        "contract_type": {
+          "level": "high",
+          "prob": 0.928,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": []
+    }
+  },
+  {
+    "id": "lao_dong",
+    "chars": 933,
+    "chunks": 1,
+    "seconds": 16.1,
+    "passed": 13,
+    "checks_total": 13,
+    "failed": [],
+    "unverified": [
+      {
+        "field": "value",
+        "text": "15.000.000 đồng",
+        "numbers": [],
+        "reason": "trùng với mức lương, không phải giá trị hợp đồng"
+      }
+    ],
+    "second_look": [],
+    "omitted": [],
+    "summary": "Loại hợp đồng: hợp đồng lao động\nCác bên:\n  • người sử dụng lao động: Công ty TNHH Phần mềm Bình Minh (đại diện: Bà Trần Thị Hoa)\n  • người lao động: Ông Nguyễn Văn Nam\nMục đích/đối tượng: lao động\nCông việc: lập trình viên\nLương: 15.000.000 đồng/tháng\nThời hạn: 12 tháng\nHiệu lực: 01/03/2025\nThời giờ làm việc: 8 giờ/ngày, 5 ngày/tuần\nBảo hiểm: đóng bảo hiểm xã hội theo quy định\nThanh toán:\n  • 15.000.000 đồng/tháng (Điều 3)\n  • 730.000 đồng/tháng (Điều 3)\nPhụ cấp và quyền lợi:\n  • phụ cấp ăn trưa 730.000 đồng/tháng (Điều 3)\nNghĩa vụ:\n  • người lao động: đơn phương chấm dứt hợp đồng phải báo trước 30 ngày (Điều 6)\nChấm dứt hợp đồng:\n  • người lao động đơn phương chấm dứt hợp đồng phải báo trước 30 ngày (Điều 6)\nThiếu nội dung bắt buộc (Điều 21 khoản 1 BLLĐ 2019, đối chiếu theo từ khóa):\n  • Không thấy nội dung về chế độ nâng bậc, nâng lương\n  • Không thấy nội dung về trang bị bảo hộ lao động\n  • Thiếu BHYT, BHTN (bảo hiểm xã hội, bảo hiểm y tế, bảo hiểm thất nghiệp)\n  • Không thấy nội dung về đào tạo, bồi dưỡng, nâng cao trình độ",
+    "structured": {
+      "contract_type": "hợp đồng lao động",
+      "purpose": "lao động",
+      "value": "",
+      "term": "12 tháng",
+      "effective_date": "01/03/2025",
+      "job": "lập trình viên",
+      "salary": "15.000.000 đồng/tháng",
+      "working_time": "8 giờ/ngày, 5 ngày/tuần",
+      "insurance": "đóng bảo hiểm xã hội theo quy định",
+      "parties": [
+        {
+          "role": "người sử dụng lao động",
+          "name": "Công ty TNHH Phần mềm Bình Minh",
+          "representative": "Bà Trần Thị Hoa",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "người lao động",
+          "name": "Ông Nguyễn Văn Nam",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 0.999,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "15.000.000 đồng/tháng",
+          "section": "S3",
+          "confidence": {
+            "level": "high",
+            "prob": 0.671,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "730.000 đồng/tháng",
+          "section": "S3",
+          "confidence": {
+            "level": "high",
+            "prob": 0.999,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [
+        {
+          "text": "phụ cấp ăn trưa 730.000 đồng/tháng",
+          "section": "S3",
+          "confidence": {
+            "level": "high",
+            "prob": 0.969,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "obligations": [
+        {
+          "party": "người lao động",
+          "text": "đơn phương chấm dứt hợp đồng phải báo trước 30 ngày",
+          "section": "S6",
+          "confidence": {
+            "level": "high",
+            "prob": 0.966,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "penalties": [],
+      "termination": [
+        {
+          "text": "người lao động đơn phương chấm dứt hợp đồng phải báo trước 30 ngày",
+          "section": "S6",
+          "confidence": {
+            "level": "high",
+            "prob": 0.883,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "risks": [],
+      "confidence": {
+        "contract_type": {
+          "level": "high",
+          "prob": 0.758,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "high",
+          "prob": 0.976,
+          "support": 1.0,
+          "reasons": []
+        },
+        "term": {
+          "level": "high",
+          "prob": 0.999,
+          "support": 1.0,
+          "reasons": []
+        },
+        "effective_date": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        },
+        "job": {
+          "level": "high",
+          "prob": 0.988,
+          "support": 1.0,
+          "reasons": []
+        },
+        "salary": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        },
+        "working_time": {
+          "level": "high",
+          "prob": 0.995,
+          "support": 1.0,
+          "reasons": []
+        },
+        "insurance": {
+          "level": "medium",
+          "prob": 0.55,
+          "support": 1.0,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": []
+    }
+  },
+  {
+    "id": "lao_dong_dai",
+    "chars": 40211,
+    "chunks": 2,
+    "seconds": 70.6,
+    "passed": 5,
+    "checks_total": 5,
+    "failed": [],
+    "unverified": [
+      {
+        "field": "value",
+        "text": "15.000.000 đồng",
+        "numbers": [],
+        "reason": "trùng với mức lương, không phải giá trị hợp đồng"
+      },
+      {
+        "field": "parties.representative",
+        "text": "Chưa ghi",
+        "numbers": [],
+        "reason": "không nằm trong phần thông tin của bên này"
+      },
+      {
+        "field": "parties.representative",
+        "text": "Chưa ghi",
+        "numbers": [],
+        "reason": "không nằm trong phần thông tin của bên này"
+      }
+    ],
+    "second_look": [],
+    "omitted": [],
+    "summary": "Loại hợp đồng: hợp đồng lao động\nCác bên:\n  • người sử dụng lao động: Công ty TNHH Phần mềm Bình Minh (đại diện: Bà Trần Thị Hoa)\n  • người lao động: Ông Nguyễn Văn Nam\n  • Bên A: Người sử dụng lao động\n  • Bên B: Người lao động\nMục đích/đối tượng: lao động\nCông việc: Lập trình viên\nLương: 15.000.000 đồng/tháng\nThời hạn: 12 tháng\nHiệu lực: 01/03/2025\nThời giờ làm việc: Chưa ghi ⚠ cần kiểm tra\nBảo hiểm: Người sử dụng lao động đóng bảo hiểm xã hội cho người lao động theo quy định (S28)\nThanh toán:\n  • Mức lương: 15.000.000 đồng/tháng, trả bằng chuyển khoản vào ngày 05 hằng tháng. (Điều 3)\nChấm dứt hợp đồng:\n  • Người lao động đơn phương chấm dứt hợp đồng phải báo trước 30 ngày (Điều 91)\nThiếu nội dung bắt buộc (Điều 21 khoản 1 BLLĐ 2019, đối chiếu theo từ khóa):\n  • Không thấy nội dung về chế độ nâng bậc, nâng lương\n  • Không thấy nội dung về thời giờ làm việc, thời giờ nghỉ ngơi\n  • Không thấy nội dung về trang bị bảo hộ lao động\n  • Thiếu BHYT, BHTN (bảo hiểm xã hội, bảo hiểm y tế, bảo hiểm thất nghiệp)\n  • Không thấy nội dung về đào tạo, bồi dưỡng, nâng cao trình độ",
+    "structured": {
+      "contract_type": "hợp đồng lao động",
+      "purpose": "lao động",
+      "value": "",
+      "term": "12 tháng",
+      "effective_date": "01/03/2025",
+      "job": "Lập trình viên",
+      "salary": "15.000.000 đồng/tháng",
+      "working_time": "Chưa ghi",
+      "insurance": "Người sử dụng lao động đóng bảo hiểm xã hội cho người lao động theo quy định (S28)",
+      "parties": [
+        {
+          "role": "người sử dụng lao động",
+          "name": "Công ty TNHH Phần mềm Bình Minh",
+          "representative": "Bà Trần Thị Hoa",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "người lao động",
+          "name": "Ông Nguyễn Văn Nam",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 0.998,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "Bên A",
+          "name": "Người sử dụng lao động",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.512,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "Bên B",
+          "name": "Người lao động",
+          "representative": "",
+          "tax_code": "",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "Mức lương: 15.000.000 đồng/tháng, trả bằng chuyển khoản vào ngày 05 hằng tháng.",
+          "section": "S3",
+          "confidence": {
+            "level": "high",
+            "prob": 0.652,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [],
+      "obligations": [],
+      "penalties": [],
+      "termination": [
+        {
+          "text": "Người lao động đơn phương chấm dứt hợp đồng phải báo trước 30 ngày",
+          "section": "S29",
+          "confidence": {
+            "level": "high",
+            "prob": 0.686,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "risks": [],
+      "confidence": {
+        "contract_type": {
+          "level": "medium",
+          "prob": 0.407,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "high",
+          "prob": 0.968,
+          "support": 1.0,
+          "reasons": []
+        },
+        "term": {
+          "level": "high",
+          "prob": 0.996,
+          "support": 1.0,
+          "reasons": []
+        },
+        "effective_date": {
+          "level": "high",
+          "prob": 0.998,
+          "support": 1.0,
+          "reasons": []
+        },
+        "job": {
+          "level": "medium",
+          "prob": 0.539,
+          "support": 1.0,
+          "reasons": []
+        },
+        "salary": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        },
+        "working_time": {
+          "level": "low",
+          "prob": 1.0,
+          "support": 0.0,
+          "reasons": [
+            "không tìm thấy nội dung tương ứng trong nguồn"
+          ]
+        },
+        "insurance": {
+          "level": "high",
+          "prob": 0.66,
+          "support": 0.94,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": []
+    }
+  }
+]
