@@ -78,7 +78,7 @@ clause actually changed, with amounts and durations computed in code ("tăng t�
 | --- | --- |
 | `SUMMARY_LLM_URL` | — (the summary's own server, tried before `VLLM_BASE_URL`) |
 | `SUMMARY_MODEL_ID` | `Qwen/Qwen3-8B-AWQ`; a LoRA name such as `summary-skill` |
-| `SUMMARY_CHUNK_CHARS` / `SUMMARY_MAX_CHUNKS` | `9000` / `16` |
+| `SUMMARY_CHUNK_CHARS` / `SUMMARY_MAX_CHUNKS` | `35000` / `16` (a contract up to ~35.000 characters is one call) |
 | `SUMMARY_PARALLEL` | `4` on the summary's own server, `1` on the shared gateway |
 | `SUMMARY_MAX_TOKENS` / `SUMMARY_LLM_TIMEOUT` | `1500` / `180` |
 | `SUMMARY_LOGPROBS` / `SUMMARY_LOW_TOKEN_PROB` / `SUMMARY_LOW_MEAN_PROB` | `1` / `0.3` / `0.7` |

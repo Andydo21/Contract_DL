@@ -1,0 +1,578 @@
+[
+  {
+    "id": "camera_tham_chieu",
+    "chars": 11895,
+    "chunks": 1,
+    "seconds": 57.0,
+    "passed": 15,
+    "checks_total": 16,
+    "failed": [
+      {
+        "check": "termination ∋ tạm ứng | hoàn trả",
+        "ok": false,
+        "got": "Bên A có quyền đơn phương chấm dứt Hợp đồng nếu Bên B chậm tiến độ quá 30 ngày so với thời hạn tại Điều 9 hoặc tổng tiền phạt đạt mức tối đa tại Điều 17 S19 {'l"
+      }
+    ],
+    "unverified": [],
+    "second_look": [],
+    "summary": "Loại hợp đồng: Hợp đồng cung cấp và lắp đặt hệ thống camera giám sát\nCác bên:\n  • Bên A: Công ty Cổ phần Điện tử Kinh Bắc (đại diện: Ông Nguyễn Văn Hưng, MST: 2300456789)\n  • Bên B: Công ty TNHH Giải pháp An ninh Thăng Long (đại diện: Bà Trần Thu Trang, MST: 0108765432)\nMục đích/đối tượng: Hệ thống camera giám sát và kiểm soát ra vào\nGiá trị hợp đồng: 4.680.000.000 đồng\nThời hạn: 120 ngày kể từ ngày nhận được khoản tạm ứng Đợt 1 (đã sửa đổi, xem mục Sửa đổi, bổ sung)\nHiệu lực: 15/01/2026\nThanh toán:\n  • Đợt 1: 30% giá trị hợp đồng trong vòng 10 ngày làm việc kể từ ngày ký Hợp đồng và nhận được bảo lãnh tạm ứng (Điều 4)\n  • Đợt 2: 60% giá trị hợp đồng trong vòng 15 ngày làm việc kể từ ngày ký biên bản nghiệm thu theo Điều 11 (Điều 4)\n  • Đợt 3: 10% giá trị hợp đồng còn lại được thanh toán sau khi kết thúc thời hạn bảo hành quy định tại Điều 13 (Điều 4)\nNghĩa vụ:\n  • Bên A: Bố trí mặt bằng, nguồn điện, nước thi công và lối ra vào cho người, phương tiện của Bên B trong giờ làm việc (Điều 6)\n  • Bên A: Cung cấp đầy đủ, kịp thời các thông tin về hạ tầng hiện hữu, sơ đồ mạng và quy định nội bộ liên quan đến an ninh (Điều 6)\n  • Bên B: Cung cấp, vận chuyển, lắp đặt, cài đặt và chạy thử toàn bộ thiết bị theo đúng Hồ sơ kỹ thuật đã được phê duyệt (Điều 7)\n  • Bên B: Đào tạo tối thiểu 10 cán bộ của Bên A về vận hành, giám sát và xử lý sự cố cơ bản, có tài liệu và bài kiểm tra cuối khóa (Điều 7)\nPhạt vi phạm / bồi thường:\n  • Nếu Bên B chậm hoàn thành so với thời hạn quy định tại Điều 9, Bên B chịu phạt 0,1% giá trị hợp đồng nêu tại Điều 3 cho mỗi ngày chậm (Điều 17)\n  • Tổng mức phạt chậm tiến độ không vượt quá 8% giá trị hợp đồng nêu tại Điều 3 (Điều 17)\n  • Nếu Bên A chậm thanh toán so với thời hạn tại Điều 4, Bên A trả lãi chậm trả bằng 150% lãi suất cho vay ngắn hạn của Ngân hàng TMCP Ngoại thương Việt Nam trên số tiền chậm trả (Điều 17)\nChấm dứt hợp đồng:\n  • Bên A có quyền đơn phương chấm dứt Hợp đồng nếu Bên B chậm tiến độ quá 30 ngày so với thời hạn tại Điều 9 hoặc tổng tiền phạt đạt mức tối đa tại Điều 17 (Điều 19)\n  • Bên B có quyền chấm dứt Hợp đồng nếu Bên A chậm thanh toán Đợt 2 quá 45 ngày và không khắc phục sau khi nhận thông báo (Điều 19)\nĐiểm cần lưu ý:\n  • Thời hạn bảo hành là 24 tháng kể từ ngày ký biên bản nghiệm thu theo Điều 11 (Điều 13)\n  • Nếu phát hiện lỗi, Bên B khắc phục trong 10 ngày và hai bên nghiệm thu lại; ngày nghiệm thu là ngày ký biên bản nghiệm thu đạt (Điều 11)\nSửa đổi, bổ sung:\n  • Hai bên thống nhất sửa đổi Điều 9: thời hạn thực hiện được điều chỉnh từ 120 ngày thành 150 ngày kể từ ngày nhận tạm ứng Đợt 1, do Bên A bổ sung hạng mục nhà máy số 3\nSố tiền khác được nêu:\n  • Bên B mua bảo hiểm trách nhiệm đối với bên thứ ba với mức trách nhiệm tối thiểu 2.000.000.000 đồng cho mỗi sự cố (Điều 12)",
+    "structured": {
+      "contract_type": "Hợp đồng cung cấp và lắp đặt hệ thống camera giám sát",
+      "purpose": "Hệ thống camera giám sát và kiểm soát ra vào",
+      "value": "4.680.000.000 đồng",
+      "term": "120 ngày kể từ ngày nhận được khoản tạm ứng Đợt 1",
+      "effective_date": "15/01/2026",
+      "job": "",
+      "salary": "",
+      "working_time": "",
+      "insurance": "",
+      "parties": [
+        {
+          "role": "Bên A",
+          "name": "Công ty Cổ phần Điện tử Kinh Bắc",
+          "representative": "Ông Nguyễn Văn Hưng",
+          "tax_code": "2300456789",
+          "confidence": {
+            "level": "high",
+            "prob": 0.999,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "Bên B",
+          "name": "Công ty TNHH Giải pháp An ninh Thăng Long",
+          "representative": "Bà Trần Thu Trang",
+          "tax_code": "0108765432",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "Đợt 1: 30% giá trị hợp đồng trong vòng 10 ngày làm việc kể từ ngày ký Hợp đồng và nhận được bảo lãnh tạm ứng",
+          "section": "S4",
+          "confidence": {
+            "level": "high",
+            "prob": 0.631,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Đợt 2: 60% giá trị hợp đồng trong vòng 15 ngày làm việc kể từ ngày ký biên bản nghiệm thu theo Điều 11",
+          "section": "S4",
+          "confidence": {
+            "level": "high",
+            "prob": 0.755,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Đợt 3: 10% giá trị hợp đồng còn lại được thanh toán sau khi kết thúc thời hạn bảo hành quy định tại Điều 13",
+          "section": "S4",
+          "confidence": {
+            "level": "high",
+            "prob": 0.808,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [],
+      "obligations": [
+        {
+          "party": "Bên A",
+          "text": "Bố trí mặt bằng, nguồn điện, nước thi công và lối ra vào cho người, phương tiện của Bên B trong giờ làm việc",
+          "section": "S6",
+          "confidence": {
+            "level": "high",
+            "prob": 0.93,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên A",
+          "text": "Cung cấp đầy đủ, kịp thời các thông tin về hạ tầng hiện hữu, sơ đồ mạng và quy định nội bộ liên quan đến an ninh",
+          "section": "S6",
+          "confidence": {
+            "level": "high",
+            "prob": 0.946,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên B",
+          "text": "Cung cấp, vận chuyển, lắp đặt, cài đặt và chạy thử toàn bộ thiết bị theo đúng Hồ sơ kỹ thuật đã được phê duyệt",
+          "section": "S7",
+          "confidence": {
+            "level": "high",
+            "prob": 0.952,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên B",
+          "text": "Đào tạo tối thiểu 10 cán bộ của Bên A về vận hành, giám sát và xử lý sự cố cơ bản, có tài liệu và bài kiểm tra cuối khóa",
+          "section": "S7",
+          "confidence": {
+            "level": "high",
+            "prob": 0.727,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "penalties": [
+        {
+          "text": "Nếu Bên B chậm hoàn thành so với thời hạn quy định tại Điều 9, Bên B chịu phạt 0,1% giá trị hợp đồng nêu tại Điều 3 cho mỗi ngày chậm",
+          "section": "S17",
+          "confidence": {
+            "level": "high",
+            "prob": 0.943,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Tổng mức phạt chậm tiến độ không vượt quá 8% giá trị hợp đồng nêu tại Điều 3",
+          "section": "S17",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Nếu Bên A chậm thanh toán so với thời hạn tại Điều 4, Bên A trả lãi chậm trả bằng 150% lãi suất cho vay ngắn hạn của Ngân hàng TMCP Ngoại thương Việt Nam trên số tiền chậm trả",
+          "section": "S17",
+          "confidence": {
+            "level": "high",
+            "prob": 0.997,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "termination": [
+        {
+          "text": "Bên A có quyền đơn phương chấm dứt Hợp đồng nếu Bên B chậm tiến độ quá 30 ngày so với thời hạn tại Điều 9 hoặc tổng tiền phạt đạt mức tối đa tại Điều 17",
+          "section": "S19",
+          "confidence": {
+            "level": "high",
+            "prob": 0.89,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Bên B có quyền chấm dứt Hợp đồng nếu Bên A chậm thanh toán Đợt 2 quá 45 ngày và không khắc phục sau khi nhận thông báo",
+          "section": "S19",
+          "confidence": {
+            "level": "high",
+            "prob": 0.615,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "risks": [
+        {
+          "text": "Thời hạn bảo hành là 24 tháng kể từ ngày ký biên bản nghiệm thu theo Điều 11",
+          "section": "S13",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.427,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Nếu phát hiện lỗi, Bên B khắc phục trong 10 ngày và hai bên nghiệm thu lại; ngày nghiệm thu là ngày ký biên bản nghiệm thu đạt",
+          "section": "S11",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.339,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "confidence": {
+        "contract_type": {
+          "level": "high",
+          "prob": 0.882,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "medium",
+          "prob": 0.537,
+          "support": 1.0,
+          "reasons": []
+        },
+        "value": {
+          "level": "high",
+          "prob": 0.996,
+          "support": 1.0,
+          "reasons": []
+        },
+        "term": {
+          "level": "high",
+          "prob": 0.83,
+          "support": 1.0,
+          "reasons": []
+        },
+        "effective_date": {
+          "level": "high",
+          "prob": 1.0,
+          "support": 1.0,
+          "reasons": []
+        }
+      },
+      "amendments": [
+        {
+          "text": "Hai bên thống nhất sửa đổi Điều 9: thời hạn thực hiện được điều chỉnh từ 120 ngày thành 150 ngày kể từ ngày nhận tạm ứng Đợt 1, do Bên A bổ sung hạng mục nhà máy số 3",
+          "section": ""
+        }
+      ],
+      "other_amounts": [
+        {
+          "text": "Bên B mua bảo hiểm trách nhiệm đối với bên thứ ba với mức trách nhiệm tối thiểu 2.000.000.000 đồng cho mỗi sự cố",
+          "section": "S12"
+        }
+      ]
+    }
+  },
+  {
+    "id": "nha_xuong_tham_chieu",
+    "chars": 12104,
+    "chunks": 1,
+    "seconds": 71.3,
+    "passed": 13,
+    "checks_total": 15,
+    "failed": [
+      {
+        "check": "any ∋ theo quý",
+        "ok": false,
+        "got": "Loại hợp đồng: Hợp đồng thuê nhà xưởng\nCác bên:\n  • Bên cho thuê: Công ty Cổ phần Hạ tầng Cảng Đình Vũ (đại diện: Ông Lê Minh Quân, MST: 0201112233)\n  • Bên thu"
+      },
+      {
+        "check": "effective_date ∋ 10/03/2026",
+        "ok": false,
+        "got": "01/04/2026"
+      }
+    ],
+    "unverified": [
+      {
+        "field": "obligations",
+        "text": "đặt cọc số tiền tương đương 03 tháng tiền thuê theo giá thuê tại Điều 4, tức 1.710.000.000 đồng, trong vòng 07 ngày kể từ ngày ký Hợp đồng",
+        "numbers": [],
+        "reason": "lặp lại nội dung đã liệt kê"
+      }
+    ],
+    "second_look": [],
+    "summary": "Loại hợp đồng: Hợp đồng thuê nhà xưởng\nCác bên:\n  • Bên cho thuê: Công ty Cổ phần Hạ tầng Cảng Đình Vũ (đại diện: Ông Lê Minh Quân, MST: 0201112233)\n  • Bên thuê: Công ty TNHH Linh kiện Sao Mai Việt Nam (đại diện: Bà Phạm Ngọc Lan, MST: 0202334455)\nMục đích/đối tượng: sản xuất, lắp ráp linh kiện điện tử và lưu kho thành phẩm\nGiá trị hợp đồng: 95.000 đồng/m2/tháng\nThời hạn: 05 năm kể từ ngày bàn giao nhà xưởng theo Điều 18\nHiệu lực: 01/04/2026\nThanh toán:\n  • trả trước trong 10 ngày đầu tiên của mỗi quý (Điều 5)\n  • Kỳ thanh toán đầu tiên được thực hiện trong vòng 05 ngày làm việc kể từ ngày bàn giao theo Điều 18 (Điều 5)\nNghĩa vụ:\n  • Bên thuê: thanh toán tiền điện, nước theo chỉ số đồng hồ riêng và đơn giá của đơn vị cung cấp (Điều 9)\n  • Bên thuê: thanh toán phí dịch vụ hạ tầng khu công nghiệp do Bên thuê thanh toán trực tiếp cho công ty hạ tầng theo thông báo hằng quý (Điều 9)\n  • Bên thuê: bảo trì thường xuyên phần nội thất, sàn, cửa và các thiết bị do mình lắp đặt (Điều 6) ⚠ cần kiểm tra\n  • Bên thuê: xuất tiền đặt cọc số tiền tương đương 03 tháng tiền thuê theo giá thuê tại Điều 4, tức 1.710.000.000 đồng, trong vòng 07 ngày kể từ ngày ký Hợp đồng (Điều 10)\n  • Bên thuê: được treo biển hiệu tên doanh nghiệp tại cổng và mặt tiền nhà xưởng theo kích thước được Bên cho thuê chấp thuận (Điều 15)\n  • Bên thuê: không được dùng hình ảnh nhà xưởng cho mục đích quảng cáo khác ngoài hoạt động kinh doanh của mình (Điều 15)\n  • Bên thuê: được lắp đặt máy móc, vách ngăn, văn phòng tạm trong nhà xưởng sau khi gửi phương án cho Bên cho thuê (Điều 12) ⚠ cần kiểm tra\nPhạt vi phạm / bồi thường:\n  • Bên thuê chịu lãi chậm trả 0,05% trên số tiền chậm trả cho mỗi ngày chậm (Điều 21)\n  • Bên cho thuê chịu phạt bằng 01 tháng tiền thuê theo Điều 4 (Điều 21)\n  • Bên vi phạm phải bồi thường toàn bộ thiệt hại thực tế phát sinh cho bên bị vi phạm theo quy định của pháp luật (Điều 21)\nChấm dứt hợp đồng:\n  • Bên cho thuê có quyền đơn phương chấm dứt Hợp đồng nếu Bên thuê chậm thanh toán tiền thuê quá 60 ngày so với thời hạn tại Điều 5; khi đó Bên thuê mất toàn bộ tiền đặt cọc theo Điều 10 (Điều 23)\n  • Bên thuê có quyền chấm dứt Hợp đồng trước hạn nếu báo trước ít nhất 06 tháng; trường hợp này Bên thuê mất khoản tiền đặt cọc nêu tại Điều 10 (Điều 23)\n  • Nếu Bên cho thuê đơn phương chấm dứt trái quy định, Bên cho thuê hoàn trả tiền đặt cọc và phạt thêm một khoản bằng tiền đặt cọc (Điều 23)\nĐiểm cần lưu ý:\n  • Bên thuê chịu trách nhiệm xin giấy phép môi trường cho hoạt động sản xuất của mình nếu pháp luật yêu cầu (Điều 8)\n  • Nước thải sản xuất phải được xử lý đạt quy chuẩn trước khi đấu nối vào hệ thống thu gom của khu công nghiệp (Điều 8)\n  • Bên thuê ký hợp đồng thu gom chất thải rắn và chất thải nguy hại với đơn vị có chức năng (Điều 8)\n  • Mọi khoản phạt do vi phạm quy định về môi trường phát sinh từ hoạt động của bên nào thì bên đó tự chịu (Điều 8)\nSố tiền khác được nêu:\n  • Giá thuê là 95.000 đồng/m2/tháng, tương đương 570.000.000 đồng/tháng cho 6.000 m2, chưa bao gồm thuế giá trị gia tăng (Điều 4)\n  • Bên B mua bảo hiểm trách nhiệm đối với bên thứ ba với mức trách nhiệm tối thiểu 2.000.000.000 đồng cho mỗi sự cố (Điều 16)",
+    "structured": {
+      "contract_type": "Hợp đồng thuê nhà xưởng",
+      "purpose": "sản xuất, lắp ráp linh kiện điện tử và lưu kho thành phẩm",
+      "value": "95.000 đồng/m2/tháng",
+      "term": "05 năm kể từ ngày bàn giao nhà xưởng theo Điều 18",
+      "effective_date": "01/04/2026",
+      "job": "",
+      "salary": "",
+      "working_time": "",
+      "insurance": "",
+      "parties": [
+        {
+          "role": "Bên cho thuê",
+          "name": "Công ty Cổ phần Hạ tầng Cảng Đình Vũ",
+          "representative": "Ông Lê Minh Quân",
+          "tax_code": "0201112233",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "role": "Bên thuê",
+          "name": "Công ty TNHH Linh kiện Sao Mai Việt Nam",
+          "representative": "Bà Phạm Ngọc Lan",
+          "tax_code": "0202334455",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "payment": [
+        {
+          "text": "trả trước trong 10 ngày đầu tiên của mỗi quý",
+          "section": "S5",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.367,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Kỳ thanh toán đầu tiên được thực hiện trong vòng 05 ngày làm việc kể từ ngày bàn giao theo Điều 18",
+          "section": "S5",
+          "confidence": {
+            "level": "high",
+            "prob": 0.635,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "benefits": [],
+      "obligations": [
+        {
+          "party": "Bên thuê",
+          "text": "thanh toán tiền điện, nước theo chỉ số đồng hồ riêng và đơn giá của đơn vị cung cấp",
+          "section": "S9",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.548,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên thuê",
+          "text": "thanh toán phí dịch vụ hạ tầng khu công nghiệp do Bên thuê thanh toán trực tiếp cho công ty hạ tầng theo thông báo hằng quý",
+          "section": "S9",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.55,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên thuê",
+          "text": "bảo trì thường xuyên phần nội thất, sàn, cửa và các thiết bị do mình lắp đặt",
+          "section": "S6",
+          "confidence": {
+            "level": "low",
+            "prob": 0.194,
+            "support": 1.0,
+            "reasons": [
+              "mô hình không chắc (xác suất token thấp nhất 0.19)"
+            ]
+          }
+        },
+        {
+          "party": "Bên thuê",
+          "text": "xuất tiền đặt cọc số tiền tương đương 03 tháng tiền thuê theo giá thuê tại Điều 4, tức 1.710.000.000 đồng, trong vòng 07 ngày kể từ ngày ký Hợp đồng",
+          "section": "S10",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.432,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên thuê",
+          "text": "được treo biển hiệu tên doanh nghiệp tại cổng và mặt tiền nhà xưởng theo kích thước được Bên cho thuê chấp thuận",
+          "section": "S15",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.469,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên thuê",
+          "text": "không được dùng hình ảnh nhà xưởng cho mục đích quảng cáo khác ngoài hoạt động kinh doanh của mình",
+          "section": "S15",
+          "confidence": {
+            "level": "medium",
+            "prob": 0.586,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "party": "Bên thuê",
+          "text": "được lắp đặt máy móc, vách ngăn, văn phòng tạm trong nhà xưởng sau khi gửi phương án cho Bên cho thuê",
+          "section": "S12",
+          "confidence": {
+            "level": "low",
+            "prob": 0.286,
+            "support": 1.0,
+            "reasons": [
+              "mô hình không chắc (xác suất token thấp nhất 0.29)"
+            ]
+          }
+        }
+      ],
+      "penalties": [
+        {
+          "text": "Bên thuê chịu lãi chậm trả 0,05% trên số tiền chậm trả cho mỗi ngày chậm",
+          "section": "S21",
+          "confidence": {
+            "level": "high",
+            "prob": 0.836,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Bên cho thuê chịu phạt bằng 01 tháng tiền thuê theo Điều 4",
+          "section": "S21",
+          "confidence": {
+            "level": "high",
+            "prob": 0.999,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Bên vi phạm phải bồi thường toàn bộ thiệt hại thực tế phát sinh cho bên bị vi phạm theo quy định của pháp luật",
+          "section": "S21",
+          "confidence": {
+            "level": "high",
+            "prob": 0.996,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "termination": [
+        {
+          "text": "Bên cho thuê có quyền đơn phương chấm dứt Hợp đồng nếu Bên thuê chậm thanh toán tiền thuê quá 60 ngày so với thời hạn tại Điều 5; khi đó Bên thuê mất toàn bộ tiền đặt cọc theo Điều 10",
+          "section": "S23",
+          "confidence": {
+            "level": "high",
+            "prob": 0.682,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Bên thuê có quyền chấm dứt Hợp đồng trước hạn nếu báo trước ít nhất 06 tháng; trường hợp này Bên thuê mất khoản tiền đặt cọc nêu tại Điều 10",
+          "section": "S23",
+          "confidence": {
+            "level": "high",
+            "prob": 1.0,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Nếu Bên cho thuê đơn phương chấm dứt trái quy định, Bên cho thuê hoàn trả tiền đặt cọc và phạt thêm một khoản bằng tiền đặt cọc",
+          "section": "S23",
+          "confidence": {
+            "level": "high",
+            "prob": 0.98,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "risks": [
+        {
+          "text": "Bên thuê chịu trách nhiệm xin giấy phép môi trường cho hoạt động sản xuất của mình nếu pháp luật yêu cầu",
+          "section": "S8",
+          "confidence": {
+            "level": "high",
+            "prob": 0.707,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Nước thải sản xuất phải được xử lý đạt quy chuẩn trước khi đấu nối vào hệ thống thu gom của khu công nghiệp",
+          "section": "S8",
+          "confidence": {
+            "level": "high",
+            "prob": 0.826,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Bên thuê ký hợp đồng thu gom chất thải rắn và chất thải nguy hại với đơn vị có chức năng",
+          "section": "S8",
+          "confidence": {
+            "level": "high",
+            "prob": 0.961,
+            "support": 1.0,
+            "reasons": []
+          }
+        },
+        {
+          "text": "Mọi khoản phạt do vi phạm quy định về môi trường phát sinh từ hoạt động của bên nào thì bên đó tự chịu",
+          "section": "S8",
+          "confidence": {
+            "level": "high",
+            "prob": 0.976,
+            "support": 1.0,
+            "reasons": []
+          }
+        }
+      ],
+      "confidence": {
+        "contract_type": {
+          "level": "high",
+          "prob": 0.859,
+          "support": 1.0,
+          "reasons": []
+        },
+        "purpose": {
+          "level": "medium",
+          "prob": 0.54,
+          "support": 1.0,
+          "reasons": []
+        },
+        "value": {
+          "level": "medium",
+          "prob": 0.59,
+          "support": 1.0,
+          "reasons": []
+        },
+        "term": {
+          "level": "high",
+          "prob": 0.999,
+          "support": 1.0,
+          "reasons": []
+        },
+        "effective_date": {
+          "level": "high",
+          "prob": 0.996,
+          "support": 1.0,
+          "reasons": []
+        }
+      },
+      "amendments": [],
+      "other_amounts": [
+        {
+          "text": "Giá thuê là 95.000 đồng/m2/tháng, tương đương 570.000.000 đồng/tháng cho 6.000 m2, chưa bao gồm thuế giá trị gia tăng",
+          "section": "S4"
+        },
+        {
+          "text": "Bên B mua bảo hiểm trách nhiệm đối với bên thứ ba với mức trách nhiệm tối thiểu 2.000.000.000 đồng cho mỗi sự cố",
+          "section": "S16"
+        }
+      ]
+    }
+  }
+]

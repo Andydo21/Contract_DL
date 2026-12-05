@@ -24,8 +24,10 @@ from ai.ai_summary.services.text_service import (chunk_sections, dates_in, durat
 logger = logging.getLogger('ai_summary.services')
 
 PROMPT_VERSION = 'summary-v20'
-# The summary LoRA is trained on samples up to 4096 tokens (prompt + answer); ~2.6 characters per token.
-CHUNK_CHARS = int(os.getenv('SUMMARY_CHUNK_CHARS', '9000'))
+# A contract up to ~35.000 characters (~14k tokens at ~2.6 characters per token) goes to the model in one call, so
+# the model sees cross-references between clauses; only a longer one is split. Needs --max-model-len 32768 on the
+# summary server. A LoRA trained on 4096-token samples (tools/finetune) would want SUMMARY_CHUNK_CHARS=9000.
+CHUNK_CHARS = int(os.getenv('SUMMARY_CHUNK_CHARS', '35000'))
 MAX_CHUNKS = int(os.getenv('SUMMARY_MAX_CHUNKS', '16'))
 MAX_TOKENS = int(os.getenv('SUMMARY_MAX_TOKENS', '1500'))
 CACHE_DIR = Path(os.getenv('SUMMARY_CACHE_DIR') or Path(tempfile.gettempdir()) / 'ai_summary_cache')
