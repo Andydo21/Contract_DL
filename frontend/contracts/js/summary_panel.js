@@ -43,6 +43,7 @@
     function friendly(message) {
         const known = /summary model request failed|chat\/completions/i.test(message)
             ? 'Model tóm tắt trên Kaggle chưa kết nối được (notebook đang tắt hoặc mất tunnel ngrok). Bật lại rồi bấm thử lại.'
+            : /Gemini request failed/i.test(message) ? 'Gemini chưa trả lời được (quá tải hoặc API key hết hạn mức). Hãy thử lại sau hoặc chuyển sang Qwen ở thanh bên.'
             : /LLM_URL .*is not configured/i.test(message) ? 'Chưa cấu hình model tóm tắt (VLLM_BASE_URL hoặc SUMMARY_LLM_URL trong .env).' : '';
         if (known) console.warn('ai_summary:', message);
         return known || message.replace(/^ai_summary: /, '');
