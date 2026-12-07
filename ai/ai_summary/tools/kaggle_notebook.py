@@ -101,7 +101,7 @@ def start(name):
     processes[name] = subprocess.Popen([
         'python', '-m', 'vllm.entrypoints.openai.api_server', '--model', model_id, '--port', str(port),
         '--dtype', 'half',                    # T4 has no bfloat16
-        '--max-model-len', '16384',           # one chunk + schema output fits comfortably
+        '--max-model-len', '32768',           # a whole contract up to SUMMARY_CHUNK_CHARS (35.000) + schema output
         '--gpu-memory-utilization', '0.92',
         '--enable-prefix-caching',            # chunks share the system prompt
         '--max-num-seqs', '8',                # parallel chunks are batched together

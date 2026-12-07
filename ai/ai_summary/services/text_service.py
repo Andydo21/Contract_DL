@@ -110,6 +110,23 @@ def effective_dates(source):
             any(re.search(r'ngày ký|date of signing|upon signing', s, re.I) for s in stating))
 
 
+SIGNED_ON = re.compile(r'ngày ký(?:[ \t]+(?:kết[ \t]+)?hợp đồng(?:[ \t]+này)?)?[ \t]*(?:là|:|,)?[ \t]*(?=\S)', re.I)
+
+
+def signing_effective_date(source):
+    """The date written right after "ngày ký" in a sentence about when the contract takes effect ("có hiệu lực kể
+    từ ngày ký 10/03/2026"), as ((day, month, year), text); None when no such date is written. A date further on in
+    the sentence ("từ ngày ký đến ngày 31/12/2026") is the end, not the start, and is never taken."""
+    for sentence in sentences(source):
+        if not EFFECTIVE.search(sentence):
+            continue
+        for signed in SIGNED_ON.finditer(sentence):
+            date = DATE_PARTS.match(sentence, signed.end())
+            if date:
+                return dates_in(date.group(0))[0]
+    return None
+
+
 def party_details(source, names):
     """Tax code and representative read from the source block of each party.
 

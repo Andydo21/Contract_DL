@@ -18,14 +18,17 @@ from ai.ai_summary.services import llm_service as llm
 from ai.ai_summary.schemas import SUMMARY_SCHEMA
 from shared.ai_provider import ContextPool, current
 from ai.ai_summary.services.text_service import (chunk_sections, dates_in, durations_in, effective_dates, extract_facts, money, normalize,
+                        signing_effective_date,
                         number_tokens, amount_in, party_details, split_sections, stated_insurance, stated_term, stated_termination, unsupported_numbers,
                         TERM_SENTENCE, sentences, split_long, stated_amendments, stated_amounts, unsent_sections)
 
 logger = logging.getLogger('ai_summary.services')
 
 PROMPT_VERSION = 'summary-v20'
-# The summary LoRA is trained on samples up to 4096 tokens (prompt + answer); ~2.6 characters per token.
-CHUNK_CHARS = int(os.getenv('SUMMARY_CHUNK_CHARS', '9000'))
+# A contract up to ~35.000 characters (~14k tokens at ~2.6 characters per token) goes to the model in one call, so
+# the model sees cross-references between clauses; only a longer one is split. Needs --max-model-len 32768 on the
+# summary server. A LoRA trained on 4096-token samples (tools/finetune) would want SUMMARY_CHUNK_CHARS=9000.
+CHUNK_CHARS = int(os.getenv('SUMMARY_CHUNK_CHARS', '35000'))
 MAX_CHUNKS = int(os.getenv('SUMMARY_MAX_CHUNKS', '16'))
 MAX_TOKENS = int(os.getenv('SUMMARY_MAX_TOKENS', '1500'))
 CACHE_DIR = Path(os.getenv('SUMMARY_CACHE_DIR') or Path(tempfile.gettempdir()) / 'ai_summary_cache')
@@ -347,7 +350,15 @@ def _verify(merged, source, section_ids):
     # effective date in a "hiệu lực" sentence, that date wins.
     stated, from_signing = effective_dates(source)
     claimed = dates_in(merged['effective_date'])
-    if stated and not from_signing and not any(d == s for d, _ in claimed for s, _ in stated):
+    signed = signing_effective_date(source)
+    # "Có hiệu lực kể từ ngày ký 10/03/2026": that date is the start, even when another clause names a later one
+    # (the model took the handover date of a lease from the term clause).
+    if signed and not any(d == signed[0] for d, _ in claimed):
+        if merged['effective_date']:
+            misplaced('effective_date', merged['effective_date'], 'không phải ngày ký ghi trong điều khoản hiệu lực')
+        merged['effective_date'] = signed[1]
+        merged['_prob']['effective_date'] = None  # taken from the source, not the model
+    elif stated and not from_signing and not any(d == s for d, _ in claimed for s, _ in stated):
         if merged['effective_date']:
             misplaced('effective_date', merged['effective_date'], 'không phải ngày hiệu lực ghi trong điều khoản hiệu lực')
         merged['effective_date'] = stated[0][1]

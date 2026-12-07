@@ -10,7 +10,7 @@ import requests
 
 from ai.ai_summary.services import llm_service as llm
 from ai.ai_summary.services import summary_service as services
-from ai.ai_summary.services.text_service import (chunk_sections, extract_facts, number_tokens, party_details, split_sections,
+from ai.ai_summary.services.text_service import (chunk_sections, extract_facts, number_tokens, party_details, signing_effective_date, split_sections,
                                                  unsent_sections)
 
 
@@ -85,6 +85,30 @@ class TextToolTests(unittest.TestCase):
         result = services.summarize(text)
         self.assertEqual(result['structured']['effective_date'], '01/04/2024')
         self.assertIn('effective_date', {r['field'] for r in result['unverified']})
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_the_signing_date_written_in_the_effect_clause_wins_over_another_date(self, chat):
+        # A lease: the term runs from the handover date, but the contract takes effect on the day it is signed.
+        text = CONTRACT.replace('Hợp đồng có hiệu lực từ ngày 15/03/2024 đến hết 12 tháng kể từ ngày ký.',
+                                'Bên A bàn giao mặt bằng vào ngày 01/04/2024.\n'
+                                'Hợp đồng có hiệu lực kể từ ngày ký 10/03/2024 và chấm dứt khi hết thời hạn.')
+        chat.return_value = model_reply(effective_date='01/04/2024')
+        result = services.summarize(text)
+        self.assertEqual(result['structured']['effective_date'], '10/03/2024')
+        self.assertIn('effective_date', {r['field'] for r in result['unverified']})
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_an_end_date_after_the_signing_is_not_taken_as_the_start(self, chat):
+        text = CONTRACT.replace('Hợp đồng có hiệu lực từ ngày 15/03/2024 đến hết 12 tháng kể từ ngày ký.',
+                                'Hợp đồng có hiệu lực từ ngày ký đến ngày 31/12/2024.')
+        chat.return_value = model_reply(effective_date='ngày 04 tháng 01 năm 2024')
+        self.assertEqual(services.summarize(text)['structured']['effective_date'], 'ngày 04 tháng 01 năm 2024')
+
+    def test_signing_effective_date_reads_only_the_date_right_after_the_signing(self):
+        self.assertEqual(signing_effective_date('Hợp đồng có hiệu lực kể từ ngày ký hợp đồng là ngày 10 tháng 3 năm 2026.'),
+                         ((10, 3, 2026), 'ngày 10 tháng 3 năm 2026'))
+        self.assertIsNone(signing_effective_date('Hợp đồng có hiệu lực từ ngày ký đến ngày 31/12/2026.'))
+        self.assertIsNone(signing_effective_date('Bên B ký nhận ngày ký 05/01/2026 tại kho.'))  # not about taking effect
 
     @patch('ai.ai_summary.services.llm_service.chat_json')
     def test_swapped_tax_codes_are_corrected_from_source(self, chat):
