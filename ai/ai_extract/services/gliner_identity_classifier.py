@@ -1,4 +1,4 @@
-"""GLiNER2 identity/topic/polarity classification and NLI source entailment.
+"""GLiNER2 identity and passage-link classification.
 
 This module does not write to the graph. Scores are uncalibrated model outputs;
 passing the operational threshold is not a claim of measured accuracy.
@@ -11,15 +11,12 @@ import hashlib
 
 # Multilingual GLiNER2 (mDeBERTa-v3). The English base (deberta-v3) read Vietnamese contexts poorly: it kept
 # "Bộ Ngoại giao" apart from itself and flipped its verdict when the two passages swapped places.
-MODEL_ID = "fastino/gliner2-multi-v1"
-REVISION = "ce747d79a8e362d3dee0b0b26d1201f7f1a8615a"
-MODEL_PATH = "runtime/models/gliner2-multi-v1"
+# Now gliner2.5-multi (same API, already loaded for contract entities) so only one GLiNER2-family model is resident.
+# The margins below were calibrated on gliner2-multi-v1. No commit hash is known for the local copy.
+MODEL_ID = "fastino/gliner2.5-multi-v1"
+REVISION = "local-gliner2.5-multi-v1"
+MODEL_PATH = "runtime/models/gliner2.5-multi-v1"
 SCHEMA = "gliner2-context-merge-v5-calibrated-margins"
-RELATION_REVIEW_SCHEMA = "gliner2-nli-entity-relation-support-v3-direct"
-NLI_MODEL_ID = "cross-encoder/nli-deberta-v3-xsmall"
-NLI_REVISION = "a150876415327c80daeff35ca6f68f5ed8cf5c24"
-NLI_SCHEMA = "directed-source-entailment-v1"
-NLI_LABELS = ("contradiction", "entailment", "neutral")
 PASSAGE_REVIEW_SCHEMA = "gliner2-specific-passage-link-v1"
 PASSAGE_LINK_LABELS = {
     "specific_subject_link": "The passages concern the same identifiable subject, and provide a description, specification, condition, example, or complementary details about that subject.",
@@ -27,335 +24,6 @@ PASSAGE_LINK_LABELS = {
     "different_subjects": "The passages refer to different subjects or meanings, without a grounded topical connection.",
     "uncertain": "The fragments provide too little information to establish a specific subject connection.",
 }
-RELATION_KIND_LABELS = {
-    "direct_relation": "The source directly states a concrete functional, structural, spatial, or design relationship between the two entities themselves. The entities actually provide, use, include or interact with each other.",
-    "information_about": "One entity supplies descriptions, videos, examples or other information about the other entity, rather than a concrete functional or structural relation between the entities themselves.",
-    "co_occurrence": "The source only co-mentions the names or labels, without establishing a concrete relationship between the entities.",
-    "uncertain": "The source is insufficient to decide what kind of connection the entities have.",
-}
-
-
-def direct_relation_supported(decision, claim=None):
-    scores = decision.get("relation_kind_scores")
-    if claim is not None and decision.get("relation_kind_digest") != source_claim_digest(claim):
-        return False
-    return (
-        isinstance(scores, list)
-        and len(scores) == 2
-        and all(
-            isinstance(s, dict)
-            and set(s) == set(RELATION_KIND_LABELS)
-            and all(
-                type(v) in (int, float) and math.isfinite(v) and 0 <= v <= 1 for v in s.values()
-            )
-            and s["direct_relation"] >= 0.9
-            and s["direct_relation"] - max(v for k, v in s.items() if k != "direct_relation") >= 0.1
-            for s in scores
-        )
-    )
-
-
-RELATION_SUPPORT_LABELS = {
-    "affirmed": "The source explicitly affirms the proposed directed relationship as stated.",
-    "negated": "The source explicitly denies or excludes the proposed relationship.",
-    "conditional": "The relationship is only stated under a condition or exception, not as an unconditional fact.",
-    "uncertain": "The source does not establish the relationship, including mere comparison, co-occurrence or different attribution.",
-}
-
-
-def relation_claim_verdict(scores):
-    if (
-        not isinstance(scores, list)
-        or len(scores) != 2
-        or any(
-            not isinstance(s, dict)
-            or set(s) != set(RELATION_SUPPORT_LABELS)
-            or any(
-                type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= 1
-                for v in s.values()
-            )
-            for s in scores
-        )
-    ):
-        raise ValueError("Invalid entity relation support scores")
-    winners = [max(s, key=s.get) for s in scores]
-    if winners[0] != winners[1]:
-        return "unresolved", "presentation_disagreement"
-    if winners[0] == "uncertain":
-        return "unresolved", "model_uncertain"
-    winner = winners[0]
-    if all(
-        s[winner] >= 0.9 and s[winner] - max(v for k, v in s.items() if k != winner) >= 0.1
-        for s in scores
-    ):
-        return winner, "consistent_source_support_classification"
-    return "unresolved", "insufficient_source_support"
-
-
-def source_claim_digest(claim):
-    return hashlib.sha256(
-        json.dumps(
-            [claim.get(k) for k in ("head", "tail", "predicate", "source", "target_source")],
-            ensure_ascii=False,
-        ).encode()
-    ).hexdigest()
-
-
-def relation_hypotheses(claim, polarity):
-    """Render the fixed ontology; a trained model decides source entailment."""
-    a, b = claim["head"], claim["tail"]
-    negative = polarity == "negated"
-    forms = {
-        "part of": (
-            f"{a} is {'not ' if negative else ''}part of {b}.",
-            f"{b} does not include {a} as a part." if negative else f"{b} includes {a} as a part.",
-        ),
-        "located in": (
-            f"{a} is {'not ' if negative else ''}located in {b}.",
-            f"{a} is not situated in {b}." if negative else f"{a} is situated in {b}.",
-        ),
-        "designed by": (
-            f"{a} was {'not ' if negative else ''}designed by {b}.",
-            f"{b} did not design {a}." if negative else f"{b} designed {a}.",
-        ),
-        "supports": (
-            f"{a} does not support {b}." if negative else f"{a} supports {b}.",
-            f"{b} is {'not ' if negative else ''}supported by {a}.",
-        ),
-        "integrates with": (
-            f"{a} does not integrate with {b}." if negative else f"{a} integrates with {b}.",
-            f"{a} does not have integration with {b}."
-            if negative
-            else f"{a} has integration with {b}.",
-        ),
-    }
-    if claim["predicate"] not in forms:
-        raise ValueError("Unsupported entailment predicate")
-    return forms[claim["predicate"]]
-
-
-def source_entailment_supported(proof, polarity, claim=None):
-    if (
-        not isinstance(proof, dict)
-        or proof.get("schema") != NLI_SCHEMA
-        or proof.get("model") != NLI_MODEL_ID
-        or proof.get("revision") != NLI_REVISION
-    ):
-        return False
-    if claim is not None and proof.get("claim_digest") != source_claim_digest(claim):
-        return False
-    rows = proof.get(polarity)
-    if not isinstance(rows, list) or len(rows) != 2:
-        return False
-    for row in rows:
-        if (
-            not isinstance(row, dict)
-            or set(row) != set(NLI_LABELS)
-            or any(
-                type(v) not in (int, float) or not math.isfinite(v) or not 0 <= v <= 1
-                for v in row.values()
-            )
-            or abs(sum(row.values()) - 1) > 0.02
-        ):
-            return False
-        if (
-            row["entailment"] < 0.9
-            or row["entailment"] - max(row["contradiction"], row["neutral"]) < 0.1
-        ):
-            return False
-    return True
-
-
-def infer_source_entailment(claims):
-    """Check quoted premises with a small trained NLI model, without truncation."""
-    import os, torch
-    from pathlib import Path
-    from .inference_runtime_service import TextModelRuntime, gpu_stage, model_inputs, run_batches
-
-    runtime = TextModelRuntime()
-    proofs = []
-    try:
-        with gpu_stage(), torch.inference_mode():
-            location = Path(os.getenv("NLI_MODEL_PATH", "runtime/models/nli-deberta-v3-xsmall"))
-            revision = json.loads((location / "source_revision.json").read_text(encoding="utf-8"))
-            if revision != dict(model=NLI_MODEL_ID, revision=NLI_REVISION):
-                raise ValueError("NLI checkpoint revision mismatch")
-            tokenizer, network = runtime.get(str(location.resolve()), True)
-            if tuple(network.config.id2label[i] for i in range(3)) != NLI_LABELS:
-                raise ValueError("NLI label mapping mismatch")
-            pairs = []
-            bindings = []
-            for claim in claims:
-                proof = dict(
-                    id=claim["id"],
-                    schema=NLI_SCHEMA,
-                    model=NLI_MODEL_ID,
-                    revision=NLI_REVISION,
-                    claim_digest=source_claim_digest(claim),
-                    affirmed=[],
-                    negated=[],
-                )
-                premise = claim["source"] + (
-                    "\n\n" + claim["target_source"] if claim.get("target_source") else ""
-                )
-                for polarity in ("affirmed", "negated"):
-                    for hypothesis in relation_hypotheses(claim, polarity):
-                        if len(tokenizer(premise, hypothesis, truncation=False)["input_ids"]) > 512:
-                            proof["reason"] = "source_entailment_context_budget_exceeded"
-                            continue
-                        pairs.append((premise, hypothesis))
-                        bindings.append((proof, polarity))
-                proofs.append(proof)
-
-            def score(batch):
-                inputs = tokenizer(
-                    [p[0] for p in batch],
-                    [p[1] for p in batch],
-                    padding=True,
-                    truncation=False,
-                    return_tensors="pt",
-                )
-                return (
-                    network(**model_inputs(inputs, network))
-                    .logits.float()
-                    .softmax(-1)
-                    .cpu()
-                    .tolist()
-                )
-
-            for (proof, polarity), values in zip(bindings, run_batches(pairs, 8, score, torch)):
-                proof[polarity].append(dict(zip(NLI_LABELS, values)))
-        return proofs
-    finally:
-        runtime.park()
-
-
-def infer_relation_claims(claims, predictor=None, entailment_scorer=None):
-    """Review relation proposals with the existing lightweight GLiNER2 model."""
-    if (
-        not isinstance(claims, list)
-        or len(claims) > 512
-        or len({c.get("id") for c in claims}) != len(claims)
-    ):
-        raise ValueError("Invalid relation review batch")
-    for claim in claims:
-        if (
-            any(
-                not isinstance(claim.get(k), str) or not claim[k].strip()
-                for k in ("id", "head", "tail", "predicate", "source")
-            )
-            or claim["head"] not in claim["source"]
-            or claim["tail"] not in (claim.get("target_source") or claim["source"])
-        ):
-            raise ValueError("Relation review endpoints must occur in original quotations")
-
-    def review_all(model):
-        decisions = []
-        for claim in claims:
-            relationship = claim["head"] + " -- " + claim["predicate"] + " --> " + claim["tail"]
-            quoted = "Source passage:\n" + claim["source"]
-            if claim.get("target_source"):
-                quoted += "\n\nTarget source passage:\n" + claim["target_source"]
-            proposed = "Proposed directed relationship:\n" + relationship
-            if len((quoted + " " + proposed).split()) > 1800:
-                decisions.append(
-                    dict(
-                        id=claim["id"],
-                        status="unresolved",
-                        reason="review_context_budget_exceeded",
-                        scores=[],
-                        raw_outputs=[],
-                    )
-                )
-                continue
-            raw = [
-                model.classify_text(
-                    text,
-                    {
-                        "relation_support": dict(
-                            labels=RELATION_SUPPORT_LABELS,
-                            multi_label=True,
-                            class_act="softmax",
-                            cls_threshold=0.0,
-                            top_k=len(RELATION_SUPPORT_LABELS),
-                        )
-                    },
-                    include_confidence=True,
-                    max_len=2048,
-                )
-                for text in (quoted + "\n\n" + proposed, proposed + "\n\n" + quoted)
-            ]
-            scores = [
-                read_scores(r, task="relation_support", labels=RELATION_SUPPORT_LABELS) for r in raw
-            ]
-            status, reason = relation_claim_verdict(scores)
-            endpoints = "Entity A: " + claim["head"] + "\nEntity B: " + claim["tail"]
-            kind_raw = [
-                model.classify_text(
-                    text,
-                    {
-                        "source_relation_kind": dict(
-                            labels=RELATION_KIND_LABELS,
-                            multi_label=True,
-                            class_act="softmax",
-                            cls_threshold=0.0,
-                            top_k=4,
-                        )
-                    },
-                    include_confidence=True,
-                    max_len=2048,
-                )
-                for text in (quoted + "\n\n" + endpoints, endpoints + "\n\n" + quoted)
-            ]
-            decision = dict(
-                id=claim["id"],
-                status=status,
-                reason=reason,
-                scores=scores,
-                raw_outputs=raw,
-                relation_kind_digest=source_claim_digest(claim),
-                relation_kind_raw_outputs=kind_raw,
-                relation_kind_scores=[
-                    read_scores(r, task="source_relation_kind", labels=RELATION_KIND_LABELS)
-                    for r in kind_raw
-                ],
-            )
-            if status in {"affirmed", "negated"} and not direct_relation_supported(decision, claim):
-                decision.update(
-                    status="unresolved", reason="information_about_or_no_direct_relation"
-                )
-            decisions.append(decision)
-        return dict(
-            schema=RELATION_REVIEW_SCHEMA,
-            model=MODEL_ID,
-            revision=REVISION,
-            decisions=decisions,
-            policy="uncalibrated_model_review_not_human_verification",
-        )
-
-    result = (
-        run_with_classifier(review_all, predictor)
-        if claims
-        else dict(schema=RELATION_REVIEW_SCHEMA, model=MODEL_ID, revision=REVISION, decisions=[])
-    )
-    if claims:
-        proofs = (entailment_scorer or infer_source_entailment)(claims)
-        if len(proofs) != len(claims) or {p["id"] for p in proofs} != {c["id"] for c in claims}:
-            raise ValueError("Incomplete source entailment review")
-        by_id = {p["id"]: p for p in proofs}
-        by_claim = {c["id"]: c for c in claims}
-        for decision in result["decisions"]:
-            proof = by_id[decision["id"]]
-            decision["source_entailment"] = proof
-            if decision["status"] in {"affirmed", "negated"} and not source_entailment_supported(
-                proof, decision["status"], by_claim[decision["id"]]
-            ):
-                decision.update(
-                    status="unresolved", reason="quoted_source_does_not_entail_directed_claim"
-                )
-    return result
-
-
 def passage_link_supported(decision):
     scores = decision.get("scores")
     return (
@@ -707,53 +375,22 @@ def infer_pairs(pairs, predictor=None):
     return run_with_classifier(classify_all, predictor) if pairs else classify_all(predictor)
 
 
-_classifier = None
-
-
 def run_with_classifier(operation, predictor=None):
-    """Run operation with the shared GLiNER2 classifier, loaded once and kept between requests.
-
-    One rerun of a law made about 20 GLiNER2 requests and each reloaded the checkpoint (evidence/perf). The copy now
-    stays until release_classifier(): OCR (TextModelRuntime.park()) and make_room() call it when the 4 GB GPU runs short.
-    GLINER2_DEVICE=cpu keeps an fp32 copy in RAM instead, as in MultiModelAndExtract; on this machine it ran a law
-    about 4 times slower than the GPU (RAM was paging), so cuda is the default."""
-    import os
-    from .inference_runtime_service import MODEL_BYTES, make_room
-
-    global _classifier
+    """Run operation with the shared gliner2.5 model (run_with_gliner25), loaded once and kept between requests."""
     if predictor is not None:
         return operation(predictor)
-    cpu = os.getenv("GLINER2_DEVICE", "cuda") == "cpu"
-    if not cpu:
-        make_room("gliner2", 0 if _classifier is not None else MODEL_BYTES)
-    if _classifier is None:
-        from gliner2 import GLiNER2
+    from .gliner_entity_service import run_with_gliner25
 
-        # fp16 ("quantize" in GLiNER2): about twice as fast as fp32 on this GPU. The margins and thresholds were
-        # measured in fp32 and checked against fp16 on the same pairs and heading blocks before it was kept;
-        # GLINER2_QUANTIZE=false restores full precision.
-        _classifier = GLiNER2.from_pretrained(
-            os.getenv("GLINER2_MODEL_PATH", MODEL_PATH),
-            map_location="cpu" if cpu else "cuda",
-            quantize=not cpu and os.getenv("GLINER2_QUANTIZE", "true").lower() == "true",
-            local_files_only=True,
-        ).eval()
-    return operation(_classifier)
+    return run_with_gliner25(operation)
 
 
 def release_classifier():
-    """Free the GPU copy of GLiNER2 (a CPU copy only costs RAM and stays)."""
+    """Free the GPU copy of gliner2.5 (a CPU copy only costs RAM and stays)."""
     import os
+    from .gliner_entity_service import release_gliner25
 
-    global _classifier
-    if _classifier is None or os.getenv("GLINER2_DEVICE", "cuda") == "cpu":
-        return
-    _classifier = None
-    import gc
-    import torch
-
-    gc.collect()
-    torch.cuda.empty_cache()
+    if os.getenv("GLINER2_DEVICE", "cuda") != "cpu":
+        release_gliner25()
 
 
 def request_identity_pairs(pairs):
@@ -783,8 +420,6 @@ from uuid import uuid5, NAMESPACE_URL
 
 PREGRAPH_IDENTITY_SCHEMA = "generic-entity-local-compaction-v2-grounded-context"
 IDENTITY_TYPES = {"ENTITY"}
-
-
 def merge_contract_names(tree):
     """A contract uses a repeated name for one thing, so only GLiNER2's explicit 'different' keeps two apart."""
     identity = tree.get("identity_resolution") or {}
@@ -816,9 +451,7 @@ def merge_contract_names(tree):
         if not canonical or canonical in moved:
             continue
         group = kept.setdefault(identity_name_key(entity["name"]), [])
-        target = next(
-            (c for c in group if c == canonical or frozenset((c, canonical)) not in apart), None
-        )
+        target = next((c for c in group if c == canonical or frozenset((c, canonical)) not in apart), None)
         if target is None:
             group.append(canonical)
         elif target != canonical:
@@ -840,6 +473,11 @@ def merge_contract_names(tree):
 # the reranker scores, and GLiNER2 may only refuse after reading both passages. Measured on Hộ tịch and
 # Trọng tài: rerank >= 9 merged 6 true pairs and no false one; 8 already joined "Hội đồng"~"Hiệp hội".
 LOOK_ALIKE_RERANK = 9.0
+# Merging needs a clear score and GLiNER2's "same"; between the two the pair stays apart as uncertain. GLiNER2 reads
+# the passages under one spelling, so it compares contexts only: on hand-made contract pairs it said "same" for
+# "tỉnh Quảng Ninh"/"thành phố Hạ Long" and "Hợp đồng số 01"/"số 02". The name check is the reranker's, so a merge
+# also needs a margin above the highest different pair seen (8.79, "Hội đồng"/"Hiệp hội"); same pairs scored 10.4-10.8.
+LOOK_ALIKE_MERGE = 10.0
 LOOK_ALIKE_NEIGHBOURS = 3
 
 
@@ -872,8 +510,12 @@ def find_similar_names(names):
         for j in sorted(fused, key=lambda j: -fused[j])[:LOOK_ALIKE_NEIGHBOURS]:
             found.add(tuple(sorted((i, j))))
     found = sorted(found)
-    scores = request_rerank([[texts[i], texts[j]] for i, j in found])
-    return [(keys[i], keys[j], float(s)) for (i, j), s in zip(found, scores)]
+    # The cross-encoder is not symmetric; a pair counts only as similar as its weaker order.
+    scores = request_rerank([[texts[i], texts[j]] for i, j in found] + [[texts[j], texts[i]] for i, j in found])
+    return [
+        (keys[i], keys[j], min(float(a), float(b)))
+        for (i, j), a, b in zip(found, scores[: len(found)], scores[len(found) :])
+    ]
 
 
 def renamed(side, name):
@@ -933,6 +575,7 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
             dict(
                 key=entity["key"],
                 name=entity["name"],
+                group_name=entity["name"],
                 kind=entity["entity_type"],
                 source_ids=list(entity["source_ids"]),
                 scope=scope,
@@ -1011,7 +654,7 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
     # matches B and B matches C, GLiNER2 need not read A against C, and a long law repeats a name often.
     named = defaultdict(list)
     for mention in mentions:
-        named[(mention["kind"], identity_name_key(mention["name"]))].append(mention)
+        named[(mention["kind"], identity_name_key(mention["name"]), identity_name_key(mention["group_name"]))].append(mention)
     leaders = {name: [group[0]] for name, group in named.items()}
     waiting = [
         dict(mention=m, name=name, tried=0) for name, group in named.items() for m in group[1:]
@@ -1073,7 +716,14 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
             identity, dict(id=identity, entity_type=left["kind"], left=sides[0], right=sides[1])
         )
         bindings[identity].append((left["key"], right["key"]))
-        look_alike.append(dict(pair_id=identity, names=[left["name"], right["name"]], rerank=score))
+        look_alike.append(
+            dict(
+                pair_id=identity,
+                names=[left["name"], right["name"]],
+                keys=[left["key"], right["key"]],
+                rerank=score,
+            )
+        )
         if identity not in verdicts:
             asked[identity] = pairs[identity]
     ask(list(asked.values()))
@@ -1090,18 +740,30 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
     positive = []
     rejections = []
     look_alike_ids = {row["pair_id"] for row in look_alike}
+    approved = set()
     for row in look_alike:
         verdict = verdicts[row["pair_id"]]
         row["gliner2"] = verdict["status"]
-        refused = verdict["status"] == "different" and all(
+        usable = all(
             identity_context_available(pairs[row["pair_id"]][side]) for side in ("left", "right")
         )
-        row["merged"] = not refused
-        if refused:
+        if verdict["status"] == "different" and usable:
             if not decision_supported(verdict, "different"):
                 raise ValueError("Identity difference without valid model scores")
+            row.update(merged=False, decision="different")
             continue
-        positive.extend((-1.0, a, b, row["pair_id"]) for a, b in bindings[row["pair_id"]])
+        # A wrong merge joins two parties' facts; an unmerged pair only costs a shared node. Anything short of a
+        # clear score and GLiNER2's own "same" stays apart.
+        sure = (
+            row["rerank"] >= LOOK_ALIKE_MERGE
+            and verdict["status"] == "same"
+            and usable
+            and decision_supported(verdict, "same")
+        )
+        row.update(merged=sure, decision="same" if sure else "uncertain")
+        if sure:
+            approved.add(frozenset(identity_name_key(n) for n in row["names"]))
+            positive.extend((-1.0, a, b, row["pair_id"]) for a, b in bindings[row["pair_id"]])
     for identity, row in verdicts.items():
         same = row.get("same")
         context_available = all(
@@ -1122,12 +784,19 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
             if not decision_supported(row, "different"):
                 raise ValueError("Identity difference without valid model scores")
             prohibited.extend(bindings[identity])
+    def names(r):
+        return {identity_name_key(nodes[k]["group_name"]) for k in nodes if root(k) == r}
+
     for score, a, b, identity in sorted(positive, reverse=True):
         ra, rb = root(a), root(b)
         if ra == rb:
             continue
         if any({root(x), root(y)} == {ra, rb} for x, y in prohibited):
             rejections.append(dict(pair_id=identity, reason="contradictory_model_difference"))
+            continue
+        # No chains: "A"~"B" and "B"~"C" do not make "A"~"C"; every two names in a node need their own approval.
+        if any(x != y and frozenset((x, y)) not in approved for x in names(ra) for y in names(rb)):
+            rejections.append(dict(pair_id=identity, reason="look_alike_chain_not_approved"))
             continue
         parent[max(ra, rb)] = min(ra, rb)
     components = defaultdict(list)
@@ -1151,7 +820,7 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
                 else "separate",
                 identity_model=MODEL_ID,
                 identity_revision=REVISION,
-                identity_name_key=identity_name_key(mention["name"]),
+                identity_name_key=identity_name_key(mention["group_name"]),
                 identity_schema=PREGRAPH_IDENTITY_SCHEMA,
             )
         groups.append(

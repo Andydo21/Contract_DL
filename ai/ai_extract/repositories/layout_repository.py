@@ -424,6 +424,10 @@ def legal_contract_ids(contract_ids):
     )
 
 
+def has_risk_analysis(version):
+    return version.ai_analyses.exclude(model_name="N/A").exists()
+
+
 def user_by_id(user_id):
     from django.contrib.auth import get_user_model
 
@@ -468,6 +472,13 @@ def completed_run(run_id, **scope):
         .filter(pk=run_id, status="COMPLETED", **scope)
         .first()
     )
+
+
+def fail_running_runs(contract_ids, message):
+    """A stopped job leaves its runs RUNNING: close them so the page offers to extract again."""
+    return LayoutExtractionRun.objects.filter(
+        version__contract_id__in=contract_ids, status="RUNNING"
+    ).update(status="FAILED", error_message=message)
 
 
 def contract_exists(contract_id):

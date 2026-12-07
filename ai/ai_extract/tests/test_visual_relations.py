@@ -1,7 +1,6 @@
 import tempfile
 import hashlib
 from pathlib import Path
-from copy import deepcopy
 from unittest.mock import patch
 from PIL import Image
 from django.test import SimpleTestCase, override_settings
@@ -179,55 +178,6 @@ class VisualRelationsTests(SimpleTestCase):
         self.assertIn("layout-block:1:page_header", nodes)
         self.assertIn("layout-block:1:page_footer", nodes)
         self.assertIn(("layout-block:1:title", "layout-block:1:paragraph", "NEXT"), edges)
-
-    def test_ner_only_withholds_source_to_source_semantics_even_with_both_quotes(self):
-        from ai.ai_extract.services.gliner_entity_service import extract_graph_entities, mention_key
-
-        a, b = self.tree["leaves"]
-        entities = [
-            dict(
-                source_id=leaf["chunk_id"],
-                start=0,
-                end=len(name),
-                name=name,
-                entity_type="ENTITY",
-                confidence=0.95,
-            )
-            for leaf, name in ((a, "Pump A"), (b, "Motor B"))
-        ]
-        relation = dict(
-            source_id="u1",
-            target_source_id="u2",
-            from_key=mention_key(entities[0]),
-            to_key=mention_key(entities[1]),
-            predicate="supports",
-            quote=a["text"],
-            target_quote=b["text"],
-            confidence=0.95,
-        )
-        proposal = dict(entities=entities, relations=[relation])
-        units = [
-            dict(
-                id="u1",
-                text=a["text"],
-                context_windows=[
-                    dict(
-                        offset=0, text=a["text"], contexts=[dict(id="u2", offset=0, text=b["text"])]
-                    )
-                ],
-            )
-        ]
-        result = extract_graph_entities(self.tree, lambda batch: proposal, context_units=units)
-        self.assertEqual(result["relations"], [])
-        self.assertEqual(result["status"], "unavailable")
-        self.tree["knowledge_graph"] = result
-        _, _, edges = projection(self.run, self.tree)
-        self.assertFalse(any(e["type"] == "SUPPORTS" for e in edges))
-        invalid = deepcopy(proposal)
-        invalid["relations"][0]["target_quote"] = "fake"
-        rejected = extract_graph_entities(self.tree, lambda batch: invalid, context_units=units)
-        self.assertEqual(rejected["status"], "unavailable")
-        self.assertEqual(rejected["source_relations"], [])
 
     def test_embedded_image_objects_are_not_drawn_in_page_coordinate_frame(self):
         from ai.ai_extract.services.document_graph_service import page_payload

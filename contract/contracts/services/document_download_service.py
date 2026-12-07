@@ -44,6 +44,54 @@ def download_file(file_id, user, content_type):
     return _rendered_pdf(cf.version.contract, cf.version, '', os.path.splitext(cf.file_name)[0] + '.pdf')
 
 
+def _page_source(contract_id, user, query, page_number=None):
+    """(pages of the extraction, or only the page asked for; PDF bytes or None) of the version asked for. The extraction's own page images come first:
+    the clause regions are measured on them, and a page scanned sideways was turned upright there."""
+    from django.core.exceptions import PermissionDenied
+    from contract.contracts.repositories.contract_data_repository import page_images_of, version_of
+    from contract.core.services.stored_file_service import physical_path, read_decrypted
+    contract = data_repository.get_contract_for_download_contract_pdf(contract_id)
+    if not _check_contract_permission(user, contract):
+        raise PermissionDenied('Bạn không có quyền xem hợp đồng này.')
+    version = version_of(contract, query['version_id']) if query.get('version_id') else contract.latest_version
+    if version is None:
+        raise ObjectDoesNotExist('Version not found')
+    pages = [(number, width, height, physical_path(path)) for number, width, height, path in page_images_of(version)
+             if page_number in (None, number)]
+    if pages and pages[0][3] and pages[0][3].is_file():
+        return pages, None
+    stored = data_repository.first_files_for_download_contract_pdf(version)
+    data = read_decrypted(stored.file_path) if stored else None
+    return [], data if data and data.startswith(b'%PDF') else None
+
+
+def contract_pages(contract_id, user, query):
+    """The size of every page, for the reader on the contract page; none for a document without pages (pasted text, Word)."""
+    import fitz
+    pages, data = _page_source(contract_id, user, query)
+    if data:
+        with fitz.open(stream=data, filetype='pdf') as pdf:
+            pages = [(number, page.rect.width, page.rect.height, None) for number, page in enumerate(pdf, 1)]
+    return ServiceResult({'pages': [{'number': number, 'width': width, 'height': height} for number, width, height, _ in pages]})
+
+
+def contract_page_image(contract_id, page_number, user, query):
+    import fitz
+    pages, data = _page_source(contract_id, user, query, page_number)
+    image = None
+    if data:
+        with fitz.open(stream=data, filetype='pdf') as pdf:
+            if 1 <= page_number <= len(pdf):
+                image = pdf[page_number - 1].get_pixmap(dpi=150).tobytes('png')
+    elif pages:
+        image = pages[0][3].read_bytes()
+    if image is None:
+        raise ObjectDoesNotExist('Page not found')
+    response = ServiceResult(image, content_type='image/png')
+    response['Cache-Control'] = 'private, max-age=600'
+    return response
+
+
 def download_contract_pdf(contract_id, user, query):
     """The version's document as a PDF: the uploaded PDF itself, or one typeset from its text."""
     from contract.contracts.models import Contract, ContractVersion

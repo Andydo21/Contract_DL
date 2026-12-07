@@ -877,3 +877,19 @@ header,
 .party-row > [name="party_name"] { grid-column: span 2; }
 .party-row > .party-remove { grid-column: 4; grid-row: 1; }
 .party-row > * { min-width: 0; }
+
+/* The document's pages, and the marks of the clause chosen on the right */
+#doc-view-toggle { padding: 7px 12px; font-size: 12.5px; }
+#doc-view-toggle[hidden] { display: none; }
+.doc-page { position: relative; width: 100%; margin-bottom: 14px; background: #ffffff; border: 1px solid var(--cg-border); box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12); }
+.doc-page img { display: block; width: 100%; height: 100%; }
+.doc-mark { position: absolute; background: rgba(250, 204, 21, 0.35); mix-blend-mode: multiply; outline: 1px solid rgba(202, 138, 4, 0.55); scroll-margin-top: 40px; pointer-events: none; }
+.doc-reader-body:has(.doc-pages:not([hidden])) { padding: 14px; }
+/* The clause list: closed until asked for, one clause open at a time */
+#clauses-box > summary { cursor: pointer; padding: 10px 14px; font-weight: 600; font-size: 14px; border: 1px solid var(--cg-border); border-radius: 10px; }
+#clause-filter { width: 100%; box-sizing: border-box; margin: 10px 0; }
+#clauses-box { margin-bottom: 18px; }
+.clauses-list { gap: 4px !important; max-height: 60vh; overflow-y: auto; }
+.clause-item-container { flex-shrink: 0; }
+.clause-item-header { padding: 7px 12px !important; gap: 10px; }
+.clause-item-container.active { border-color: var(--accent-primary) !important; }

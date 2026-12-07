@@ -331,6 +331,28 @@ class SummaryLabTests(TestCase):
             ContractContext.objects.create(version=version, context_type='raw_text', source=f'plan-a:page:{number}', content=content)
 
     @patch(POST)
+    def test_half_extracted_text_is_never_summarized_and_the_summary_resumes_when_extraction_ends(self, post):
+        post.return_value = reply(SUMMARY)
+        self.add_file(self.new_version, 'hd.pdf', b'%PDF-1.7 whole file')
+        self.add_text(self.new_version, 'Trang 1')
+        run = LayoutExtractionRun.objects.create(version=self.new_version, status='RUNNING')
+        source = summary_service.version_file(self.new_version)
+        self.assertEqual((source['origin'], source['data']), ('file', b'%PDF-1.7 whole file'))
+        self.assertFalse(self.client.get(f'/api/ai/contracts/{self.contract.pk}/summary/').json()['has_text'])
+        run.status = 'COMPLETED'
+        run.save()
+        self.assertEqual(summary_service.version_file(self.new_version)['origin'], 'database')
+
+        with override_settings(AI_SUMMARY_WORKER=True):
+            summary_service.resume_after_extraction(self.new_version)
+            self.assertIsNone(summary_service.get_status(self.new_version.pk))  # nobody asked for one
+            summary_service.ContractSummaryRepository.set_provider(self.new_version.pk, 'gemini')
+            summary_service.set_status(self.new_version.pk, 'failed', 'scan')
+            summary_service.resume_after_extraction(self.new_version)
+        self.assertEqual(summary_service.get_status(self.new_version.pk)['state'], 'queued')
+        self.assertEqual(ContractSummary.objects.get(version=self.new_version).result['provider'], 'gemini')
+
+    @patch(POST)
     def test_text_in_the_database_is_the_source_even_when_a_file_exists(self, post):
         post.return_value = reply(SUMMARY)
         self.add_file(self.new_version, 'hd.pdf', b'%PDF-1.7 file bytes')

@@ -1,4 +1,6 @@
 """Database operations for administration workflows."""
+from django.db import transaction
+
 from contract.contracts.models import User, Company, Contract, AuditLog, Role
 
 def count_user_for_admin_stats():
@@ -22,7 +24,8 @@ def order_by_audit_log_for_admin_stats():
 
 
 def order_by_user_for_admin_stats():
-    return User.objects.select_related('company', 'role').all().order_by('-id')
+    from contract.accounts.repositories.identity_data_repository import with_first_signature
+    return with_first_signature(User.objects.select_related('company', 'role').all().order_by('-id'))
 
 
 def get_user_for_admin_delete_user(user_id):
@@ -30,7 +33,13 @@ def get_user_for_admin_delete_user(user_id):
 
 
 def delete_user_for_admin_delete_user(user):
-    return user.delete()
+    with transaction.atomic():
+        user.signing_credentials.filter(contractledgeroperation__isnull=True).delete()  # a key that never signed proves nothing
+        return user.delete()
+
+
+def waiting_keys_for_admin_retry_user(user):
+    return list(user.signing_credentials.filter(status='PENDING').values_list('pk', flat=True))
 
 
 def save_user_for_admin_retry_user(user):

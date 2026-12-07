@@ -11,3 +11,12 @@ def api_risks_list(request):
         request,
         risk_service.risks_list(user=request.user, method=request.method, data=_body(request)),
     )
+
+
+@api_login_required
+@service_errors
+def api_proposed_risks(request):
+    return respond(
+        request,
+        risk_service.proposed_risks(user=request.user, method=request.method, data=_body(request)),
+    )

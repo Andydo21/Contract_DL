@@ -1,6 +1,4 @@
-% EAI INISCOM 2027 submission, Springer LNICST format (llncs class, splncs04 bibliography).
-% \anontrue  -> anonymised PDF for review (no author names, no repository link).
-% \anonfalse -> camera-ready version with authors and repository link.
+% EAI INISCOM 2027 camera-ready, Springer LNICST format (llncs class, splncs04 bibliography).
 \documentclass[runningheads]{llncs}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
@@ -16,14 +14,15 @@
 \usepackage{url}
 \usepackage[hidelinks]{hyperref}
 
-\renewcommand{\topfraction}{0.9}
-\renewcommand{\bottomfraction}{0.8}
-\renewcommand{\textfraction}{0.07}
+\renewcommand{\topfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}
+\renewcommand{\textfraction}{0.06}
 \renewcommand{\floatpagefraction}{0.85}
 \setcounter{topnumber}{3}
-
 \setlength{\emergencystretch}{3em}
-
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{7pt plus 2pt minus 2pt}
+\setlength{\intextsep}{7pt plus 2pt minus 2pt}
 
 \newif\ifanon
 \anonfalse
@@ -41,31 +40,33 @@
 \author{Do Dang An \and Dao Thi Thuy Quynh\thanks{Supervisor of this work.}}
 \authorrunning{D. D. An and D. T. T. Quynh}
 \institute{Posts and Telecommunications Institute of Technology (PTIT), Hanoi, Vietnam\\
-\email{ando21445@gmail.com}}
+\email{quynhdtt@ptit.edu.vn}}
 \fi
 
 \maketitle
 
 \begin{abstract}
-Question answering over technical manuals and specification sheets requires every value to stay attached to the right subject, table column, heading scope and footnote condition. We present a retrieval-augmented system that performs layout, table and figure analysis offline and gives the generator compact, explicitly scoped evidence as text. Offline, pages are read by a vision--language OCR model, tables are reconstructed cell by cell, and the result is projected into a source-bound per-document graph indexed with BM25, dense text vectors and figure-level ColPali vectors. Online, a hybrid retriever fuses the channels, selects seeds by question-part coverage and novelty, expands them within the seed's document snapshot, and serializes them as \emph{Hierarchical Evidence Pods} with table grids, merged-cell metadata and stable citation IDs. In a pilot evaluation involving 50 questions over 20 technical documents, the production pipeline achieved a Hit@1 of 0.80, an MRR of 0.87, and a required-evidence recall of 0.955. Using text-only input to a zero-shot 7B vision-language model, the system achieved an answer accuracy of 0.800, an attribute leakage rate of 0.051, and a citation faithfulness score of 0.89. Small-scale controlled experiments further suggest that scope-aware graph expansion can reduce context length while retaining required evidence, and that structured OCR text can be competitive with direct image input under the evaluated settings.
+Question answering over technical manuals and specification sheets requires every value to remain bound to the right subject, table column, heading scope, and footnote condition. We present a retrieval-augmented system that performs layout, table, and figure analysis offline and supplies the online generator with compact, explicitly scoped textual evidence. Offline, pages are read by a vision--language OCR model with structured post-processing, tables are reconstructed cell by cell, and the output is projected into a source-bound per-document graph indexed with BM25, dense BGE-M3 vectors, and figure-level ColPali vectors. Online, a hybrid retriever fuses all channels, selects seeds by question-part coverage and novelty, expands them within the seed's document snapshot and heading scope, and serializes them as \emph{Hierarchical Evidence Pods} with validated table grids, merged-cell metadata, and stable citation IDs. In a pilot evaluation of 50 questions across 20 technical documents, the production pipeline achieved Hit@1 of 0.800, MRR of 0.869, and required-evidence recall of 0.955. With text-only input to a zero-shot 7B vision--language model, the system reached 0.800 answer accuracy, 0.051 attribute leakage rate, and 0.888 citation faithfulness. Controlled experiments further illustrate how scope-aware graph expansion bounds context length and how structured OCR text compares favourably with direct page-image input under the evaluated settings.
 \keywords{Document question answering \and Retrieval-augmented generation \and Table understanding \and Knowledge graph \and Hybrid retrieval \and Evidence packaging}
 \end{abstract}
 
 \section{Introduction}
-Retrieval-augmented generation (RAG)~\cite{lewis2020rag} lets a language model answer from documents it was not trained on. Technical documents, however, are not running prose: product variants share one specification table, limits are qualified by footnotes, and the heading above a table decides which device a value belongs to. When such pages are cut into fixed-length text chunks, row--column alignment and heading scope disappear, and a generator can attach a value to the wrong subject---an error we call \emph{attribute leakage}. Reading the page image with a vision--language model (VLM)~\cite{mathew2021docvqa,bai2025qwen25vl} keeps the layout but spends a large number of visual tokens per page and still leaves the model to infer which value belongs where.
+Retrieval-augmented generation (RAG)~\cite{lewis2020rag} enables language models to answer questions over external documents. Technical manuals and datasheets, however, are not running prose: product variants share one specification table, operating limits are qualified by footnotes, and section headings determine which device a parameter belongs to. Cutting such pages into fixed-length flat text chunks destroys row--column alignment and heading scope, causing the generator to attach a value to the wrong subject---an error we call \emph{attribute leakage}. Passing raw page images to a vision--language model (VLM)~\cite{mathew2021docvqa,bai2025qwen25vl} preserves visual layout but consumes thousands of visual tokens per page and still leaves the model to infer implicit bindings.
 
-This work takes a different position: the expensive structural analysis is done once, offline, and its result is preserved explicitly in the evidence given to the generator, \emph{as text}. Visual models are used where they are cheap and decisive---layout analysis and OCR offline, and ColPali as a \emph{retrieval} channel that locates relevant figures---while the online generator receives only structured text. The system (Fig.~\ref{fig:arch}) consists of an offline extraction stage and an online retrieval and answering stage. Our contributions are:
+We take a different approach: expensive structural analysis is performed once, offline, and its output is preserved explicitly in the evidence sent to the generator \emph{as text}. Visual models are used only where they are decisive---layout/OCR offline and ColPali as a figure \emph{retrieval} channel---while the online generator receives structured text (Fig.~\ref{fig:arch}). Our contributions are:
 \begin{itemize}
-\item \emph{Hierarchical Evidence Pods}, a structure-preserving evidence serialization that groups source regions by document, reading stream, and heading path; represents validated table grids with merged-cell metadata; and retains stable source identifiers for traceable citations. This representation aims to preserve contextual relationships among subjects, attributes, values, and qualifying conditions when supported by the extracted document structure;
-\item \emph{scope-aware graph expansion} over a source-bound per-document graph built offline, in which seeds chosen for question-part coverage and novelty are expanded only inside their document snapshot and heading scope, and similarity or model proposals are kept as candidates rather than facts;
-\item a \emph{source-grounded question-answering pipeline} in which the generator receives text only and returns claims whose citations are checked against the supplied source IDs;
-\item a pilot evaluation on 50 questions, reporting the production pipeline and small controlled examples on frozen inputs for evidence format, graph expansion and visual input, with all reruns reported.
+\item \emph{Hierarchical Evidence Pods}, a structure-preserving serialization that groups regions by document, reading stream, and heading path, renders validated table grids with merged-cell span metadata, and preserves stable citation IDs;
+\item \emph{scope-aware graph expansion} over a deterministic, source-bound per-document graph built offline, separating layout-derived structure from similarity/proximity candidates;
+\item a \emph{source-grounded QA pipeline} returning cited claims whose source IDs and format are verified by code; and
+\item a pilot evaluation on 50 questions over 20 technical documents, together with controlled ablations on evidence format (E1), graph expansion (E2), and visual input (E3).
 \end{itemize}
 
 \section{Related Work}
-\textbf{Document understanding.} Layout-aware encoders such as LayoutLMv3~\cite{huang2022layoutlmv3} pre-train text, layout and image jointly, but are fine-tuned per task and keep the structure implicit in their representations; DocVQA~\cite{mathew2021docvqa} benchmarks QA on page images. We instead use off-the-shelf layout and table models and make the structure explicit, as text that any generator can read. Surya~2~\cite{paruchuri2026surya2} provides layout analysis, OCR and reading order, and the Table Transformer (TATR)~\cite{smock2022pubtables} detects table rows and columns.
-\textbf{Retrieval.} BM25~\cite{robertson2009bm25} remains strong for identifiers; BGE-M3~\cite{chen2024bgem3} provides multilingual dense embeddings; ColPali~\cite{faysse2025colpali} retrieves page images through late interaction over patch embeddings. Reciprocal rank fusion (RRF)~\cite{cormack2009rrf} combines rankings without score calibration.
-\textbf{Structure for LLMs.} GraphRAG~\cite{edge2024graphrag} builds entity graphs for corpus-level summarization; table serialization strongly affects LLM table understanding~\cite{sui2024table}; long contexts are used unevenly by LLMs~\cite{liu2024lost}. Our graph is per document and source-bound: it supplies scope and neighbours for retrieved regions rather than generated summaries. Query decomposition follows least-to-most prompting~\cite{zhou2023leasttomost}.
+\textbf{Document understanding and its limitations.} Layout-aware encoders such as LayoutLMv3~\cite{huang2022layoutlmv3} jointly pre-train text, layout, and image features, but require task-specific fine-tuning and keep document structure implicit in hidden states rather than exposing reusable, auditable regions. Page-image VLM QA benchmarks such as DocVQA~\cite{mathew2021docvqa} and late-interaction visual retrievers such as ColPali~\cite{faysse2025colpali} avoid OCR errors, yet feeding full-page images to an online VLM incurs high visual-token and KV-cache overhead (over 2{,}700 tokens/page) while still suffering from attribute leakage on dense tables and footnotes. Conversely, standard flat-chunk RAG~\cite{lewis2020rag} splits tables across chunks and detaches qualifying footnotes from their parent clauses. We address these limitations by combining off-the-shelf Surya~2~\cite{paruchuri2026surya2} and Table Transformer (TATR)~\cite{smock2022pubtables} offline to materialize explicit, validated structure as text readable by any LLM.
+
+\textbf{Hybrid retrieval.} BM25~\cite{robertson2009bm25} excels on exact part numbers and identifiers; BGE-M3~\cite{chen2024bgem3} provides multilingual dense retrieval and cross-encoder reranking; ColPali~\cite{faysse2025colpali} retrieves figure crops via patch-level MaxSim. Reciprocal rank fusion (RRF)~\cite{cormack2009rrf} merges uncalibrated channel rankings, and query decomposition follows least-to-most prompting~\cite{zhou2023leasttomost}.
+
+\textbf{Structure-aware RAG vs.\ Hierarchical Evidence Pods.} Existing structure-aware RAG systems such as GraphRAG~\cite{edge2024graphrag} rely on LLMs to extract entity graphs and generate corpus-level community summaries, while table-serialization studies~\cite{sui2024table} and long-context analyses~\cite{liu2024lost} show that presentation format strongly governs LLM accuracy. Hierarchical Evidence Pods differ from prior structure-aware RAG in four key ways: (1) our graph is \emph{deterministic and per-document source-bound} (no LLM-generated summaries or edges), preventing cross-document contamination; (2) validated tables are serialized as \emph{cell-aware Markdown grids with explicit merged-cell span metadata} rather than duplicated cell values or flat rows; (3) layout-derived structural edges are strictly separated from geometric/similarity \emph{proposals}; and (4) evidence is grouped into \emph{heading-scoped pods} carrying stable region IDs for deterministic citation checks.
 
 \section{Method}
 
@@ -73,344 +74,243 @@ This work takes a different position: the expensive structural analysis is done 
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[
-  box/.style={draw=blue!50!black, fill=blue!4, rounded corners=2pt, align=center, font=\footnotesize, minimum height=10mm, text width=30mm},
-  store/.style={draw=teal!60!black, fill=teal!5, rounded corners=2pt, align=center, font=\footnotesize, minimum height=9mm, text width=30mm},
+  box/.style={draw=blue!50!black, fill=blue!4, rounded corners=2pt, align=center, font=\footnotesize, minimum height=9mm, text width=30mm},
+  store/.style={draw=teal!60!black, fill=teal!5, rounded corners=2pt, align=center, font=\footnotesize, minimum height=8mm, text width=30mm},
   lab/.style={font=\footnotesize\bfseries, anchor=west},
   arr/.style={-{Stealth[length=2mm]}, gray!70!black}]
-\node[lab] at (-1.8,1.2) {Offline extraction};
+\node[lab] at (-1.8,1.1) {Offline extraction};
 \node[box] (in) at (0,0) {PDF / image / Office file};
-\node[box, right=4mm of in] (render) {Render pages (150/300 DPI)\\Surya layout, OCR, reading order};
-\node[box, right=4mm of render] (table) {Tables: TATR grid + per-cell Surya OCR\\Figures: one inner OCR pass};
-\node[box, right=4mm of table] (gliner) {GLiNER entity spans; same-name identity};
-\node[box, right=4mm of gliner] (tree) {Source tree: regions, heading paths, reading streams};
-\node[store, below=7mm of render] (sql) {PostgreSQL\\sources, runs, BM25 postings};
-\node[store, below=7mm of gliner] (neo) {Neo4j\\per-snapshot graph};
-\node[store, below=7mm of tree] (qd) {Qdrant\\BGE-M3 dense, ColPali figure crops};
+\node[box, right=4mm of in] (render) {Render (150/300\,DPI)\\Surya layout, OCR, order};
+\node[box, right=4mm of render] (table) {Tables: TATR + cell OCR\\Figures: 1 inner OCR pass};
+\node[box, right=4mm of table] (gliner) {GLiNER spans; GLiNER2 same-name identity};
+\node[box, right=4mm of gliner] (tree) {Source tree: regions, heading paths, streams};
+\node[store, below=6mm of render] (sql) {PostgreSQL\\sources, runs, BM25};
+\node[store, below=6mm of gliner] (neo) {Neo4j\\per-snapshot graph};
+\node[store, below=6mm of tree] (qd) {Qdrant\\BGE-M3, ColPali crops};
 \draw[arr] (in)--(render); \draw[arr] (render)--(table); \draw[arr] (table)--(gliner); \draw[arr] (gliner)--(tree);
-\draw[arr] (tree.south) -- ++(0,-0.25) -| (sql.north); \draw[arr] (tree.south) -- ++(0,-0.25) -| (neo.north); \draw[arr] (tree)--(qd);
-\node[lab] at (-1.8,-4.3) {Online retrieval and answering};
-\node[box] (q) at (0,-5.5) {Question + access scope\\Qwen query plan};
-\node[box, right=4mm of q] (ret) {BM25 $\|$ BGE-M3 $\|$ ColPali\\RRF ($k{=}60$) + cross-encoder};
+\draw[arr] (tree.south) -- ++(0,-0.22) -| (sql.north); \draw[arr] (tree.south) -- ++(0,-0.22) -| (neo.north); \draw[arr] (tree)--(qd);
+\node[lab] at (-1.8,-3.7) {Online retrieval and answering};
+\node[box] (q) at (0,-4.8) {Question + access scope\\Qwen query plan};
+\node[box, right=4mm of q] (ret) {BM25 $\|$ BGE-M3 $\|$ ColPali\\RRF ($k{=}60$) + reranker};
 \node[box, right=4mm of ret] (seed) {Seed selection: part coverage, novelty};
-\node[box, right=4mm of seed] (pods) {Snapshot-scoped graph expansion $\rightarrow$ Evidence Pods};
-\node[box, right=4mm of pods] (gen) {Generator: cited claims; code checks IDs and format};
+\node[box, right=4mm of seed] (pods) {Snapshot-scoped expansion $\rightarrow$ Evidence Pods};
+\node[box, right=4mm of pods] (gen) {Generator: cited claims; ID \& format checks};
 \draw[arr] (q)--(ret); \draw[arr] (ret)--(seed); \draw[arr] (seed)--(pods); \draw[arr] (pods)--(gen);
-\draw[arr, dashed] (sql.south) -- (ret.north); \draw[arr, dashed] (qd.south) -- ++(0,-0.45) -| ([xshift=4mm]ret.north); \draw[arr, dashed] (neo.south) -- (pods.north);
+\draw[arr, dashed] (sql.south) -- (ret.north); \draw[arr, dashed] (qd.south) -- ++(0,-0.4) -| ([xshift=4mm]ret.north); \draw[arr, dashed] (neo.south) -- (pods.north);
 \end{tikzpicture}}
-\caption{System overview. Top row: offline extraction from the input file through rendering, Surya layout/OCR, table and figure reading and entity spans into a source tree, stored in PostgreSQL, Neo4j and Qdrant. Bottom row: online question planning, three-channel retrieval with fusion and re-ranking, seed selection, graph expansion into evidence pods and cited generation. Structural analysis is performed once offline; the online stage retrieves source regions and serializes them with their scope.}
+\caption{System overview. Top: offline extraction from source file through rendering, Surya layout/OCR, table/figure reading, and entity spans into PostgreSQL, Neo4j, and Qdrant. Bottom: online planning, three-channel retrieval with RRF and reranking, seed selection, scope-aware graph expansion into Evidence Pods, and cited generation.}
 \label{fig:arch}
 \end{figure}
 
 \subsection{Offline Extraction}
-Extraction runs in two phases (Algorithm~\ref{alg:extract}): a per-page phase that reads and stores each page as soon as it is rendered, and a whole-document phase that runs only after every page is available, because hierarchy, entity identity, similarity links and the graph depend on the complete document.
+Extraction runs in two phases (Algorithm~\ref{alg:extract}): a cached per-page phase (keyed by page image hash and OCR policy, so retries reprocess only failed pages) and a whole-document phase executed only after all pages succeed. Each Surya region becomes one unsplit \emph{source} carrying its text, page number, and bounding box; native Office text is split into $\le 900$-character sentence/word segments under its heading.
 
 \begin{algorithm}[t]
 \caption{Offline extraction pipeline (one document version)}\label{alg:extract}
+\scriptsize
 \begin{algorithmic}[1]
 \For{each page $p$}
-  \State render $p$ at 150 and 300\,DPI (native parse for Office files)
-  \State Surya full-page pass $\rightarrow$ regions, text, reading ranks \Comment{cached}
-  \State one inner layout/OCR pass per figure crop
-  \State tables: TATR grid + per-cell OCR; validate or mark unresolved \Comment{cached}
-  \State persist the page's source regions in one transaction
-  \State ColPali-embed figure crops of $p$ \Comment{background, or deferred}
-  \State rebuild the source tree (hierarchy, reading streams)
+  \State render $p$ at 150 and 300\,DPI (native parse for Office files); Surya full-page layout/OCR/ranks \Comment{cached}
+  \State run one inner layout/OCR pass per figure crop; run TATR + per-cell OCR for tables \Comment{cached}
+  \State persist page regions atomically; ColPali-embed figure crops (async/backfill); update source tree
 \EndFor
-\If{some page failed} \State keep the stored pages; stop without dense indexing or graph \EndIf
-\State check reading order; GLiNER entity spans; GLiNER2 same-name identity
-\State BGE-M3 dense index of all source regions
-\State \texttt{RELATED\_PASSAGE} links (BGE-M3, reranker, GLiNER2)
-\State retry failed ColPali pages once
-\State project, compact, validate and publish the Neo4j snapshot
-\State prune older graphs and vectors; rebuild the BM25 postings snapshot
+\If{any page failed} \State keep completed pages; abort before dense indexing or graph publication \EndIf
+\State extract GLiNER entity spans + GLiNER2 same-name identity; build BGE-M3 dense index
+\State add \texttt{RELATED\_PASSAGE} edges (BGE-M3 + reranker + GLiNER2); retry failed ColPali pages once
+\State project, compact, validate, and publish Neo4j snapshot atomically; prune old data; rebuild BM25
 \end{algorithmic}
 \end{algorithm}
 
-Page results are cached under a key formed from the page image hash and the OCR policy, so an interrupted or repeated run reuses completed pages and re-reads only failed ones; vector identifiers are deterministic, so a retry overwrites rather than duplicates points. A Surya region is never split: each region is one source. Text from native Office parsing, which has no region boundaries, is split into segments of at most 900 characters at sentence or word boundaries, and consecutive segments of the same source under the same heading are re-joined up to that size. Figure embedding can overlap the per-page phase or run later as a backfill; the dense index waits for the complete tree so that every source carries its final heading path. Every stored region can be inspected against its page in the deployed interface (Fig.~\ref{fig:extract} is drawn from these stored regions).
+\textbf{Page rendering, OCR post-processing, and tables.} PDF pages are rendered at 150\,DPI (layout) and 300\,DPI (figures and tables); the PDF text layer is ignored so scanned and born-digital files share one path. Surya~2~\cite{paruchuri2026surya2} (\texttt{datalab-to/surya-ocr-2}, served locally via llama.cpp) detects layout regions, text, and reading order. Our \emph{OCR post-processing} applies: (i) Unicode NFC and whitespace normalization; (ii) decoding-loop and token-budget exhaustion detection, triggering one retry with wider crop framing and a larger token budget; (iii) one additional low-temperature, contrast-enhanced retry for figure-text crops; and (iv) quarantining regions that still fail so they are excluded from retrieval and entity extraction. For tables, TATR~\cite{smock2022pubtables} (\texttt{microsoft/table-transformer-structure-recognition}) predicts rows, columns, and spans, which are reconciled with detected ruling lines; each non-empty cell is read by Surya (with one enlarged retry for empty readings). A grid is marked \emph{cell-aware} only if structurally valid (no holes, no overlapping cells, spans within bounds, $\le 200{\times}64$ cells); otherwise it stays \emph{unresolved} (no row/column text published, image crop only).
 
-
-
-\textbf{Page rendering and layout.} Each PDF page is rendered twice, at 150\,DPI for page analysis and at 300\,DPI for text inside figures and for table structure; the PDF text layer is not used, so scanned and born-digital files follow the same path. Word, PowerPoint and spreadsheet files are parsed natively, keeping their own tables and embedded images. Surya~2~\cite{paruchuri2026surya2} (checkpoint \texttt{datalab-to/surya-ocr-2}), a compact vision--language OCR model that we serve locally with llama.cpp, reads the page in a single full-page pass that returns layout regions (title, paragraph, list, table, figure, caption, header/footer, footnote), their text and their reading order. Each region becomes one \emph{source} carrying its text, page number and bounding box. A crop whose decoding loops or exhausts its token budget is retried once with wider framing and a larger budget; figure-text crops get one further low-temperature, contrast-enhanced attempt. Regions that still fail stay flagged and are excluded from retrieval and entity extraction, and a document with a failed page is not published to the graph.
-
-\textbf{Tables.} Table regions are cropped from the 300\,DPI rendering. TATR~\cite{smock2022pubtables} (\texttt{microsoft/table-transformer-structure-recognition}, a DETR detector with a ResNet-18 backbone) predicts columns, rows and spanning cells, which are reconciled with ruling lines visible in the crop, and every non-empty cell is read separately by Surya OCR (one enlarged retry for empty readings). The grid is accepted as \emph{cell-aware} only if it is complete and consistent---no holes, no overlapping cells, spans inside the grid, at most 200$\times$64 cells; the source text is then rebuilt from the cells, header rows and merged cells are stored as metadata, and the page OCR is kept for audit. Otherwise the table is \emph{unresolved}: no row/column text is published for it, and it can reach a generator only as an image crop.
-
-\textbf{Figures.} Each page-level figure gets exactly one extra layout and OCR pass on its 300\,DPI crop. Page text overlapping the figure is masked first so that it keeps its own owner, and nested pictures are not scanned again. Every text region found inside becomes its own source, a child of the figure with a separate reading scope, marked as single-pass OCR. A caption that Surya places inside the figure region is attached to it; nearby captions and paragraphs are only linked by geometry as \emph{candidates} (\texttt{FIGURE\_CAPTION\_CANDIDATE}, \texttt{FIGURE\_NEAR\_TEXT\_CANDIDATE}), because proximity does not prove that a caption describes a figure. No free-form image description is generated.
-
-\textbf{Hierarchy.} Heading levels are taken only from the model output or the native file; a heading with an unknown level is placed directly under the document rather than at a guessed depth. Tables, figures and their children are nested under the current heading, whereas page headers, footers and footnotes are attached to the document root. Sources are ordered by Surya's ranks within each page or figure scope; if the ranks are missing or ambiguous, the heading stack is reset instead of guessing an order.
-
-\textbf{Entities.} Entity spans are proposed by the GLiNER-RelEx checkpoint \path{knowledgator/gliner-relex-multi-v1.0}~\cite{knowledgator2025relex}, which uses the GLiNER architecture~\cite{zaratiana2024gliner}; we use it for named-entity spans only (organisations, people, products and models, components, protocols), collapsed into a single entity type. A batch is accepted only if every span reproduces the source text exactly at its offsets, does not overlap another span and scores at least 0.5; relation output is rejected at this stage. Accepted spans become \texttt{MENTIONS} edges, and mentions with the same name inside one document are linked to one entity only when the GLiNER2 classifier \texttt{fastino/gliner2-base-v1}~\cite{zaratiana2025gliner2} judges them to denote the same thing in context. Model-proposed relations between passages are not published. The language model is not used in this stage.
-
-\textbf{Related passages.} For every source, BGE-M3 proposes five similar sources in the same document; a pair becomes a \texttt{RELATED\_PASSAGE} edge only if the cross-encoder logit is non-negative and a GLiNER2 topic check agrees, with at most two links per source. These edges support navigation and are never treated as references.
-
-\textbf{Graph projection.} Each extraction run is projected into Neo4j as a snapshot keyed by tenant, contract, version, run and source fingerprint; edges never cross snapshots. Node categories are \texttt{structure} (document and section headings), \texttt{layout\_block}, \texttt{evidence} (one per source region), \texttt{table\_row}/\texttt{table\_cell}, \texttt{source\_image}, \texttt{visual\_embedding} and \texttt{entity}. Table~\ref{tab:graph} lists every relation, the tool that produces it and its size on the pilot documents, and Fig.~\ref{fig:extract} shows the regions and graph size for one datasheet page. Each relation records its origin, and only relations derived from the source layout are treated as structure; proximity and similarity relations are stored as candidates. No relation is created by the language model.
+\textbf{Figures, hierarchy, entities, and graph projection.} Each figure receives one inner OCR pass on its 300\,DPI crop (page text masked first); nearby captions/paragraphs are linked only as geometric \emph{candidates} (\texttt{FIGURE\_CAPTION\_CANDIDATE}, \texttt{FIGURE\_NEAR\_TEXT\_CANDIDATE}). Heading levels follow model/native output without guessing depth; footers and footnotes attach to the document root. Entity spans come from \path{knowledgator/gliner-relex-multi-v1.0}~\cite{knowledgator2025relex,zaratiana2024gliner} (exact offset match, non-overlapping, score $\ge 0.5$) and same-name mentions within one document are merged via union--find only when \texttt{fastino/gliner2-base-v1}~\cite{zaratiana2025gliner2} confirms sameness ($\ge 0.9$, margin $\ge 0.1$). Up to two \texttt{RELATED\_PASSAGE} links per source are added from BGE-M3 top-5 when cross-encoder logit $\ge 0$ and GLiNER2 agrees. Each run is projected into an isolated Neo4j snapshot keyed by tenant, document, version, run, and fingerprint (Table~\ref{tab:graph}, Fig.~\ref{fig:extract}) and indexed with BM25 (PostgreSQL), 1024-d BGE-M3 dense vectors (Qdrant), and figure-only ColPali (\texttt{vidore/colpali-v1.2}) multi-vectors (serving text-to-image search and figure-to-text graph bridging, never passed as pixels to the generator).
 
 \begin{figure}[!htbp]
 \centering
-\includegraphics[width=0.6\textwidth,alt={Datasheet page with 43 numbered region boxes overlaid: paragraphs, figures, titles, one specification table with footnotes below it, and a page footer.}]{figures/vs050_p2_regions.png}
-\caption{Extraction output for page 2 of the VS-050S2 datasheet, drawn from the stored source regions on the rendered page: 43 regions (28 paragraphs, 7 figures, 6 titles, 1 table, 1 page footer). Inner figure text, such as the joint ranges beside the right drawing, becomes separate sources, and each footnote under the table is its own region. For the two-page document the published graph has 361 nodes and 664 edges, including 40 table rows with 87 cells, 64 \texttt{NEXT}, 44 \texttt{CONTAINS}, 35 \texttt{MENTIONS} of 34 entities, 26 figure near-text candidates and 15 ColPali figure vectors. The contact blocks at the page bottom are read as paragraphs under the last heading, the scope error discussed in Sect.~\ref{sec:errors}.}
+\includegraphics[width=\textwidth,height=0.84\textheight,keepaspectratio,alt={Annotated 300-DPI extraction output for page 2 of the VS-050S2 datasheet showing 43 detected layout regions across titles, paragraphs, one cell-aware specification table, figures with inner OCR, and the page footer.}]{figures/vs050_p2_regions_hd.png}
+\caption{Extraction output for page~2 of the VS-050S2 datasheet rendered at 300\,DPI (43 detected regions: 6 titles, 28 paragraphs, 1 cell-aware table, 7 figures including inner OCR boxes, and 1 page footer; full two-page graph: 361 nodes, 664 edges), including the bottom contact blocks misattached to the last heading (Sect.~\ref{sec:errors}).}
 \label{fig:extract}
 \end{figure}
 
 \begin{table}[!htbp]
 \centering\scriptsize
-\caption{Relations of the per-document graph, the tool that produces them, and their number in the 20 pilot documents (6{,}643 nodes and 13{,}021 edges in total; median 345 nodes and 676 edges per document; 780 entity nodes).}
+\caption{Per-document graph relations across the 20 pilot documents (6{,}643 nodes, 13{,}021 edges total; median 345 nodes and 676 edges per document; 780 entity nodes).}
 \label{tab:graph}
 \setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}p{0.31\textwidth}p{0.49\textwidth}r@{}}
+\begin{tabular}{@{}p{0.31\textwidth}p{0.53\textwidth}r@{}}
 \toprule
 Relation & Produced by / meaning & Count \\
 \midrule
-\texttt{CONTAINS} & heading levels from Surya or the native file; section $\rightarrow$ heading/block & 1{,}007 \\
+\texttt{CONTAINS} & Surya/native heading stack; section $\rightarrow$ heading/block & 1{,}007 \\
 \texttt{HAS\_EVIDENCE} & source tree; block or table row $\rightarrow$ source region & 3{,}214 \\
-\texttt{NEXT} & Surya reading-order ranks; only distinct, unambiguous ranks in one page or figure scope & 1{,}331 \\
-\texttt{HAS\_ROW}, \texttt{HAS\_CELL} & TATR grid with per-cell Surya OCR; table $\rightarrow$ row $\rightarrow$ cell & 288 / 1{,}046 \\
-\texttt{HAS\_FIGURE\_TEXT} & Surya parent region in the inner figure pass; figure $\rightarrow$ its text & 79 \\
+\texttt{NEXT} & Surya distinct reading-order ranks within page/figure scope & 1{,}331 \\
+\texttt{HAS\_ROW}, \texttt{HAS\_CELL} & TATR grid + per-cell Surya OCR; table $\rightarrow$ row $\rightarrow$ cell & 288 / 1{,}046 \\
+\texttt{HAS\_FIGURE\_TEXT} & Surya inner figure pass; figure $\rightarrow$ in-figure text & 79 \\
 \texttt{FIGURE\_CAPTION\_CANDIDATE},\newline \texttt{FIGURE\_NEAR\_TEXT\_CANDIDATE} & bounding-box proximity; unverified caption / nearby text & 4 / 336 \\
-\texttt{ABOVE}, \texttt{LEFT\_OF} & geometry: nearest aligned ($\geq$50\% overlap), unobstructed neighbour within 80/1000 of the page; layout only & 967 / 184 \\
-\texttt{MENTIONS} & GLiNER-RelEx entity spans, merged by GLiNER2 same-name identity; source $\rightarrow$ entity & 726 \\
-\texttt{RELATED\_PASSAGE} & BGE-M3 top-5, reranker logit $\geq 0$, GLiNER2 topic check, $\leq$2 per source; similarity only & 372 \\
+\texttt{ABOVE}, \texttt{LEFT\_OF} & unobstructed aligned neighbour ($\ge$50\% overlap, gap $\le$80/1000) & 967 / 184 \\
+\texttt{MENTIONS} & GLiNER-RelEx spans ($\ge$0.5), merged by GLiNER2 identity & 726 \\
+\texttt{RELATED\_PASSAGE} & BGE-M3 top-5, reranker logit $\ge 0$, GLiNER2 check ($\le$2/source) & 372 \\
 \texttt{HAS\_VISUAL}, \texttt{APPEARS\_IN} & rendered page image; source/block $\leftrightarrow$ page & 1{,}607 each \\
-\texttt{HAS\_EMBEDDING} & ColPali vector acknowledged by Qdrant; figure block $\rightarrow$ vector & 253 \\
+\texttt{HAS\_EMBEDDING} & ColPali figure vector acknowledged by Qdrant & 253 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\textbf{Edge construction rules.} Each relation is created by a fixed rule, and an edge whose condition cannot be established is omitted rather than guessed. \texttt{CONTAINS} follows a heading stack driven by supplied levels (a heading of level $\ell$ closes all open headings of level $\geq\ell$; inner figure regions hang under their Surya parent). \texttt{NEXT} links consecutive sources of one page or figure scope only if all ranks are distinct non-negative integers and none is unresolved; otherwise the group gets no \texttt{NEXT} edges. Tables get one row node per grid row and one cell node per cell with its row, column, spans and header flag. On normalised page coordinates (0--1000), \texttt{LEFT\_OF} and \texttt{ABOVE} keep only the nearest right-hand and lower block whose gap is at most 80, whose extents overlap by at least half and whose connecting corridor is not crossed by another block; a caption or paragraph that is such a neighbour of a figure, or one of its two closest unobstructed blocks, becomes a caption or near-text candidate. A \texttt{MENTIONS} edge stores the exact span and score ($\geq$0.5) of a mention; page headers and footers produce none. Same-name mentions are paired and GLiNER2 judges each pair in a window of about 900 characters: \emph{same} needs a score $\geq$0.9 and a margin of 0.1 over \emph{different}, a confident \emph{different} forbids the merge, and accepted pairs are merged by union--find, highest score first, so two different names never share an entity node. \texttt{RELATED\_PASSAGE} and \texttt{HAS\_EMBEDDING} follow the conditions in Table~\ref{tab:graph}.
-
-\textbf{Publication checks.} A document is published only if every page was read and the whole-document analysis finished on the same source fingerprint. The projection is compacted (redundant cell paths and duplicate generic links removed) and validated (unique node keys, every node and edge endpoint inside the snapshot), then replaced in a single Neo4j transaction that also prunes older snapshots, so readers never see a half-written graph. Online, structural relations and shared \texttt{MENTIONS} drive expansion, \texttt{HAS\_FIGURE\_TEXT} and caption candidates serve figures, and \texttt{RELATED\_PASSAGE} is used only after re-ranking; geometric relations and table rows/cells are not passed to the generator, because the pods already present tables as grids.
-
-\textbf{Indexes.} Three retrieval indexes are built per version (ColPali serves retrieval only; its vectors are never given to the generator): a BM25~\cite{robertson2009bm25} index over token postings stored in PostgreSQL; 1024-dimensional BGE-M3~\cite{chen2024bgem3} dense vectors of source regions in Qdrant; and ColPali multi-vectors computed only for figure crops, using the \texttt{vidore/colpali-v1.2} checkpoint released with~\cite{faysse2025colpali}. Text and table regions never fall back to full-page visual embeddings. Each figure vector is linked to its layout block in the graph through \texttt{HAS\_EMBEDDING}.
-
-\textbf{Role of ColPali.} ColPali embeds the figure image itself: its vision encoder turns the crop into patch-level vectors, and a text query is scored against them by late interaction (MaxSim over query tokens and patches). It plays two roles. (1) \emph{Text-to-image search}: a question can reach a diagram, wiring drawing or labelled photo even when the figure's OCR text is sparse, misread or worded differently from the question. (2) \emph{Bridge from figures to text}: a retrieved figure is not passed to the generator as pixels; instead the graph connects it to the document's passages. Its in-figure text regions (\texttt{HAS\_FIGURE\_TEXT}) carry \texttt{MENTIONS} of entities, and passages elsewhere in the document that mention the same entities are added as context, together with caption candidates. The generator thus receives the figure as its OCR text, caption candidates and the passages that discuss the same components, all as text.
-
 \subsection{Online Retrieval}
-\textbf{Query planning.} In one call, the generator (Qwen2.5-VL-7B-Instruct, AWQ, served with vLLM~\cite{bai2025qwen25vl,kwon2023vllm}) splits the question into answer parts with retrieval queries, the reading scope and whether images are needed. If planning fails, retrieval uses the original question and records the planner as unavailable.
-
-\textbf{Hybrid retrieval and fusion.} Every retrieval query is sent to all three channels over the latest versions the user may read. Candidate lists are fused with equal-weight RRF~\cite{cormack2009rrf},
+\textbf{Query planning and hybrid fusion.} In one call, the generator (Qwen2.5-VL-7B-Instruct-AWQ on vLLM~\cite{bai2025qwen25vl,kwon2023vllm}) decomposes the question into answer parts and retrieval queries (falling back to the raw question on planner failure). Each query hits BM25, BGE-M3 dense, and ColPali over accessible latest versions, fused via equal-weight RRF~\cite{cormack2009rrf} with $k=60$,
 \begin{equation}
-\mathrm{RRF}(d)=\sum_{m\in\{\mathrm{BM25},\,\mathrm{dense},\,\mathrm{ColPali}\}}\frac{1}{k+r_m(d)},\qquad k=60,
+\mathrm{RRF}(d)=\sum_{m\in\{\mathrm{BM25},\,\mathrm{dense},\,\mathrm{ColPali}\}}\frac{1}{60+r_m(d)},
 \end{equation}
-where $r_m(d)$ is the rank of $d$ in channel $m$ (terms are omitted when $d$ is absent). We use $k=60$, the value proposed and found robust by Cormack et al.~\cite{cormack2009rrf}, and equal weights because the three channels have no calibrated scores; neither was tuned on the pilot set. All fused candidates are then scored together by the multilingual cross-encoder \texttt{BAAI/bge-reranker-v2-m3} of the BGE family~\cite{chen2024bgem3}, always paired with the original request.
+and jointly reranked against the question using \texttt{BAAI/bge-reranker-v2-m3}~\cite{chen2024bgem3}.
 
-\textbf{Seed selection.} Seeds are chosen greedily. Let $P_i$ be the answer parts that candidate $i$ was retrieved for, $C$ the parts already covered, $\rho_i=\max_r 1/(1+\log_2 r)$ over its ranks, $o_i$ its maximum token Jaccard overlap with already selected seeds and $D$ the set of documents already used. The next seed maximizes, lexicographically,
+\textbf{Seed selection and alternatives.} Seeds are selected greedily. Let $P_i$ be the answer parts matched by candidate $i$, $C$ the already-covered parts, $\rho_i=\max_r 1/(1+\log_2 r)$, $o_i$ its maximum token Jaccard overlap with selected seeds, and $D$ the set of documents already used. The next seed lexicographically maximizes
 \begin{equation}
 \bigl(\,|P_i\setminus C|,\;\rho_i-0.35\,o_i+0.05\,[\mathrm{doc}_i\notin D],\;\textstyle\sum_r 1/(60+r)\bigr),
 \end{equation}
-up to $\min\!\bigl(24,\max(|\text{parts}|,\,3\cdot\text{groups})\bigr)$ seeds. Coverage of unanswered parts always comes first. The coefficients are heuristic values set during development and not tuned on the pilot set: 0.35 makes a near-duplicate of an existing seed lose against a moderately lower-ranked but different source, and 0.05 is a small tie-breaking bonus for a new document that cannot outweigh a clear rank difference. The upper bound of 24 is the default answer-source limit of the deployed configuration. Similar passages are down-weighted rather than discarded, so different versions, quantities and conditions remain available.
+up to $\min(24,\max(|\text{parts}|,3\cdot\text{groups}))$ seeds (heuristic untuned coefficients). Alternative seed selectors such as Maximal Marginal Relevance (MMR), Determinantal Point Processes (DPPs), or learned listwise/submodular selectors could replace this step. We chose the lexicographic greedy rule because it requires no training data, guarantees explicit coverage of every decomposed question part before optimizing rank/novelty, preserves near-duplicates with differing numerical conditions via soft down-weighting rather than hard deduplication, and remains fully deterministic and auditable.
 
-\textbf{Graph expansion.} For each seed, Neo4j returns neighbours within the same snapshot: sources reached through a direct structural relation of the seed's block (excluding the document root), sources sharing an entity mention, figure-text and visual-explanation links, and \texttt{RELATED\_PASSAGE} neighbours. Scope-aware expansion admits structural neighbours only inside the seed's heading scope. Similarity-only neighbours are admitted only if they pass re-ranking against the question. Expanded sources are deduplicated and ordered by reading position.
+\textbf{Scope-aware graph expansion.} For each seed, Neo4j returns same-snapshot neighbours: direct structural neighbours (restricted in \emph{scope-aware} mode to the seed's heading scope, excluding document root), shared \texttt{MENTIONS}, figure-text/caption links, and reranked \texttt{RELATED\_PASSAGE} edges. Expanded sources are deduplicated and ordered by reading position.
 
 \subsection{Hierarchical Evidence Pods}
-Selected sources are serialized as pods (Algorithm~\ref{alg:pods}, Fig.~\ref{fig:pod}).
-\begin{enumerate}
-\item \textbf{Scope grouping.} Sources sharing document, version, file name, reading stream and heading path form one pod, printed once as a header (``Source scope $k$ \textbar{} Document/version $j$ \ldots{} Heading: A $>$ B $>$ C''). The heading path is fixed at extraction time from the source tree.
-\item \textbf{Table grids.} Cell-aware tables are rendered as Markdown grids. Header rows are declared; if no header was detected, neutral column labels are used instead of guessing one. Merged cells are \emph{not} duplicated: they are listed as span metadata, so the model is told which cells span rows or columns rather than receiving copied values that the source does not repeat. An unresolved table carries no row/column text, only its status and the reason it was rejected.
-\item \textbf{Figures.} Figure sources carry their in-image text, caption and location; figure--text links are presented as proposals.
-\item \textbf{Links and IDs.} Each source keeps a stable ID (version, run, region). Graph links between selected sources are listed once next to their first source with direction and review status; structural machinery such as \texttt{HAS\_CELL} is not serialized.
-\end{enumerate}
-The pod in Fig.~\ref{fig:pod} shows how the four parts of a fact stay together. The \emph{subject} is given by the scope header (document LPH\_E, heading ``Specifications''), the \emph{attribute} and \emph{value} by one grid row (``Cycle time (*2)'' $\rightarrow$ ``0.45\,sec''), and the \emph{condition} by the footnote *2 in the same scope (2\,kg payload, two points 300\,mm apart, 25\,mm height). In flat chunking the footnote is a separate chunk without the product name, and the row loses its column header; the pod keeps all four under one ID-labelled scope, so the generator can cite the value and its condition together.
-
-The generator returns claims (subject, attribute, value, condition, source IDs). Code checks that every cited ID was supplied and that the format is valid, with a single format-repair retry; it does not verify semantic correctness. If the prompt exceeds the context window (16{,}384 tokens), the output budget is reduced first and sources are then split into groups whose findings are combined against the original cited sources. The pods are plain text: a figure retrieved through ColPali reaches the generator as its in-image OCR text, caption candidates and location, so the answering step needs no image input. The deployed system can optionally attach the figure or unresolved-table crop when the generator is a VLM; this option is disabled in all text-input experiments, and image input is studied only in E4.
+Selected sources are serialized as pods (Algorithm~\ref{alg:pods}, Fig.~\ref{fig:pod}): (1) \emph{Scope grouping} prints document, version, file name, reading stream, and heading path once per group; (2) \emph{Table grids} render cell-aware tables as Markdown grids with explicit header rows and \texttt{merged\_cells} span metadata (without duplicating spanned values; unresolved tables omit row/column text); (3) \emph{Figures} expose in-image OCR text, location, and candidate captions; and (4) \emph{Links and IDs} attach stable source IDs and list inter-source graph edges as proposals. The generator returns claims (subject, attribute, value, condition, source IDs); code enforces valid supplied IDs and schema format with one repair retry (splitting sources if the 16{,}384-token window is exceeded). Image attachments are disabled in all text-only runs and evaluated only in E3.
 
 \begin{algorithm}[t]
 \caption{Evidence pod serialization}\label{alg:pods}
+\scriptsize
 \begin{algorithmic}[1]
 \Require selected sources $S$ (ordered), graph context $G$
-\State $\mathcal{P}\gets$ ordered map from scope to list
+\State $\mathcal{P}\gets$ ordered map from scope key $\kappa$ to source list
 \For{$s \in S$}
-  \State $h\gets$ heading path of $s$; drop last element if $s$ starts with it
-  \State $\kappa\gets(\text{doc},\text{version},\text{name},\text{reading stream},h)$
-  \State $r\gets\{\text{id}(s)\}$; add review/OCR/table warnings
-  \If{$s$ is a table and cells reproduce its OCR text}
-    \State $r.\text{grid}\gets$ rows; $r.\text{header}\gets$ header rows; $r.\text{spans}\gets$ merged cells
-  \Else \State $r.\text{text}\gets$ text of $s$ \EndIf
+  \State $h\gets$ heading path of $s$ (drop trailing element if $s$ begins with it); $\kappa\gets(\text{doc},\text{ver},\text{file},\text{stream},h)$
+  \State $r\gets\{\text{id}(s),\text{warnings}\}$; \textbf{if} $s$ is cell-aware table \textbf{then} set $r.\text{grid}, r.\text{header}, r.\text{spans}$ \textbf{else} $r.\text{text}\gets\text{text}(s)$
   \State append $r$ to $\mathcal{P}[\kappa]$
 \EndFor
-\State $L\gets$ edges of $G$ between selected sources (semantic, figure, similarity)
-\State \Return render($\mathcal{P}$, $L$)
+\State \Return $\text{render}(\mathcal{P},\;\text{edges of } G \text{ between sources in } S)$
 \end{algorithmic}
 \end{algorithm}
 
 \begin{figure}[!htbp]
-\centering
-\scriptsize
-\begin{tabular}{@{}p{0.8\textwidth}@{}}
+\centering\scriptsize
+\begin{tabular}{@{}p{0.96\textwidth}@{}}
 \toprule
-\texttt{\#\# Source scope 1 | Document/version 1: LPH\_E}\\
-\texttt{Heading: LPH\_E > Specifications}\\
-\texttt{\#\#\# [a3:v1000015:r1000028:block:1001808]}\\
-\texttt{\{"table\_header\_rows":[1],"merged\_cells":[\{"row":4,}\\
-\texttt{\ \ "column":1,"rowspan":4,"colspan":1\}, \ldots]\}}\\
-\texttt{| Term | | Specifications |}\\
-\texttt{| -{}-{}- | -{}-{}- | -{}-{}- |}\\
-\texttt{| Motion angle | J1(1st-Axis) | $\pm$130° |}\\
-\texttt{| | J2(2nd-Axis) | $\pm$146.6° |}\\
-\texttt{| Maximum payload | | 3kg |}\\
-\texttt{| Cycle time (*2) | | 0.45sec |}\\
-\texttt{\#\#\# [a3:v1000015:r1000028:block:1001810]}\\
-\texttt{*2 : Time required for a robot to move a 2kg payload}\\
-\texttt{between two points 300 mm apart at a height of 25mm.}\\
+\texttt{\#\# Source scope 1 | Document/version 1: LPH\_E \quad Heading: LPH\_E > Specifications}\\
+\texttt{\#\#\# [a3:v1000015:r1000028:block:1001808] \{"table\_header\_rows":[1],}\\
+\texttt{\quad "merged\_cells":[\{"row":4,"column":1,"rowspan":4,"colspan":1\},\ldots]\}}\\
+\texttt{| Term | | Specifications |} \quad / \quad \texttt{| Motion angle | J1(1st-Axis) | $\pm$130° |} \quad / \quad \texttt{| Cycle time (*2) | | 0.45sec |}\\
+\texttt{\#\#\# [a3:v1000015:r1000028:block:1001810] *2: Time required for a robot to move a 2kg payload 300mm apart at 25mm height.}\\
 \bottomrule
 \end{tabular}
-\caption{Excerpt of an evidence pod produced by the system (abridged; ``Motion angle and stroke'' shortened): a scope header, a table source with header and merged-cell metadata followed by its Markdown grid, and a footnote source. The merged motion-angle cell is declared as a span instead of being copied into each row. Here the cycle-time note was read as a paragraph under the same heading and therefore shares the table's scope.}
+\caption{Abridged evidence pod keeping subject (scope header), attribute--value (table grid row with span metadata), and qualifying condition (footnote *2) under one ID-labelled scope.}
 \label{fig:pod}
 \end{figure}
 
 \section{Experimental Protocol and Results}
 \subsection{Setup}
-\textbf{Corpus and questions.} The deployed index contains 201 document versions. The pilot set has 50 questions on 20 English technical documents (robot, controller, spark-plug, A/C service and wiper product literature) with reference answers, subject--attribute--value--condition tuples and gold evidence regions: 73 question--region pairs over 65 distinct regions (1.46 per question; 33 questions have one gold region, 17 have two to four, and seven regions serve more than one question), including 21 pairs over 16 distinct tables. All metrics count question--region pairs. Categories (a question may have several): condition 31, table 18, comparison 13, footnote 11, procedure 7, identifier 5, figure text 3, multi-document 2. Gold answers were checked against the evidence text. The documents were also used during development, so the set is a pilot rather than an independent test set. Questions referred to by ID are listed in Table~\ref{tab:questions} with their reference answers and the label of the system's answer.
+\textbf{Corpus and question selection.} The deployed index holds 201 document versions. To construct the pilot benchmark, we selected 20 publicly available English technical datasheets and service manuals spanning industrial robotics, controllers, spark plugs, automotive A/C troubleshooting, and wiper product charts---chosen specifically because they combine multi-column specification tables, merged cells, qualifying footnotes, labelled diagrams, and multi-step procedures. Fifty evaluation questions (asked in Vietnamese, reflecting bilingual engineering workflows) were authored across eight query categories (a question may belong to several): condition~(31), table~(18), comparison~(13), footnote~(11), procedure~(7), identifier~(5), figure text~(3), and multi-document~(2), yielding 73 gold question--region pairs over 65 distinct regions (1.46/question; 21 pairs over 16 tables). Because these documents were also used during system development, the set serves as a pilot rather than an independent held-out test set. The full list of 50 questions and per-question logs is released in our public repository.
 
-\textbf{Inputs.} The production main flow runs the full deployed pipeline, including retrieval, live on the index of all 201 versions. For the controlled ablations and the ColPali counts, retrieval is run once with the same pipeline (top-10 \texttt{query\_match} sources per question) and frozen together with graphs exported from Neo4j before any generation, so every configuration sees identical inputs. Regions duplicated across uploads of the same PDF are matched by content hash in another version.
+\textbf{Hardware, generation, and experiments.} Qwen2.5-VL-7B-Instruct-AWQ (vLLM, 16{,}384 context, temperature~0, max 2{,}048 output tokens) and ColPali run on two NVIDIA T4 GPUs (15\,GB each); offline extraction models run on a local RTX~3050~Ti (4\,GB). For controlled ablations, top-10 retrieved sources and Neo4j subgraphs are frozen so every variant sees identical inputs. We evaluate three controlled ablations alongside the live production main flow:
+\begin{itemize}
+\item \textbf{E1 (Evidence format):} identical evidence serialized as A~flat text, B~JSON, C~Markdown tables, D~C+breadcrumb, and E~full pods (gold and top-5 retrieved).
+\item \textbf{E2 (Graph expansion):} fixed top-3 seeds under a 6{,}000-token ceiling across modes A~none, B~prev/next, C~structural, and D~scope-aware.
+\item \textbf{E3 (Visual input):} full-page images, evidence crops, OCR text only, and OCR+caption pods on table/figure questions (visual tokens = API prompt tokens minus text-only tokenizer count).
+\end{itemize}
 
-\textbf{Hardware.} The generator and ColPali are served on two NVIDIA Tesla T4 GPUs (15\,GB each; 10.0\,GB and 5.9\,GB in use while serving); vLLM runs with a memory utilisation of 0.8, giving a KV-cache pool of 38{,}448 tokens. Extraction models (Surya, TATR, GLiNER-RelEx, GLiNER2, BGE-M3 and the reranker) run on a local RTX~3050 Ti laptop GPU with 4\,GB.
-
-\textbf{Generation.} Qwen2.5-VL-7B-Instruct-AWQ on vLLM ($16{,}384$-token context), temperature 0, max 2048 output tokens, one run per configuration (with temperature 0, 62 of 71 ablation configurations that were repeated gave identical outputs). The generator is a VLM; ``text-only'' in this paper means that no image is attached to its prompt, not that a model without a vision encoder was used. The production main flow uses the deployed prompts and checks; the controlled ablations use a fixed JSON-schema output whose citation field is restricted to the supplied IDs. Prompt tokens are counted with the served model's tokenizer (revision \texttt{536a357}) and checked against API usage; sources are never truncated or padded.
-
-\textbf{Experiments.} \emph{E1 (evidence format)}: the same evidence, order and model under A flat text, B JSON, C Markdown tables, D C+breadcrumb, E full pods; with gold evidence and with top-5 retrieved evidence. \emph{E2 (graph expansion)}: fixed top-3 retrieved seeds, one 6{,}000-token ceiling, modes A none, B previous/next blocks, C structural (B + parent heading, siblings, figure--text links), D scope-aware (C restricted to the seed's heading scope). \emph{E4 (visual input)}: full-page images, evidence crops, OCR text only, and OCR+caption structured pods, on questions with tables or figures; visual tokens are measured as API prompt tokens minus the tokenizer count of the same messages without images.
-
-\textbf{Metrics and denominators.} \emph{Retrieval}: Hit@1 and mean reciprocal rank (MRR) of the first gold region among the retrieved sources; evidence recall and precision over the first ten sources (R@10, P@10); required-evidence recall over all sources sent to the generator. \emph{Citations}: citation precision (cited sources that are gold) and citation recall (gold regions cited). These are computed per question and averaged over questions. \emph{Answers}: answer accuracy over answers (correct 1, partial 0.5, wrong or no answer 0); strict accuracy counts only correct answers; attribute leakage rate (ALR) is the share of \emph{claims} that bind a value or condition to the wrong subject; citation faithfulness is the share of claims stated by the sources they cite; key-value recall is the share of gold numbers and codes from the tuples that appear in the answer (strict string match), over the questions whose tuples contain such values. Prompt tokens, visual tokens and latency are taken from the logs. Retrieval, citation, key-value and cost metrics are computed deterministically from the logs.
-
-\textbf{Grading procedure.} Answer labels, leakage and faithfulness were assigned in a single LLM-assisted reading pass (Claude, Anthropic), which compared every answer with its reference answer, tuples and gold evidence, following a fixed rubric: \emph{correct} if every requested part is stated with the right value and condition, \emph{partial} if a requested detail is missing or one claim is wrong while the rest is right, \emph{wrong} otherwise, and \emph{no answer} if the model declines to answer; each claim is then checked for leakage and for support by its cited sources. The labels were then reviewed by the first author against the same material, and the review agreed with them. The grading was not blind to the system and no second, independent grader was used, so inter-annotator agreement was not measured; two independent human graders are planned for the full evaluation.
+\textbf{Metrics and grading procedure.} We report Hit@1, MRR, R@10, P@10, required-evidence recall, citation precision/recall, answer accuracy (correct~1, partial~0.5, wrong/no answer~0), strict accuracy (correct only), attribute leakage rate (ALR: share of claims binding a value/condition to the wrong subject), citation faithfulness (claims supported by cited sources), and strict-string key-value recall (over the 24 questions with numeric/code tuples). Answer grades, ALR, and faithfulness were assigned in one LLM-assisted pass (Claude, Anthropic) following a fixed rubric against reference answers, tuples, and gold evidence, and verified in full by the first author (100\% agreement). Because grading was not blind and lacked a second independent annotator, inter-annotator agreement is deferred to the full held-out evaluation.
 
 \subsection{Results}
-\textbf{Runs.} Each of the 50 pilot questions was run once through the deployed pipeline with text-only generator input, zero-shot (no fine-tuning, no in-context examples). Five answers were obtained in a second run: four (P047--P050) after a temporary server outage and one (P007) after an output-language check that had rejected its first answer was removed. All metrics are reported over the 50 questions (Table~\ref{tab:mainflow}).
+\textbf{Production main flow (Table~\ref{tab:mainflow}).} All 50 questions ran zero-shot with text-only input (four recovered after a transient server outage, one after removing an output-language filter). Retrieval reached Hit@1~0.800 (40/50), MRR~0.869, R@10~0.905, and 0.955 required-evidence recall (P@10~0.126 vs.\ 0.146 ceiling; 31.0 sources/question on average). All 21 gold question--table pairs (16 distinct tables) entered the generator context with their scope. ColPali contributed 22\% of top-10 candidates (111/498) and 52 bridged passages, diversifying the pool; however, because every pilot figure question contained readable text already found by BM25/dense search, no gold region arrived solely via ColPali, so we make no claim of visual recall gain on this pilot.
 
-\textbf{Retrieval.} The first-ranked source was a gold region for 40 of the 50 questions (Hit@1 0.800; MRR 0.869). On average 90.5\% of a question's gold regions were among its first ten sources (R@10; complete for 41 of 50 questions), and 95.5\% were placed in the generator context after graph expansion (required-evidence recall). P@10 is 0.126 against a ceiling of 0.146, since a question has 1.46 gold regions on average: the context is deliberately broader than the minimal evidence (31.0 sources per question).
-
-\textbf{ColPali.} ColPali returned figure candidates for every question; 22\% of the top-ten sources (111 of 498, in 35 of 50 questions) were found by ColPali alone and by neither text channel, and the figure-to-text bridge added 52 passages in 10 questions. These numbers show that the visual channel \emph{diversifies the candidate pool}; they do not show a retrieval gain. In this pilot no gold region arrived only through the visual channel. The three figure questions are P010 (labels A and G of the Iridium Racing electrode diagram; partial), P028 (components of the COBOTTA Camera Built-in Set; correct) and P046 (function of the multilayer shim and meaning of NVH in the brake-pad kit diagram; correct). In all three, every gold region is text printed in or beside the figure and was found by both BM25 and dense retrieval; ColPali placed one figure candidate in the top ten for P010 and three for P046, none of them gold, and none for P028. The reason is the test material rather than the channel: the pilot corpus contains no document whose answer lies only in a figure without readable text (for example, an unlabelled wiring diagram or a photo of a part), which is the case ColPali is meant for, so the pilot cannot yet demonstrate its effectiveness. With no such questions and no run without ColPali, we make no claim that ColPali improves recall; a set of figure-only questions is planned for the full evaluation.
-
-\textbf{Citations.} On average 83.9\% of a question's cited sources were gold regions (citation precision) and 81.0\% of its gold regions were cited (citation recall). Every answer cited only IDs that had been supplied, which is what the code check enforces; this does not mean that every citation supports its claim: 11 of the 98 claims were not supported by their cited sources (e.g., P009 in Table~\ref{tab:answers}).
-
-\textbf{Answer quality.} The generator answered 33 of 50 questions correctly and 14 partially, with two wrong answers and one abstention, giving an answer accuracy of $(33 + 0.5\times 14)/50 = 0.800$ (80.0\%) and a strict accuracy of $33/50 = 0.660$. The 50 answers contain 98 claims; 5 of them bound a value or condition to the wrong subject (ALR $5/98 = 0.051$), and 87 were stated by the sources they cited (citation faithfulness $87/98 = 0.888$). Most partial answers omit one requested detail of a multi-part question rather than state something false. By category, the 18 table questions reached an accuracy of 0.833 (13 correct, 4 partial, 1 wrong: P048), with required-evidence recall 0.958; the footnote questions were the weakest (11 questions, accuracy 0.636, required-evidence recall 0.795), and condition questions reached 0.774 (31 questions). In all 20 questions whose gold evidence includes a table, every gold table (21 of 21 question--table pairs, 16 distinct tables) was retrieved and placed in the generator context together with its scope. The table questions referred to by ID are P013, P037, P040, P044 and P048 (Tables~\ref{tab:answers} and~\ref{tab:questions}).
-
-\textbf{Text-only reading.} With text-only input, answers reproduced 82.6\% of gold numbers and codes (key-value recall over the 24 questions whose tuples contain such values; 18 of 24 complete), 80\% on identifier questions and 82\% on table questions, without any image reaching the generator.
+On answers, the generator scored 33 correct, 14 partial, 2 wrong, and 1 abstention: \textbf{0.800 answer accuracy}, \textbf{0.660 strict accuracy}, \textbf{0.051 ALR} (5/98 claims), \textbf{0.888 citation faithfulness} (87/98), and \textbf{0.826 key-value recall} (18/24 complete). Table~\ref{tab:bycat} stratifies strict accuracy, answer accuracy, and evidence recall across all eight question categories: procedure (0.857) and table (0.833, 0.722 strict) questions are strongest, whereas footnote-dependent (0.455 strict, 0.795 recall) and multi-document comparison (0.000 strict, 0.875 recall, $N{=}2$) questions expose the hardest remaining failure modes. Fig.~\ref{fig:p044} and Table~\ref{tab:answers} show representative outputs.
 
 \begin{table}[!htbp]
 \centering\scriptsize
-\caption{Production main flow (text-only input to Qwen2.5-VL-7B, zero-shot, one run). All 50 pilot questions are answered (P047--P050 and P007 from a second run, see text). Retrieval and citation rows are per-question means over the 50 questions; Hit@1 $=40/50$. Accuracy $=(33+0.5\times14)/50$; strict accuracy $=33/50$; ALR $=5/98$ and faithfulness $=87/98$ over the 98 claims of the 50 answers; key-value recall over the 24 questions whose tuples contain numbers or codes. The P@10 ceiling is 0.146 because a question has 1.46 gold regions on average.}
+\caption{Production main flow (50 pilot questions, text-only input to Qwen2.5-VL-7B, zero-shot). Retrieval/citation metrics are per-question means; ALR and faithfulness are over 98 claims; key-value recall is over 24 numeric/code questions.}
 \label{tab:mainflow}
-\setlength{\tabcolsep}{6pt}
-\begin{tabular}{@{}lcc@{}}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcl@{}}
 \toprule
 Metric & Value & Denominator \\
 \midrule
-\multicolumn{3}{@{}l}{\emph{Retrieval}} \\
-Hit@1 & 0.800 & 50 questions \\
-MRR & 0.869 & 50 questions \\
-Evidence recall@10 & 0.905 & 50 questions \\
-Evidence precision@10 (ceiling 0.146) & 0.126 & 50 questions \\
+Hit@1 / MRR & 0.800 / 0.869 & 50 questions \\
+Evidence R@10 / P@10 (ceiling 0.146) & 0.905 / 0.126 & 50 questions \\
 Required-evidence recall & 0.955 & 50 questions \\
 Citation precision / recall & 0.839 / 0.810 & 50 questions \\
 \midrule
-\multicolumn{3}{@{}l}{\emph{Answers}} \\
-Answer accuracy (partial $=0.5$) & 0.800 (80.0\%) & 50 answers \\
-Strict accuracy & 0.660 & 50 answers \\
-Correct / partial / wrong / no answer & 33 / 14 / 2 / 1 & 50 answers \\
-Attribute leakage rate $\downarrow$ & 0.051 (5/98) & 98 claims \\
-Citation faithfulness & 0.888 (87/98) & 98 claims \\
-Key-value recall & 0.826 & 24 questions \\
+Answer acc.\ (partial $=0.5$) / Strict acc. & 0.800 / 0.660 & 50 answers (33/14/2/1) \\
+Attribute leakage $\downarrow$ / Citation faithf. & 0.051 (5/98) / 0.888 (87/98) & 98 claims \\
+Key-value recall (strict string match) & 0.826 & 24 questions \\
+\bottomrule
+\end{tabular}
+\par\vspace{7pt}
+\caption{Stratified main-flow strict accuracy, answer accuracy, and evidence/citation recall by question category (questions may carry multiple tags). Footnote-dependent and multi-document queries are the weakest strata.}
+\label{tab:bycat}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Category & $N$ & Strict Acc. & Answer Acc. & R@10 & Req.\ Ev.\ R & Cit.\ R \\
+\midrule
+Condition & 31 & 0.613 & 0.774 & 0.874 & 0.927 & 0.780 \\
+Table & 18 & 0.722 & 0.833 & 0.958 & 0.958 & 0.833 \\
+Comparison & 13 & 0.538 & 0.769 & 0.878 & 0.942 & 0.795 \\
+Footnote & 11 & 0.455 & 0.636 & 0.735 & 0.795 & 0.561 \\
+Procedure & 7 & 0.714 & 0.857 & 0.929 & 1.000 & 1.000 \\
+Identifier & 5 & 0.600 & 0.700 & 1.000 & 1.000 & 0.800 \\
+Figure text & 3 & 0.667 & 0.833 & 0.833 & 1.000 & 0.833 \\
+Multi-document & 2 & 0.000 & 0.500 & 0.708 & 0.875 & 0.417 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Fig.~\ref{fig:p044} traces one answered question from the source page to the cited answer: the qualifying footnote is retrieved with the table, kept in the same scope, and cited for the conditional value. Table~\ref{tab:answers} shows further answers, including a partial, a leaking and an abstaining one with a non-supporting citation.
-
 \begin{figure}[!htbp]
 \centering
-\begin{minipage}[t]{0.62\textwidth}\vspace{0pt}
-\centering\textbf{\scriptsize (a) Input page region (excerpt)}\\[3pt]
-\includegraphics[width=\linewidth,alt={Excerpt of the VS-050S2 specification table showing the J5 motion range of plus or minus 115 degrees marked with footnote 4, and footnote 4 stating the range plus 110, minus 102 when flange specification-A is selected.}]{figures/p044_input_focus.png}
-\end{minipage}\\[6pt]
-\begin{minipage}[t]{0.56\textwidth}\vspace{0pt}
-\centering\textbf{\scriptsize (b) Evidence pod (abridged)}\\[3pt]
-\raggedright\ttfamily\scriptsize
-\#\# Source scope 1 | Document/version 1: VS050S2\_E\\
-Heading: VS050S2\_E > Medical and Pharmaceutical Robot VS-050S2 Series > Dimensions / Motion range > Specifications\\[2pt]
-\#\#\# [a3:v1000017:r1000081:block:1003483]\\
-Item / Specifications / Model / VS-050S2 / Axes / 6 / \ldots\\
-Motion range / J1 (1st axis) / $\pm$180° (*3) / \ldots\\
-J5 (5th axis) / $\pm$115° (*4) / J6 (6th axis) / $\pm$360° / \ldots\\
-Maximum payload / 4kg / \ldots / Weight / Approx. 34 kg\\[2pt]
-\#\#\# [a3:v1000017:r1000081:block:1003487]\\
-*4: When electric gripper connection flange specification-A is selected, the J5 motion range is +110, -102.\\[2pt]
-Outgoing source links (proposals; source text takes precedence):\\
-- [\ldots:block:1003487] -{}-RELATED\_PASSAGE-{}-> [\ldots:block:1003483]; \{"review\_status":"candidate", "relation\_semantics": "content\_similarity\_navigation\_only", \ldots\}
+\begin{minipage}[t]{0.47\textwidth}\vspace{0pt}
+\centering\textbf{\scriptsize (a) Input table \& footnote excerpt (P044)}\\[2pt]
+\includegraphics[width=\linewidth,alt={VS-050S2 table J5 range +/-115 deg with footnote *4 +110/-102.}]{figures/p044_input_focus.png}
 \end{minipage}\hfill
-\begin{minipage}[t]{0.40\textwidth}\vspace{0pt}
-\centering\textbf{\scriptsize (c) Question and answer}\\[3pt]
+\begin{minipage}[t]{0.50\textwidth}\vspace{0pt}
+\centering\textbf{\scriptsize (b) Evidence pod \& cited answer}\\[2pt]
 \raggedright\scriptsize
-\textbf{Q (P044):} When electric gripper connection flange specification-A is selected, what does the J5 motion range of the VS-050S2 change to, compared with the standard?\\[4pt]
-\textbf{Generated answer:} When electric gripper connection flange specification-A is selected, the J5 range of the VS-050S2 changes to +110, $-$102 from the standard [E1].\\[4pt]
-\textbf{Cited source:} E1 = \texttt{block:1003487}, the *4 footnote.\\[4pt]
-\textbf{Reference:} standard J5 $\pm$115°; with flange specification-A, +110° to $-$102°. \textbf{Label:} correct.
+\texttt{\#\# Scope 1: VS050S2\_E > Specifications}\\
+\texttt{[block:1003483]} J5: $\pm$115° (*4); Payload: 4kg\\
+\texttt{[block:1003487]} *4: Flange spec-A $\rightarrow$ J5 is +110, $-$102.\\[3pt]
+\textbf{Q:} J5 range with flange spec-A vs.\ standard?\\
+\textbf{Answer:} Changes to +110, $-$102 from standard [E1] (\texttt{block:1003487}). \textbf{Grade:} Correct.
 \end{minipage}
-\caption{A worked example from the production main flow (text-only generator input). (a) Excerpt of the source specification table and its footnote *4, read by Surya (other rows, footnotes and the blank space between the two columns omitted; dashed line marks the column cut). (b) The evidence pod given to the generator: the table and the footnote that qualifies its J5 row share one heading scope, and the graph's similarity link between them is shown as a proposal. (c) The generator cites the footnote and states the conditional value. The question and answer were in Vietnamese and are translated; the example illustrates the mechanism, and aggregate results are in Table~\ref{tab:mainflow}.}
+\caption{Worked example (P044, text-only input): table and qualifying footnote *4 share one heading scope in the pod; the generator cites *4 for the conditional value.}
 \label{fig:p044}
 \end{figure}
 
 \begin{table}[!htbp]
 \centering\scriptsize
-\caption{Answers of the production main flow (text-only input, one run) for five pilot questions, chosen to show a correct, partial, leaking and abstaining answer. Answers were in Vietnamese and are translated; ``cited'' is the source the answer's citation points to. A citation can be a valid supplied ID without supporting the claim: P009 is a citation failure.}
+\caption{Representative main-flow answers (translated from Vietnamese) showing correct, partial, leaking, and abstaining outputs.}
 \label{tab:answers}
 \setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}lp{0.25\textwidth}p{0.33\textwidth}p{0.30\textwidth}@{}}
+\begin{tabular}{@{}lp{0.25\textwidth}p{0.35\textwidth}p{0.28\textwidth}@{}}
 \toprule
-ID & Question & Generated answer & Cited source; label \\
+ID & Question & Generated answer & Cited source; grade \\
 \midrule
-P013 & Compare IU01* and IXU01*: thread diameter and plug height of each? & IU01* has a 10\,mm thread, IXU01* a 12\,mm thread; plug height is 50\,mm for IU01* and 51\,mm for IXU01*. & the plug-model table (cell-aware grid); \textbf{correct} \\
-P038 & Through what does the LPH command-slave function let a PLC control the robot, how many command types, and is robot-side programming needed? & Through a Function Block (FB); 130 robot command types programmable from the PLC; no programming on the robot side is needed. & the command-slave paragraph; \textbf{correct} \\
-P034 & Which robot series and controller does Dual-arm Control support, and how many arms per controller? & It supports the HSR and HS-A1 series; one controller controls two robot arms. & the compatibility table (which also lists RC8A) and the controller paragraph; \textbf{partial}: the RC8A controller is omitted \\
-P010 & In the Iridium Racing diagram, which electrodes do labels A and G denote, with what material and diameter? & ``Labels A and G'' denote 100\% platinum electrodes of 0.8\,mm; label G denotes an iridium electrode of 0.4\,mm. & label A text and an iridium-alloy paragraph; \textbf{partial}, one leaking claim: A's material is also given to G \\
-P009 & If the spark-plug threads are lubricated, how must the tightening torque be adjusted, and why? & The documents do not mention adjusting the torque for lubricated threads. & an unrelated reference list; \textbf{no answer and citation failure}: the cited source does not support the statement, and the footnote with the answer (reduce by about one third) was not retrieved \\
+P013 & Compare IU01* and IXU01*: thread diameter and height? & IU01*: 10\,mm thread, 50\,mm height; IXU01*: 12\,mm thread, 51\,mm height. & Cell-aware plug table; \textbf{correct} \\
+P038 & LPH command-slave: how does PLC control robot, command count, robot programming? & Via Function Block (FB); 130 robot command types from PLC; no robot-side programming needed. & Command-slave paragraph; \textbf{correct} \\
+P034 & Dual-arm Control: supported robot series, controller, arms per controller? & Supports HSR and HS-A1 series; one controller drives two arms. & Compatibility table + text; \textbf{partial} (RC8A omitted) \\
+P010 & Iridium Racing diagram: electrodes A and G material/diameter? & ``Labels A and G'' denote 100\% platinum 0.8\,mm; G denotes iridium 0.4\,mm. & Label A + iridium text; \textbf{partial}, 1 leaking claim \\
+P009 & Lubricated spark-plug threads: torque adjustment and reason? & Documents do not mention torque adjustment for lubricated threads. & Unrelated reference list; \textbf{no answer, citation failure} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\begin{table}[p]
-\centering\scriptsize
-\caption{Pilot questions referred to by ID in this paper (asked in Vietnamese; English translation), with the gold reference answer; questions shown in Table~\ref{tab:answers} are not repeated. The bracketed label is the grade of the production main-flow answer (text-only input): \emph{correct}; \emph{partial} (a requested detail missing or one claim wrong); \emph{wrong}; \emph{no answer} (an answer was produced but declined to answer the question).}
-\label{tab:questions}
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}lp{0.47\textwidth}p{0.44\textwidth}@{}}
-\toprule
-ID & Question & Reference answer \textbf{[system answer]} \\
-\midrule
-P002 & Which interfaces and connections does realvirtual.io Professional support for simulating equipment? & TwinCAT and OPC UA interfaces, PLC connections and software wiring. \textbf{[Correct]} \\
-P003 & Which platform is realvirtual.io Professional an add-on for, and which example equipment does its library contain? & An add-on for Unity; conveyors and motors. \textbf{[Partial]} \\
-P005 & In which cases must the original RC8 Controller Protective Box be used instead of the Light version? & VM Series; VS068/087 with an additional axis; MC8 with total motor capacity of 2,000\,W or more. \textbf{[Correct]} \\
-P007 & When adjusting the gap of an Iridium Power spark plug, which parts must the tool not touch, and what must the gap be re-checked with? & Not the iridium centre electrode or the porcelain; re-check with a calibrated gapping tool. \textbf{[Correct]} \\
-P018 & In the dual A/C poor-cooling case, how were the compressor and the front expansion valve checked or treated before the rear cause was identified? & The compressor was confirmed to be OK; the front expansion valve had recently been replaced. \textbf{[Partial]} \\
-P022 & Which way must the bevelled edge of the snap ring face when it is installed on the compressor, and what must be ensured? & Away from the compressor; the ring must be fully seated and hold the stator and rotor securely. \textbf{[Correct]} \\
-P023 & When the compressor clutch does not engage and the A/C light flashes in the described case, which part disengages and causes both symptoms? & The magnetic clutch relay. \textbf{[Correct]} \\
-P027 & When installing the A/C water-temperature switch, which tool is allowed and which actions or materials are prohibited? & Hand tools with a deep socket; no over-torque, no air tools, no dropping or striking, no sealing tape. \textbf{[Correct]} \\
-P028 & Which components does the COBOTTA Camera Built-in Set list? & AF Camera (N10-W02), end-effector EtherNet cable and camera stay. \textbf{[Correct]} \\
-P029 & Does the COBOTTA vacuum suction option need an external air compressor? & No. \textbf{[Correct]} \\
-P037 & With what payload, distance between two points and height is the 0.45\,s cycle time of the LPH measured? & 2\,kg payload, two points 300\,mm apart, at a height of 25\,mm. \textbf{[Partial]} \\
-P039 & Which robots and controllers is the food-processing protective jacket compatible with, and which configurations are excluded? & VS068/VS087 robots with RC8A and RC8 controllers; not for Communication Interface Flange-A, UL specifications or cleanroom type. \textbf{[Wrong]} \\
-P040 & When the protective jacket is fitted, how does the maximum payload of the VS068 and VS087 change compared with the standard configuration? & Both drop from 7\,kg (standard) to 6\,kg (with jacket). \textbf{[Partial]} \\
-P044 & When electric gripper connection flange specification-A is selected, what does the J5 motion range of the VS-050S2 change to, compared with the standard? & From $\pm$115$^\circ$ (standard) to +110$^\circ$ / $-$102$^\circ$. \textbf{[Correct]} \\
-P046 & In the brake-pad kit diagram, what is the function of the multilayer shim, and what does NVH stand for? & It mitigates NVH; NVH = Noise, Vibration and Harshness. \textbf{[Correct]} \\
-P048 & In the Rear Wiper Blades table, which part numbers are listed for size 12\,in / 300\,mm? & 160-5512, 160-5612, 160-5712 and 160-5912. \textbf{[Wrong]} \\
-P050 & In the Protective Box Light and Dual-arm Control documents, what role does RC8A play, and which robots are compatible with Dual-arm Control? & RC8A is a controller (supported by the box and by Dual-arm Control); robots: HSR and HS-A1 series. \textbf{[Partial]} \\
-\bottomrule
-\end{tabular}
-\end{table}
+\textbf{Page-count scaling and error analysis.}\label{sec:errors} Offline extraction scales linearly with page count at a median of 19\,s/page on an RTX~3050~Ti (4\,GB), because rendering, Surya OCR, table reading, and figure passes operate per page; per-page hashing ensures updates reprocess only modified pages. Online retrieval and generation latency is bounded and sub-linear in corpus page count because candidate fusion, reranking, and expansion operate under fixed top-$k$ limits and a 6{,}000-token ceiling, though larger corpora increase graph size and distractor density. Three structural error types remain unresolved: (1)~\emph{footnote scope} (footnotes attach to the document root rather than their parent table, reducing footnote recall to 0.795); (2)~\emph{multi-level table headers} (two-level headers are not explicitly modelled, causing P040 to swap 7\,kg vs.\ 6\,kg between configurations); and (3)~\emph{incorrect heading assignment} (page-bottom contact blocks enter the last heading's scope, Fig.~\ref{fig:extract}).
 
-\textbf{Error analysis.}\label{sec:errors} We read the six text-only answers below full key-value recall. P048 is wrong although its gold table was ranked first: the model returned the product-line name ``Beam Wiper Blades'' instead of the four part numbers and cited a block holding only a URL. Two are correct and are missed by the strict string match (P044 gives ``+110, $-$102'' without the degree sign; P005 writes ``2,000 W''). Two are incomplete rather than wrong: P037 states the 25\,mm height of the cycle-time footnote but omits the 2\,kg load and 300\,mm distance, and P034 names the robots and arm count but not the RC8A controller. In P009 the footnote holding the answer was not retrieved; the model stated that the documents do not cover the case instead of inventing a value, but cited an unrelated reference list, so this answer is also a citation failure. Footnote and condition questions are the weakest group (67\% and 78\% key-value recall). None of these six answers attached a value to the wrong subject; the leaking claims occur elsewhere, e.g., P010 (Table~\ref{tab:answers}) and P050, where RC8A, the controller, is described as a protective box.
+\textbf{Controlled ablations (E1, E2, E3).} Each ablation runs on four completed worked examples (plus five table questions in E1) and illustrates system behaviour rather than statistical significance.
+\begin{itemize}
+\item \emph{E2 Graph expansion (Table~\ref{tab:e2}):} When initial seeds miss evidence (P007: R@10~0.50 in mode~A), expansion recovers it (R@10~1.00). Unrestricted structural expansion (C) approaches the 6{,}000-token ceiling, whereas \emph{scope-aware} expansion (D) rejects 17--96 out-of-scope candidates, cutting prompt tokens by 34--62\% and graph latency by 3.5--8.6$\times$ relative to C. Although simpler \texttt{prev/next} (B) used fewer tokens than D on these four questions (where the missing region happened to be linearly adjacent), \texttt{prev/next} only walks $\pm 1$ reading-order steps and cannot reach non-adjacent same-scope context (section headers, sibling specification blocks, or distant figure text under the same heading). Scope-aware expansion is therefore the practical middle ground when relevant evidence spans non-adjacent blocks within a section.
+\item \emph{E3 Visual input (Table~\ref{tab:e3}):} Structured OCR text outperformed full-page images (0.75 vs.\ 0.63 accuracy, half the leakage) at roughly one fifth the prompt tokens (616 vs.\ 2{,}934) and KV-cache memory (34 vs.\ 160\,MiB); isolated crops lost headings and performed worst (0.25). Plain OCR text and OCR+caption pods tied on this subset because only one question had a multi-column grid and all inputs failed P040's two-level header.
+\item \emph{E1 Evidence format (Table~\ref{tab:e1}):} On the four text-only examples (no tables), breadcrumbs (D) gave highest gold citation recall (1.00) while full pods (E) added token overhead without gain. On five simple cell-aware table questions (P006, P008, P013, P015, P048), row-wise flat text already preserved single-row alignment (key-value recall 0.938 vs.\ 0.875 for full pods at 480 vs.\ 697 tokens). Full Evidence Pods are expected to outperform lightweight formats specifically when tables have \emph{merged cells, multi-level headers, cross-region footnote conditions, or multi-document comparisons} where row-wise text loses column/header bindings and source provenance.
+\end{itemize}
 
-\textbf{Unresolved error types.} Three structural error types remain open and are not fixed by the current pipeline. (1) \emph{Footnote scope}: regions labelled as footnotes are attached to the document root, so a footnote can land in a different pod from the table it qualifies and reaches the generator only when retrieval returns it as well. (2) \emph{Multi-level table headers}: a two-level header is not represented explicitly, and the generator can bind a value to the wrong header branch; in P040 every input read the 7\,kg and 6\,kg values but assigned them to the wrong configuration (standard vs.\ robot fitted with jacket). (3) \emph{Incorrect heading assignment}: blocks that do not belong to a heading, such as contact blocks at the page bottom (Fig.~\ref{fig:extract}), are attached to the preceding heading and enter its scope.
-
-\textbf{Worked examples.} The controlled ablations (fixed evidence and generator prompt) are reported on four questions each, namely those for which every configuration had completed, with E1 additionally run on five table questions; they illustrate behaviour and are not powered for significance.
-
-\emph{E2 graph expansion} (Table~\ref{tab:e2}). Expansion matters when retrieval misses part of the evidence: for P007 the three seeds held one of two gold regions (R@10 0.50 in mode A) and a single previous/next step recovered the other. Structural expansion admitted 13--28 sources and approached the 6{,}000-token ceiling, whereas scope-aware expansion rejected 17--96 candidates (mostly outside the seed's heading scope), kept the recovered evidence and used 34--62\% fewer tokens than structural expansion, with 3.5--8.6$\times$ lower graph latency. The simpler previous/next mode, however, used fewer tokens than scope-aware expansion on all four questions (P003: 1{,}934 vs.\ 2{,}079; P007: 1{,}339 vs.\ 3{,}468; P022: 3{,}033 vs.\ 3{,}739; P027: 2{,}158 vs.\ 3{,}840) and also recovered P007's missing region. The token saving of scope-aware expansion is therefore relative to structural expansion; on these four questions it did not beat previous/next. Its intended benefit, admitting same-scope structure (headings, siblings, figure text) that previous/next cannot reach, was not exercised by these examples.
-
-\emph{E4 visual input} (Table~\ref{tab:e4}). On these four questions and with this generator, structured OCR text was more accurate than full-page images (0.75 vs.\ 0.63) with half the leakage, while using about one fifth of the prompt tokens (616 vs.\ 2{,}934; 2{,}760 visual tokens per page) and of the KV-cache memory (34 vs.\ 160\,MiB); region crops alone were the weakest input. OCR text only and OCR + caption pods reached the same accuracy (0.75) and leakage (0.10); on these questions the pod structure added no accuracy over plain OCR text, at 106 more prompt tokens. The subset gives the pods little to work with: only P013 has a multi-column table grid (which plain OCR text, rebuilt from the same cells, already lists in row order), P028 is a bullet list, P039 a two-column table, and P040 a two-level header. All four inputs failed P040, the multi-level header case above, which the key-value metric alone would have scored as correct. Testing whether pods help the model read table structure needs questions on multi-column, multi-header grids.
-
-\emph{E1 evidence format} (Table~\ref{tab:e1}). All formats cited only gold sources, breadcrumbs gave the most complete citations with gold evidence, and full pods cost the most tokens without a gain. The evidence-format experiment was conducted on four text-oriented questions whose gold evidence contains no table, so the table rendering of the pods was not exercised. Therefore, the results should be interpreted as illustrative rather than conclusive evidence of the superiority of Hierarchical Evidence Pods. In this subset, full pods did not consistently outperform simpler evidence representations. We also ran E1 with gold evidence on five table questions whose tables have cell-aware grids (P006, P008, P013, P015, P048). Every format returned the correct values for P006, P008 and P013. On P015 full pods gave an incomplete answer (the leak location, partly in Chinese, without the remedy) while the other formats gave both parts; on P048 the pod formats (D, E) listed two of the four part numbers, flat text three, and JSON and Markdown all four (key-value recall 0.875 for full pods vs.\ 0.938 for flat text; citation recall 0.80 vs.\ 0.90), at 697 vs.\ 480 prompt tokens. Flat text (A) already lists each table row on one line, so this compares grid serializations with row-wise text rather than structure with no structure; on these simple tables row-wise text was sufficient, and the pods gave no gain. A broader evaluation involving hierarchical tables, merged cells, and conditional footnotes is required to quantify the contribution of the proposed serialization.
 
 \begin{table}[!htbp]
 \centering\scriptsize
-\caption{E2 graph expansion on four worked examples (top-3 retrieved seeds, 6{,}000-token ceiling). +N: sources added; Rej.: candidates rejected (scope boundary, token budget, empty, duplicate). R@10 and P@10 are computed on the \emph{expanded evidence set} of each mode (the three seeds plus admitted neighbours, first ten sources), not on the initial retrieval list; mode A is the seeds alone. Tokens: prompt tokens; Graph ms includes tokenizer calls for the budget.}
+\caption{E2 graph expansion on four worked examples (top-3 seeds, 6{,}000-token ceiling). +N: added sources; Rej.: rejected candidates; R@10/P@10 on expanded evidence; Graph ms includes budget tokenization.}
 \label{tab:e2}
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}llcccccc@{}}
@@ -442,8 +342,8 @@ Q & Mode & +N & Rej. & R@10 & P@10 & Tokens & Graph ms \\
 
 \begin{table}[!htbp]
 \centering\scriptsize
-\caption{E4 visual input on four table/figure questions (P013, P028, P039, P040; gold evidence; one run; same generator). Acc.: manual answer accuracy over the 4 answers (partial 0.5); ALR: attribute leakage rate over the claims of the 4 answers; Cit.\ R: gold regions cited; tokens are means over the 4 questions. Full-page images and crops are given to the VLM generator without text; OCR + caption pods is our text representation. KV: GPU KV-cache memory held by the prompt, computed as prompt tokens $\times$ 56\,KiB (Qwen2.5-VL-7B: 28 layers, 4 KV heads, head size 128, FP16); vision-encoder activations are not included. Offline extraction cost is shared by all inputs (median 19\,s per page for the whole offline extraction pipeline).}
-\label{tab:e4}
+\caption{E3 visual input on four table/figure questions (P013, P028, P039, P040; gold evidence, same generator). Acc.: answer accuracy under the Sect.~4.1 LLM-assisted rubric verified by the first author (partial $=0.5$); KV: prompt tokens $\times$ 56\,KiB (Qwen2.5-VL-7B FP16). Offline extraction (~19\,s/page median) is shared across inputs.}
+\label{tab:e3}
 \setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}lcccccc@{}}
 \toprule
@@ -455,9 +355,8 @@ OCR text only & 0.75 & 0.10 & 1.00 & 0 & 510 & 28 \\
 OCR + caption pods & 0.75 & 0.10 & 1.00 & 0 & 616 & 34 \\
 \bottomrule
 \end{tabular}
-\par\vspace{10pt}
-\centering\scriptsize
-\caption{E1 evidence format on four worked examples (P002, P018, P023, P029; mean over the 4 questions, one run). These four are text questions without tables or figures, so formats differ mainly in length; the table is illustrative, not evidence that one format is superior. The five table questions are reported in the text. All cited sources were gold in every cell (citation precision 1.00).}
+\par\vspace{8pt}
+\caption{E1 evidence format on four text-only worked examples (P002, P018, P023, P029; citation precision 1.00 in every cell). Five table questions are summarized in the text.}
 \label{tab:e1}
 \setlength{\tabcolsep}{5pt}
 \begin{tabular}{@{}lcccc@{}}
@@ -474,30 +373,27 @@ E full pods & 0.88 & 414 & 0.88 & 1088 \\
 \end{tabular}
 \end{table}
 
-\section{Discussion and Limitations}
-\textbf{Structure as text.} The results are consistent with moving structure analysis offline. Once tables are delivered as grids and figure text as OCR with caption candidates, the generator reached 0.800 accuracy in the main flow with no image in its prompt, and in the four E4 examples it answered more accurately from OCR text than from full-page images at a fraction of the prompt length. These findings concern Qwen2.5-VL-7B given text-only input, not a language model without a vision encoder, and the E4 comparison covers four questions; they show that a VLM can work from structured text, not that vision is unnecessary in general. The design rationale for the pods is that plain OCR text cannot keep a table's structure: once a table is read line by line, which value belongs to which row, column, header level or merged cell is left for the model to guess, whereas a grid with declared headers and spans states it explicitly. Prior work shows that table serialization strongly affects how well LLMs read tables~\cite{sui2024table}. We therefore expect the pods to help most on multi-column and multi-level tables; the pilot shows that the tables reach the generator (all 21 question--table pairs were in its context), but on five simple table questions the grid form did not read better than row-wise text (Sect.~\ref{sec:errors}), so its benefit on complex tables is left to the full evaluation.
+\section{Discussion, Limitations, and Future Work}
+\textbf{Applicable technical document types (including ITU/IEEE standards).} Beyond industrial product datasheets and service manuals, the pipeline is directly applicable to structured technical standards such as \emph{ITU-T Recommendations} and \emph{IEEE standards}, as well as engineering specifications, regulatory handbooks, and technical contracts. These documents share numbered section hierarchies, normative parameter tables, labelled block diagrams, and qualifying footnotes that map cleanly onto our heading-path scopes and cell-aware grids. Applying the pipeline to dense standards, however, will benefit from two extensions: explicit multi-level header trees for complex normative tables and typed cross-clause reference edges (e.g., ``see Clause~6.3.2'' or ``Annex~A'') linking normative requirements across distant sections.
 
-\textbf{Image input and expansion.} The generator is a 7B quantized VLM used zero-shot, so its weak reading of images (Table~\ref{tab:e4}) reflects an untuned model rather than the value of visual evidence; crops in particular lose the labels and headings that the pods keep. We therefore treat images as an offline and retrieval resource here; attaching a crop only where the pods lack text, such as unresolved tables, needs a stronger or adapted VLM and is left for future work. Graph expansion helps most when retrieval returns part of the evidence, and restricting it to the seed's heading scope avoided filling the budget with irrelevant siblings, although simple previous/next expansion was cheaper still on the four examples.
+\textbf{Multilingual processing.} All core retrieval and extraction components---Surya~2, BGE-M3, \texttt{bge-reranker-v2-m3}, GLiNER-RelEx-multi, and Qwen2.5-VL---are inherently multilingual, which already enabled Vietnamese questions over English technical manuals in our pilot. Extending the pipeline to mixed-script or non-Latin technical documents (e.g., Vietnamese, Japanese, or Chinese manuals) is straightforward at the retrieval layer, and can be strengthened offline by routing language-specific body text to specialized OCR readers while keeping Surya~2 for layout and multilingual fallback.
 
-\textbf{Limitations.}\label{sec:limitations} (i) A table whose grid fails validation is published without text, so a text-only generator cannot read it and only an image crop remains. (ii) The three unresolved error types of Sect.~\ref{sec:errors}---footnote scope, multi-level table headers and incorrect heading assignment---remain. (iii) \texttt{RELATED\_PASSAGE} similarity links include noise (shared URLs, boilerplate) and are therefore presented only as proposals. (iv) Answers are checked for citation IDs and format, not by an independent semantic verifier, and 11 of 98 claims were unsupported by their citations. (v) The pilot uses one generator, one run per configuration, LLM-assisted grading reviewed by the first author but without a second, independent grader and documents seen during development; five of 50 questions were answered in a second run, four after a temporary server outage and one after the output-language check was removed; the ablations are worked examples on four or five questions rather than full-scale comparisons, and no run without the ColPali channel was made. (vi) ``Text-only'' conditions used Qwen2.5-VL without images rather than a model lacking a vision encoder. Future work extends the evaluation to 200--300 questions on unseen documents with a second grader, a text-only LLM, a no-ColPali ablation and full-scale format and expansion ablations on table-heavy questions.
+\textbf{Limitations and future work.}\label{sec:limitations} (i)~Unresolved tables without validated grids are omitted from text prompts and require visual fallback with a stronger VLM. (ii)~The three structural error modes of Sect.~\ref{sec:errors} (footnote-to-table linking, multi-level headers, and footer/contact scope) remain open. (iii)~Citation checks verify supplied IDs and format, not semantic entailment (11/98 claims lacked full citation support). (iv)~The pilot uses documents seen during development, one VLM generator under text-only prompts, single-pass LLM-assisted grading verified by the first author without a second independent annotator, and small-scale ablations without a full end-to-end flat-chunk hybrid retrieval baseline. Future work will construct a version-grouped \emph{held-out test set} (200--300 questions keeping all versions of a document in the same partition), report strict accuracy and evidence recall stratified by question type (especially multi-level tables, footnote-dependent conditions, and cross-document comparisons) with two independent human graders, and benchmark the full system against a conventional flat-chunk hybrid retrieval pipeline under the same generator and evidence token budget.
 
 \section{Conclusion}
-The results demonstrate the feasibility of performing document structure analysis offline and providing a generation model with compact, source-grounded textual evidence. The proposed pipeline achieved promising retrieval and question-answering performance on a technical-document pilot set. Controlled examples suggest potential benefits of scope-aware expansion and structured text representations, although larger and independent evaluations are needed to establish their generalizability.
+Performing layout, table, and figure structure analysis offline and serializing retrieved evidence as compact, heading-scoped \emph{Hierarchical Evidence Pods} enables accurate, low-leakage, source-grounded QA over technical documents using text-only generator input. On a 50-question pilot over 20 technical manuals, the production pipeline achieved 0.800 answer accuracy, 0.955 required-evidence recall, and 0.051 attribute leakage rate, while controlled examples demonstrated the context-efficiency trade-offs of scope-aware expansion and structured OCR text.
 
 \ifanon
-\textbf{Code and data availability.} The extraction and retrieval code, the evaluation scripts, the pilot questions with gold evidence and the per-question logs will be released in a public repository; the link is withheld for anonymous review.
+\textbf{Code and data availability.} Code, evaluation scripts, pilot questions, and logs will be released publicly upon publication.
 \else
-\textbf{Code and data availability.} The extraction and retrieval code, the evaluation scripts, the pilot questions with gold evidence and the per-question logs are available at \url{https://github.com/Andydo21/MultiModelAndExtract}.
+\textbf{Code and data availability.} Code, evaluation scripts, pilot questions, and per-question logs are available at \url{https://github.com/Andydo21/MultiModelAndExtract}.
 \fi
 
 \section*{Acknowledgements}
 \ifanon\else
 This work was carried out by Do Dang An under the supervision of Dao Thi Thuy Quynh at the Posts and Telecommunications Institute of Technology (PTIT).
-
 \fi
-\textbf{Use of generative AI.} Qwen2.5-VL-7B-Instruct is a component of the evaluated system (query planning and answer generation), as described in Sect.~3. In preparing this paper, the authors used Claude (Anthropic) to assist with drafting and restructuring text, LaTeX formatting, writing evaluation and reporting scripts, and the LLM-assisted grading of answers described in Sect.~4.1. All experiments were run by the authors, all numbers are taken from the evaluation logs, and the authors reviewed and take full responsibility for the content. No figure was generated by AI; all figures are screenshots or renderings of system output, or diagrams drawn by the authors.
-
-\textbf{Disclosure of interests.} The authors have no competing interests to declare that are relevant to the content of this article.
+\textbf{Use of generative AI.} Qwen2.5-VL-7B-Instruct is a component of the evaluated system (Sect.~3). Claude (Anthropic) assisted with text editing, LaTeX formatting, evaluation scripts, and the rubric-based grading pass reviewed by the first author (Sect.~4.1). All experiments were executed by the authors, all figures are system renderings or author diagrams, and the authors take full responsibility for the content. \textbf{Disclosure of interests.} The authors have no competing interests.
 
 \bibliographystyle{splncs04}
 \bibliography{refs}

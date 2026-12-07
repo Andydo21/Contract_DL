@@ -240,7 +240,7 @@
         </div>
         {% endif %}
 
-        <form method="POST" action="{% url 'signup' %}">
+        <form method="POST" action="{% url 'signup' %}" id="signup-form">
             {% csrf_token %}
             
             <div class="form-group">
@@ -263,8 +263,9 @@
                 <label for="password">Password</label>
                 <div class="input-wrapper">
                     <i class="fa-solid fa-lock"></i>
-                    <input type="password" id="password" name="password" class="form-control" placeholder="Choose a strong password" required autocomplete="new-password">
+                    <input type="password" id="password" name="password" class="form-control" placeholder="Choose a strong password" required minlength="8" autocomplete="new-password" aria-describedby="key-note">
                 </div>
+                <p id="key-note" style="margin-top:8px; font-size:12px; line-height:1.5; color:#64748b;">Khóa ký riêng được tạo ngay trên trình duyệt này và mã hóa bằng mật khẩu trên (ít nhất 8 ký tự). Đăng ký xong, file khóa tự tải về: hãy cất kỹ, máy chủ không giữ bản nào. Đổi mật khẩu đăng nhập sau này không đổi mật khẩu của file khóa.</p>
             </div>
 
             <div class="form-group">
@@ -288,7 +289,7 @@
                     <select id="role" name="role_id" class="form-control" required>
                         <option value="" disabled selected>Select your role</option>
                         {% for r in roles %}
-                        <option value="{{ r.id }}">{{ r.role_name }}</option>
+                        <option value="{{ r.id }}"{% if r.id in signing_roles %} data-signs{% endif %}>{{ r.role_name }}</option>
                         {% endfor %}
                     </select>
                     <i class="fa-solid fa-chevron-down"></i>
@@ -302,5 +303,61 @@
             Already have an account? <a href="{% url 'login' %}">Sign In</a>
         </div>
     </div>
+<script src="{% static 'ledger/js/key_protection.js' %}?v=1.0.0"></script>
+<script>
+// The key pair is made here; only the public key is sent. The encrypted private key is saved once the account exists.
+const form = document.getElementById('signup-form');
+function showError(text) {
+    let box = document.querySelector('.error-message');
+    if (!box) {
+        box = document.createElement('div');
+        box.className = 'error-message';
+        box.setAttribute('role', 'alert');
+        box.append(document.createElement('span'));
+        form.before(box);
+    }
+    box.querySelector('span').textContent = text;
+    box.scrollIntoView({ block: 'center' });
+}
+function publicPem(der) {
+    return '-----BEGIN PUBLIC KEY-----\n' + btoa(String.fromCharCode(...new Uint8Array(der))).match(/.{1,64}/g).join('\n') + '\n-----END PUBLIC KEY-----\n';
+}
+form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const submit = form.querySelector('[type=submit]'), label = submit.textContent;
+    submit.disabled = true;
+    try {
+        const data = new FormData(form);
+        let encrypted = '';
+        if (form.role_id.selectedOptions[0].hasAttribute('data-signs')) {
+            if (!window.crypto || !crypto.subtle) throw Error('Trình duyệt chỉ tạo được khóa ký khi mở trang bằng HTTPS hoặc localhost.');
+            submit.textContent = 'Đang tạo khóa ký…';
+            const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 3072, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+            encrypted = await KeyProtection.protectPrivateKey(await crypto.subtle.exportKey('pkcs8', pair.privateKey), data.get('password'));
+            data.set('public_key_pem', publicPem(await crypto.subtle.exportKey('spki', pair.publicKey)));
+        }
+        const response = await fetch(form.action, { method: 'POST', body: data });
+        if (!response.ok) throw Error('Đăng ký thất bại (HTTP ' + response.status + '). Hãy tải lại trang và thử lại.');
+        const html = await response.text();
+        const page = new DOMParser().parseFromString(html, 'text/html');
+        if (page.getElementById('signup-form')) throw Error(page.querySelector('.error-message span')?.textContent || 'Đăng ký thất bại.');
+        if (encrypted) {
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(new Blob([encrypted], { type: 'text/plain' }));
+            link.download = 'contract-signing-private-key.pem';
+            link.click();
+            // The key page moves it to the account's own slot: the account number is not known here.
+            try { localStorage.setItem('ledger_enc_key_new_' + data.get('username'), encrypted); } catch (error) { /* the file was downloaded */ }
+            await new Promise(resolve => setTimeout(resolve, 500));  // let the download start before leaving the page
+        }
+        if (response.redirected) location.href = response.url;
+        else { document.open(); document.write(html); document.close(); }  // an account that waits for approval: the login page with its notice
+    } catch (error) {
+        showError(error.message);
+        submit.disabled = false;
+        submit.textContent = label;
+    }
+});
+</script>
 </body>
 </html>

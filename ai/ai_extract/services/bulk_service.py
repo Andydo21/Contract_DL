@@ -89,6 +89,8 @@ def active_job():
             continue
         if job.get("host", socket.gethostname()) != socket.gethostname():
             return job
+        if _stop_cancelled(job):
+            continue
         if job.get("pid") and not alive(job["pid"]):
             job["status"], job["error"] = (
                 "failed",
@@ -110,6 +112,21 @@ def waiting_contract(contract_id):
         if job["status"] not in TERMINAL
         for item in job["items"]
     )
+
+
+def risk_job(contract_id):
+    """The contract's newest risk analysis job as the contract page follows it, or None."""
+    for job in reversed(jobs()):
+        item = next((i for i in job["items"] if i["contract_id"] == contract_id), None)
+        if job["mode"] != "risk" or item is None:
+            continue
+        status = item["status"]
+        if status in {"waiting", "running"} and job["status"] in TERMINAL:
+            status = "failed"  # the job's process stopped
+        return dict(
+            status=status, progress=item.get("progress"), error=item.get("error") or job.get("error")
+        )
+    return None
 
 
 def cancel_contract(contract_id):
@@ -158,6 +175,60 @@ def cancel_job(user, job_id):
     job.update(status="failed", error="Đã hủy bởi người dùng")
     write_job(job)
     return job
+
+
+def cancel_extraction(user, contract_id):
+    """A manager stops a contract's extraction. Its waiting items are dropped; a job already running it gets a cancel
+    file, which the process that started it reads (see active_job): the web cannot reach a pid in another container.
+    Returns whether there was anything to cancel."""
+    from django.core.exceptions import PermissionDenied
+    from contract.core.services.access_service import is_manager
+    from ai.ai_extract.repositories import layout_repository
+
+    if not is_manager(user):
+        raise PermissionDenied("Chỉ quản lí mới hủy được trích xuất")
+    layout_repository.contract_for(user, contract_id, include_layout=False)
+    found = False
+    for job in jobs():
+        if job["status"] in TERMINAL or job["mode"] not in ("extract", "rerun"):
+            continue
+        items = [i for i in job["items"] if i["contract_id"] == contract_id]
+        if not any(i["status"] in {"waiting", "running"} for i in items):
+            continue
+        found = True
+        if job["status"] == "waiting" or all(i["status"] == "waiting" for i in items):
+            for item in items:
+                item.update(status=SKIPPED, error="Đã hủy bởi người dùng", finished_at=time.time())
+            if all(i["status"] == SKIPPED for i in job["items"]):
+                job.update(status="failed", error="Đã hủy bởi người dùng")
+            write_job(job)
+        else:
+            (job_dir() / f"{job['id']}.cancel").write_text(str(contract_id), encoding="utf-8")
+    return found
+
+
+def _stop_cancelled(job):
+    """On the job's own host: stop a job someone cancelled (see cancel_extraction) and mark its unfinished runs failed."""
+    import signal
+    from ai.ai_extract.repositories import layout_repository
+
+    marker = job_dir() / f"{job['id']}.cancel"
+    if not marker.is_file():
+        return False
+    if job.get("pid") and alive(job["pid"]):
+        try:
+            os.killpg(job["pid"], signal.SIGTERM)  # the job runs in its own session: its children go too
+        except OSError:
+            pass
+    unfinished = [i["contract_id"] for i in job["items"] if i["status"] in {"waiting", "running"}]
+    for item in job["items"]:
+        if item["status"] in {"waiting", "running"}:
+            item.update(status=SKIPPED, error="Đã hủy bởi người dùng", finished_at=time.time())
+    job.update(status="failed", error="Đã hủy bởi người dùng")
+    write_job(job)
+    layout_repository.fail_running_runs(unfinished, "Đã hủy bởi người dùng")
+    marker.unlink(missing_ok=True)
+    return True
 
 
 def _cancelled(job_id, contract_id):
@@ -287,6 +358,35 @@ def extract_after_upload(user, contract_id):
     try:
         return start(user, [contract_id], "extract")
     except (PermissionDenied, ValueError):
+        return None
+
+
+def analyze_after_extraction(user_id, contract):
+    """A contract just extracted goes on to its missing summary and its risk analysis, with the model its extraction job was asked with. A law is
+    not analysed; a version already analysed is left alone, because a new analysis deletes the old one and its reviews."""
+    from ai.ai_extract.repositories import layout_repository
+    from .summary_service import resume_after_extraction
+
+    try:
+        resume_after_extraction(contract.latest_version)
+    except Exception:
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "Could not queue the summary of contract %s", contract.pk
+        )
+    try:
+        if layout_repository.is_legal_contract(
+            contract.pk
+        ) or layout_repository.has_risk_analysis(contract.latest_version):
+            return None
+        return start(layout_repository.user_by_id(user_id), [contract.pk], "risk")
+    except Exception:  # the extraction succeeded whatever happens here; the page still has its button
+        import logging
+
+        logging.getLogger(__name__).exception(
+            "Could not queue the risk analysis of contract %s", contract.pk
+        )
         return None
 
 
@@ -475,6 +575,9 @@ def _run_job(job_id):
                 )
                 if run.status != "COMPLETED":
                     raise RuntimeError(run.error_message or f"Extraction ended {run.status}")
+                # Queued before this item ends, so the page following it never sees a gap between the two.
+                if job["mode"] == "extract":
+                    analyze_after_extraction(job["user_id"], contract)
             item.update(status="complete", run_id=run.pk if run else None)
         except Exception as error:
             failed.add(item["contract_id"])

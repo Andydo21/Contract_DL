@@ -1,11 +1,11 @@
-"""The user marks a stored document as a legal text and sets its details (number, status, date it takes effect);
+"""An administrator marks a stored document as a legal text and sets its details (number, status, date it takes effect);
 nothing is guessed. A text marked "Hết hiệu lực" stays stored but is never used as law, and one not yet in force is
 used from its date on. Marking or unmarking extracts the document again, so its articles are read as law (or not)."""
 from datetime import date
 
 from ai.ai_extract.models import LegalDocument
 from contract.contracts.repositories.contract_repository import ContractRepository
-from contract.core.services.access_service import contract_access_error, is_manager
+from contract.core.services.access_service import contract_access_error, is_admin
 from contract.core.services.results import ServiceResult
 from ai.legal_ai.repositories import knowledge_repository
 
@@ -40,8 +40,8 @@ def contract_legal(contract_id, user, method, data):
         return ServiceResult({'legal': serialize(document), 'statuses': list(STATUSES)})
     if method != 'POST':
         return ServiceResult({'error': 'Method not allowed.'}, status=405)
-    if not is_manager(user):
-        return ServiceResult({'error': 'Chỉ quản lý được đánh dấu văn bản pháp luật.'}, status=403)
+    if not is_admin(user):
+        return ServiceResult({'error': 'Chỉ quản trị viên được đánh dấu văn bản pháp luật.'}, status=403)
     data = data if isinstance(data, dict) else {}
     if not data.get('is_legal'):
         if document is None:

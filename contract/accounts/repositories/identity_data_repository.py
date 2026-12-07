@@ -37,8 +37,18 @@ def order_by_company_for_companies_list():
     return Company.objects.all().order_by('company_name', '-id')
 
 
+def with_first_signature(users):
+    """Adds sign_block / sign_tx: the Fabric block of the user's first confirmed signature, which is what puts the user's
+    key on the ledger (an account by itself is never written there)."""
+    from django.db.models import OuterRef, Subquery
+    from contract.contracts.ledger_models import ContractLedgerOperation
+    first = ContractLedgerOperation.objects.filter(
+        actor=OuterRef('pk'), kind='SIGN', state='CONFIRMED').order_by('block_number')
+    return users.annotate(sign_block=Subquery(first.values('block_number')[:1]), sign_tx=Subquery(first.values('tx_id')[:1]))
+
+
 def order_by_user_for_users_list():
-    return User.objects.all().select_related('company', 'role').order_by('-id')
+    return with_first_signature(User.objects.all().select_related('company', 'role').order_by('-id'))
 
 
 def get_or_create_role_for_roles_list():

@@ -311,7 +311,7 @@ class WriteConnectionTests(SimpleTestCase):
             from_id="a", to_id="c", kind="references", origin="gliner2_described_relation"
         )
 
-        def layout(tree, knowledge):
+        def layout(tree, knowledge, **options):
             events.append("layout_references")
             return dict(
                 knowledge,
@@ -329,7 +329,10 @@ class WriteConnectionTests(SimpleTestCase):
                 side_effect=reading,
             ),
             patch(
-                "ai.ai_extract.services.gliner_entity_service.extract_graph_entities"
+                "ai.ai_extract.services.gliner_entity_service.extract_graph_entities",
+                return_value=dict(
+                    status="complete", entities=[], relations=[], source_coverage=dict(completed_ids=[])
+                ),
             ) as entities,
             patch(
                 "ai.ai_extract.services.passage_reference_service.link_references",
@@ -340,21 +343,23 @@ class WriteConnectionTests(SimpleTestCase):
                 side_effect=layout,
             ),
             patch(
-                "ai.ai_extract.services.gliner_identity_classifier.resolve_identities"
+                "ai.ai_extract.services.gliner_identity_classifier.resolve_identities",
+                return_value=dict(
+                    status="complete", mentions=0, linked=0, unresolved=0, canonical_entities=0
+                ),
             ) as identity,
             patch(
                 "ai.ai_extract.repositories.extraction_repository.is_legal_document",
-                return_value=False,
+                return_value=True,
             ),
             patch("ai.ai_extract.services.layout_service.layout_repository.save_run"),
             patch("ai.ai_extract.services.document_graph_service.sync_graph") as sync,
         ):
             analyze_document(run, PipelineProgress(1))
         self.assertEqual(events, ["reading", "layout_references", "references"])
-        # As in MultiModelAndExtract, no generic entities: a contract keeps its parties, clauses and references.
-        entities.assert_not_called()
-        identity.assert_not_called()
-        self.assertEqual(tree["knowledge_graph"]["entities"], [])
+        # Entities and identities run before the law's references.
+        entities.assert_called_once()
+        identity.assert_called_once()
         self.assertIn("document_references", tree["pregraph_analysis"]["stages"])
         self.assertIn("layout_references", tree["pregraph_analysis"]["stages"])
         # Table references and clause references are kept side by side; neither linker removes the other's links.
@@ -407,13 +412,12 @@ class WriteConnectionTests(SimpleTestCase):
             ) as identity,
             patch(
                 "ai.ai_extract.repositories.extraction_repository.is_legal_document",
-                return_value=False,
+                return_value=True,
             ),
             patch("ai.ai_extract.services.layout_service.layout_repository.save_run"),
         ):
             analyze_document(run, PipelineProgress(1))
         references.assert_called_once()
-        identity.assert_not_called()
         self.assertEqual(tree["knowledge_graph"]["document_relations"]["status"], "unavailable")
         self.assertEqual(tree["pregraph_analysis"]["status"], "complete")
 

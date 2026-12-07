@@ -148,6 +148,24 @@ class StatsTests(AdminBase):
         self.assertEqual(users['loose']['role_name'], 'Staff')
         self.assertEqual(loose.id, users['loose']['id'])
 
+    def test_user_shows_the_block_of_the_first_confirmed_signature(self, req):
+        from django.utils import timezone
+        from contract.contracts.ledger_models import ContractLedgerOperation
+        from contract.contracts.models import ContractVersion
+        req.get.return_value = fake_response(200)
+        contract = Contract.objects.create(contract_code='C1', title='HD', company=self.company)
+        version = ContractVersion.objects.create(contract=contract, version_number=1)
+        for i, (kind, state, block) in enumerate([('ANCHOR', 'CONFIRMED', 3), ('SIGN', 'PENDING', None),
+                                                  ('SIGN', 'CONFIRMED', 9), ('SIGN', 'CONFIRMED', 7)]):
+            ContractLedgerOperation.objects.create(
+                version=version, company=self.company, actor=self.staff, kind=kind, state=state, block_number=block,
+                tx_id=f'tx{i}', idempotency_key=str(i), manifest='{}', expires_at=timezone.now(), next_attempt_at=timezone.now())
+        self.client.force_login(self.admin)
+        for url, key in ((reverse('api_admin_stats'), 'users'), ('/api/identity/users/', None)):
+            body = self.client.get(url).json()
+            users = {u['username']: (u['block_number'], u['tx_hash']) for u in (body[key] if key else body)}
+            self.assertEqual((users['staff'], users['manager']), ((7, 'tx3'), (None, None)))
+
     def test_stats_logs_paginate_ten_per_page(self, req):
         req.get.return_value = fake_response(200)
         contract = Contract.objects.create(contract_code='HD-1', title='T', company=self.company)

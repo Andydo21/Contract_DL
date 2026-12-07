@@ -478,7 +478,7 @@
                                     <th>Company</th>
                                     <th>Role</th>
                                     <th>Status</th>
-                                    <th>Block Number</th>
+                                    <th title="Block của chữ ký đầu tiên: lúc đó khóa của người dùng được ghi lên Fabric">Block Number</th>
                                     <th>Tx Hash</th>
                                     <th>Ledger State</th>
                                 </tr>
@@ -571,7 +571,7 @@
                             <span class="badge ${c.status === 'ACTIVE' ? 'badge-active' : 'badge-error'}">${c.status}</span>
                         </td>
                         <td style="font-family: monospace; color: #05359d; font-weight: bold;">
-                            ${c.block_number ? '#' + c.block_number : 'Pending'}
+                            ${c.block_number ? '#' + c.block_number : '—'}
                         </td>
                         <td>
                             ${c.tx_hash ? `
@@ -648,7 +648,7 @@
                             <span class="badge ${u.status === 'ACTIVE' ? 'badge-active' : 'badge-error'}">${u.status}</span>
                         </td>
                         <td style="font-family: monospace; color: #05359d; font-weight: bold;">
-                            ${u.block_number ? '#' + u.block_number : 'Pending'}
+                            ${u.block_number ? '#' + u.block_number : 'Chưa ký'}
                         </td>
                         <td>
                             ${u.tx_hash ? `
@@ -729,7 +729,7 @@
                 if (resp.ok) {
                     document.getElementById('company-form').reset();
                     loadCompanies();
-                    alert(`Successfully registered ${name} on Ledger!\nBlock: #${data.block_number}`);
+                    alert(`Đã đăng ký doanh nghiệp ${name}.`);
                 } else {
                     alert(`Error: ${data.error}`);
                 }
@@ -769,7 +769,7 @@
                 if (resp.ok) {
                     document.getElementById('user-form').reset();
                     loadUsers();
-                    alert(`Successfully registered ${username} on Ledger!\nBlock: #${data.block_number}`);
+                    alert(`Đã tạo tài khoản ${username} và cấp chứng thư Blockchain.\nSố block sẽ hiện sau khi người dùng ký lần đầu.`);
                 } else {
                     alert(`Error: ${data.error}`);
                 }

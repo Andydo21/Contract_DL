@@ -13,6 +13,11 @@ urlpatterns = [
         name="extraction_status",
     ),
     path(
+        "contracts/<int:contract_id>/extraction/cancel/",
+        layout_views.api_cancel_extraction,
+        name="extraction_cancel",
+    ),
+    path(
         "contracts/<int:contract_id>/layout-extract/",
         layout_views.api_run_layout_extraction,
         name="layout_extract",

@@ -1,6 +1,6 @@
 """The risk rules an administrator sets; the risk analysis files each finding under one of them."""
 
-from contract.contracts.models import RiskRule
+from contract.contracts.models import RiskFinding, RiskRule
 
 OTHER_CODE = "OTHER"
 
@@ -23,3 +23,19 @@ def rule_for(code):
         ),
     )
     return rule
+
+
+def proposed_findings():
+    """Risks filed under OTHER that carry the model's name for them: what an administrator may approve as rules."""
+    return (
+        RiskFinding.objects.filter(rule__rule_code=OTHER_CODE, is_suggestion=False)
+        .exclude(proposed_name="")
+        .values("proposed_name", "risk_level", "explanation", "analysis__version__contract_id")
+    )
+
+
+def refile_proposed(name, rule):
+    """Every finding proposed under this name goes to the approved rule."""
+    return RiskFinding.objects.filter(
+        rule__rule_code=OTHER_CODE, proposed_name__iexact=name
+    ).update(rule=rule, proposed_name="")

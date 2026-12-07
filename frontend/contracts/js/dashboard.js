@@ -543,9 +543,9 @@ document.addEventListener('DOMContentLoaded', () => {
                                 <a href="/board/${data.workflow_id}/" target="_blank" style="color: #05359d; text-decoration: none; font-size: 12.5px; font-weight: 600; background: rgba(37, 99, 235, 0.12); padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(37, 99, 235, 0.3); display: inline-flex; align-items: center; gap: 6px;" title="Mở trang chi tiết quy trình phê duyệt">
                                     <i class="fa-solid fa-route"></i> Xem chi tiết Workflow <i class="fa-solid fa-up-right-from-square" style="font-size: 11px;"></i>
                                 </a>` : ''}
-                                <button class="btn btn-push-workflow" data-contract-id="${data.id}" style="background: #059669; color: #ffffff; border: none; font-weight: 600; padding: 10px 22px; font-size: 13.5px; display: flex; align-items: center; gap: 8px; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.105); cursor: pointer; white-space: nowrap; border-radius: 8px;">
+                                ${data.legal ? '<span style="font-size: 13px; color: var(--text-secondary);">Văn bản pháp luật không cần ký hay trình duyệt.</span>' : `<button class="btn btn-push-workflow" data-contract-id="${data.id}" style="background: #059669; color: #ffffff; border: none; font-weight: 600; padding: 10px 22px; font-size: 13.5px; display: flex; align-items: center; gap: 8px; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.105); cursor: pointer; white-space: nowrap; border-radius: 8px;">
                                     ${data.has_workflow ? '<i class="fa-solid fa-arrows-rotate"></i> Re-push to Workflow' : '<i class="fa-solid fa-paper-plane"></i> Push to Workflow'}
-                                </button>
+                                </button>`}
                             </div>
                         </div>
                     </div>
@@ -1142,11 +1142,64 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    const isAdmin = document.querySelector('.app-container').dataset.isAdmin === '1';
+    const proposedSection = document.getElementById('proposed-risks-section');
+    const proposedContainer = document.getElementById('modal-proposed-risks');
+
+    async function loadProposedRisks() {
+        if (!isAdmin) return;
+        try {
+            const res = await fetch('/api/risks/proposed/');
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            proposedSection.style.display = data.length ? 'flex' : 'none';
+            proposedContainer.innerHTML = data.map((p, i) => `
+                <div data-index="${i}" style="background: rgba(217, 119, 6, 0.06); border: 1px solid rgba(217, 119, 6, 0.3); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px;">
+                    <div style="display: flex; justify-content: space-between; gap: 8px; align-items: center;">
+                        <input class="form-control proposed-name" value="${escapeHtml(p.name)}" style="font-weight: 600; font-size: 13px; padding: 6px 8px;">
+                        <span style="font-size: 11px; color: var(--text-muted); white-space: nowrap;">${p.count} lần · ${p.contracts.map(c => escapeHtml(c.contract_code)).join(', ')}</span>
+                    </div>
+                    <p style="font-size: 12px; color: var(--text-secondary); margin: 0; line-height: 1.4;">${escapeHtml(p.example)}</p>
+                    <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                        <select class="form-control proposed-severity" style="width: auto; padding: 5px 8px; font-size: 12px;">
+                            ${['LOW', 'MEDIUM', 'HIGH'].map(l => `<option value="${l}" ${l === p.severity_level ? 'selected' : ''}>${l}</option>`).join('')}
+                        </select>
+                        <button class="btn proposed-approve" type="button" style="padding: 6px 12px; font-size: 12px;"><i class="fa-solid fa-check"></i> Duyệt thành danh mục</button>
+                        <span class="proposed-status" style="font-size: 12px; color: var(--text-muted);"></span>
+                    </div>
+                </div>`).join('');
+            proposedContainer.querySelectorAll('.proposed-approve').forEach(btn => btn.addEventListener('click', async () => {
+                const card = btn.closest('[data-index]');
+                const p = data[Number(card.dataset.index)];
+                const status = card.querySelector('.proposed-status');
+                btn.disabled = true;
+                try {
+                    const res = await fetch('/api/risks/proposed/', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken')},
+                        body: JSON.stringify({name: p.name, rule_name: card.querySelector('.proposed-name').value.trim(),
+                            severity_level: card.querySelector('.proposed-severity').value})
+                    });
+                    const out = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(out.error || `HTTP ${res.status}`);
+                    loadProposedRisks();
+                    loadMasterRisks();
+                } catch (err) {
+                    status.textContent = `Không duyệt được: ${err.message}`;
+                    btn.disabled = false;
+                }
+            }));
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
     if (openRisksBtn) {
         openRisksBtn.addEventListener('click', () => {
             addRiskForm?.reset();  // managers only
             risksModal.classList.add('active');
             loadMasterRisks();
+            loadProposedRisks();
         });
     }
 

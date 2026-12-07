@@ -384,7 +384,26 @@ class LedgerTests(TestCase):
         self.assertEqual(send(sign(self.private, 'contract-key-rotation-v1:' + fingerprint)).status_code, 400)
         self.key.status = 'ACTIVE'
         self.key.save()
-        self.assertEqual(send(sign(self.private, 'contract-key-rotation-v1:' + fingerprint)).json()['status'], 'ACTIVE')
+        op = self.accepted()  # a signature not on the ledger yet would be lost with its key
+        self.assertEqual(send(sign(self.private, 'contract-key-rotation-v1:' + fingerprint)).status_code, 400)
+        self.key.refresh_from_db()
+        self.assertEqual(self.key.status, 'ACTIVE')
+        ContractLedgerOperation.objects.filter(pk=op.pk).update(state='CONFIRMED')
+        with patch('blockchain.ledger.services.ledger_book_service.record_credential') as filed:
+            self.assertEqual(send(sign(self.private, 'contract-key-rotation-v1:' + fingerprint)).json()['status'], 'ACTIVE')
+        self.assertEqual([(c.args[0].fingerprint, c.args[0].status) for c in filed.call_args_list], [(self.key.fingerprint, 'REVOKED'), (fingerprint, 'ACTIVE')])
+        self.key.refresh_from_db()
+        self.assertEqual(self.key.status, 'REVOKED')
+
+    def test_a_manager_approving_a_new_key_revokes_the_old_one(self):
+        _, pem, _ = self.new_key()
+        new = self.post('/api/ledger/credentials/', {'public_key_pem': pem}).json()
+        self.key.refresh_from_db()
+        self.assertEqual((new['status'], self.key.status), ('PENDING', 'ACTIVE'))
+        self.client.force_login(self.reviewer)
+        self.assertEqual(self.post(f"/api/ledger/credentials/{new['id']}/", {'action': 'approve'}).json()['status'], 'ACTIVE')
+        self.key.refresh_from_db()
+        self.assertEqual(self.key.status, 'REVOKED')
 
     def test_small_rsa_key_is_rejected(self):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)

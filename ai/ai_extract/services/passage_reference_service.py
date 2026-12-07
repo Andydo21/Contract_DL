@@ -497,13 +497,17 @@ def link_references(tree, requester=None, reranker=None):
     )
 
 
-def attach_document_references(tree, requester=None, reranker=None):
-    """Replace earlier references; a failure here must not undo extraction or change entity status."""
+def attach_document_references(tree, requester=None, reranker=None, legal=True):
+    """Replace earlier references; a failure here must not undo extraction or change entity status.
+    A contract's references are linked by label in layout_references (as in MultiModelAndExtract): a number is linked
+    only to the passage labelled with that same kind and number, so "Paragraph 3(c)" no longer lands on Section 3."""
     from django.conf import settings
 
     knowledge = tree.get("knowledge_graph") or {}
     kept = [row for row in knowledge.get("source_relations", []) if row.get("origin") != ORIGIN]
-    if requester is None and not getattr(settings, "A3_DOCUMENT_REFERENCES_ENABLED", True):
+    if not legal:
+        document = dict(status="not_applicable", reason="contract_references_linked_by_label", accepted_reference_relations=0)
+    elif requester is None and not getattr(settings, "A3_DOCUMENT_REFERENCES_ENABLED", True):
         document = dict(status="disabled", accepted_reference_relations=0)
     else:
         try:

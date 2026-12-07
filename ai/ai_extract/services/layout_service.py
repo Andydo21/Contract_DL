@@ -148,7 +148,14 @@ def get_extraction_status(user, contract_id):
         identity=identity,
         progress=read_progress(run.pk, run.status),
         queued=_is_contract_queued(contract.pk),
+        risk=_risk_job(contract.pk) if run.status == "COMPLETED" else None,
     )
+
+
+def _risk_job(contract_id):
+    from . import bulk_service
+
+    return bulk_service.risk_job(contract_id)
 
 
 def _is_contract_queued(contract_id):
@@ -898,6 +905,11 @@ def extract_clauses_stage(run, progress, previous=None):
             clauses=len(clauses["clauses"]),
             parties=len(clauses["parties"]),
         )
+        from .contract_clause_service import mark_common_names
+        from .entity_review_service import review_entities
+
+        review_entities(tree)
+        mark_common_names(tree)
         layout_repository.save_run(run, ["structure"])
     return clauses
 
@@ -1033,72 +1045,67 @@ def analyze_document(
             semantic_review="disabled",
         )
         layout_repository.save_run(run, ["structure"])
+    # Every document gets its entities, stored per clause (replace_clause_entities). Laws link to one another through
+    # the state bodies and legal terms they share; a contract links to no other document (passage_reference_service).
+    from .gliner_entity_service import extract_graph_entities, ENTITY_SCHEMA, CONTRACT_ENTITY_SCHEMA
     from ai.ai_extract.repositories.extraction_repository import is_legal_document
+    from .gliner_identity_classifier import (
+        resolve_identities,
+        MODEL_ID as IDENTITY_MODEL,
+        PREGRAPH_IDENTITY_SCHEMA,
+        SCHEMA as CLASSIFIER_SCHEMA,
+    )
 
-    legal = is_legal_document(run.version)
-    if legal:
-        # Laws link to one another through the state bodies and legal terms they share (Bộ Tư pháp in a law and in
-        # its decree); passage_reference_service confirms each shared name with GLiNER2.
-        from .gliner_entity_service import extract_graph_entities, ENTITY_SCHEMA
-        from .gliner_identity_classifier import (
-            resolve_identities,
-            MODEL_ID as IDENTITY_MODEL,
+    with progress.stage(
+        "whole_document_entities", pages=run.total_pages, provider="gliner"
+    ) as details:
+        contract = not is_legal_document(run.version)
+        knowledge = reuse(stored_graph, CONTRACT_ENTITY_SCHEMA if contract else ENTITY_SCHEMA)
+        details.update(reused=knowledge is not None)
+        knowledge = knowledge or extract_graph_entities(tree, contract=contract)
+        if knowledge["status"] not in {"complete", "empty"}:
+            raise RuntimeError(
+                "Whole-document entity extraction incomplete: " + str(knowledge["errors"])
+            )
+        tree["knowledge_graph"] = knowledge
+        details.update(
+            status=knowledge["status"],
+            entities=len(knowledge["entities"]),
+            sources_completed=len(knowledge["source_coverage"]["completed_ids"]),
+        )
+        layout_repository.save_run(run, ["structure"])
+    with progress.stage(
+        "pregraph_identity", pages=run.total_pages, model=IDENTITY_MODEL
+    ) as details:
+        stored = previous.get("identity_resolution") or {}
+        result = reuse(
+            stored if stored.get("classifier_schema") == CLASSIFIER_SCHEMA else None,
             PREGRAPH_IDENTITY_SCHEMA,
-            SCHEMA as CLASSIFIER_SCHEMA,
         )
-
-        with progress.stage(
-            "whole_document_entities", pages=run.total_pages, provider="gliner"
-        ) as details:
-            knowledge = reuse(stored_graph, ENTITY_SCHEMA)
-            details.update(reused=knowledge is not None)
-            knowledge = knowledge or extract_graph_entities(tree)
-            if knowledge["status"] not in {"complete", "empty"}:
-                raise RuntimeError(
-                    "Whole-document entity extraction incomplete: " + str(knowledge["errors"])
-                )
-            tree["knowledge_graph"] = knowledge
-            details.update(
-                status=knowledge["status"],
-                entities=len(knowledge["entities"]),
-                sources_completed=len(knowledge["source_coverage"]["completed_ids"]),
-            )
-            layout_repository.save_run(run, ["structure"])
-        with progress.stage(
-            "pregraph_identity", pages=run.total_pages, model=IDENTITY_MODEL
-        ) as details:
-            stored = previous.get("identity_resolution") or {}
-            result = reuse(
-                stored if stored.get("classifier_schema") == CLASSIFIER_SCHEMA else None,
-                PREGRAPH_IDENTITY_SCHEMA,
-            )
-            details.update(reused=result is not None)
-            if result is None:
-                result = resolve_identities(run, tree)
-            else:
-                tree["identity_resolution"] = result
-            details.update(
-                status=result["status"],
-                mentions=result["mentions"],
-                linked=result["linked"],
-                unresolved=result["unresolved"],
-                canonical_entities=result["canonical_entities"],
-            )
-            layout_repository.save_run(run, ["structure"])
-    else:
-        # A contract takes no part in links between documents, so it keeps only the entities it uses: its parties,
-        # clause numbers and references. As in MultiModelAndExtract, generic mentions alone linked nothing (891 entity
-        # nodes, 0 shared, 11 evaluation documents).
-        tree["knowledge_graph"] = dict(
-            status="disabled",
-            provider="source_layout",
-            entities=[],
-            relations=[],
-            source_relations=[],
-            errors=[],
+        details.update(reused=result is not None)
+        if result is None:
+            result = resolve_identities(run, tree)
+        else:
+            tree["identity_resolution"] = result
+        details.update(
+            status=result["status"],
+            mentions=result["mentions"],
+            linked=result["linked"],
+            unresolved=result["unresolved"],
+            canonical_entities=result["canonical_entities"],
         )
+        layout_repository.save_run(run, ["structure"])
     if not skip_clauses:
         extract_clauses_stage(run, progress, previous=previous)
+    elif contract:
+        from .contract_clause_service import mark_common_names
+        from .entity_review_service import review_entities
+        from .gliner_identity_classifier import merge_contract_names
+
+        merge_contract_names(tree)
+        review_entities(tree)
+        mark_common_names(tree)
+        layout_repository.save_run(run, ["structure"])
     with progress.stage("heading_hierarchy", pages=run.total_pages, provider="gliner2") as details:
         # Parts, chapters and sections from multilingual GLiNER2, articles from the clause split; a failure
         # keeps the tree as the layout built it.
@@ -1110,8 +1117,19 @@ def analyze_document(
         details.update(reused=stored is not None)
         tree.pop("heading_hierarchy", None)
         if stored is not None:
-            # The copied tree already holds these headings; the clause rows were updated when they were found.
+            # The copied tree already holds these headings; refresh clause entities when entities changed.
             tree["heading_hierarchy"] = stored
+            clauses = tree.get("contract_clauses") or {}
+            if clauses.get("status") == "complete":
+                from ai.ai_extract.repositories.extraction_repository import replace_clause_entities
+
+                details.update(
+                    clause_entities=replace_clause_entities(
+                        run.version,
+                        clauses["clauses"],
+                        (tree.get("knowledge_graph") or {}).get("entities", []),
+                    )
+                )
             details.update(status="complete")
         else:
             try:
@@ -1149,10 +1167,21 @@ def analyze_document(
     with progress.stage("layout_references", pages=run.total_pages, provider="gliner2") as details:
         # Table, figure, footnote and numberless references via GLiNER2 label-matching v7; clause numbers are
         # linked in the next stage. A failure keeps the document.
-        from .gliner_entity_service import enrich_layout_references, LAYOUT_REFERENCE_SCHEMA
+        from .gliner_entity_service import (
+            enrich_layout_references,
+            CONTRACT_LAYOUT_REFERENCE_SCHEMA,
+            LAYOUT_REFERENCE_SCHEMA,
+        )
 
+        from ai.ai_extract.repositories.extraction_repository import is_legal_document
+
+        legal = is_legal_document(run.version)
         knowledge = tree.get("knowledge_graph") or {}
-        stored = reuse(stored_graph.get("layout_references"), LAYOUT_REFERENCE_SCHEMA)
+        # A contract's own schema also re-reads one stored before its clause headings were reference targets.
+        stored = reuse(
+            stored_graph.get("layout_references"),
+            LAYOUT_REFERENCE_SCHEMA if legal else CONTRACT_LAYOUT_REFERENCE_SCHEMA,
+        )
         details.update(reused=stored is not None)
         try:
             result = (
@@ -1161,7 +1190,7 @@ def analyze_document(
                     source_relations=deepcopy(stored_graph.get("source_relations", [])),
                 )
                 if stored is not None
-                else enrich_layout_references(tree, knowledge)
+                else enrich_layout_references(tree, knowledge, clauses=not legal)
             )
             report = result["document_relations"]
             tree["knowledge_graph"] = dict(
@@ -1185,10 +1214,10 @@ def analyze_document(
             SCHEMA as REFERENCE_SCHEMA,
         )
 
-        references = reuse(stored_graph.get("document_relations"), REFERENCE_SCHEMA)
+        references = reuse(stored_graph.get("document_relations"), REFERENCE_SCHEMA) if legal else None
         details.update(reused=references is not None)
         if references is None:
-            references = attach_document_references(tree)
+            references = attach_document_references(tree, legal=legal)
         else:
             tree["knowledge_graph"]["document_relations"] = references
         details.update(
@@ -1204,14 +1233,14 @@ def analyze_document(
         status="complete",
         source_fingerprint=tree["source_fingerprint"],
         stages=["surya_source_reading"]
-        + (["whole_document_entities", "same_name_context_identity"] if legal else [])
+        + ["whole_document_entities", "same_name_context_identity"]
         + ["contract_clauses", "layout_references", "document_references"]
         + (
             ["related_passages"]
             if getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True) and not defer_related_passages
             else []
         ),
-        disabled_stages=[] if legal else ["whole_document_entities", "same_name_context_identity"],
+        disabled_stages=[],
         graph_used_as_analysis_input=False,
     )
     return tree

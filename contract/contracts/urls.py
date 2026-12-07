@@ -16,6 +16,8 @@ urlpatterns = [
     path('api/contracts/<int:contract_id>/tags/', contract_views.api_contract_tags, name='api_contract_tags'),
     path('api/contracts/<int:contract_id>/legal/', contract_views.api_contract_legal, name='api_contract_legal'),
     path('api/contracts/files/<int:file_id>/download/', document_download_views.api_download_file, name='api_download_file'),
+    path('api/contracts/<int:contract_id>/pages/', document_download_views.api_contract_pages, name='api_contract_pages'),
+    path('api/contracts/<int:contract_id>/pages/<int:page_number>/', document_download_views.api_contract_page_image, name='api_contract_page_image'),
     path('api/contracts/<int:contract_id>/download-pdf/', document_download_views.api_download_contract_pdf,
          name='api_download_contract_pdf'),
 ]

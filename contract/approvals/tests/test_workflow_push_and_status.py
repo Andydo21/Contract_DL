@@ -59,6 +59,19 @@ class PushAndStatusTests(TestCase):
             id=uuid.uuid4(), version=version, company=self.company, actor=self.manager, credential=self.key, kind='SIGN', step_id=0,
             idempotency_key=uuid.uuid4().hex, manifest='{}', expires_at=timezone.now(), next_attempt_at=timezone.now(), accepted_at=timezone.now())
 
+    def test_a_legal_document_is_refused_and_its_page_offers_no_push(self):
+        from ai.legal_ai.repositories.knowledge_repository import mark_legal
+        self.client.force_login(self.manager)
+        page = f'/contracts/{self.contract.id}/'
+        self.assertContains(self.client.get(page), 'id="btn-push-workflow"')
+        mark_legal(self.contract)
+        with SERVICE() as http:
+            response = self.client.post(self.push_url)
+        self.assertEqual((response.status_code, http.post.called), (400, False))
+        self.assertIn('văn bản pháp luật', response.json()['error'])
+        self.assertNotIn('sign_url', response.json())
+        self.assertNotContains(self.client.get(page), 'btn-push-workflow')
+
     def test_push_without_the_pushers_valid_signature_asks_for_it(self):
         self.client.force_login(self.manager)
         second = ContractVersion.objects.create(contract=self.contract, version_number=2)

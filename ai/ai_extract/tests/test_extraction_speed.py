@@ -38,7 +38,7 @@ def tree(names):
 
 
 def model(verdict):
-    """verdict(left source id, right source id) -> same or different."""
+    """verdict(left source id, right source id) -> True (same), False (different) or None (unresolved)."""
     calls = []
 
     def request(batch):
@@ -49,9 +49,9 @@ def model(verdict):
             rows.append(
                 dict(
                     id=pair["id"],
-                    status="same" if same else "different",
-                    same=0.95 if same else 0.01,
-                    different=0.01 if same else 0.95,
+                    status={True: "same", False: "different", None: "unresolved"}[same],
+                    same=0.95 if same else 0.01 if same is False else 0.5,
+                    different=0.01 if same else 0.95 if same is False else 0.5,
                 )
             )
         return dict(decisions=rows)
@@ -103,15 +103,58 @@ class SameNameComparisonTests(SimpleTestCase):
         self.assertEqual((calls, result["canonical_entities"]), ([], 1))
 
 
+def scored(*rows):
+    """Stands in for fusion and the reranker: (index, index, score) over the first mention of each name."""
+    return lambda names: [(names[i][0], names[j][0], s) for i, j, s in rows]
+
+
 class LookAlikeNameTests(SimpleTestCase):
-    def test_a_high_rerank_merges_unless_gliner2_refuses(self):
+    def test_a_clear_rerank_and_gliner2_same_merge(self):
         result, calls, entities = resolve(
-            ["Ủy ban nhân dân", "Uy ban nhân dân", "Bộ Tư pháp"], lambda a, b: True, first_two(9.5)
+            ["Ủy ban nhân dân", "Uỷ ban nhân dân", "Bộ Tư pháp"], lambda a, b: True, first_two(10.5)
         )
         self.assertEqual(calls, [("b0", "b1")])
         self.assertEqual(entities[0]["canonical_key"], entities[1]["canonical_key"])
         self.assertNotEqual(entities[0]["canonical_key"], entities[2]["canonical_key"])
         self.assertEqual(result["look_alike"][0]["gliner2"], "same")
+        self.assertEqual(result["look_alike"][0]["decision"], "same")
+
+    def test_a_score_between_the_thresholds_stays_apart_as_uncertain(self):
+        result, calls, entities = resolve(
+            ["Hội đồng trọng tài", "Hiệp hội trọng tài"], lambda a, b: True, first_two(9.5)
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertNotEqual(entities[0]["canonical_key"], entities[1]["canonical_key"])
+        self.assertEqual(result["look_alike"][0]["decision"], "uncertain")
+        self.assertFalse(result["look_alike"][0]["merged"])
+        self.assertEqual(
+            result["look_alike"][0]["keys"], [entities[0]["key"], entities[1]["key"]]
+        )
+
+    def test_gliner2_unsure_keeps_even_a_clear_score_apart(self):
+        result, _, entities = resolve(["Toà án", "Tòa án"], lambda a, b: None, first_two(10.8))
+        self.assertNotEqual(entities[0]["canonical_key"], entities[1]["canonical_key"])
+        self.assertEqual(result["look_alike"][0]["decision"], "uncertain")
+
+    def test_look_alikes_do_not_chain(self):
+        # "A"~"B" and "B"~"C" are each approved; "A" and "C" were never compared, so they may not share a node.
+        result, _, entities = resolve(
+            ["Uỷ ban nhân dân", "Ủy ban nhân dân", "Uy ban nhân dân"],
+            lambda a, b: True,
+            scored((0, 1, 10.5), (1, 2, 10.5)),
+        )
+        keys = [e["canonical_key"] for e in entities]
+        self.assertNotEqual(keys[0], keys[2])
+        self.assertTrue(keys[1] in (keys[0], keys[2]))
+        self.assertIn("look_alike_chain_not_approved", [r["reason"] for r in result["rejected"]])
+
+    def test_every_pair_approved_may_share_one_node(self):
+        _, _, entities = resolve(
+            ["Uỷ ban nhân dân", "Ủy ban nhân dân", "Uy ban nhân dân"],
+            lambda a, b: True,
+            scored((0, 1, 10.5), (1, 2, 10.5), (0, 2, 10.5)),
+        )
+        self.assertEqual(len({e["canonical_key"] for e in entities}), 1)
 
     def test_gliner2_refusal_keeps_the_names_apart(self):
         _, calls, entities = resolve(
@@ -177,6 +220,21 @@ class LookAlikeGraphCheckTests(SimpleTestCase):
 
         with self.assertRaisesRegex(ValueError, "Different entity names"):
             validate_prepared(self.tree(False))
+
+    def test_a_chain_of_merges_does_not_join_its_ends(self):
+        from ai.ai_extract.services.document_graph_service import validate_prepared
+
+        names = ("Uỷ ban nhân dân", "Ủy ban nhân dân", "Uy ban nhân dân")
+        tree = self.tree(True)
+        tree["knowledge_graph"] = dict(
+            entities=[dict(entity_type="ENTITY", canonical_key="c", name=n) for n in names]
+        )
+        tree["identity_resolution"]["look_alike"] = [
+            dict(names=[names[0], names[1]], merged=True),
+            dict(names=[names[1], names[2]], merged=True),
+        ]
+        with self.assertRaisesRegex(ValueError, "Different entity names"):
+            validate_prepared(tree)
 
 
 class ClauseHeadingTests(SimpleTestCase):

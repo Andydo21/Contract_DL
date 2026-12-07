@@ -305,6 +305,8 @@ class RiskFinding(models.Model):
     disadvantaged_party = models.CharField(max_length=255, blank=True, null=True, verbose_name="Disadvantaged Party")
     # A drafting point no supplied law makes a risk: shown apart from the risks and not counted in the score.
     is_suggestion = models.BooleanField(default=False, verbose_name="Drafting Suggestion")
+    # The model's own name for a risk no rule describes (filed under OTHER), until an administrator approves it as a rule.
+    proposed_name = models.CharField(max_length=255, blank=True, default="", verbose_name="Proposed Risk Name")
 
     class Meta:
         verbose_name = 'Risk Finding'

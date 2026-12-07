@@ -157,7 +157,11 @@ def _load_vietocr():
                 device=device,
             )
             detector.disable_tqdm = True
-            config = Cfg.load_config_from_name("vgg_transformer")
+            # load_config_from_name downloads the config from vocr.vn on every load; its certificate expired
+            # (2026-12) and every page failed, so the same config is kept with the weights.
+            config = Cfg.load_config_from_file(
+                os.getenv("VIETOCR_CONFIG", "runtime/models/vietocr/config.yml")
+            )
             config["weights"] = os.path.abspath(
                 os.getenv("VIETOCR_WEIGHTS", "runtime/models/vietocr/vgg_transformer.pth")
             )

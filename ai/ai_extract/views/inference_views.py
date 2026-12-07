@@ -83,6 +83,7 @@ def register_contract_rag(app):
                     not isinstance(u, dict)
                     or not isinstance(u.get("id"), str)
                     or not isinstance(u.get("text"), str)
+                    or not isinstance(u.get("group", ""), str)
                     for u in units
                 )
                 or len({u["id"] for u in units}) != len(units)
@@ -94,9 +95,10 @@ def register_contract_rag(app):
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
                 release_surya_backend()
-                result = service.infer_entities(units, include_relations=False)
-                service.unload()
-                return result
+                try:
+                    return service.infer_entities(units, contract=data.get("contract") is True)
+                finally:
+                    service.unload()
         except Exception as error:
             import logging
 
@@ -164,7 +166,10 @@ def register_contract_rag(app):
 
                 release_surya_backend()
                 unload()
-                return infer_contract_clauses(data.get("text"), data.get("units"))
+                try:
+                    return infer_contract_clauses(data.get("text"), data.get("units"))
+                finally:
+                    unload()
         except ValueError as error:
             raise HTTPException(400, "Invalid contract text") from error
         except Exception as error:
@@ -186,7 +191,7 @@ def register_contract_rag(app):
             SCHEMA,
         )
 
-        path = Path(os.getenv("GLINER2_MODEL_PATH", MODEL_PATH))
+        path = Path(os.getenv("GLINER25_MODEL_PATH", MODEL_PATH))
         return dict(
             model=MODEL_ID,
             revision=REVISION,
@@ -264,7 +269,7 @@ def register_contract_rag(app):
 
                     release_surya_backend()
                     unload()
-                    return infer_reference_entities(data.get("blocks"))
+                    return infer_reference_entities(data.get("blocks"), contract=data.get("contract") is True)
             pairs = data.get("pairs")
             if not isinstance(pairs, list) or any(
                 not isinstance(p, dict) or not isinstance(p.get("context_group"), dict)

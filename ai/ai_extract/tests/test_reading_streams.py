@@ -4,12 +4,13 @@ from django.test import SimpleTestCase
 from ai.ai_extract.services.document_structure_service import build_document_structure
 from ai.ai_extract.services.document_graph_service import projection
 from ai.ai_extract.services.gliner_entity_service import (
-    infer_entities,
     extract_graph_entities,
     document_context_units,
     enrich_document_relations,
-    CONTEXT_SEPARATOR,
+    ENTITY_DETECTION_LABELS,
 )
+
+KEPT = ENTITY_DETECTION_LABELS[0]  # a label whose spans are kept
 
 
 def region(identity, text, rank, kind="paragraph", page=1, parent=None, level=None):
@@ -316,7 +317,7 @@ class ContextRelationTests(SimpleTestCase):
         )
 
     def test_reference_proposal_preserves_sources_without_adding_entity_nodes(self):
-        a, b, unit, result = self.pair()
+        a, b = "ABC supports XYZ.", "XYZ is a specification."
         tree = dict(
             nodes=[dict(id="root", kind="document", parent_id=None)],
             leaves=[
@@ -372,8 +373,7 @@ class ContextRelationTests(SimpleTestCase):
         self.assertEqual(output["source_relations"], [kept, clause])
 
     def test_context_does_not_add_entities_without_an_accepted_reference(self):
-        a, b, unit, result = self.pair()
-        result["relations"] = []
+        a, b = "ABC supports XYZ.", "XYZ is a specification."
         tree = dict(leaves=[dict(chunk_id="a", text=a), dict(chunk_id="b", text=b)])
         old = dict(status="complete", entities=[], relations=[], source_relations=[])
         output = enrich_document_relations(
@@ -411,65 +411,6 @@ class ContextRelationTests(SimpleTestCase):
         self.assertEqual(output["document_relations"]["quality_status"], "unavailable")
         self.assertEqual(output["document_relations"]["reference_proposals"], [])
 
-    def pair(self):
-        a = "ABC supports XYZ."
-        b = "XYZ is a specification."
-        unit = dict(
-            id="a",
-            text=a,
-            context_windows=[dict(offset=0, text=a, contexts=[dict(id="b", offset=0, text=b)])],
-        )
-        predictor = Mock(device="cuda:0")
-        tail = len(a) + len(CONTEXT_SEPARATOR)
-        mentions = [
-            dict(start=0, end=3, text="ABC", label="entity", score=0.95),
-            dict(start=tail, end=tail + 3, text="XYZ", label="entity", score=0.95),
-        ]
-        link = dict(
-            head=dict(start=0, end=3, text="ABC", type="entity"),
-            tail=dict(start=tail, end=tail + 3, text="XYZ", type="entity"),
-            relation="supports",
-            score=0.95,
-        )
-        predictor.inference.return_value = ([mentions], [[link]])
-        result = infer_entities([unit], predictor, include_relations=True)
-        return a, b, unit, result
-
-    def test_context_mentions_keep_native_offsets_without_cross_page_semantic_relations(self):
-        a, b, unit, result = self.pair()
-        result["relations"] = []
-        self.assertEqual(
-            [(e["source_id"], e["start"], e["end"]) for e in result["entities"]],
-            [("a", 0, 3), ("b", 0, 3)],
-        )
-        tree = dict(
-            nodes=[dict(id="root", kind="document", parent_id=None)],
-            leaves=[
-                dict(chunk_id="a", text=a, page_number=1, node_id="root", ancestor_ids=["root"]),
-                dict(chunk_id="b", text=b, page_number=8, node_id="root", ancestor_ids=["root"]),
-            ],
-        )
-        tree["knowledge_graph"] = extract_graph_entities(
-            tree, lambda units: result, context_units=[unit]
-        )
-        self.assertEqual(tree["knowledge_graph"]["status"], "complete")
-        self.assertEqual(len(tree["knowledge_graph"]["source_relations"]), 0)
-        edges = project(tree)[2]
-        refs = [e for e in edges if e["type"] == "SUPPORTS"]
-        self.assertEqual(refs, [])
-        self.assertEqual(
-            {e["source_leaf_id"] for e in edges if e["type"] == "MENTIONS"}, {"a", "b"}
-        )
-
-    def test_context_never_relabels_other_region_text_as_the_target(self):
-        a, b, unit, result = self.pair()
-        result["relations"] = []
-        tree = dict(leaves=[dict(chunk_id="a", text=a), dict(chunk_id="b", text=b)])
-        result["entities"][1]["source_id"] = "a"
-        output = extract_graph_entities(tree, lambda units: result, context_units=[unit])
-        self.assertEqual(output["status"], "unavailable")
-        self.assertEqual(output["entities"], [])
-
     def test_candidate_similarity_does_not_create_a_reference(self):
         tree = build_document_structure(
             [
@@ -497,39 +438,6 @@ class ContextRelationTests(SimpleTestCase):
             with self.assertRaises(RuntimeError):
                 document_context_units(tree, embedding=Mock(side_effect=RuntimeError("Offline")))
         qwen.assert_not_called()
-
-    def test_context_offsets_are_absolute_even_for_a_middle_source_window(self):
-        a, b, unit, _ = self.pair()
-        prefix = "Preface. "
-        unit["context_windows"][0]["contexts"][0]["offset"] = len(prefix)
-        predictor = Mock(device="cuda:0")
-        start = len(a) + len(CONTEXT_SEPARATOR)
-        predictor.inference.return_value = [
-            [dict(start=start, end=start + 3, text="XYZ", label="entity", score=0.95)]
-        ]
-        result = infer_entities([unit], predictor)
-        entity = result["entities"][0]
-        self.assertEqual(
-            (entity["source_id"], entity["start"], entity["end"]),
-            ("b", len(prefix), len(prefix) + 3),
-        )
-        output = extract_graph_entities(
-            dict(leaves=[dict(chunk_id="a", text=a), dict(chunk_id="b", text=prefix + b)]),
-            lambda units: result,
-            context_units=[unit],
-        )
-        self.assertEqual(output["status"], "complete")
-
-    def test_a_span_crossing_the_source_boundary_cannot_be_an_entity(self):
-        a, b, unit, _ = self.pair()
-        combined = a + CONTEXT_SEPARATOR + b
-        predictor = Mock(device="cuda:0")
-        start = len(a) - 2
-        end = len(a) + len(CONTEXT_SEPARATOR) + 2
-        predictor.inference.return_value = [
-            [dict(start=start, end=end, text=combined[start:end], label="entity", score=0.99)]
-        ]
-        self.assertEqual(infer_entities([unit], predictor)["entities"], [])
 
     def test_dense_candidates_can_reach_a_distant_different_language_region(self):
         tree = build_document_structure(

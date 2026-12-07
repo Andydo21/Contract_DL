@@ -122,6 +122,33 @@ class BulkJobTests(SimpleTestCase):
         )
         self.assertEqual(job["status"], "complete")
 
+    def test_an_extracted_contract_goes_on_to_its_risk_analysis_unless_law_or_analysed(self):
+        repository = "ai.ai_extract.repositories.layout_repository."
+        for law, analysed, queued in ((False, False, True), (True, False, False), (False, True, False)):
+            with (
+                self.subTest(law=law, analysed=analysed),
+                patch(repository + "is_legal_contract", return_value=law),
+                patch(repository + "has_risk_analysis", return_value=analysed),
+                patch(repository + "user_by_id", side_effect=lambda pk: f"user {pk}"),
+                patch.object(bulk_service, "start", side_effect=RuntimeError("queue down")) as start,
+            ):
+                job = self.run_job([4], mode="extract")[0]
+                self.assertEqual(job["status"], "complete")  # a failure to queue it is not one of the extraction
+                self.assertEqual(
+                    [c.args for c in start.call_args_list], [("user 1", [4], "risk")] if queued else []
+                )
+
+    def test_the_page_follows_the_newest_risk_job_and_a_dead_one_counts_as_failed(self):
+        self.assertIsNone(bulk_service.risk_job(1))
+        job = self.job([1], "risk")
+        self.assertEqual(bulk_service.risk_job(1)["status"], "waiting")
+        self.assertIsNone(bulk_service.risk_job(2))
+        job.update(status="failed", error="stopped")
+        bulk_service.write_job(job)
+        self.assertEqual(
+            bulk_service.risk_job(1), dict(status="failed", progress=None, error="stopped")
+        )
+
     def test_a_cancelled_item_is_skipped(self):
         job, calls, _, _ = self.run_job([1, 2], cancelled={1})
         self.assertEqual([c[0] for c in calls], [2])
@@ -319,3 +346,37 @@ class LegalDocumentAdminTests(SimpleTestCase):
         start.assert_called_once_with("admin", [7, 3], "extract")
         self.assertIn("trích xuất lại 2 văn bản", messages[0])
         self.assertFalse(hasattr(ContractAdmin(Contract, admin.site), "reextract"))
+
+
+class CancelExtractionTests(SimpleTestCase):
+    setUp, job = BulkJobTests.setUp, BulkJobTests.job
+
+    def test_cancel_drops_a_waiting_item_and_stops_a_running_job_on_its_host(self):
+        user = SimpleNamespace(pk=1)
+        with patch("contract.core.services.access_service.is_manager", return_value=True), patch(
+            "ai.ai_extract.repositories.layout_repository.contract_for"
+        ):
+            waiting = self.job([5], mode="extract")
+            waiting["status"] = "waiting"
+            bulk_service.write_job(waiting)
+            self.assertTrue(bulk_service.cancel_extraction(user, 5))
+            self.assertEqual(bulk_service.read_job(waiting["id"])["status"], "failed")
+            self.assertEqual(bulk_service.read_job(waiting["id"])["items"][0]["status"], bulk_service.SKIPPED)
+
+            running = self.job([7], mode="extract")
+            running.update(status="running", pid=4321, host=bulk_service.socket.gethostname())
+            running["items"][0]["status"] = "running"
+            bulk_service.write_job(running)
+            self.assertTrue(bulk_service.cancel_extraction(user, 7))
+            self.assertFalse(bulk_service.cancel_extraction(user, 99))
+
+        with patch.object(bulk_service, "alive", return_value=True), patch.object(
+            bulk_service.os, "killpg", create=True
+        ) as kill, patch(
+            "ai.ai_extract.repositories.layout_repository.fail_running_runs"
+        ) as fail, patch.object(bulk_service, "runs_jobs", return_value=False):
+            self.assertIsNone(bulk_service.active_job())
+        kill.assert_called_once()
+        fail.assert_called_once_with([7], "Đã hủy bởi người dùng")
+        self.assertEqual(bulk_service.read_job(running["id"])["status"], "failed")
+        self.assertFalse((Path(self.folder.name) / f"{running['id']}.cancel").exists())

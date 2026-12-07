@@ -19,13 +19,15 @@ class LegalMarkTests(TestCase):
         company = Company.objects.create(company_name='Tenant')
         self.contract = Contract.objects.create(title='Luật Trọng tài thương mại', contract_code='LTTTM', company=company)
         manager = Role.objects.create(role_name='MANAGER')
+        admin = Role.objects.create(role_name='ADMIN')
         self.manager = get_user_model().objects.create_user(username='m', password='x', company=company, role=manager)
+        self.admin = get_user_model().objects.create_user(username='a', password='x', company=company, role=admin)
         self.staff = get_user_model().objects.create_user(username='s', password='x', company=company)
         self.stranger = get_user_model().objects.create_user(username='o', password='x', role=manager,
                                                              company=Company.objects.create(company_name='Other'))
 
     def mark(self, user=None, **data):
-        return legal_mark_service.contract_legal(self.contract.pk, user or self.manager, 'POST', dict(dict(is_legal=True), **data))
+        return legal_mark_service.contract_legal(self.contract.pk, user or self.admin, 'POST', dict(dict(is_legal=True), **data))
 
     def test_marking_records_the_details_and_extracts_the_document_again(self):
         with patch(EXTRACT, return_value=dict(id='job1')) as extract:
@@ -61,7 +63,7 @@ class LegalMarkTests(TestCase):
     def test_unmarking_removes_the_mark(self):
         with patch(EXTRACT, return_value=dict(id='job2')):
             self.mark()
-            result = legal_mark_service.contract_legal(self.contract.pk, self.manager, 'POST', dict(is_legal=False))
+            result = legal_mark_service.contract_legal(self.contract.pk, self.admin, 'POST', dict(is_legal=False))
         self.assertIsNone(result.payload['legal'])
         self.assertFalse(LegalDocument.objects.filter(contract=self.contract).exists())
 

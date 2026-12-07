@@ -656,8 +656,10 @@ def projection(run, tree, include_review=True):
     entity_groups = {}
     party_nodes = {}
     for entity in entities.values():
-        # A party keeps one node: its name, its role word and every repeat of them.
+        # A party keeps one node: its name, every repeat of it, and a stand-in the LLM review points at it.
         index = party_index(entity["name"], parties)
+        if index is None and entity.get("refers_to"):
+            index = party_index(entity["refers_to"], parties)
         logical = (
             f"party:{index}"
             if index is not None
@@ -711,6 +713,23 @@ def projection(run, tree, include_review=True):
                         from_char_end=entity.get("end"),
                         confidence=entity.get("confidence"),
                     )
+    # Look-alike names the identity stage could not settle stay two nodes, joined by a candidate edge that the
+    # answering model judges from both passages (as REFERENCES_UNCERTAIN).
+    for row in (tree.get("identity_resolution") or {}).get("look_alike", []):
+        keys = row.get("keys") or []
+        a, b = (entity_nodes.get(keys[0]), entity_nodes.get(keys[1])) if len(keys) == 2 else (None, None)
+        if row.get("decision") == "uncertain" and a and b and a != b:
+            edge(
+                a,
+                b,
+                "SAME_AS_UNCERTAIN",
+                "same_as_uncertain",
+                " / ".join(row["names"]),
+                origin="look_alike_identity",
+                review_status="candidate",
+                rerank_logit=row.get("rerank"),
+                identity_model_status=row.get("gliner2", ""),
+            )
     for rel in knowledge.get("relations", []):
         if (
             rel["from_key"] in entity_ids
@@ -1789,22 +1808,15 @@ def validate_prepared(tree):
         grouped_names.setdefault(entity["canonical_key"], set()).add(
             identity_name_key(entity["name"])
         )
-    # Several names share a node only through look-alike merges the identity stage accepted.
-    joined = defaultdict(set)
-    for row in tree.get("identity_resolution", {}).get("look_alike", []):
-        if row.get("merged"):
-            a, b = (identity_name_key(name) for name in row["names"])
-            joined[a].add(b)
-            joined[b].add(a)
+    # Several names share a node only through look-alike merges the identity stage accepted, each pair directly
+    # (a chain "A"~"B"~"C" does not join "A" and "C").
+    joined = {
+        frozenset(identity_name_key(name) for name in row["names"])
+        for row in tree.get("identity_resolution", {}).get("look_alike", [])
+        if row.get("merged")
+    }
     for names in grouped_names.values():
-        start = next(iter(names))
-        reached = {start}
-        frontier = [start]
-        while frontier:
-            for other in joined[frontier.pop()] & names - reached:
-                reached.add(other)
-                frontier.append(other)
-        if reached != names:
+        if any(frozenset((a, b)) not in joined for a in names for b in names if a != b):
             raise ValueError("Different entity names cannot share a compacted graph node")
 
 

@@ -71,7 +71,7 @@ def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=Non
     used = 0
     omitted = {}
 
-    def add(record, reason):
+    def add(record, reason, seed=None):
         nonlocal used, omitted
         if record["chunk_id"] in seen:
             return
@@ -82,7 +82,8 @@ def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=Non
             omitted.setdefault(record["chunk_id"], reason)
             return
         omitted.pop(record["chunk_id"], None)
-        selected.append(dict(record, expansion_reason=reason))
+        # expanded_from: the seed that brought this context, so a caller can give it to that seed's question.
+        selected.append(dict(record, expansion_reason=reason, **({"expanded_from": seed} if seed else {})))
         seen.add(record["chunk_id"])
         used += cost
 
@@ -109,7 +110,7 @@ def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=Non
             block_id = originals[hit["chunk_id"]].get("source_chunk_id")
             for leaf in leaves:
                 if leaf.get("source_chunk_id") == block_id:
-                    add(leaf, "original_block_context_without_inferred_hierarchy")
+                    add(leaf, "original_block_context_without_inferred_hierarchy", hit["chunk_id"])
     for leaf in list(selected):
         for related_id in leaf.get("graph_related_chunk_ids", []):
             if related_id in originals:
@@ -121,7 +122,7 @@ def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=Non
                     if "visual_text_shared_entity_candidate" in reasons
                     else "neo4j_source_relation"
                 )
-                add(originals[related_id], reason)
+                add(originals[related_id], reason, leaf.get("expanded_from") or leaf["chunk_id"])
     # A seed the reranker scored relevant brings its heading section, nearest passages first, within one budget.
     section_budget = getattr(settings, "A2_SECTION_CONTEXT_CHARS", 5000)
     if tree.get("graph_index", {}).get("status") == "ready" and section_budget:
@@ -159,7 +160,7 @@ def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=Non
                 cost = len(leaf["text"]) + len(" > ".join(leaf["heading_path"])) + 180
                 if spent + cost > section_budget:
                     break
-                add(leaf, "section_context")
+                add(leaf, "section_context", hit["chunk_id"])
                 spent += cost
     # The indexed graph supplies explicit neighbors. Sharing a heading alone
     # must not fetch every sibling as if it were a direct relation.
@@ -172,7 +173,7 @@ def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=Non
             leaf = originals[hit["chunk_id"]]
             for ancestor in reversed(leaf["ancestor_ids"][1:]):
                 for sibling in by_node[ancestor]:
-                    add(sibling, "parent_context")
+                    add(sibling, "parent_context", hit["chunk_id"])
                 if nodes[ancestor]["kind"] in {"article", "section", "chapter"}:
                     break
     return (

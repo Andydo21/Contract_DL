@@ -20,7 +20,6 @@ from ai.ai_extract.services.contract_clause_service import (
     infer_contract_clauses,
     link_roles,
     prepare_contract_clauses,
-    read_role_markers,
     source_text,
 )
 from ai.ai_extract.services.document_graph_service import projection
@@ -181,69 +180,7 @@ class ClauseBoundaryTests(SimpleTestCase):
             for name in names
         ]
 
-    def test_role_words_are_read_in_any_language_and_either_order(self):
-        for text, first, second, roles in (
-            ("Bên A: Minh Anh\nBên B: Hòa Bình", "Minh Anh", "Hòa Bình", ["A", "B"]),
-            ("BÊN B: Minh Anh\nBÊN A: Hòa Bình", "Minh Anh", "Hòa Bình", ["B", "A"]),
-            (
-                "Minh Anh (sau đây gọi là Bên A) và Hòa Bình (sau đây gọi là Bên B) cùng ký.",
-                "Minh Anh",
-                "Hòa Bình",
-                ["A", "B"],
-            ),
-            (
-                "Minh Anh\n(sau đây gọi là Bên A)\nHòa Bình\n(sau đây gọi là Bên B)",
-                "Minh Anh",
-                "Hòa Bình",
-                ["A", "B"],
-            ),
-            (
-                "Party A: Sunrise JSC, tax code 01.\nParty B: Blue Ocean Ltd.",
-                "Sunrise JSC",
-                "Blue Ocean Ltd",
-                ["A", "B"],
-            ),
-            (
-                'Between Northwind Inc ("Party A") and Harbor LLC ("Party B").',
-                "Northwind Inc",
-                "Harbor LLC",
-                ["A", "B"],
-            ),
-            (
-                "Partie A : Soleil SARL.\nPartie B : Mer Bleue SA.",
-                "Soleil SARL",
-                "Mer Bleue SA",
-                ["A", "B"],
-            ),
-            ("Parte A: Sol S.A.\nParte B: Mar S.L.", "Sol S.A", "Mar S.L", ["A", "B"]),
-            ("Partei A: Nord GmbH.\nPartei B: Blau AG.", "Nord GmbH", "Blau AG", ["A", "B"]),
-            ("Сторона А: ООО Север.\nСторона Б: АО Вода.", "ООО Север", "АО Вода", ["A", "B"]),
-            ("甲方:北京光明公司\n乙方:上海海洋公司", "北京光明公司", "上海海洋公司", ["A", "B"]),
-            ("甲:日の出商事\n乙:青海ソフト", "日の出商事", "青海ソフト", ["A", "B"]),
-            ("갑: 한빛상사\n을: 푸른바다", "한빛상사", "푸른바다", ["A", "B"]),
-        ):
-            with self.subTest(text=text):
-                parties = self.named(text, first, second)
-                read_role_markers(text, parties)
-                self.assertEqual([p["role"] for p in parties], roles)
-
-    def test_preamble_mentions_do_not_override_the_role_on_a_partys_own_line(self):
-        text = "Giữa Bên A và Bên B thỏa thuận:\nBên A: Minh Anh\nBên B: Hòa Bình"
-        parties = self.named(text, "Minh Anh", "Hòa Bình")
-        self.assertEqual([p["role"] for p in link_roles(text, parties)], ["A", "B"])
-
-    def test_representative_does_not_take_the_role_from_the_company(self):
-        text = "Bên A: Minh Anh\nĐại diện: Ông Bình\nBên B: Hòa Bình"
-        parties = self.named(text, "Minh Anh", "Ông Bình", "Hòa Bình")
-        self.assertEqual([p["role"] for p in link_roles(text, parties)], ["A", None, "B"])
-
-    def test_contract_without_role_words_does_not_invent_a_and_b(self):
-        text = "Seller: Minh Anh\nBuyer: Hòa Bình"
-        parties = self.named(text, "Minh Anh", "Hòa Bình")
-        predictor = SimpleNamespace(classify_text=lambda *args: self.fail("no role word to link"))
-        self.assertEqual([p["role"] for p in link_roles(text, parties, predictor)], [None, None])
-
-    def test_gliner2_links_only_when_written_role_words_are_ambiguous(self):
+    def test_gliner2_links_the_roles_from_each_partys_context(self):
         text = "Minh Anh, Hòa Bình, Bên A, Bên B"
         parties = self.named(text, "Minh Anh", "Hòa Bình")
         label = {v: k for k, v in ROLE_OPTIONS.items()}
@@ -252,11 +189,6 @@ class ClauseBoundaryTests(SimpleTestCase):
             text, parties, SimpleNamespace(classify_text=lambda t, o: dict(role=next(answers)))
         )
         self.assertEqual([p["role"] for p in linked], ["B", "A"])
-
-    def test_common_korean_particle_and_han_words_are_not_role_words(self):
-        for text in ("계약을 체결한다", "甲骨文公司", "甲乙双方"):
-            with self.subTest(text=text):
-                self.assertEqual(read_role_markers(text, []), set())
 
     def test_roles_need_exactly_one_a_and_one_b(self):
         text = "Công ty A. Công ty B."
@@ -313,6 +245,7 @@ class ClauseBoundaryTests(SimpleTestCase):
             dict(
                 leaves=[
                     dict(chunk_id="h", text="Trang 1", layout_type="page_header"),
+                    dict(chunk_id="f", text="2 Ghi các căn cứ liên quan", layout_type="footnote"),
                     dict(chunk_id="x", text="Ẩn", retrieval_excluded=True),
                     dict(chunk_id="a", text="Điều 1. A"),
                     dict(chunk_id="b", text="Điều 2. B"),
@@ -406,6 +339,10 @@ class ClausePersistenceTests(TestCase):
             (row.clause.clause_title, row.entity_type, row.entity_value),
             ("Điều 2. Thanh toán", "ENTITY", "30 ngày"),
         )
+        # A value that links nothing is listed only when the model review kept it.
+        value = dict(entities[0], label="ngày tháng", common_name=True)
+        self.assertEqual(replace_clause_entities(self.version, clauses, [value]), 0)
+        self.assertEqual(replace_clause_entities(self.version, clauses, [dict(value, reviewed=True)]), 1)
 
     def test_contract_api_exposes_parties_and_clause_type_for_the_frontend(self):
         from contract.contracts.services.contract_service import ContractService
@@ -497,7 +434,7 @@ class ClausePersistenceTests(TestCase):
         self.assertEqual(kinds.count("NAMES_PARTY"), 2)
         self.assertEqual(kinds.count("HAS_EVIDENCE"), 4)
 
-    def projected_entities(self, *names):
+    def projected_entities(self, *names, refers=None):
         self.prepare()
         self.tree["knowledge_graph"] = dict(
             entities=[
@@ -507,6 +444,7 @@ class ClausePersistenceTests(TestCase):
                     source_ids=[],
                     entity_type="ENTITY",
                     canonical_key=f"c{i}",
+                    **({"refers_to": refers[name]} if name in (refers or {}) else {}),
                 )
                 for i, name in enumerate(names)
             ]
@@ -518,9 +456,10 @@ class ClausePersistenceTests(TestCase):
             if n.get("category") == "entity"
         ]
 
-    def test_party_name_and_role_word_share_one_node_with_the_party(self):
+    def test_party_name_and_the_stand_ins_the_review_points_at_it_share_one_node(self):
         role = next(p for p in self.prepare_parties() if p["name"] == "CÔNG TY MINH ANH")["role"]
-        nodes = self.projected_entities("công ty minh anh", f"Bên {role}", "BÊN " + role, "Tòa án")
+        stand_ins = {f"Bên {role}": "Công ty Minh Anh", "BÊN " + role: "CÔNG TY MINH ANH"}
+        nodes = self.projected_entities("công ty minh anh", *stand_ins, "Tòa án", refers=stand_ins)
         party = next(n for n in nodes if n["name"] == "CÔNG TY MINH ANH")
         self.assertEqual(
             (party["is_party"], party["occurrence_count"], party["role"]), (True, 3, role)

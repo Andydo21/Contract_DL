@@ -657,7 +657,7 @@
                                         <th>Company</th>
                                         <th>Role</th>
                                         <th>Status</th>
-                                        <th>Block Number</th>
+                                        <th title="Block của chữ ký đầu tiên: lúc đó khóa của người dùng được ghi lên Fabric">Block Number</th>
                                         <th>Tx Hash</th>
                                         <th style="text-align: right;">Actions</th>
                                     </tr>
@@ -1114,7 +1114,7 @@
 
         // Retry anchoring a user in ERROR state
         async function retryUserAnchor(userId) {
-            setCardLoading('main-content-card', true, 'Anchoring user to Fabric ledger...');
+            setCardLoading('main-content-card', true, 'Đang cấp chứng thư Blockchain...');
             try {
                 const resp = await fetch(`/api/admin/users/${userId}/retry/`, {
                     method: 'POST',
@@ -1122,13 +1122,10 @@
                 });
                 const data = await resp.json();
                 if (resp.ok) {
-                    const detail = data.certificate_serial
-                        ? `Số serial chứng thư: ${data.certificate_serial}`
-                        : (data.tx_hash ? `Tx Hash: ${data.tx_hash}\nBlock Number: #${data.block_number}` : 'Đã kích hoạt tài khoản.');
-                    alert(`Đã cấp chứng thư Blockchain thành công!\n${detail}`);
+                    alert(`Đã cấp chứng thư Blockchain thành công!\nSố serial chứng thư: ${data.certificate_serial}\nSố block sẽ hiện sau khi người dùng ký lần đầu.`);
                     fetchAdminStats(currentLogPage);
                 } else {
-                    alert(`Anchoring failed: ${data.error}`);
+                    alert(`Chưa cấp được chứng thư: ${data.error}`);
                 }
             } catch (err) {
                 console.error(err);
@@ -1216,7 +1213,7 @@
                         <span class="badge ${u.status === 'ACTIVE' ? 'badge-active' : (u.status === 'ERROR' ? 'badge-error' : 'badge-pending')}">${legalText(u.status)}</span>
                     </td>
                     <td style="font-family: monospace; color: #05359d; font-weight: bold;">
-                        ${u.block_number ? '#' + u.block_number : 'Pending'}
+                        ${u.block_number ? '#' + u.block_number : 'Chưa ký'}
                     </td>
                     <td>
                         ${u.tx_hash ? `<span class="tx-link">${legalText(u.tx_hash.substring(0, 8))}...</span>` : '<span style="color: var(--text-muted);">N/A</span>'}

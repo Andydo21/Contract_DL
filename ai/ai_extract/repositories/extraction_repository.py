@@ -16,7 +16,9 @@ def visible_contracts_with_versions(user):
 
 
 def visible_contract_rows(user):
-    return list(visible_contracts(user).values("id", "contract_code", "title", "end_date"))
+    """The rows of the contract list, which shows no legal texts."""
+    rows = visible_contracts(user).filter(legal_document__isnull=True)
+    return list(rows.values("id", "contract_code", "title", "end_date"))
 
 
 def version_for(contract, version_id=None):
@@ -91,8 +93,13 @@ def replace_clause_entities(version, clauses, entities):
             )
     found = {}
     for entity in entities:
+        # A name that does not link is still listed when the model review kept it (a date, an account number);
+        # without that review only amounts and periods are.
+        listed = entity.get("reviewed") or entity.get("label") in {"số tiền", "thời hạn"}
+        if entity.get("common_name") and not listed:
+            continue
         name = " ".join(str(entity.get("name") or "").split())
-        if not name:
+        if not name or (entity.get("common_name") and not entity.get("reviewed") and not any(c.isalpha() for c in name)):
             continue
         key = entity.get("identity_name_key") or name.casefold()
         for source in entity.get("source_ids") or [entity.get("source_id")]:
@@ -105,6 +112,7 @@ def replace_clause_entities(version, clauses, entities):
                         clause=row,
                         entity_type=entity.get("entity_type") or "ENTITY",
                         entity_value=name[:2000],
+                        role=str(entity.get("role") or "")[:500],
                         normalized_value=key,
                         confidence_score=round(float(entity.get("confidence") or 0), 2),
                     )

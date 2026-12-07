@@ -396,7 +396,7 @@ def prune_old_runs(scope):
         tx.run(
             """MATCH (e:A3Entity {company_id:$company})
           WHERE NOT EXISTS { MATCH (:A3Node)-[:RESOLVES_TO]->(e) }
-          AND NOT (coalesce(e.identity_model,'') IN ['fastino/gliner2-base-v1','fastino/gliner2-multi-v1']
+          AND NOT (coalesce(e.identity_model,'') IN ['fastino/gliner2-base-v1','fastino/gliner2-multi-v1','fastino/gliner2.5-multi-v1']
                    AND size(coalesce(e.identity_anchors,[]))>0)
           DETACH DELETE e""",
             company=scope["company_id"],

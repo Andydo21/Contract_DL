@@ -18,11 +18,12 @@ class AnalysisHistoryService:
             for f in data_repository.all_findings_for_list_all_analyses(a):
                 if f.is_suggestion:
                     continue  # drafting suggestions are not risks
-                if f.rule.rule_name not in risk_names_seen:
-                    risk_names_seen.add(f.rule.rule_name)
+                name = f.proposed_name or f.rule.rule_name
+                if name not in risk_names_seen:
+                    risk_names_seen.add(name)
                     findings.append(
                         {
-                            "risk_name": f.rule.rule_name,
+                            "risk_name": name,
                             "risk_level": f.risk_level,
                             "severity_level": f.rule.severity,
                         }

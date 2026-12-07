@@ -99,6 +99,22 @@ def api_extraction_status(request, contract_id):
     return JsonResponse(layout_service.get_extraction_status(request.user, contract_id))
 
 
+@require_POST
+@login_required
+@page_errors
+def api_cancel_extraction(request, contract_id):
+    from django.core.exceptions import PermissionDenied
+    from ai.ai_extract.services import bulk_service
+
+    try:
+        found = bulk_service.cancel_extraction(request.user, contract_id)
+    except PermissionDenied as error:
+        return JsonResponse(dict(success=False, error=str(error)), status=403)
+    if not found:
+        return JsonResponse(dict(success=False, error="Không có lượt trích xuất nào đang chạy"), status=409)
+    return JsonResponse(dict(success=True))
+
+
 def bulk_payload(job):
     """What the dashboard shows of a bulk job; the process id and owner stay on the server."""
     if job is None:

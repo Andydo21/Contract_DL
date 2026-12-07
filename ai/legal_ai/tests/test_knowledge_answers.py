@@ -283,6 +283,36 @@ class KnowledgeAnswerChecks(SimpleTestCase):
         self.assertEqual(rendered.count(text), 1)
         self.assertEqual(graph, original)
 
+    def test_look_alike_names_reach_the_llm_as_an_unverified_candidate(self):
+        from ai.legal_ai.services.knowledge_answer_service import (
+            answer_source_pods,
+            render_source_pods,
+        )
+
+        sources = [
+            dict(evidence_id="E1", text="Uỷ ban nhân dân cấp giấy phép."),
+            dict(evidence_id="E2", text="Ủy ban nhân dân thu hồi giấy phép."),
+        ]
+        graph = dict(
+            nodes=[
+                dict(id=i, kind="entity", label=name, evidence_ids=[f"E{i}"])
+                for i, name in ((1, "Uỷ ban nhân dân"), (2, "Ủy ban nhân dân"))
+            ],
+            edges=[
+                dict(
+                    from_id=1,
+                    to_id=2,
+                    type="SAME_AS_UNCERTAIN",
+                    review_status="candidate",
+                    quote="Uỷ ban nhân dân / Ủy ban nhân dân",
+                )
+            ],
+        )
+        rendered = render_source_pods(answer_source_pods(sources, graph))
+        self.assertIn("SAME_AS_UNCERTAIN", rendered)
+        self.assertIn("possible_same_entity_not_verified", rendered)
+        self.assertIn("never_move_a_fact", rendered)
+
     def test_spatial_relations_are_opt_in_and_structural_edges_do_not_fill_prompt(self):
         from ai.legal_ai.services.knowledge_answer_service import (
             answer_source_pods,

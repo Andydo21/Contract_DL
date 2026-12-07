@@ -7,11 +7,64 @@ from ai.ai_extract.services.gliner_entity_service import (
     validate_mentions,
     text_windows,
     mention_key,
+    ENTITY_DETECTION_LABELS,
 )
+
+KEPT = ENTITY_DETECTION_LABELS[0]  # a label whose spans are kept
 from ai.ai_extract.services.document_graph_service import projection
 
 
 class GLiNEREntityTests(SimpleTestCase):
+    def test_a_name_read_short_takes_the_longer_reading_of_the_same_document(self):
+        from ai.ai_extract.services.gliner_entity_service import complete_cut_names
+
+        texts = dict(a="Ông PHAN VĂN Y", b="ÔNG PHAN VĂN Y", c="PHAN VĂN Yên", d="PHAN VĂN Y")
+        person = lambda source, start, name: dict(source_id=source, start=start, end=start + len(name), name=name, entity_type="person")
+        items = [person("a", 4, "PHAN VĂN Y"), person("b", 4, "PHAN VĂN"), person("c", 0, "PHAN VĂN"),
+                 person("d", 0, "PHAN VĂN"), dict(person("d", 9, "Y"), entity_type="org")]
+        result = complete_cut_names(items, texts)
+        self.assertEqual(result[1]["name"], "PHAN VĂN Y")  # cut reading completed
+        self.assertEqual(result[1]["end"], 14)
+        self.assertEqual(result[2]["name"], "PHAN VĂN")  # "Yên" is another word, not the rest of the name
+        self.assertEqual(result[3]["name"], "PHAN VĂN")  # the rest is already another mention
+
+    def test_a_contract_is_read_clause_by_clause_in_even_parts(self):
+        from ai.ai_extract.services.gliner_entity_service import ContractSpans, even_parts
+
+        self.assertEqual([len(p) for p in even_parts(list(range(42)), 32)], [21, 21])
+        self.assertEqual([len(p) for p in even_parts(list(range(5)), 32)], [5])
+        model = ContractSpans.__new__(ContractSpans)
+        model.device, model.model, read = "cpu", None, []
+        model.inference = lambda texts, *a, **k: read.append(list(texts)) or [[] for _ in texts]
+        units = [dict(id=f"a{i}", text=f"a {i}", group="A") for i in range(3)] + [
+            dict(id="p", text="1", group="p"), dict(id="a3", text="a 3", group="A"), dict(id="b0", text="b", group="B")]
+        infer_entities(units, model, contract=True)
+        self.assertEqual(read, [["a 0", "a 1", "a 2", "a 3"], ["1"], ["b"]])  # the page number does not split A
+
+    def test_a_request_carries_whole_clauses(self):
+        sent = []
+        leaves = [dict(chunk_id=f"x{i}", text=f"x {i}", node_id="X") for i in range(40)] + [
+            dict(chunk_id="f", text="2", node_id="F")] + [dict(chunk_id=f"y{i}", text=f"y {i}", node_id="Y") for i in range(30)]
+        tree = dict(leaves=leaves, nodes=[dict(id="X", kind="article"), dict(id="F", kind="page_footer"), dict(id="Y", kind="article")])
+        extract_graph_entities(tree, lambda units: sent.append([u["id"] for u in units]) or dict(entities=[], relations=[]), contract=True)
+        self.assertEqual([len(b) for b in sent], [41, 30])  # 40 + 30 would pass 64: Y goes whole to the next request
+        self.assertEqual(sent[0][-1], "f")
+
+    def test_a_cut_name_is_completed_from_another_batch_of_the_contract(self):
+        texts = dict(a="Ông PHAN VĂN Y", b="ÔNG PHAN VĂN Y")
+        found = dict(a=(4, 14), b=(4, 12))
+
+        def request(units):
+            rows = [dict(source_id=u["id"], start=found[u["id"]][0], end=found[u["id"]][1], confidence=0.9,
+                         name=u["text"][slice(*found[u["id"]])], entity_type="ENTITY") for u in units]
+            return dict(entities=rows, relations=[])
+
+        with patch("ai.ai_extract.services.gliner_entity_service.ENTITY_SOURCE_BATCH_SIZE", 1):
+            result = extract_graph_entities(
+                dict(leaves=[dict(chunk_id=k, text=v) for k, v in texts.items()]), request, contract=True)
+        self.assertEqual(sorted(e["name"] for e in result["entities"]), ["PHAN VĂN Y", "PHAN VĂN Y"])
+        self.assertTrue(all(e["key"] == mention_key(e) for e in result["entities"]))
+
     def test_flat_source_decoder_resolves_window_overlap_but_preserves_other_occurrences(self):
         from ai.ai_extract.services.gliner_entity_service import flat_source_entities
 
@@ -53,139 +106,6 @@ class GLiNEREntityTests(SimpleTestCase):
                 self.assertEqual(result["status"], "unavailable")
                 self.assertEqual(result["entities"], [])
                 self.assertIn("overlapping", result["errors"][0]["reason"])
-
-    def relation_review_fixture(self, polarity="affirmed"):
-        from ai.ai_extract.services.gliner_identity_classifier import (
-            RELATION_REVIEW_SCHEMA,
-            RELATION_SUPPORT_LABELS,
-        )
-        from ai.ai_extract.tests.test_gliner_identity_classifier import entailment_proof, kind_proof
-
-        text = (
-            "Motor A is not part of Robot B."
-            if polarity == "negated"
-            else "Motor A is part of Robot B."
-        )
-        entities = [
-            dict(
-                source_id="u",
-                start=text.index(n),
-                end=text.index(n) + len(n),
-                name=n,
-                entity_type="ENTITY",
-                confidence=0.95,
-            )
-            for n in ("Motor A", "Robot B")
-        ]
-        proposal = dict(
-            source_id="u",
-            from_key=mention_key(entities[0]),
-            to_key=mention_key(entities[1]),
-            predicate="part_of",
-            quote=text,
-            confidence=0.92,
-        )
-        result = dict(entities=entities, relations=[proposal])
-        scores = {k: 0.97 if k == polarity else 0.01 for k in RELATION_SUPPORT_LABELS}
-        status = polarity if polarity != "uncertain" else "unresolved"
-        claim = dict(
-            id="0",
-            head="Motor A",
-            tail="Robot B",
-            predicate="part of",
-            source=text,
-            target_source=None,
-        )
-        reviewer = Mock(
-            return_value=dict(
-                schema=RELATION_REVIEW_SCHEMA,
-                decisions=[
-                    dict(
-                        id="0",
-                        status=status,
-                        scores=[scores, dict(scores)],
-                        source_entailment=entailment_proof(claim, polarity),
-                        **kind_proof(claim),
-                    )
-                ],
-            )
-        )
-        return result, [dict(id="u", text=text)], reviewer
-
-    def test_active_relation_schema_excludes_previous_unsupported_predicates(self):
-        from ai.ai_extract.services.gliner_entity_service import RELATION_LABELS
-
-        self.assertEqual(set(RELATION_LABELS.values()), {"part_of"})
-        self.assertFalse(
-            set(RELATION_LABELS) & {"references", "requires", "has amount", "pays to", "applies to"}
-        )
-
-    def test_model_review_preserves_negation_and_original_extractor_confidence(self):
-        from ai.ai_extract.services.gliner_entity_service import review_entity_relations
-
-        result, units, reviewer = self.relation_review_fixture("negated")
-        reviewed = review_entity_relations(result, units, reviewer)
-        self.assertEqual(reviewed["relations"][0]["polarity"], "negated")
-        self.assertEqual(reviewed["relations"][0]["confidence"], 0.92)
-        self.assertEqual(reviewed["entities"], result["entities"])
-        self.assertEqual(reviewed["relation_proposals"], result["relations"])
-        tree = dict(
-            nodes=[dict(id="root", kind="document", parent_id=None)],
-            source_fingerprint="x",
-            leaves=[
-                dict(chunk_id="u", text=units[0]["text"], node_id="root", ancestor_ids=["root"])
-            ],
-        )
-        tree["knowledge_graph"] = dict(
-            reviewed,
-            entities=[
-                dict(e, key=mention_key(e), source_ids=[e["source_id"]])
-                for e in reviewed["entities"]
-            ],
-            relations=[dict(r, origin="gliner_relex_source_span") for r in reviewed["relations"]],
-        )
-        run = SimpleNamespace(
-            pk=1,
-            version_id=2,
-            version=SimpleNamespace(contract=SimpleNamespace(pk=3, company_id=4)),
-        )
-        edge = next(e for e in projection(run, tree)[2] if e["type"] == "PART_OF")
-        self.assertEqual(edge["polarity"], "negated")
-        self.assertIn("negated", edge["relation_review_json"])
-
-    def test_uncertain_or_conditional_model_review_withholds_edges_but_keeps_ner(self):
-        from ai.ai_extract.services.gliner_entity_service import review_entity_relations
-
-        for status in ("uncertain", "conditional"):
-            result, units, reviewer = self.relation_review_fixture(status)
-            reviewed = review_entity_relations(result, units, reviewer)
-            self.assertEqual(reviewed["relations"], [])
-            self.assertEqual(reviewed["entities"], result["entities"])
-            self.assertEqual(reviewed["relation_review"]["withheld"], 1)
-
-    def test_failed_or_contradictory_relation_review_cannot_publish_edges(self):
-        from ai.ai_extract.services.gliner_entity_service import review_entity_relations
-
-        for invalid in (False, True):
-            result, units, reviewer = self.relation_review_fixture("negated")
-            if invalid:
-                reviewer.return_value["decisions"][0]["status"] = "affirmed"
-            else:
-                reviewer.side_effect = RuntimeError("Model unavailable")
-            reviewed = review_entity_relations(result, units, reviewer)
-            self.assertEqual(reviewed["relation_review"]["status"], "unavailable")
-            self.assertEqual(reviewed["relations"], [])
-            self.assertEqual(reviewed["entities"], result["entities"])
-
-    def test_missing_entailment_evidence_cannot_publish_relation(self):
-        from ai.ai_extract.services.gliner_entity_service import review_entity_relations
-
-        result, units, reviewer = self.relation_review_fixture()
-        reviewer.return_value["decisions"][0].pop("source_entailment")
-        reviewed = review_entity_relations(result, units, reviewer)
-        self.assertEqual(reviewed["relations"], [])
-        self.assertEqual(reviewed["entities"], result["entities"])
-        self.assertEqual(reviewed["relation_review"]["status"], "unavailable")
 
     def grouped_pairs(self):
         from ai.ai_extract.services.gliner_entity_service import reference_context_pairs
@@ -743,7 +663,7 @@ class GLiNEREntityTests(SimpleTestCase):
 
     def test_batch_keeps_surya_regions_as_independent_texts(self):
         predictor = Mock(device="cuda:0")
-        mention = dict(start=0, end=3, text="ABC", label="entity", score=0.9)
+        mention = dict(start=0, end=3, text="ABC", label=KEPT, score=0.9)
         predictor.inference.return_value = [[mention], [mention]]
         result = infer_entities(
             [dict(id="region-a", text="ABC supplier"), dict(id="region-b", text="ABC customer")],
@@ -820,7 +740,7 @@ class GLiNEREntityTests(SimpleTestCase):
         start = text.index("ABC")
         predictor = Mock(device="cuda:0")
         predictor.inference.return_value = [
-            [dict(start=start, end=start + 3, text="ABC", label="entity", score=0.9)]
+            [dict(start=start, end=start + 3, text="ABC", label=KEPT, score=0.9)]
         ]
         result = infer_entities([dict(id="u1", text=text)], predictor)
         self.assertEqual(result["entities"][0]["name"], "ABC")
@@ -861,11 +781,39 @@ class GLiNEREntityTests(SimpleTestCase):
         self.assertEqual(result["extraction_mode"], "entities_only")
         self.assertEqual(result["relations"], [])
 
+    def test_contract_reads_joined_blocks_with_gliner25(self):
+        from ai.ai_extract.services.gliner_entity_service import ContractSpans
+
+        text = "HỢP ĐỒNG MUA BÁN PHẦN VỐN GÓP ký ngày 16/4/2022"
+        span = lambda a, b, s: dict(start=a, end=b, text=text[a:b], confidence=s)
+        v25 = Mock(device="cuda:0")
+        # 2.5 reads both blocks joined; its spans go back to their own block, and one across the join is dropped.
+        joined = text + "\nBên B"
+        v25.extract_entities_long.return_value = dict(entities={
+            "tên hợp đồng": [span(0, 29, 0.8)],
+            "tên công ty": [dict(start=48, end=53, text="Bên B", confidence=0.9), dict(start=40, end=53, text=joined[40:53], confidence=0.9)],
+        })
+        # Contractner fills what 2.5 left: the date is kept, its title over 2.5's title is not.
+        at = text.index("16/4/2022")
+        contractner = [dict(start=0, end=8, label="tên hợp đồng", score=0.95), dict(start=at, end=at + 9, label="ngày tháng", score=0.9)]
+        with patch(
+            "ai.ai_extract.services.gliner_entity_service.read_with_contractner", return_value=contractner
+        ) as read:
+            result = infer_entities(
+                [dict(id="u", text=text), dict(id="v", text="Bên B")], ContractSpans(v25), contract=True
+            )
+        self.assertEqual(v25.extract_entities_long.call_args.args[0], joined + "\n")
+        self.assertEqual(read.call_args.args[0], joined + "\n")
+        self.assertEqual(
+            [(e["source_id"], e["name"], e["label"]) for e in result["entities"]],
+            [("u", "HỢP ĐỒNG MUA BÁN PHẦN VỐN GÓP", "tên hợp đồng"), ("u", "16/4/2022", "ngày tháng"), ("v", "Bên B", "tên công ty")],
+        )
+
     def test_hallucinated_label_span_and_low_confidence_are_rejected(self):
         rows = [
-            dict(start=0, end=3, text="XYZ", label="entity", score=0.9),
+            dict(start=0, end=3, text="XYZ", label=KEPT, score=0.9),
             dict(start=0, end=3, text="ABC", label="pays_to", score=0.9),
-            dict(start=0, end=3, text="ABC", label="entity", score=0.4),
+            dict(start=0, end=3, text="ABC", label=KEPT, score=0.4),
         ]
         self.assertEqual(validate_mentions("ABC", rows), [])
 
@@ -1021,7 +969,7 @@ class GLiNEREntityTests(SimpleTestCase):
                 self.assertEqual(result["relations"], [])
         self.assertEqual(
             validate_mentions(
-                "ABC", [dict(start=0, end=3, text="ABC", label="entity", score=True)]
+                "ABC", [dict(start=0, end=3, text="ABC", label=KEPT, score=True)]
             ),
             [],
         )

@@ -143,12 +143,21 @@ class ContractService:
         latest_analysis = data_repository.first_ai_analyses_for_get_contract_details(version)
         if latest_analysis is not None and latest_analysis.model_name == 'N/A':
             latest_analysis = None
-        source_pages = data_repository.clause_source_pages_for_get_contract_details(version)
+        places = data_repository.clause_places_for_get_contract_details(version)
         clauses_data = [{'id': cl.id, 'title': cl.clause_title, 'clause_type': cl.clause_type, 'content': cl.clause_content,
-                         'entities': [{'id': ee.id, 'entity_type': ee.entity_type, 'entity_value': ee.entity_value,
+                         'entities': [{'id': ee.id, 'entity_type': ee.entity_type, 'entity_value': ee.entity_value, 'role': ee.role,
                                        'confidence_score': float(ee.confidence_score)} for ee in cl.ai_extract_entities.all()],
-                         'source_pages': source_pages.get(cl.clause_title, [])}
+                         }
                         for cl in data_repository.clauses_with_entities(version)]
+        for clause in clauses_data:
+            clause['source_pages'], clause['regions'], clause['links'] = places[clause['title']].pop(0) if places.get(clause['title']) else ([], [], [])
+        ids = {}
+        for clause in clauses_data:
+            ids.setdefault(clause['title'], clause['id'])
+        for clause in clauses_data:
+            for link in clause['links']:
+                if 'target_title' in link:
+                    link['target_id'] = ids.get(link['target_title'])
         reviews_data = [{'id': r.id, 'comment': r.note, 'final_risk_level': r.decision,
                          'reviewer': r.user.username if r.user else 'Legal Expert',
                          'reviewed_at': r.reviewed_at.isoformat() if r.reviewed_at else ''}
@@ -157,7 +166,7 @@ class ContractService:
         findings_data = []
         if latest_analysis:
             analysis_data = {'id': latest_analysis.id, 'model_name': latest_analysis.model_name, 'overall_score': float(latest_analysis.overall_score), 'risk_level': latest_analysis.risk_level, 'summary': latest_analysis.summary, 'created_at': latest_analysis.created_at.isoformat()}
-            findings_data = [{'id': f.id, 'clause_id': f.clause.id if f.clause else None, 'clause_title': f.clause.clause_title if f.clause else '', 'risk_name': f.rule.rule_name, 'risk_level': f.risk_level, 'explanation': f.explanation, 'recommendation': f.recommendation, 'disadvantaged_party': f.disadvantaged_party, 'is_suggestion': f.is_suggestion} for f in data_repository.findings_of_analysis(latest_analysis)]
+            findings_data = [{'id': f.id, 'clause_id': f.clause.id if f.clause else None, 'clause_title': f.clause.clause_title if f.clause else '', 'risk_name': f.proposed_name or f.rule.rule_name, 'risk_level': f.risk_level, 'explanation': f.explanation, 'recommendation': f.recommendation, 'disadvantaged_party': f.disadvantaged_party, 'is_suggestion': f.is_suggestion} for f in data_repository.findings_of_analysis(latest_analysis)]
             # Legal risks first, then the drafting suggestions under their own heading.
             findings_data.sort(key=lambda f: f['is_suggestion'])
         from contract.core.services.stored_file_service import document_text
@@ -322,11 +331,14 @@ class ContractService:
                 risk_level = finding.get('risk_level', 'MEDIUM')
                 # Each finding is filed under a risk rule the administrator set, or the catch-all OTHER rule; the
                 # model's own label for the risk opens the explanation.
-                from ai.analysis.repositories.risk_rule_repository import rule_for
+                from ai.analysis.repositories.risk_rule_repository import OTHER_CODE, rule_for
                 risk = rule_for(finding.get('rule_code'))
-                if finding.get('risk_category') and finding.get('risk_category') != risk.rule_name:
-                    finding = dict(finding, explanation=f"{finding['risk_category']}: {finding.get('explanation', '')}")
+                name = (finding.get('risk_category') or '').strip()
+                # A risk no rule describes keeps its own name, which an administrator may approve as a new rule.
+                proposed = (name or 'Rủi ro chưa đặt tên')[:255] if risk.rule_code == OTHER_CODE else ''
+                if name and not proposed and name != risk.rule_name:
+                    finding = dict(finding, explanation=f"{name}: {finding.get('explanation', '')}")
                 # A finding without a known clause is still a finding the reviewer must see.
-                self.finding_repo.create_finding(analysis=analysis, clause=by_title.get((finding.get('clause_title') or '').strip()), risk=risk, risk_level=risk_level, explanation=finding.get('explanation', ''), recommendation=finding.get('recommendation', ''), disadvantaged_party=(finding.get('disadvantaged_party') or '')[:255] or None, is_suggestion=bool(finding.get('suggestion')))
+                self.finding_repo.create_finding(analysis=analysis, clause=by_title.get((finding.get('clause_title') or '').strip()), risk=risk, risk_level=risk_level, explanation=finding.get('explanation', ''), recommendation=finding.get('recommendation', ''), disadvantaged_party=(finding.get('disadvantaged_party') or '')[:255] or None, is_suggestion=bool(finding.get('suggestion')), proposed_name=proposed)
         contract.status = 'ANALYZED'
         data_repository.save_contract_for_create_new_version(contract)

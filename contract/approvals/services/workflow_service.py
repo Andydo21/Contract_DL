@@ -43,6 +43,9 @@ class WorkflowService:
         version = self._version(contract, version_id)
         if not version:
             raise ValueError('Contract has no version to push.')
+        from ai.legal_ai.repositories.knowledge_repository import legal_document_for
+        if legal_document_for(contract):  # the ledger does not sign laws either
+            raise ValueError('Đây là văn bản pháp luật, không phải hợp đồng nên không ký hay trình duyệt.')
         from blockchain.ledger.repositories.ledger_api_repository import submission_signed
         if not submission_signed(user, version):
             raise SignatureRequired(version)

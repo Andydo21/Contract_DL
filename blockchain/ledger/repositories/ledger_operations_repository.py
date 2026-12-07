@@ -13,6 +13,10 @@ def other_credentials(key):
     return list(ContractSigningCredential.objects.filter(owner_id=key.owner_id).exclude(pk=key.pk))
 
 
+def has_unwritten_signatures(keys):
+    return ContractLedgerOperation.objects.filter(credential__in=keys, accepted_at__isnull=False).exclude(state__in=['CONFIRMED', 'REJECTED']).exists()
+
+
 def system_approver():
     """The account recorded as the approver of keys approved by the rule instead of by a person; nobody can log in to it."""
     account, created = User.objects.get_or_create(username='he_thong_tu_duyet', is_active=False, company=None,

@@ -5,11 +5,12 @@ from pathlib import Path
 
 from django.test import TestCase, override_settings
 
-from contract.contracts.models import Company, Contract, ContractFile, ContractVersion
+from ai.ai_extract.models import Clause, LayoutExtractionRun
+from contract.contracts.models import Company, Contract, ContractFile, ContractVersion, User
 from contract.contracts.repositories.contract_file_repository import ContractFileRepository
 from blockchain.ledger.services import ledger_service
 from contract.contracts.services.contract_operations_service import _remove_stored_files
-from contract.contracts.services.contract_service import _store_document
+from contract.contracts.services.contract_service import ContractService, _store_document
 from contract.contracts.services.document_download_service import download_file
 from contract.core.services.stored_file_service import document_text, physical_path
 
@@ -63,3 +64,96 @@ class VietnameseFileNameTests(TestCase):
 
     def test_a_path_outside_the_media_folder_is_refused(self):
         self.assertIsNone(physical_path('/media/../../etc/passwd'))
+
+
+class DocumentPagesTests(TestCase):
+    """The reader on the contract page: page images, and where on them each clause was extracted from."""
+
+    def setUp(self):
+        import fitz
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.media = Path(temp.name)
+        settings = override_settings(MEDIA_ROOT=temp.name, MEDIA_URL='/media/', DEMO_AUTO_LOGIN=False)
+        settings.enable()
+        self.addCleanup(settings.disable)
+        self.company = Company.objects.create(company_name='A', tax_code='A')
+        self.contract = Contract.objects.create(company=self.company, contract_code='HD-01', title='Hợp đồng')
+        self.version = ContractVersion.objects.create(contract=self.contract, version_number=1)
+        with fitz.open() as pdf:
+            pdf.new_page(width=300, height=400)
+            pdf.new_page(width=400, height=300)
+            data = pdf.tobytes()
+        ContractFileRepository.create_file_record(self.version, _store_document(Upload('a.pdf', data), None, 'unused.txt')['url'])
+        self.url = f'/api/contracts/{self.contract.pk}/pages/'
+        self.client.force_login(User.objects.create_user('member', password='x', company=self.company))
+
+    def test_pages_of_the_pdf_before_extraction_and_of_the_extraction_after(self):
+        self.assertEqual([(p['number'], p['width'], p['height']) for p in self.client.get(self.url).json()['pages']], [(1, 300, 400), (2, 400, 300)])
+        image = self.client.get(self.url + '2/')
+        self.assertEqual((image['Content-Type'], image.content[:4]), ('image/png', bytes([0x89]) + b'PNG'))
+        self.assertEqual(self.client.get(self.url + '3/').status_code, 404)
+        run = LayoutExtractionRun.objects.create(version=self.version, status='COMPLETED')
+        (self.media / 'p1.png').write_bytes(b'extracted')
+        run.pages.create(page_number=1, width=30, height=40, image_path='p1.png')
+        self.assertEqual(self.client.get(self.url).json()['pages'], [{'number': 1, 'width': 30, 'height': 40}])
+        self.assertEqual(self.client.get(self.url + '1/').content, b'extracted')
+
+    def test_another_company_and_visitors_see_no_page(self):
+        other = Company.objects.create(company_name='B', tax_code='B')
+        self.client.force_login(User.objects.create_user('outsider', password='x', company=other))
+        self.assertEqual([self.client.get(self.url + p).status_code for p in ('', '1/')], [403, 403])
+        self.client.logout()
+        self.assertEqual([self.client.get(self.url + p).status_code for p in ('', '1/')], [401, 401])
+
+    def test_clauses_with_the_same_title_keep_their_own_place(self):
+        run = LayoutExtractionRun.objects.create(version=self.version, status='COMPLETED')
+        clauses = []
+        for number in (1, 2):
+            block = run.pages.create(page_number=number).blocks.create(block_order=0, bbox=[10, 20, 30, 40 + number])
+            clauses.append(dict(title='1. Chung', source_pages=[number], source_ids=[f'block:{block.pk}:1:0', f'block:{block.pk}:2:0']))
+            Clause.objects.create(version=self.version, clause_title='1. Chung', clause_content='x')
+        Clause.objects.create(version=self.version, clause_title='Thêm tay', clause_content='x')
+        run.structure = {'contract_clauses': {'clauses': clauses}}
+        run.save()
+        details = ContractService().get_contract_details(self.contract.pk)
+        self.assertEqual([c['regions'] for c in details['clauses']], [[[1, 10, 20, 30, 41]], [[2, 10, 20, 30, 42]], []])
+
+
+class ClauseLinksTests(TestCase):
+    def test_references_point_to_the_named_clause_and_shared_entities_link_both_ways(self):
+        from contract.contracts.repositories.contract_data_repository import clause_links
+
+        clauses = [dict(title='Điều 1', source_ids=['a']), dict(title='Điều 8', source_ids=['h8', 'b'])]
+        graph = dict(
+            source_relations=[
+                dict(kind='references', from_id='a', to_id='h8', from_quote='Điều 8', link_method='identifier'),
+                dict(kind='references', from_id='b', to_id='a', from_quote='điều trên', link_method='described_similarity'),
+            ],
+            entities=[dict(source_id='a', name='Luật Nhà ở'), dict(source_id='b', name='Luật\nNhà ở')])
+        first, eighth = clause_links(clauses, graph)
+        self.assertEqual({(l['kind'], l['target_title'], l['quote']) for l in first},
+                         {('reference', 'Điều 8', 'Điều 8'), ('entity', 'Điều 8', 'Luật Nhà ở')})
+        self.assertIn(('reference_uncertain', 'Điều 1', 'điều trên'), {(l['kind'], l['target_title'], l['quote']) for l in eighth})
+
+    def test_only_names_link_clauses(self):
+        from contract.contracts.repositories.contract_data_repository import clause_links
+        from ai.ai_extract.services.contract_clause_service import mark_common_names
+
+        clauses = [dict(title=f'Điều {n}', source_ids=[s]) for n, s in enumerate('abcd', 1)]
+        rows = [
+            dict(name='50%', label='tỉ lệ phần trăm'),
+            dict(name='thông báo', label='tên giấy tờ'),
+            dict(name='Việt Nam', label='tên địa danh'),
+            dict(name='Chứng thư bảo lãnh', label='tên giấy tờ'),
+            dict(name='Giá Mua', label='thuật ngữ định nghĩa'),
+            dict(name='Luật Nhà ở', label='tên luật hoặc nghị định'),
+        ]
+        everywhere = [dict(name='Hợp Đồng', label='tên hợp đồng'), dict(name='Bên Mua', label=None)]
+        graph = dict(entities=[dict(r, source_id=s) for r in rows for s in 'ab'] + [dict(r, source_id=s) for r in everywhere for s in 'abc'])
+        mark_common_names(dict(knowledge_graph=graph, contract_clauses=dict(clauses=clauses)))
+        # Bare values and places and names in 3 of 4 clauses are skipped; the rest link, a generic word too.
+        self.assertEqual(
+            {l['quote'] for l in clause_links(clauses, graph)[0]},
+            {'thông báo', 'Chứng thư bảo lãnh', 'Giá Mua', 'Luật Nhà ở'},
+        )

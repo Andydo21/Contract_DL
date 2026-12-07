@@ -12,6 +12,7 @@ class RiskFindingRepository:
         recommendation,
         disadvantaged_party=None,
         is_suggestion=False,
+        proposed_name="",
     ):
         return RiskFinding.objects.create(
             analysis=analysis,
@@ -22,4 +23,5 @@ class RiskFindingRepository:
             recommendation=recommendation,
             disadvantaged_party=disadvantaged_party,
             is_suggestion=is_suggestion,
+            proposed_name=proposed_name,
         )

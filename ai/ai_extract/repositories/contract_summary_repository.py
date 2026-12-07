@@ -9,7 +9,7 @@ from django.db.models import Max
 from django.db.models.functions import MD5
 from django.utils import timezone
 from contract.contracts.models import ContractContext, ContractFile, ContractVersion
-from ai.ai_extract.models import ContractSummary, Clause, ExtractedEntity
+from ai.ai_extract.models import ContractSummary, Clause, ExtractedEntity, LayoutExtractionRun
 
 
 class ContractSummaryRepository:
@@ -341,11 +341,26 @@ class ContractSummaryRepository:
         return "\n\n".join(row.strip() for row in rows if row and row.strip())
 
     @staticmethod
+    def extraction_unfinished(version_id) -> bool:
+        """Extraction saves its text page by page: until one run completes, that text is only part of the file."""
+        states = set(
+            LayoutExtractionRun.objects.filter(version_id=version_id)
+            .order_by()
+            .values_list("status", flat=True)
+        )
+        return (
+            bool(states)
+            and "COMPLETED" not in states
+            and version_id in ContractSummaryRepository.file_fingerprints([version_id])
+        )
+
+    @staticmethod
     def source_file(version: ContractVersion, from_upload=False):
         """What to summarize: {'name', 'data', 'origin'}. The text in the database comes first and goes to
         ai_summary as a plain text file; the decrypted upload is the fallback. None when there is neither.
-        from_upload: read the upload even when there is text.
+        from_upload: read the upload even when there is text; always so while extraction has saved only some pages.
         """
+        from_upload = from_upload or ContractSummaryRepository.extraction_unfinished(version.id)
         # Taken before the text: if the text changes in between, the summary correctly shows as out of date.
         fingerprint = ContractSummaryRepository.text_fingerprints([version.id]).get(version.id)
         text = "" if from_upload else ContractSummaryRepository.stored_text(version)

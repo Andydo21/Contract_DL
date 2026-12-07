@@ -11,9 +11,44 @@ function ocrNumbersHTML(text) {
         : escapeHtml(part)).join('');
 }
 
+// Extracted entities and linked references are marked where they occur; stored quotes have their line breaks folded
+// into spaces. A reference opens the clause it points to.
+function clauseTextHTML(text, entities, links) {
+    const fold = s => String(s || '').split(/\s+/).filter(Boolean).join(' ');
+    const refs = {};
+    (links || []).filter(l => l.kind.startsWith('reference') && fold(l.quote)).forEach(l => { refs[fold(l.quote)] = refs[fold(l.quote)] || l; });
+    // Entities that actually link this clause to others: name -> the clauses that also mention it.
+    const bridges = {};
+    (links || []).filter(l => l.kind === 'entity' && fold(l.quote)).forEach(l => (bridges[fold(l.quote).toLowerCase()] = bridges[fold(l.quote).toLowerCase()] || []).push(l));
+    // What each value is in the text ("ngày sinh của …"), from the model review; shown in the mark's tooltip.
+    const roles = {};
+    (entities || []).filter(e => e.role).forEach(e => { roles[fold(e.entity_value).toLowerCase()] = roles[fold(e.entity_value).toLowerCase()] || e.role; });
+    const roleText = part => roles[fold(part).toLowerCase()] ? '. Vai trò: ' + roles[fold(part).toLowerCase()] : '';
+    const names = [...new Set((entities || []).map(e => fold(e.entity_value)).filter(Boolean)
+        .concat(Object.keys(refs), (links || []).filter(l => l.kind === 'entity').map(l => fold(l.quote)).filter(Boolean)))]
+        .sort((a, b) => b.length - a.length);
+    if (!names.length) return ocrNumbersHTML(text);
+    const pattern = new RegExp(`(${names.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/ /g, '\\s+')).join('|')})`, 'u');
+    return String(text ?? '').split(pattern).map((part, index) => {
+        if (!(index % 2)) return ocrNumbersHTML(part);
+        const ref = refs[fold(part)];
+        const bridge = !ref && bridges[fold(part).toLowerCase()];
+        if (bridge) {
+            const first = bridge.find(l => l.target_id);
+            const open = first ? ` onclick="openLinkedClause(${Number(first.target_id)}); return false;" role="button" tabindex="0"` : '';
+            return `<mark title="${escapeHtml('Thực thể dùng để nối. Cũng có ở: ' + bridge.map(l => l.target_title).join(', ') + roleText(part))}"${open} style="background: rgba(147, 51, 234, 0.16); color: inherit; border-radius: 3px; padding: 0 2px; cursor: ${first ? 'pointer' : 'default'}; border-bottom: 1.5px solid rgba(147, 51, 234, 0.7);">${ocrNumbersHTML(part)}</mark>`;
+        }
+        if (!ref) return `<mark title="${escapeHtml('Thực thể đã trích, không nối sang điều khoản khác' + roleText(part))}" style="background: rgba(37, 99, 235, 0.15); color: inherit; border-radius: 3px; padding: 0 2px;">${ocrNumbersHTML(part)}</mark>`;
+        const sure = ref.kind === 'reference';
+        const title = `${sure ? 'Tham chiếu' : 'Tham chiếu chưa chắc'} → ${ref.target_title}`;
+        const open = ref.target_id ? ` onclick="openLinkedClause(${Number(ref.target_id)}); return false;" role="button" tabindex="0"` : '';
+        return `<mark title="${escapeHtml(title)}"${open} style="background: rgba(22, 163, 74, 0.16); color: inherit; border-radius: 3px; padding: 0 2px; cursor: ${ref.target_id ? 'pointer' : 'default'}; border-bottom: 1.5px ${sure ? 'solid' : 'dashed'} rgba(22, 163, 74, 0.7);">${ocrNumbersHTML(part)}</mark>`;
+    }).join('');
+}
+
 function sourcePagesHTML(contractId, versionId, pages) {
     if (!pages || !pages.length) return '';
-    return `<div class="clause-source-pages" style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">Số tô vàng do OCR đọc, hãy đối chiếu ảnh gốc: ${pages.map(page =>
+    return `<div class="clause-source-pages" style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">Tô tím: thực thể dùng để nối sang điều khoản khác (di chuột để xem, bấm để mở). Tô xanh dương: thực thể đã trích nhưng không nối. Tô xanh lá: đoạn dẫn chiếu tới điều khoản khác (bấm để mở; gạch đứt là chưa chắc). Số tô vàng do OCR đọc, hãy đối chiếu ảnh gốc: ${pages.map(page =>
         `<a href="/ai-extract/contracts/${encodeURIComponent(contractId)}/pages/${encodeURIComponent(page)}/?version_id=${encodeURIComponent(versionId)}" target="_blank" rel="noopener" style="color: #05359d;">Trang ${escapeHtml(page)}</a>`).join(', ')}</div>`;
 }
 
@@ -110,10 +145,73 @@ document.addEventListener('DOMContentLoaded', () => {
     // 3. Run/Re-run AI Analysis Trigger (Detailed Page)
     const triggerButtons = document.querySelectorAll('#btn-detail-trigger-analysis, #btn-detail-reanalyze');
     
+    const analysisTab = document.getElementById('analysis-tab');
+
+    const setAnalyzing = () => triggerButtons.forEach(b => {
+        b.disabled = true;
+        b.style.opacity = '0.7';
+        b.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Đang phân tích…`;
+    });
+
+    // A progress card inside the Risk Assessment section, updated from the background job
+    const showRiskProgress = text => {
+        if (!analysisTab) return;
+        analysisTab.innerHTML = `
+            <div class="risk-loading-card" style="text-align: center; color: var(--text-muted); padding: 50px 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: rgba(37, 99, 235, 0.04); border: 1px dashed rgba(37, 99, 235, 0.3); border-radius: 12px; margin: 12px 0;">
+                <div style="position: relative; width: 64px; height: 64px; display: flex; align-items: center; justify-content: center;">
+                    <i class="fa-solid fa-wand-magic-sparkles" style="font-size: 28px; color: #05359d;"></i>
+                    <div style="position: absolute; top:0; left:0; width:64px; height:64px; border:3px solid rgba(37, 99, 235, 0.15); border-top-color:#2563eb; border-radius:50%; animation:spin 1s linear infinite;"></div>
+                </div>
+                <div>
+                    <h3 style="color: #171a21; font-family: 'Inter', sans-serif; font-size: 17px; margin: 0 0 6px 0; font-weight: 700;">Đang phân tích rủi ro hợp đồng</h3>
+                    <p id="risk-progress-text" style="max-width: 420px; font-size: 13px; color: var(--text-secondary); margin: 0; line-height: 1.5;"></p>
+                </div>
+            </div>`;
+        const line = document.getElementById('risk-progress-text');
+        if (line) line.textContent = text;
+    };
+    const stageText = item => {
+        const p = item && item.progress;
+        if (!item || item.status === 'waiting') return 'Đang chờ trong hàng đợi (mỗi lúc xử lý một tài liệu)…';
+        if (!p) return 'Đang chuẩn bị các điều khoản…';
+        if (p.stage === 'retrieving_law') return `Đang tìm văn bản pháp luật cho ${p.total} điều khoản…`;
+        if (p.stage === 'clauses') return `Đã phân tích ${p.done}/${p.total} điều khoản, đối chiếu với luật và các điều khoản liên quan…`;
+        if (p.stage === 'whole_contract') return 'Đang đánh giá rủi ro chung của toàn hợp đồng…';
+        return 'Đang phân tích…';
+    };
+
+    // The analysis runs as a background job, started by the button or by the end of the extraction. One the user did not
+    // start never reloads the page by itself: something may be half typed in it.
+    const followRisk = async (contractId, automatic) => {
+        try {
+            const job = (await (await fetch(`/api/ai/contracts/${contractId}/extraction-status/`)).json()).risk;
+            if (job && !['waiting', 'running'].includes(job.status)) {
+                const done = job.status === 'complete';
+                const text = done ? 'Phân tích rủi ro hoàn tất.' : job.error || 'Chưa phân tích được hợp đồng.';
+                if (!automatic) { reloadWithToast(text, done ? 'success' : 'error'); return; }
+                document.getElementById('extraction-progress-label').textContent = `Đã trích xuất xong. ${text}`;
+                analysisTab.innerHTML = `<div style="text-align: center; padding: 40px 24px;"><button type="button" class="btn" onclick="location.reload()">${done ? 'Xem kết quả phân tích rủi ro' : 'Tải lại trang để phân tích lại'}</button></div>`;
+                // The spinner and the ANALYZING badge would otherwise stay until a reload.
+                triggerButtons.forEach(b => {
+                    b.disabled = false;
+                    b.style.opacity = '1';
+                    b.title = '';
+                    b.innerHTML = '<i class="fa-solid fa-wand-magic-sparkles"></i> Phân tích rủi ro hợp đồng';
+                });
+                window.refreshContractDetailViaAjax(contractId, new URL(location.href).searchParams.get('version_id'));
+                showToast(text, done ? 'success' : 'error');
+                return;
+            }
+            showRiskProgress(stageText(job));
+        } catch (err) {
+            console.error(err);
+        }
+        setTimeout(() => followRisk(contractId, automatic), 4000);
+    };
+
     triggerButtons.forEach(btn => {
         btn.addEventListener('click', async () => {
             const contractId = btn.dataset.contractId;
-            const analysisTab = document.getElementById('analysis-tab');
 
             // 1. Ensure Risk Analysis tab is active
             const panelTabBtns = document.querySelectorAll('.panel-tab-btn');
@@ -136,39 +234,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             });
 
-            // 2. Disable trigger buttons
-            triggerButtons.forEach(b => {
-                b.disabled = true;
-                b.style.opacity = '0.7';
-                b.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i> Đang phân tích…`;
-            });
-
-            // 3. A progress card inside the Risk Assessment section, updated from the background job
-            const showRiskProgress = text => {
-                if (!analysisTab) return;
-                analysisTab.innerHTML = `
-                    <div class="risk-loading-card" style="text-align: center; color: var(--text-muted); padding: 50px 24px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: rgba(37, 99, 235, 0.04); border: 1px dashed rgba(37, 99, 235, 0.3); border-radius: 12px; margin: 12px 0;">
-                        <div style="position: relative; width: 64px; height: 64px; display: flex; align-items: center; justify-content: center;">
-                            <i class="fa-solid fa-wand-magic-sparkles" style="font-size: 28px; color: #05359d;"></i>
-                            <div style="position: absolute; top:0; left:0; width:64px; height:64px; border:3px solid rgba(37, 99, 235, 0.15); border-top-color:#2563eb; border-radius:50%; animation:spin 1s linear infinite;"></div>
-                        </div>
-                        <div>
-                            <h3 style="color: #171a21; font-family: 'Inter', sans-serif; font-size: 17px; margin: 0 0 6px 0; font-weight: 700;">Đang phân tích rủi ro hợp đồng</h3>
-                            <p id="risk-progress-text" style="max-width: 420px; font-size: 13px; color: var(--text-secondary); margin: 0; line-height: 1.5;"></p>
-                        </div>
-                    </div>`;
-                const line = document.getElementById('risk-progress-text');
-                if (line) line.textContent = text;
-            };
-            const stageText = item => {
-                const p = item && item.progress;
-                if (!item || item.status === 'waiting') return 'Đang chờ trong hàng đợi (mỗi lúc xử lý một tài liệu)…';
-                if (!p) return 'Đang chuẩn bị các điều khoản…';
-                if (p.stage === 'retrieving_law') return `Đang tìm văn bản pháp luật cho ${p.total} điều khoản…`;
-                if (p.stage === 'clauses') return `Đã phân tích ${p.done}/${p.total} điều khoản, đối chiếu với luật và các điều khoản liên quan…`;
-                if (p.stage === 'whole_contract') return 'Đang đánh giá rủi ro chung của toàn hợp đồng…';
-                return 'Đang phân tích…';
-            };
+            setAnalyzing();
             showRiskProgress('Đang gửi yêu cầu…');
 
             try {
@@ -183,23 +249,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     reloadWithToast(data.error || "Chưa phân tích được hợp đồng.", "error");
                     return;
                 }
-                // Clause-by-clause analysis runs as a background job; follow it until it ends.
-                const follow = async () => {
-                    try {
-                        const job = (await (await fetch(`/api/ai/bulk/${data.job_id}/`)).json()).job;
-                        const item = job && job.items && job.items[0];
-                        if (job && job.status === 'complete') { reloadWithToast("Phân tích rủi ro hoàn tất.", "success"); return; }
-                        if (job && (job.status === 'failed' || job.status === 'partial')) {
-                            reloadWithToast((item && item.error) || job.error || "Chưa phân tích được hợp đồng.", "error");
-                            return;
-                        }
-                        showRiskProgress(stageText(item));
-                    } catch (err) {
-                        console.error(err);
-                    }
-                    setTimeout(follow, 4000);
-                };
-                follow();
+                followRisk(contractId, false);
             } catch (err) {
                 console.error(err);
                 reloadWithToast("Lỗi kết nối: Không thể gửi yêu cầu phân tích tới hệ thống.", "error");
@@ -214,7 +264,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const percent = document.getElementById('extraction-progress-percent');
         const fill = document.getElementById('extraction-progress-fill');
         const bar = document.getElementById('extraction-progress-bar');
-        const stages = {queued: 'Đang chờ trong hàng đợi', structure: 'Đang đọc trang', whole_document_entities: 'Đang trích thực thể',
+        // Every stage the pipeline reports (inference_runtime_service); the page stages also show which page.
+        const pageStages = {render: 'Đang chụp ảnh trang', surya: 'Đang OCR (Surya) trang', structure: 'Đang đọc bố cục trang',
+            table_cells: 'Đang đọc bảng ở trang'};
+        const stages = {queued: 'Đang chờ trong hàng đợi', pipeline: 'Đang chuẩn bị', ...pageStages,
+            pregraph_source_reading: 'Đang sắp thứ tự đọc', chunking: 'Đang chia đoạn', whole_document_entities: 'Đang trích thực thể (GLiNER)',
+            layout_references: 'Đang nối dẫn chiếu bảng, hình, điều khoản', graph_index: 'Đang dựng đồ thị',
+            cross_document_links: 'Đang nối với văn bản khác', bge_batch: 'Đang tính vector', qdrant_dense_write: 'Đang lưu chỉ mục vector',
+            neo4j_cleanup: 'Đang dọn đồ thị cũ', artifact_cleanup: 'Đang dọn dữ liệu tạm',
             pregraph_identity: 'Đang ghép thực thể', contract_clauses: 'Đang tách điều khoản', heading_hierarchy: 'Đang dựng cây mục',
             document_references: 'Đang tìm dẫn chiếu trong hợp đồng', related_passages: 'Đang nối đoạn liên quan',
             dense_index: 'Đang đánh chỉ mục vector', neo4j_final: 'Đang lưu đồ thị', neo4j_entities: 'Đang lưu đồ thị',
@@ -224,6 +281,62 @@ document.addEventListener('DOMContentLoaded', () => {
             b.disabled = !ready;
             b.style.opacity = ready ? '1' : '.55';
             b.title = ready ? '' : 'Chờ trích xuất xong';
+        });
+        let extracting = false;
+        // Extraction rewrites the document's data: managers only (the server checks too).
+        const retry = document.getElementById('btn-retry-extraction');
+        const canRetry = document.body.dataset.summaryRerun === '1';
+        let completedRun = false;
+        retry.addEventListener('click', async () => {
+            // A finished extraction is rewritten (clauses, entities, graph): the first click only asks.
+            if (completedRun && retry.dataset.armed !== '1') {
+                retry.dataset.armed = '1';
+                label.textContent = 'Trích xuất lại sẽ ghi đè điều khoản, thực thể và đồ thị hiện có và đọc lại toàn bộ các trang từ đầu. Bấm “Trích xuất lại” lần nữa để xác nhận.';
+                return;
+            }
+            delete retry.dataset.armed;
+            retry.disabled = true;
+            try {
+                const res = await fetch('/api/ai/bulk/', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken')},
+                    body: JSON.stringify({contract_ids: [Number(extraction.dataset.contractId)], mode: 'extract'})
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+                retry.style.display = 'none';
+                label.textContent = 'Đang chờ trong hàng đợi…';
+                setTimeout(poll, 4000);
+            } catch (err) {
+                label.textContent = `Không trích xuất lại được: ${err.message}`;
+            } finally {
+                retry.disabled = false;
+            }
+        });
+        const cancelBox = document.getElementById('extraction-cancel-box');
+        const cancelBtn = document.getElementById('btn-cancel-extraction');
+        const confirmBox = document.getElementById('extraction-cancel-confirm');
+        const showCancel = on => {
+            cancelBox.style.display = on && canRetry ? 'inline-flex' : 'none';
+            if (!on) confirmBox.style.display = 'none';
+        };
+        cancelBtn.addEventListener('click', () => { confirmBox.style.display = 'inline-flex'; });
+        document.getElementById('btn-cancel-extraction-no').addEventListener('click', () => { confirmBox.style.display = 'none'; });
+        document.getElementById('btn-cancel-extraction-yes').addEventListener('click', async () => {
+            confirmBox.style.display = 'none';
+            cancelBtn.disabled = true;
+            try {
+                const res = await fetch(`/api/ai/contracts/${extraction.dataset.contractId}/extraction/cancel/`, {
+                    method: 'POST', headers: {'X-CSRFToken': getCookie('csrftoken')}
+                });
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+                label.textContent = 'Đang dừng trích xuất…';
+            } catch (err) {
+                label.textContent = `Không hủy được: ${err.message}`;
+            } finally {
+                cancelBtn.disabled = false;
+            }
         });
         const poll = async () => {
             let again = true;
@@ -235,21 +348,46 @@ document.addEventListener('DOMContentLoaded', () => {
                 bar.setAttribute('aria-valuenow', String(value));
                 percent.textContent = `${value}%`;
                 if (state.status === 'COMPLETED') {
-                    label.textContent = 'Đã trích xuất xong. Có thể phân tích rủi ro hợp đồng.';
-                    setButtons(true);
-                    again = false;
+                    const contractId = extraction.dataset.contractId, risk = state.risk;
+                    if (extracting) {  // finished while the page was open: show the clauses it produced
+                        extracting = false;
+                        window.refreshContractDetailViaAjax(contractId, new URL(location.href).searchParams.get('version_id'));
+                    }
+                    if (risk && ['waiting', 'running'].includes(risk.status)) {
+                        label.textContent = 'Đã trích xuất xong. Đang tự động phân tích rủi ro…';
+                        setAnalyzing();
+                        followRisk(contractId, true);
+                        return;
+                    }
+                    // Without the trigger button in the page, an analysis is already shown.
+                    label.textContent = risk && risk.status === 'failed' && document.getElementById('btn-detail-trigger-analysis')
+                        ? `Đã trích xuất xong nhưng chưa phân tích được rủi ro: ${risk.error || 'lỗi không rõ'}. Bấm nút phân tích để thử lại.`
+                        : 'Đã trích xuất xong. Có thể phân tích rủi ro hợp đồng.';
+                    setButtons(!state.queued);
+                    showCancel(state.queued);
+                    completedRun = true;
+                    retry.style.display = canRetry && !state.queued ? '' : 'none';
+                    again = state.queued;
                 } else if ((state.status === 'FAILED' || state.status === 'PARTIAL') && !state.queued) {
-                    label.textContent = 'Trích xuất chưa hoàn tất. Quản trị viên có thể xem lỗi và trích xuất lại ở trang quản trị.';
+                    label.textContent = `Trích xuất chưa hoàn tất. ${canRetry ? 'Bấm “Trích xuất lại” để chạy lại từ đầu.' : 'Hãy nhờ quản lí trích xuất lại.'}`;
+                    retry.style.display = canRetry ? '' : 'none';
+                    completedRun = false;
+                    showCancel(false);
                     setButtons(false);
                     again = false;
                 } else if (state.status === 'NOT_STARTED') {
-                    label.textContent = 'Chưa trích xuất. Tải phiên bản mới lên, hoặc quản trị viên trích xuất lại ở trang quản trị.';
+                    label.textContent = canRetry ? 'Chưa trích xuất.' : 'Chưa trích xuất. Hãy nhờ quản lí trích xuất.';
+                    retry.style.display = canRetry ? '' : 'none';
                     percent.textContent = '';
+                    showCancel(false);
                     setButtons(false);
                     again = false;
                 } else {
+                    extracting = true;
+                    retry.style.display = 'none';
+                    if (cancelBox.style.display === 'none') showCancel(true);
                     const name = stages[p.stage] || 'Đang trích xuất';
-                    label.textContent = p.stage === 'structure' && p.total_pages ? `${name} ${p.page || 0}/${p.total_pages}` : `${name}…`;
+                    label.textContent = p.stage in pageStages && p.total_pages ? `${name} ${p.page || 0}/${p.total_pages}` : `${name}…`;
                     setButtons(false);
                 }
             } catch (err) {
@@ -656,21 +794,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const scannerLoader = document.getElementById('scanner-loader');
 });
 
-// Toggle folding/unfolding of clauses
-window.toggleClause = function(header) {
-    const item = header.parentElement;
-    item.classList.toggle('active');
-    const body = item.querySelector('.clause-item-body');
-    const icon = header.querySelector('i');
-    if (item.classList.contains('active')) {
-        body.style.display = 'block';
-        icon.style.transform = 'rotate(180deg)';
-    } else {
-        body.style.display = 'none';
-        icon.style.transform = 'rotate(0deg)';
-    }
-};
-
 // Toast notification helper
 window.showToast = function(message, type = 'error') {
     if (!document.getElementById('toast-styles')) {
@@ -797,21 +920,79 @@ window.showToast = function(message, type = 'error') {
     setTimeout(dismiss, 8000);
 };
 
-// Toggle clause body (Global helper)
+// The document pane goes to the part of the page a clause was extracted from.
+async function showClauseInDocument(item) {
+    const found = await window.DocumentViewer.show(JSON.parse(item.dataset.regions || '[]'), item.querySelector('.clause-text').textContent);
+    if (!found) window.showToast('Không có vị trí của điều khoản này trong tài liệu.');
+}
+
+function setOpen(item, open) {
+    item.classList.toggle('active', open);
+    item.querySelector('.clause-item-body, .finding-body').style.display = open ? 'block' : 'none';
+    item.querySelector('i.fa-chevron-down').style.transform = open ? 'rotate(180deg)' : '';
+}
+
+// Opens a clause, closing the one opened before, and shows it in the document.
 window.toggleClause = function(header) {
-    const item = header.parentElement;
-    const body = item.querySelector('.clause-item-body');
-    const icon = header.querySelector('i.fa-chevron-down');
-    if (body) {
-        if (body.style.display === 'none' || !body.style.display) {
-            body.style.display = 'block';
-            if (icon) icon.style.transform = 'rotate(180deg)';
-        } else {
-            body.style.display = 'none';
-            if (icon) icon.style.transform = 'rotate(0deg)';
-        }
-    }
+    const item = header.parentElement, open = !item.classList.contains('active');
+    document.querySelectorAll('.clause-item-container.active').forEach(other => setOpen(other, false));
+    if (!open) return;
+    setOpen(item, true);
+    header.scrollIntoView({block: 'nearest'});
+    showClauseInDocument(item);
 };
+
+// A link opens the clause it points to, as clicking that clause would.
+window.openLinkedClause = function(id) {
+    const header = document.querySelector(`.clause-item-container[data-clause-id="${CSS.escape(String(id))}"] .clause-item-header`);
+    if (header && !header.parentElement.classList.contains('active')) toggleClause(header);
+};
+
+// References first (each to the region it names), then the entities this clause shares with others, one row per entity.
+function clauseLinksHTML(links) {
+    if (!links || !links.length) return '';
+    const target = l => l.target_id
+        ? `<a href="#" onclick="openLinkedClause(${Number(l.target_id)}); return false;" style="color: #05359d;">${escapeHtml(l.target_title)}</a>`
+        : escapeHtml(l.target_title);
+    // Each link says why it exists: the cited number, the similar wording, or the name both clauses mention.
+    const why = text => `<div style="font-size: 11.5px; color: var(--text-muted); margin-left: 4px;">Lý do: ${text}</div>`;
+    const refs = links.filter(l => l.kind.startsWith('reference')).map(l => `
+        <div style="font-size: 12.5px; line-height: 1.5;">
+            <span class="entity-type-badge" title="${l.kind === 'reference' ? 'Nối theo số hiệu' : 'Nối theo độ giống nội dung, chưa được xác nhận'}">${l.kind === 'reference' ? 'Tham chiếu' : 'Tham chiếu chưa chắc'}</span>
+            “${escapeHtml(l.quote)}” → ${target(l)}
+            ${why(l.kind === 'reference'
+                ? `đoạn này ghi “${escapeHtml(l.quote)}”, cùng số hiệu với đoạn “${escapeHtml(l.target_quote || l.target_title)}”.`
+                : `“${escapeHtml(l.quote)}” không ghi số; hệ thống đoán là đoạn “${escapeHtml(l.target_quote || l.target_title)}” vì nội dung giống nhau. Chưa được xác nhận, hãy tự đối chiếu.`)}</div>`);
+    const shared = {};
+    links.filter(l => l.kind === 'entity').forEach(l => (shared[l.quote] = shared[l.quote] || []).push(l));
+    const ents = Object.entries(shared).map(([name, ls]) => `
+        <div style="font-size: 12.5px; line-height: 1.5;">
+            <span class="entity-type-badge" title="Cùng một thực thể xuất hiện ở điều khoản khác">Thực thể chung</span>
+            “${escapeHtml(name)}”${ls[0].role ? ` <span style="color: var(--text-muted);">(${escapeHtml(ls[0].role)})</span>` : ''} cũng có ở: ${ls.map(target).join(', ')}
+            ${why(`cả hai điều khoản cùng nhắc “${escapeHtml(name)}”. Ở điều khoản kia: ${ls.map(l => `<i>${escapeHtml(l.target_title)}</i>: “${escapeHtml(l.target_quote)}”`).join('; ')}`)}</div>`);
+    const body = refs.concat(ents);
+    if (!body.length) return '';
+    return `
+        <div style="border-top: 1px dashed rgba(15, 23, 42, 0.112); padding-top: 12px; margin-top: 12px;">
+            <h5 style="margin: 0 0 10px 0; font-family: 'Inter', sans-serif; font-size: 11px; text-transform: uppercase; color: var(--accent-primary); letter-spacing: 0.5px;">Liên kết với vùng khác</h5>
+            <div style="display: flex; flex-direction: column; gap: 6px;">${body.join('')}</div>
+        </div>`;
+}
+
+window.toggleFinding = function(header) {
+    const item = header.parentElement, open = !item.classList.contains('active');
+    setOpen(item, open);
+    const clause = open && item.dataset.clauseId && document.querySelector(`.clause-item-container[data-clause-id="${item.dataset.clauseId}"]`);
+    if (clause) showClauseInDocument(clause);
+};
+
+function filterClauses() {
+    const wanted = document.getElementById('clause-filter').value.trim().toLowerCase();
+    document.querySelectorAll('.clause-item-container').forEach(item => {
+        item.hidden = !item.querySelector('.clause-item-header span').textContent.toLowerCase().includes(wanted);
+    });
+}
+document.getElementById('clause-filter')?.addEventListener('input', filterClauses);
 
 // Pure AJAX refresh of Contract Detail page without full browser reload
 window.refreshContractDetailViaAjax = async function(contractId, versionId = null) {
@@ -847,6 +1028,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
         // 3. Update Document raw content
         const docPre = document.querySelector('.doc-content-pre');
         if (docPre) docPre.textContent = contract.raw_content || '';
+        window.DocumentViewer.load(contract.id, contract.active_version_id || '');
 
         // 4. Update Active Version Info Card
         const activeVersionInfo = document.querySelector('.active-version-info-card');
@@ -905,7 +1087,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
             if (contract.findings && contract.findings.length > 0) {
                 findingsList.innerHTML = contract.findings.map((f, i, all) => `
                     ${f.is_suggestion && !(i > 0 && all[i - 1].is_suggestion) ? '<h5 class="section-title" style="margin-top: 18px; font-size: 14px;"><i class="fa-solid fa-pen-to-square"></i> Gợi ý soạn thảo <span style="font-weight: 400; color: var(--text-muted);">(không có điều luật làm căn cứ, không tính vào điểm rủi ro)</span></h5>' : ''}
-                    <div class="finding-item">
+                    <div class="finding-item" data-clause-id="${f.clause_id || ''}">
                         <div class="finding-header" onclick="toggleFinding(this)">
                             <div class="finding-left">
                                 ${f.is_suggestion ? '<span class="risk-badge badge-low">GỢI Ý</span>' : `<span class="risk-badge badge-${escapeHtml((f.risk_level || '').toLowerCase())}">${escapeHtml(f.risk_level)}</span>`}
@@ -944,9 +1126,11 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
         const clausesList = document.querySelector('.clauses-list');
         // The parties box is the editable form the user fills; it is not redrawn from the refreshed data.
         if (clausesList) {
+            document.getElementById('clause-count').textContent = (contract.clauses || []).length;
+            const openId = clausesList.querySelector('.clause-item-container.active')?.dataset.clauseId, scrolled = clausesList.scrollTop;
             if (contract.clauses && contract.clauses.length > 0) {
                 clausesList.innerHTML = contract.clauses.map(cl => `
-                    <div class="clause-item-container" style="background: rgba(15, 23, 42, 0.025); border: 1px solid rgba(15, 23, 42, 0.09); border-radius: 10px; overflow: hidden; transition: all 0.2s;">
+                    <div class="clause-item-container" data-clause-id="${cl.id}" data-regions="${JSON.stringify(cl.regions || [])}" style="background: rgba(15, 23, 42, 0.025); border: 1px solid rgba(15, 23, 42, 0.09); border-radius: 10px; overflow: hidden; transition: all 0.2s;">
                         <div class="clause-item-header" style="padding: 12px 16px; cursor: pointer; display: flex; justify-content: space-between; align-items: center;" onclick="toggleClause(this)">
                             <span style="font-family: 'Inter', sans-serif; font-weight: 600; font-size: 14px; color: #171a21;">${escapeHtml(cl.title)}</span>
                             <div style="display: flex; align-items: center; gap: 8px;">
@@ -955,7 +1139,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                             </div>
                         </div>
                         <div class="clause-item-body" style="display: none; padding: 16px; border-top: 1px solid rgba(15, 23, 42, 0.09); background: rgba(15, 23, 42, 0.045);">
-                            <p style="font-size: 13px; line-height: 1.6; color: var(--text-secondary); white-space: pre-wrap; margin-top: 0; margin-bottom: 16px;">${ocrNumbersHTML(cl.content)}</p>
+                            <p class="clause-text" style="font-size: 13px; line-height: 1.6; color: var(--text-secondary); white-space: pre-wrap; margin-top: 0; margin-bottom: 16px;">${clauseTextHTML(cl.content, cl.entities, cl.links)}</p>
                             ${sourcePagesHTML(contract.id, contract.active_version_id, cl.source_pages)}
                             ${cl.entities && cl.entities.length > 0 ? `
                             <div style="border-top: 1px dashed rgba(15, 23, 42, 0.112); padding-top: 12px;">
@@ -965,19 +1149,24 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                                     <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(15, 23, 42, 0.025); padding: 8px 12px; border-radius: 6px; border: 1px solid rgba(15, 23, 42, 0.09);">
                                         <div style="display: flex; align-items: center; gap: 8px;">
                                             <span class="entity-type-badge entity-type-${escapeHtml((ee.entity_type || '').toLowerCase())}">${escapeHtml(ENTITY_LABELS[ee.entity_type] || ee.entity_type)}</span>
-                                            <span style="font-size: 12.5px; color: #171a21; font-weight: 500;">${escapeHtml(ee.entity_value)}</span>
+                                            <span style="font-size: 12.5px; color: #171a21; font-weight: 500;">${ee.role ? `<span style="font-weight: 400; color: var(--text-muted);">${escapeHtml(ee.role)}:</span> ` : ''}${escapeHtml(ee.entity_value)}</span>
                                         </div>
                                         <span style="font-size: 11px; color: var(--text-muted);">Conf: ${ee.confidence_score ? Number(ee.confidence_score).toFixed(2) : '1.00'}</span>
                                     </div>
                                     `).join('')}
                                 </div>
                             </div>` : '<p style="font-size: 12px; color: var(--text-muted); font-style: italic; margin: 0;">Thực thể khác được lưu trong Neo4j.</p>'}
+                            ${clauseLinksHTML(cl.links)}
                         </div>
                     </div>
                 `).join('');
             } else {
                 clausesList.innerHTML = '<p style="color: var(--text-muted); font-style: italic; text-align: center; padding: 20px 0;">No clauses extracted yet.</p>';
             }
+            filterClauses();
+            const reopened = openId && clausesList.querySelector(`.clause-item-container[data-clause-id="${openId}"]`);
+            if (reopened) setOpen(reopened, true);
+            clausesList.scrollTop = scrolled;
         }
 
         // 10. Show the summary of the version now on screen

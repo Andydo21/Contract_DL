@@ -103,6 +103,8 @@ class ExtractedEntity(models.Model):
     )
     entity_type = models.CharField(max_length=100, verbose_name="Entity Type")
     entity_value = models.TextField(verbose_name="Entity Value")
+    # What the value is in its text ("ngày sinh của Trần Thanh X"), from the model review (entity_review_service).
+    role = models.TextField(blank=True, default="", verbose_name="Role")
     normalized_value = models.TextField(blank=True, null=True, verbose_name="Normalized Value")
     confidence_score = models.DecimalField(
         max_digits=5, decimal_places=2, default=0.0, verbose_name="Confidence Score"

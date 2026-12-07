@@ -7,6 +7,7 @@ from django.test import SimpleTestCase
 from ai.ai_extract.services.gliner_entity_service import (
     LAYOUT_REFERENCE_ORIGIN,
     LAYOUT_REFERENCE_SCHEMA,
+    REFERENCE_TARGETS,
     cjk_aware_splitter,
     enrich_layout_references,
     footnote_mark_spans,
@@ -126,6 +127,139 @@ class JournalUpgradesTests(SimpleTestCase):
         origins = {r["origin"] for r in out["source_relations"]}
         self.assertEqual(origins, {"gliner2_described_relation", LAYOUT_REFERENCE_ORIGIN})
         self.assertEqual(out["document_relations"]["accepted_reference_relations"], 1)
+
+    def test_contract_clause_references_link_by_label_as_in_multimodel(self):
+        from ai.ai_extract.services.passage_reference_service import attach_document_references
+
+        leaves = [
+            dict(chunk_id="n", text="Notices go to the address in Section 19. Per Paragraph 3(c) above.",
+                 layout_type="text", reading_document_position=1),
+            dict(chunk_id="s3", text="3. Representations About the Funds.", layout_type="text", reading_document_position=2),
+            dict(chunk_id="s19", text="19. Acceptance of Agreement.", layout_type="text", reading_document_position=3),
+        ]
+
+        def fake_runtime(blocks):
+            return dict(
+                schema=LAYOUT_REFERENCE_SCHEMA,
+                spans=[
+                    _span("n", 30, "Section 19", "section", "19"),
+                    _span("n", 45, "Paragraph 3(c)", "section", "3(C)"),
+                    _span("s3", 0, "3.", "section", "3"),
+                    _span("s19", 0, "19.", "section", "19"),
+                ],
+            )
+
+        old_clause_link = dict(from_id="n", to_id="s3", kind="references", origin="gliner2_described_relation")
+        tree = dict(leaves=leaves)
+        tree["knowledge_graph"] = enrich_layout_references(
+            tree, dict(status="complete", source_relations=[old_clause_link]),
+            request_model=fake_runtime, clauses=True,
+        )
+        document = attach_document_references(tree, legal=False)
+        links = {(r["from_id"], r["to_id"]) for r in tree["knowledge_graph"]["source_relations"]}
+        # Section 19 reaches its label; 3(c) names no labelled item, so nothing is linked to Section 3.
+        self.assertEqual(links, {("n", "s19")})
+        self.assertEqual(document["status"], "not_applicable")
+
+    def test_contract_reference_reads_the_dieu_not_the_khoan_and_skips_a_law_and_an_annex(self):
+        from ai.ai_extract.services.gliner_entity_service import (
+            CONTRACT_LAYOUT_REFERENCE_SCHEMA,
+            CONTRACT_REFERENCE_KINDS,
+            CONTRACT_REFERENCE_LABEL,
+            CONTRACT_REFERENCE_LAW_NAME,
+        )
+
+        own, mục, ten = "khoản 7 Điều 1 của Hợp Đồng này", "mục 4.1", "điều khoản 10.8"
+        law, annex = "Điều 142 của Luật Nhà ở", "Phụ lục 3"
+        text = f"Theo {own}, {mục}, {ten}, {law} và {annex}."
+        # owner is ignored: it reads "law" for the contract's own "mục 4.1" and "điều khoản 10.8".
+        rows = {own: dict(khoan="7", dieu="1", owner="contract"), mục: dict(muc="4.1", owner="law"),
+                ten: dict(khoan="10.8", owner="law"), law: dict(dieu="142", owner="law")}
+        model = Mock()
+        mentions = {"entities": {CONTRACT_REFERENCE_LABEL: [
+            dict(start=text.index(s), end=text.index(s) + len(s), text=s, confidence=0.6)
+            for s in (own, mục, ten, law, annex)]}}
+        model.extract_entities.side_effect = lambda t, labels, **_: (
+            {"entities": {CONTRACT_REFERENCE_LAW_NAME: [dict(text="Luật Nhà ở")] if t == law else []}}
+            if labels == [CONTRACT_REFERENCE_LAW_NAME] else mentions
+        )
+        model.classify_text.side_effect = lambda t, *_, **__: {"kind": dict(
+            label=CONTRACT_REFERENCE_KINDS[2 if t == annex else 0], confidence=0.9),
+            # The model leans to "citation" on Vietnamese clause references, but below the drop threshold.
+            "target": dict(label=REFERENCE_TARGETS[1], confidence=0.72)}
+        model._parse_field_spec.return_value = ("dieu", "str", None, "")
+        model.extract.side_effect = lambda t, schema, threshold: {"reference": [rows[t]]}
+
+        result = infer_reference_entities([dict(id="b", text=text)], predictor=model, contract=True)
+
+        self.assertEqual(result["schema"], CONTRACT_LAYOUT_REFERENCE_SCHEMA)
+        self.assertEqual(
+            [(s["text"], s["identifiers"]) for s in result["spans"]],
+            [(own, [["clause", "1"]]), (mục, [["clause", "4"]]), (ten, [["clause", "10"]])],
+        )
+        self.assertEqual([s.get("part") for s in result["spans"]], [None, "4.1", "10.8"])
+
+    def test_a_confident_citation_of_another_paper_is_not_a_reference(self):
+        from ai.ai_extract.services.gliner_entity_service import CONTRACT_REFERENCE_KINDS, CONTRACT_REFERENCE_LABEL
+
+        text = "Building on [7], Figure 1 shows the controller."
+        spans = [dict(start=text.index(s), end=text.index(s) + len(s), text=s, confidence=0.6) for s in ("[7]", "Figure 1")]
+        model = Mock()
+        model.extract_entities.side_effect = lambda t, labels, **_: (
+            {"entities": {}} if len(labels) == 1 else {"entities": {CONTRACT_REFERENCE_LABEL: spans}})
+        model._parse_field_spec.return_value = ("dieu", "str", None, "")
+        model.extract.side_effect = lambda t, schema, threshold: {"reference": [dict(dieu="7" if t == "[7]" else "1")]}
+        verdict = {"[7]": (REFERENCE_TARGETS[1], 0.94), "Figure 1": (REFERENCE_TARGETS[1], 0.74)}
+        model.classify_text.side_effect = lambda t, *_, **__: {
+            "kind": dict(label=CONTRACT_REFERENCE_KINDS[0], confidence=0.9),
+            "target": dict(zip(("label", "confidence"), verdict.get(t.split("\n")[0][len("Reference: "):], ("", 0))))}
+        result = infer_reference_entities([dict(id="b", text=text)], predictor=model, contract=True)
+        # 0.74 is under the threshold: a doubtful verdict keeps the reference.
+        self.assertEqual([s["text"] for s in result["spans"]], ["Figure 1"])
+
+    def test_a_dotted_reference_lands_on_its_own_passage_not_the_article_heading(self):
+        leaves = [
+            dict(chunk_id=i, text=t, layout_type="text", reading_document_position=n)
+            for n, (i, t) in enumerate(
+                [
+                    ("d", "Theo mục 4.1 và mục 4.3 của Hợp đồng này."),
+                    ("h4", "ĐIỀU IV"),
+                    ("p410", "4.10. Phần khác"),
+                    ("p412", "4.1.2. Chi tiết"),
+                    ("p41", "4.1. Các Bên đồng ý bán và mua"),
+                ]
+            )
+        ]
+        tree = dict(leaves=leaves, contract_clauses=dict(clauses=[
+            dict(title="ĐIỀU IV", number="IV", source_ids=["h4", "p410", "p412", "p41"])]))
+        spans = [dict(_span("d", 5, "mục 4.1", "clause", "4"), part="4.1"),
+                 dict(_span("d", 18, "mục 4.3", "clause", "4"), part="4.3")]
+        result = enrich_layout_references(
+            tree, dict(status="complete", source_relations=[]),
+            request_model=lambda blocks: dict(schema=LAYOUT_REFERENCE_SCHEMA, spans=spans), clauses=True,
+        )
+        # 4.1 has its passage; 4.3 has none, so it stays on the article heading.
+        self.assertEqual({r["to_id"] for r in result["source_relations"]}, {"p41", "h4"})
+        self.assertFalse(any("cited_part" in r for r in result["source_relations"]))
+
+    def test_contract_clause_heading_is_the_target_of_a_numbered_reference(self):
+        # The model reads "Điều 8" in the text but not the heading "Điều 8. Bàn giao"; the clause number labels it.
+        leaves = [
+            dict(chunk_id="d", text="Bàn giao theo khoản 2 Điều 8 của Hợp Đồng này.", layout_type="text",
+                 reading_document_position=1),
+            dict(chunk_id="h8", text="Điều 8. Bàn giao Căn Hộ", layout_type="section_header", reading_document_position=2),
+        ]
+        tree = dict(leaves=leaves, contract_clauses=dict(clauses=[
+            dict(title="Điều 8. Bàn giao Căn Hộ", number="8", source_ids=["h8"])]))
+        reference = _span("d", 21, "Điều 8", "clause", "8")
+
+        result = enrich_layout_references(
+            tree, dict(status="complete", source_relations=[]),
+            request_model=lambda blocks: dict(schema=LAYOUT_REFERENCE_SCHEMA, spans=[reference]), clauses=True,
+        )
+        [link] = result["source_relations"]
+        self.assertEqual((link["from_id"], link["to_id"], link["link_method"]), ("d", "h8", "identifier"))
+        self.assertEqual(result["document_relations"]["clause_labels"], 1)
 
     def test_numberless_link_projects_as_references_uncertain_and_confirms(self):
         leaves = [

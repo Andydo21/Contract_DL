@@ -391,9 +391,33 @@ class StoredFindingTests(TestCase):
         )
         filed = {f.rule.rule_code: f for f in RiskFinding.objects.all()}
         self.assertEqual(set(filed), {"PENALTY_CAP", "OTHER"})
-        self.assertTrue(filed["OTHER"].explanation.startswith("Thanh toán không rõ: "))
-        # No rule is invented from a category name.
+        self.assertEqual(filed["OTHER"].proposed_name, "Thanh toán không rõ")
+        # No rule is invented from a category name until an administrator approves it.
         self.assertEqual(RiskRule.objects.count(), 2)
+
+    def test_admin_approves_a_proposed_risk_and_its_findings_move_under_the_new_rule(self):
+        from ai.analysis.services import risk_service
+
+        self.analyze(
+            [
+                self.row("Điều 1", rule_code="OTHER", risk_category="Chậm bàn giao nhà ở", risk_level="MEDIUM"),
+                self.row("Điều 10", rule_code="OTHER", risk_category="chậm bàn giao nhà ở", risk_level="HIGH"),
+            ]
+        )
+        admin = SimpleNamespace(is_superuser=True, company_id=None)
+        clerk = SimpleNamespace(is_superuser=False, role=None)
+        self.assertEqual(risk_service.proposed_risks(clerk, "GET", {}).status, 403)
+        [group] = risk_service.proposed_risks(admin, "GET", {}).payload
+        self.assertEqual((group["count"], group["severity_level"]), (2, "HIGH"))
+        with patch("ai.analysis.services.risk_service.AuditLogRepository.log_action"):
+            result = risk_service.proposed_risks(
+                admin, "POST", dict(name="Chậm bàn giao nhà ở", severity_level="HIGH")
+            )
+        self.assertEqual(result.payload["moved"], 2)
+        self.assertEqual(
+            {f.rule.rule_name for f in RiskFinding.objects.all()}, {"Chậm bàn giao nhà ở"}
+        )
+        self.assertEqual(risk_service.proposed_risks(admin, "GET", {}).payload, [])
 
     def test_failure_message_does_not_expose_the_service_address(self):
         refused = QwenGatewayError("http://internal-host:8000 refused")

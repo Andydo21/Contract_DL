@@ -15,4 +15,5 @@ urlpatterns = [
         name="api_submit_review",
     ),
     path("api/risks/", risk_views.api_risks_list, name="api_risks_list"),
+    path("api/risks/proposed/", risk_views.api_proposed_risks, name="api_proposed_risks"),
 ]

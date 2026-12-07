@@ -37,6 +37,19 @@ def approved_by_rule(user, key, data):
         raise ValueError('Chữ ký xác nhận không thuộc khóa đang dùng của bạn.')
     return True
 
+def replace_old_keys(user, key):
+    """One key in use per person: a key that comes into use revokes the owner's others. Their rows stay, because the
+    signatures already made are verified with them. Answers the revoked keys that were in use."""
+    old_keys = [old for old in workflow_repository.other_credentials(key) if old.status != 'REVOKED']
+    in_use = [old for old in old_keys if old.status == 'ACTIVE']
+    if workflow_repository.has_unwritten_signatures(in_use):  # the ledger would refuse them once the key is revoked
+        raise ValueError('Khóa cũ còn chữ ký đang chờ ghi lên ledger. Hãy thử lại khi ghi xong, hoặc thu hồi khóa cũ trước.')
+    for old in old_keys:
+        old.status, old.revoked_at = ('REVOKED', timezone.now())
+        workflow_repository.save_record_for_credential_action(old)
+        ledger.audit(user, 'SIGNING_KEY_REPLACED', str(old.pk))
+    return in_use
+
 def credentials(user, method, data):
     if method == 'GET':
         keys = ledger_api_repository.credentials_for(user, ledger.manager(user))
@@ -56,9 +69,11 @@ def credentials(user, method, data):
             key.status, key.approved_by, key.approved_at = ('ACTIVE', workflow_repository.system_approver(), timezone.now())
             workflow_repository.save_record_for_credential_action(key)
             ledger.audit(user, 'SIGNING_KEY_AUTO_APPROVED', str(key.pk))
+            replaced = replace_old_keys(user, key)
     if approved:
         from blockchain.ledger.services.ledger_book_service import record_credential
-        record_credential(key)
+        for changed in [*replaced, key]:  # the old certificate is revoked before the new key gets its own
+            record_credential(changed)
     return ServiceResult({'id': key.pk, 'status': key.status, 'fingerprint': key.fingerprint}, status=201 if created else 200)
 
 def credential_action(key_id, user, data):
@@ -66,13 +81,15 @@ def credential_action(key_id, user, data):
         key = workflow_repository.get_contract_signing_credential_for_credential_action(key_id)
         if not user.is_superuser and key.company_id != user.company_id:
             raise ObjectDoesNotExist()
-        action = data['action']
+        action, was_in_use, replaced = data['action'], key.status == 'ACTIVE', []
         if action == 'approve':
             if not ledger.manager(user) or key.owner_id == user.pk:
                 raise PermissionDenied('Người quản lý khác phải duyệt khóa.')
             if key.status != 'PENDING':
                 raise ValueError('Chỉ duyệt khóa đang chờ.')
+            workflow_repository.lock_owner(key.owner)
             key.status, key.approved_by, key.approved_at = ('ACTIVE', user, timezone.now())
+            replaced = replace_old_keys(user, key)
         elif action == 'revoke':
             if key.owner_id != user.pk and (not ledger.manager(user)):
                 raise PermissionDenied('Không có quyền thu hồi khóa.')
@@ -83,7 +100,9 @@ def credential_action(key_id, user, data):
         ledger.audit(user, 'SIGNING_KEY_' + action.upper(), str(key.pk))
     # The user's certificate in the ledger book follows the key (after the transaction, so a slow service holds no lock).
     from blockchain.ledger.services.ledger_book_service import record_credential
-    record_credential(key)
+    if action == 'approve' or was_in_use:  # a key that never came into use has no certificate to revoke
+        for changed in [*replaced, key]:
+            record_credential(changed)
     # A revocation is also written to Fabric, by the ledger worker (ledger.revoke_pending), so the chaincode refuses the key.
     return ServiceResult({'id': key.pk, 'status': key.status})
 

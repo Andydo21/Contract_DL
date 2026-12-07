@@ -3,12 +3,19 @@ from contract.contracts.repositories import contract_operations_data_repository 
 from contract.contracts.services.contract_service import ContractService
 from contract.core.services.results import ServiceResult
 from contract.core.services.access_service import check_contract_permission as _check_contract_permission
-from contract.core.services.access_service import contract_access_error, is_manager
+from contract.core.services.access_service import contract_access_error, is_admin, is_manager
 import logging
 logger = logging.getLogger(__name__)
 contract_service = ContractService()
 # What the client sees when something unexpected fails; the details go to the log, never to the browser.
 INTERNAL_ERROR = 'Đã có lỗi hệ thống. Hãy thử lại; nếu vẫn lỗi, báo quản trị viên.'
+
+LAW_ADMIN_ONLY = 'Chỉ quản trị viên được tải lên hoặc thay đổi văn bản pháp luật.'
+
+def _law_of_admin(contract, user):
+    """Whether this is a legal text and the user is not an administrator: only administrators manage the law."""
+    from ai.legal_ai.repositories.knowledge_repository import legal_document_for
+    return not is_admin(user) and legal_document_for(contract) is not None
 
 def summarize_choice(form):
     """The upload form's "summarize right away" checkbox; None when the field was not sent (use the default)."""
@@ -99,6 +106,8 @@ def _managed_contract(contract_id, user):
         return None, ServiceResult({'error': 'Contract not found.'}, status=404)
     if not _check_contract_permission(user, contract):
         return None, ServiceResult({'error': 'Permission Denied: You do not have access to this contract.'}, status=403)
+    if _law_of_admin(contract, user):
+        return None, ServiceResult({'error': LAW_ADMIN_ONLY}, status=403)
     return contract, None
 
 def update_contract(contract_id, user, data):
@@ -377,6 +386,8 @@ def create_contract(user, method, form, uploads):
     if method != 'POST':
         return ServiceResult({'error': 'Method not allowed.'}, status=405)
     from contract.contracts.models import Contract
+    if form.get('document_kind') == 'legal' and not is_admin(user):
+        return ServiceResult({'error': LAW_ADMIN_ONLY}, status=403)
     raw_content = form.get('raw_content')
     if not form.get('contract_code') or not form.get('title'):
         return ServiceResult({'error': 'Cần nhập mã hợp đồng và tiêu đề.'}, status=400)
@@ -428,6 +439,8 @@ def contract_versions(contract_id, user, method, form, uploads):
         return access_error
     if method == 'POST' and not is_manager(user):
         return ServiceResult({'error': 'Manager role required.'}, status=403)
+    if method == 'POST' and _law_of_admin(contract_id, user):
+        return ServiceResult({'error': LAW_ADMIN_ONLY}, status=403)
     if method == 'GET':
         # Only the list: not the whole detail payload (text, clauses, workflow call) it used to be cut from.
         from contract.contracts.repositories.contract_repository import ContractRepository

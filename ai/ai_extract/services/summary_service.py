@@ -435,6 +435,15 @@ def schedule_auto_summary(version, requested=None):
     )
 
 
+def resume_after_extraction(version):
+    """A summary asked for at upload that is still missing goes back in the queue once the text is complete: a scan has
+    nothing to read before that."""
+    row = ContractSummaryRepository.summary_row(version.id)
+    if row and not row.summary and row.run_status in ("queued", "failed"):
+        with ai_provider.using((row.result or {}).get("provider")):
+            schedule_auto_summary(version, True)
+
+
 def _recycle_connection():
     """Drop a stale connection before/after a background run, but never inside a transaction: Django would close
     the caller's connection outright (autocommit is off there) and every later query would fail."""
@@ -581,7 +590,8 @@ def summary(user, contract_id, version_id=None):
         updated_at=obj.updated_at.isoformat() if obj else None,
         status=_status_of(_run_row(row)),
         file_name=ContractSummaryRepository.display_name(record),
-        has_text=bool(fingerprint),
+        has_text=bool(fingerprint)
+        and not ContractSummaryRepository.extraction_unfinished(version.id),
     )
 
 

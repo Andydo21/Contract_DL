@@ -199,6 +199,7 @@ class ClauseGateTests(LegalBase):
     def test_upload_form_marks_only_when_asked(self):
         from contract.contracts.services.contract_operations_service import create_contract
 
+        self.user.is_superuser = True  # only an administrator uploads a law
         for code, kind, expected in (
             ("UP-1", "legal", True),
             ("UP-2", "contract", False),

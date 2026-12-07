@@ -1,17 +1,17 @@
 """Find contract clauses and parties with the models, without text patterns.
 
 A clause runs from one model-detected clause number to the next one. GLiNER relex
-reads clause numbers and party names in any language. A party's Bên A/B role
-comes from the role word the document writes beside its name; GLiNER2 links
-them only when that reading is ambiguous. A document without role words, such as
-Seller and Buyer, keeps its parties unresolved instead of inventing A and B.
+reads clause numbers and party names in any language. GLiNER2 links each party
+to Bên A or B from its context; anything but one A and one B stays unresolved.
+A stand-in such as "Bên A" later in the text finds its party through the
+refers_to the LLM review gives it (entity_review_service).
 """
 
 import collections
 import contextlib
 import re
 
-SCHEMA = "contract-clauses-v6"
+SCHEMA = "contract-clauses-v7"
 CLAUSE_LABEL = "clause number"
 PARTY_LABEL = "contracting party"
 # Offered so GLiNER does not report the words "Bên A" themselves as a party.
@@ -28,18 +28,15 @@ PARTY_CONFIDENCE = 0.7
 ROLE_CONTEXT_BEFORE = 60
 ROLE_CONTEXT_AFTER = 40
 MIN_CLAUSES = 2
-ROLE_MARKER = re.compile(
-    r"\b(?i:bên|ben|party|partie|parte|partei|сторона)\s+([ABАБ])\b"
-    r"|(甲|乙)方?(?![\u4e00-\u9fff])|(?<![가-힣])(갑|을)(?![가-힣])"
-)
-ROLE_BY_WORD = {"A": "A", "А": "A", "甲": "A", "갑": "A", "B": "B", "Б": "B", "乙": "B", "을": "B"}
 OPENING_CHARS = 1500
 PARTY_SEARCH_CHARS = 6000
 ROMAN_NUMBER = re.compile(r"\b(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})\b")
 ROMAN_VALUES = dict(i=1, v=5, x=10, l=50, c=100)
 HAN_NUMBER = re.compile("[一二三四五六七八九十百]+")
 HAN_DIGITS = {digit: value for value, digit in enumerate("一二三四五六七八九", 1)}
-EXCLUDED_LAYOUTS = {"page_header", "page_footer"}
+# Footnotes number their notes 1, 2, 3 too: in a Quảng Ninh apartment contract they were taken for clauses in place of
+# Điều 1-3, which Surya laid out as titles. Surya's footnote layout keeps them out of the clause text.
+EXCLUDED_LAYOUTS = {"page_header", "page_footer", "footnote"}
 PREAMBLE_TITLE = "Thông tin các bên"
 
 
@@ -100,72 +97,20 @@ def find_parties(text, network):
     return sorted(best.values(), key=lambda party: party["start"])
 
 
-def _marker_for(party, markers, peers):
-    """Within one scope a document writes either 'Bên A: X' or 'X (Bên A)', not both."""
-    if markers[0][0] > peers[0]["start"]:
-        return next((role for start, _, role in markers if start >= party["end"]), None)
-    return next((role for _, end, role in reversed(markers) if end <= party["start"]), None)
-
-
-def read_role_markers(text, parties):
-    """Give each party the role word on its own line, else the nearest one in reading order."""
-    markers = [
-        (match.start(), match.end(), ROLE_BY_WORD[match.group(match.lastindex)])
-        for match in ROLE_MARKER.finditer(text)
-    ]
-    markers = [m for m in markers if not any(p["start"] <= m[0] < p["end"] for p in parties)]
-    on_own_line = {}
-    for index, party in enumerate(parties):
-        first = text.rfind("\n", 0, party["start"]) + 1
-        last = text.find("\n", party["end"])
-        last = len(text) if last < 0 else last
-        nearby = [m for m in markers if first <= m[0] < last]
-        peers = [p for p in parties if first <= p["start"] < last]
-        party["role"] = (
-            _marker_for(party, nearby or markers, peers if nearby else parties) if markers else None
-        )
-        on_own_line[index] = bool(nearby)
-    # A representative named under 'Bên A: X' must not take the role from X itself.
-    for role in "AB":
-        direct = [i for i, p in enumerate(parties) if p["role"] == role and on_own_line[i]]
-        if len(direct) == 1:
-            for index, party in enumerate(parties):
-                if party["role"] == role and index != direct[0]:
-                    party["role"] = None
-    return {role for _, _, role in markers}
-
-
 def party_index(name, parties):
-    """The party a name stands for: its own name, or its role word such as 'Bên A'."""
+    """The party a name stands for: the same name as one of them, else None."""
     from .gliner_identity_classifier import identity_name_key
 
-    wanted = identity_name_key(name)
-    same = [i for i, party in enumerate(parties) if identity_name_key(party["name"]) == wanted]
-    if same:
-        return same[0]
-    marker = ROLE_MARKER.fullmatch(name.strip())
-    if marker:
-        holders = [
-            i
-            for i, party in enumerate(parties)
-            if party.get("role") == ROLE_BY_WORD[marker.group(marker.lastindex)]
-        ]
-        if len(holders) == 1:
-            return holders[0]
-    return None
+    wanted = identity_name_key(name or "")
+    return next(
+        (i for i, party in enumerate(parties) if identity_name_key(party["name"]) == wanted), None
+    )
 
 
 def link_roles(text, parties, predictor=None):
-    """Read written role words first; GLiNER2 links them only when that reading is ambiguous."""
+    """GLiNER2 reads each party's context and links it to Bên A or B."""
     from .gliner_identity_classifier import run_with_classifier
 
-    written = read_role_markers(text, parties)
-    if collections.Counter(p["role"] for p in parties if p["role"]) == {"A": 1, "B": 1}:
-        return parties
-    if written != {"A", "B"}:
-        for party in parties:
-            party["role"] = None
-        return parties
     if predictor is None:
         from . import gliner_entity_service as entity_service
 
@@ -223,6 +168,8 @@ def infer_contract_clauses(text, units=None, predictor=None, network=None):
         )
         opening = opening[:PARTY_SEARCH_CHARS]
         parties = find_parties(opening, network)
+    if owned:
+        del network
     parties = link_roles(opening, parties, predictor) if parties else parties
     return dict(
         schema=SCHEMA,
@@ -438,6 +385,32 @@ def attach_clause_headings(tree, clauses):
         if leaf["chunk_id"] in owner:
             path.append(owner[leaf["chunk_id"]])
         leaf["heading_path"] = path
+
+
+# Only names link clauses: a value ("50%", "30 ngày") or a place ("Việt Nam") alone in two clauses is not one thing.
+# A name in most clauses ("Hợp Đồng", "Bên Bán") would tie every clause to every other. Contractner adds dates,
+# addresses and numbers (gliner_entity_service.CONTRACTNER_LABELS): values too. What a value is for is the role the
+# LLM review gives it (entity_review_service), shown beside it.
+VALUE_LABELS = {"số tiền", "tỉ lệ phần trăm", "thời hạn", "ngày tháng", "địa chỉ", "mã số hoặc liên lạc", "tên địa danh"}
+
+
+def mark_common_names(tree):
+    """A mention links clauses when it is a name (not a value or place), has a letter, and stands in at most half
+    of the clauses.
+    shortcut: the half is set by hand; measure it on questions about contracts before tuning it."""
+    entities = (tree.get("knowledge_graph") or {}).get("entities", [])
+    clauses = (tree.get("contract_clauses") or {}).get("clauses") or []
+    owner = {source: index for index, clause in enumerate(clauses) for source in clause.get("source_ids", [])}
+    # The key contract_data_repository.clause_links groups mentions by.
+    key = lambda e: e.get("canonical_key") or " ".join(str(e.get("name", "")).split()).casefold()
+    spread = {}
+    for entity in entities:
+        if entity.get("source_id") in owner:
+            spread.setdefault(key(entity), set()).add(owner[entity["source_id"]])
+    for entity in entities:
+        named = entity.get("label") not in VALUE_LABELS and any(c.isalpha() for c in str(entity.get("name", "")))
+        everywhere = len(spread.get(key(entity), ())) > len(clauses) / 2
+        entity["common_name"] = not named or everywhere
 
 
 def prepare_contract_clauses(tree, version, requester=None):

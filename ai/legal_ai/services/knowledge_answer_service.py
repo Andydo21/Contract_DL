@@ -781,6 +781,8 @@ def answer_source_pods(sources, graph, *, include_spatial=False):
             link["meaning"] = edge.get(
                 "meaning", "bbox_position_only_not_reading_order_ownership_or_explanation"
             )
+        if edge["type"] == "SAME_AS_UNCERTAIN":
+            link["meaning"] = "possible_same_entity_not_verified_never_move_a_fact_on_this_edge_alone"
         if semantic:
             # Two entities may share the same passage. Keep the actual directed
             # proposition rather than dropping it or claiming the passages differ.
@@ -1444,6 +1446,9 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=""):
         'if the mention names a different item (e.g. "Figure 1 parts 2 & 3" vs "Fig. 3"), ignore the edge.',
         "REFERENCES_UNCERTAIN": "Source may point to the target (matched by wording or similarity, no shared number); "
         "not verified, may be wrong; do not rely on it unless the passages themselves agree.",
+        "SAME_AS_UNCERTAIN": "The two entity names look alike (spelling, accents, abbreviation) and may name the same "
+        "thing, but this was not verified. Treat them as different unless the passages that mention them show they "
+        "are the same; never move a fact from one to the other on this edge alone.",
         "DEFINES": "Source proposes a definition of the target.",
         "OBLIGATES": "Proposed obligation; preserve its subject, polarity, modality and conditions.",
         "DEPENDS_ON": "Proposed dependency from source to target.",
@@ -1660,6 +1665,8 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=""):
                 )
             elif edge.get("type") == "REFERENCES_UNCERTAIN":
                 item.update(role="candidate", meaning="possible_reference_not_verified")
+            elif edge.get("type") == "SAME_AS_UNCERTAIN":
+                item.update(role="candidate", meaning="possible_same_entity_not_verified")
             elif edge.get("predicate") == "caption_candidate":
                 item.update(
                     role="candidate", meaning="possible_caption_not_verified_visual_description"

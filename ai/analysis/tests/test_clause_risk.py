@@ -563,3 +563,26 @@ class LawAttributionTests(SimpleTestCase):
         self.assertEqual(
             (found["legal"], found["laws"], found["law_ids"]), (False, [laws[3]], ["L4"])
         )
+
+
+class GraphContextTests(SimpleTestCase):
+    """As in MultiModelAndExtract, the search's graph context reaches the clause whose provision it was expanded from."""
+
+    def test_context_goes_to_the_clause_whose_provision_it_was_expanded_from(self):
+        clauses = [dict(id=1, title="Điều 1", content="Phạt vi phạm 20%."), dict(id=2, title="Điều 2", content="Giao hàng.")]
+        questions = [risk.plain(f"{c['title']}. {c['content']}")[:600] for c in clauses]
+
+        def source(evidence, chunk, query=None, **extra):
+            ranks = [dict(query=1 + questions.index(query), rank=1)] if query else []
+            return dict(evidence_id=evidence, chunk_id=chunk, version_id=9, text=evidence, retrieval_ranks=ranks, **extra)
+
+        results = [
+            source("Điều 301", "a", questions[0]),
+            source("Điều 34", "b", questions[1]),
+            source("Khoản 2 Điều 301", "a2", expansion_reason="section_context", expanded_from="a"),
+            source("Điều 302", "c", expansion_reason="neo4j_source_relation", expanded_from="a"),
+        ]
+        laws = risk.retrieve_batch(clauses, "HĐ mua bán", lambda q, p: dict(results=results))
+        self.assertEqual([l["source_id"] for l in laws[1]], ["Điều 301", "Khoản 2 Điều 301", "Điều 302"])
+        self.assertEqual([l["source_id"] for l in laws[2]], ["Điều 34"])
+        self.assertEqual((laws[1][1]["context_of"], laws[1][2]["context_reason"]), (1, "neo4j_source_relation"))

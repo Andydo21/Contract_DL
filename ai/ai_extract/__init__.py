@@ -6,6 +6,7 @@ SEMANTIC_RELATIONS = {
     for name in (
         "references",
         "references_uncertain",
+        "same_as_uncertain",
         "defines",
         "obligates",
         "depends_on",
@@ -15,6 +16,7 @@ SEMANTIC_RELATIONS = {
         "has_amount",
         "has_deadline",
         "pays_to",
+        "operates_in",
     )
 }
 SEMANTIC_EDGE_TYPES = tuple(SEMANTIC_RELATIONS.values())

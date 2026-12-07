@@ -27,6 +27,7 @@ class CrudHardeningTests(TestCase):
         users = get_user_model().objects
         self.company, self.other = Company.objects.create(company_name='A'), Company.objects.create(company_name='B')
         self.manager = users.create_user('m_a', password='x', company=self.company, role=role)
+        self.admin = users.create_user('a_a', password='x', company=self.company, role=Role.objects.get_or_create(role_name='ADMIN')[0])
         self.other_manager = users.create_user('m_b', password='x', company=self.other, role=role)
         self.client.force_login(self.manager)
 
@@ -80,11 +81,26 @@ class CrudHardeningTests(TestCase):
 
     def test_a_law_is_not_anchored_and_a_ledger_failure_keeps_the_upload(self):
         from contract.contracts.models import ContractLedgerOperation
+        self.client.force_login(self.admin)
         self.assertEqual(self.create('LAW-1', raw_content='Điều 1', document_kind='legal').status_code, 200)
         with patch('blockchain.ledger.services.ledger_service.prepare', side_effect=RuntimeError('ledger')),                 self.assertLogs('contract.contracts.services.contract_operations_service', 'ERROR'):
             self.assertEqual(self.create('L-2', raw_content='Điều 1').status_code, 200)
         self.assertTrue(Contract.objects.filter(contract_code='L-2').exists())
         self.assertFalse(ContractLedgerOperation.objects.exists())
+
+    def test_only_an_administrator_manages_laws_and_the_contract_list_leaves_them_out(self):
+        self.assertEqual(self.create('LAW-2', raw_content='Điều 1', document_kind='legal').status_code, 403)
+        self.assertFalse(Contract.objects.filter(contract_code='LAW-2').exists())
+        self.client.force_login(self.admin)
+        law = self.create('LAW-2', raw_content='Điều 1', document_kind='legal').json()['contract_id']
+        self.create('HD-2', raw_content='Điều 1')
+        for user in (self.admin, self.manager):
+            self.client.force_login(user)
+            self.assertEqual([c['contract_code'] for c in self.client.get('/api/contracts/').json()], ['HD-2'])
+        self.assertEqual(self.client.post(f'/api/contracts/{law}/versions/', {'raw_content': 'Điều 2'}).status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/contracts/{law}/').status_code, 403)
+        self.client.force_login(self.admin)
+        self.assertEqual(self.client.delete(f'/api/contracts/{law}/').status_code, 200)
 
     def test_the_upload_hash_is_recorded_on_the_version(self):
         import hashlib

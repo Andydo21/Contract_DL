@@ -100,7 +100,7 @@ def users_list(data, user=None):
         users = [u for u in users if u.company_id == user.company_id]
     data = []
     for u in users:
-        data.append({'id': u.id, 'username': u.username, 'email': u.email, 'company_name': u.company.company_name if u.company else 'N/A', 'role_name': u.role.role_name if u.role else 'N/A', 'status': u.status, 'tx_hash': u.tx_hash, 'block_number': u.block_number, 'block_hash': u.block_hash})
+        data.append({'id': u.id, 'username': u.username, 'email': u.email, 'company_name': u.company.company_name if u.company else 'N/A', 'role_name': u.role.role_name if u.role else 'N/A', 'status': u.status, 'tx_hash': u.sign_tx, 'block_number': u.sign_block, 'block_hash': u.block_hash})
     return ServiceResult(data)
 
 def roles_list(data):

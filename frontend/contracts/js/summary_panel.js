@@ -395,11 +395,13 @@
         render() {
             const {loading, saved, result, working, error, changes, citation, confirming, exporting} = this.state;
             const status = saved && saved.status;
-            const running = !!(status && IN_PROGRESS.has(status.state));
+            const running = !!(status && status.state === 'running');
+            // Only waiting for the worker: the person may still start it now, with the model chosen in the sidebar.
+            const queued = !!(status && status.state === 'queued') && !working;
             const text = result ? result.summary : saved && saved.summary;
             const failed = !!(status && status.state === 'failed') && !working;
             const [label, tone] = working ? [this.progressLabel(), 'busy']
-                : running ? AUTO[status.state]
+                : running || queued ? AUTO[status.state]
                 : loading ? ['Đang tải…', 'busy']
                 : saved && saved.stale ? [saved.auto_refresh ? 'Text đã đổi, chờ cập nhật' : 'Text đã đổi', saved.auto_refresh ? 'busy' : '']
                 : failed && !text ? AUTO.failed
@@ -423,6 +425,7 @@
             if (loading) body.push(el('p', {class: 'sp-empty'}, 'Đang tải bản tóm tắt…'));
             else if (text) body.push(this.textWithCitations(text));
             else if (running || working) body.push(el('p', {class: 'sp-empty'}, 'Hệ thống đang đọc file và tóm tắt. Trang sẽ tự cập nhật khi xong.'));
+            else if (queued) body.push(el('p', {class: 'sp-empty'}, 'Đang chờ đến lượt, chưa bắt đầu tóm tắt. Nếu chờ lâu, có thể máy chủ Qwen chưa bật: chọn Gemini ở thanh bên trái rồi bấm “Tóm tắt ngay”.'));
             else if (saved && !saved.preliminary) body.push(el('p', {class: 'sp-empty'}, saved.has_text || saved.file_name
                 ? 'Chưa có bản tóm tắt cho phiên bản này.' : 'Phiên bản này chưa có text hay file để tóm tắt.'));
             else if (saved && saved.preliminary && !running && !working) {

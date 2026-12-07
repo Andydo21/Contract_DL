@@ -50,7 +50,7 @@ def admin_stats(query):
                            'company_id': u.company_id, 'company_name': u.company.company_name if u.company else 'N/A',
                            'role_id': u.role_id, 'role_name': u.role.role_name if u.role else 'Staff',
                            'status': u.status, 'is_active': u.is_active, 'is_staff': u.is_staff,
-                           'is_superuser': u.is_superuser, 'block_number': u.block_number, 'tx_hash': u.tx_hash})
+                           'is_superuser': u.is_superuser, 'block_number': u.sign_block, 'tx_hash': u.sign_tx})
     return ServiceResult({'stats': {'total_users': total_users, 'total_companies': total_companies, 'total_contracts': total_contracts}, 'health': health_results, 'logs': logs_data, 'logs_pagination': {'page': page, 'total_logs': total_logs, 'limit': limit, 'total_pages': (total_logs + limit - 1) // limit if total_logs > 0 else 1}, 'users': users_data, 'skip_ocr': _os.environ.get('SKIP_OCR', 'False').lower() in ('true', '1', 'yes')})
 
 def admin_export_logs_rows(query):
@@ -166,7 +166,7 @@ def admin_retry_user(user_id, user, data, authorization_headers):
         target = data_repository.get_user_for_admin_delete_user(user_id)
         if not user.is_superuser and target.company_id != user.company_id:
             raise User.DoesNotExist  # another company's account: answered as not found
-        user = target
+        approver, user = user, target
         if not user.company or not user.role:
             return ServiceResult({'error': 'User missing company or role'}, status=400)
         # Issue the certificate the registration could not get from the blockchain service.
@@ -175,9 +175,14 @@ def admin_retry_user(user_id, user, data, authorization_headers):
             certificate = issue_certificate(user, user.company, user.role)
         except LedgerBookError as e:
             return ServiceResult({'error': f'Blockchain service: {str(e)}'}, status=502)
-        user.is_active = user.is_active or user.status == 'PENDING'  # a self-registered manager waiting for approval
+        waited = not user.is_active and user.status == 'PENDING'  # a self-registered manager waiting for approval
+        user.is_active = user.is_active or waited
         user.status = 'ACTIVE'
         data_repository.save_user_for_admin_retry_user(user)
+        if waited:  # approving the account approves the key made at sign-up
+            from blockchain.ledger.services.ledger_operations_service import credential_action
+            for key_id in data_repository.waiting_keys_for_admin_retry_user(user):
+                credential_action(key_id, approver, {'action': 'approve'})
         return ServiceResult({'status': 'success', 'user_id': user.id, 'certificate_serial': certificate.get('serial_number')})
     except User.DoesNotExist:
         return ServiceResult({'error': 'User not found'}, status=404)

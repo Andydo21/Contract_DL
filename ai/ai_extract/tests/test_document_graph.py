@@ -567,6 +567,26 @@ class DocumentGraphTests(SimpleTestCase):
         self.assertEqual(context["state"], "ready")
         self.assertTrue(any(n["kind"] == "entity" for n in context["nodes"]))
 
+    def test_uncertain_look_alike_names_get_a_candidate_edge(self):
+        run, tree = fixture()
+        names = ("Uỷ ban nhân dân", "Ủy ban nhân dân")
+        tree["knowledge_graph"] = dict(
+            entities=[
+                dict(key=k, name=n, origin="gliner_source_span", source_ids=["u1"])
+                for k, n in zip("ab", names)
+            ],
+            relations=[],
+        )
+        row = dict(names=list(names), keys=["a", "b"], rerank=9.5, gliner2="same")
+        tree["identity_resolution"] = dict(look_alike=[dict(row, decision="uncertain")])
+        _, _, edges = graph.projection(run, tree)
+        edge = next(e for e in edges if e["type"] == "SAME_AS_UNCERTAIN")
+        self.assertEqual(edge["review_status"], "candidate")
+        self.assertEqual(edge["rerank_logit"], 9.5)
+        tree["identity_resolution"] = dict(look_alike=[dict(row, decision="different")])
+        _, _, edges = graph.projection(run, tree)
+        self.assertFalse(any(e["type"] == "SAME_AS_UNCERTAIN" for e in edges))
+
     def test_projection_preserves_source_provenance_and_model_origin(self):
         run, tree = fixture()
         tree["knowledge_graph"] = graph.infer_relations(
