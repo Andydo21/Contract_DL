@@ -789,21 +789,15 @@ class GLiNEREntityTests(SimpleTestCase):
         v25 = Mock(device="cuda:0")
         # 2.5 reads both blocks joined; its spans go back to their own block, and one across the join is dropped.
         joined = text + "\nBên B"
+        at = text.index("16/4/2022")
         v25.extract_entities_long.return_value = dict(entities={
             "tên hợp đồng": [span(0, 29, 0.8)],
+            "ngày tháng": [span(at, at + 9, 0.7)],
             "tên công ty": [dict(start=48, end=53, text="Bên B", confidence=0.9), dict(start=40, end=53, text=joined[40:53], confidence=0.9)],
         })
-        # Contractner fills what 2.5 left: the date is kept, its title over 2.5's title is not.
-        at = text.index("16/4/2022")
-        contractner = [dict(start=0, end=8, label="tên hợp đồng", score=0.95), dict(start=at, end=at + 9, label="ngày tháng", score=0.9)]
-        with patch(
-            "ai.ai_extract.services.gliner_entity_service.read_with_contractner", return_value=contractner
-        ) as read:
-            result = infer_entities(
-                [dict(id="u", text=text), dict(id="v", text="Bên B")], ContractSpans(v25), contract=True
-            )
+        result = infer_entities([dict(id="u", text=text), dict(id="v", text="Bên B")], ContractSpans(v25), contract=True)
         self.assertEqual(v25.extract_entities_long.call_args.args[0], joined + "\n")
-        self.assertEqual(read.call_args.args[0], joined + "\n")
+        self.assertIn("ngày tháng", v25.extract_entities_long.call_args.args[1])
         self.assertEqual(
             [(e["source_id"], e["name"], e["label"]) for e in result["entities"]],
             [("u", "HỢP ĐỒNG MUA BÁN PHẦN VỐN GÓP", "tên hợp đồng"), ("u", "16/4/2022", "ngày tháng"), ("v", "Bên B", "tên công ty")],

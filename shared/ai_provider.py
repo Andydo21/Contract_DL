@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 COOKIE = "ai_provider"
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/openai"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
+# Answers when the model above is overloaded (HTTP 503 for every key, 2026-12-07); override with GEMINI_FALLBACK_MODEL.
+DEFAULT_GEMINI_FALLBACK = "gemini-3.5-flash-lite"
 # How long a key is set aside, in seconds: over its per-minute limit, or expired / out of its daily quota.
 MINUTE_PAUSE, LONG_PAUSE = 60, 3600
 # A request waits this long in total for a key over its per-minute limit before it fails.
@@ -46,6 +48,10 @@ def keys():
 
 def gemini_model():
     return os.environ.get("GEMINI_MODEL_ID") or DEFAULT_GEMINI_MODEL
+
+
+def gemini_fallback():
+    return os.environ.get("GEMINI_FALLBACK_MODEL") or DEFAULT_GEMINI_FALLBACK
 
 
 def current():
@@ -94,14 +100,15 @@ def _pause(response):
             return LONG_PAUSE
         told = re.search(r'"retryDelay":\s*"(\d+)', response.text)
         return int(told.group(1)) + 1 if told else MINUTE_PAUSE
-    if response.status_code in (401, 403):
+    if response.status_code in (401, 402, 403):  # 402: the prepaid credit of a paid key is used up
         return LONG_PAUSE
     # An invalid or expired key is answered with 400, like a bad request, and only the message tells them apart.
     return LONG_PAUSE if response.status_code == 400 and "api key" in response.text.lower() else 0
 
 
 def post_gemini(body, timeout):
-    """POST a chat request with the first usable key, moving on to the next when one is refused."""
+    """POST a chat request with the first usable key, moving on to the next when one is refused, and to the
+    fallback model when the asked one is overloaded."""
     configured = keys()
     give_up = time.monotonic() + MAX_WAIT
     while configured:
@@ -120,6 +127,12 @@ def post_gemini(body, timeout):
             timeout=timeout,
         )
         pause = _pause(response)
+        # 503 is the model overloaded, whatever the key: ask its lighter sibling instead.
+        if response.status_code == 503 and body.get("model") != gemini_fallback():
+            logger.warning("Gemini model %s overloaded (HTTP 503), asking %s", body.get("model"), gemini_fallback())
+            body = dict(body, model=gemini_fallback())
+            body.pop("reasoning_effort", None)  # the lite model answers 400 to it
+            continue
         if not pause:
             return response
         with _lock:

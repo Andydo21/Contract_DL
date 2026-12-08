@@ -1160,7 +1160,7 @@ class LiveGraphTests(SimpleTestCase):
                 )
                 self.assertTrue(all(n.get("page_number") in (None, 1) for n in page_graph["nodes"]))
                 self.assertNotIn("RELATED", {e["type"] for e in page_graph["edges"]})
-                focused_key = scope["key"] + ":node:section"
+                focused_key = scope["key"] + ":node:u1"
                 focused = repository.visualization(
                     scope, ["CONTAINS", "HAS_EVIDENCE"], page=1, focus=focused_key
                 )

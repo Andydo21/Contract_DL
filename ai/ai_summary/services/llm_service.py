@@ -71,11 +71,11 @@ def is_dedicated():
     return endpoint()[1]
 
 
-def is_connected():
+def is_connected(model=None):
     if current() == 'gemini':
         return True
-    url = base_url()
-    return bool(url) and _serves(url, model_id())
+    url = endpoint(model)[0]
+    return bool(url) and _serves(url, model or model_id())
 
 
 def _parse(content):

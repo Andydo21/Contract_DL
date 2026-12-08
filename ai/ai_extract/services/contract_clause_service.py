@@ -170,7 +170,8 @@ def infer_contract_clauses(text, units=None, predictor=None, network=None):
         parties = find_parties(opening, network)
     if owned:
         del network
-    parties = link_roles(opening, parties, predictor) if parties else parties
+    if parties:
+        parties = link_roles(opening, parties, predictor)
     return dict(
         schema=SCHEMA,
         model=entity_service.RELEX_MODEL_ID,
@@ -388,15 +389,16 @@ def attach_clause_headings(tree, clauses):
 
 
 # Only names link clauses: a value ("50%", "30 ngày") or a place ("Việt Nam") alone in two clauses is not one thing.
-# A name in most clauses ("Hợp Đồng", "Bên Bán") would tie every clause to every other. Contractner adds dates,
-# addresses and numbers (gliner_entity_service.CONTRACTNER_LABELS): values too. What a value is for is the role the
+# A name in most clauses ("Hợp Đồng", "Bên Bán") would tie every clause to every other. gliner2.5 also reads dates,
+# addresses and numbers: values too. What a value is for is the role the
 # LLM review gives it (entity_review_service), shown beside it.
 VALUE_LABELS = {"số tiền", "tỉ lệ phần trăm", "thời hạn", "ngày tháng", "địa chỉ", "mã số hoặc liên lạc", "tên địa danh"}
 
 
 def mark_common_names(tree):
-    """A mention links clauses when it is a name (not a value or place), has a letter, and stands in at most half
-    of the clauses.
+    """A mention links clauses when the LLM review kept it as one concrete thing (an account number, an amount, a
+    date too), or, unreviewed, when it is a name (not a value or place) with a letter; and in both cases when it
+    stands in at most half of the clauses.
     shortcut: the half is set by hand; measure it on questions about contracts before tuning it."""
     entities = (tree.get("knowledge_graph") or {}).get("entities", [])
     clauses = (tree.get("contract_clauses") or {}).get("clauses") or []
@@ -408,7 +410,9 @@ def mark_common_names(tree):
         if entity.get("source_id") in owner:
             spread.setdefault(key(entity), set()).add(owner[entity["source_id"]])
     for entity in entities:
-        named = entity.get("label") not in VALUE_LABELS and any(c.isalpha() for c in str(entity.get("name", "")))
+        named = entity.get("reviewed") or (
+            entity.get("label") not in VALUE_LABELS and any(c.isalpha() for c in str(entity.get("name", "")))
+        )
         everywhere = len(spread.get(key(entity), ())) > len(clauses) / 2
         entity["common_name"] = not named or everywhere
 

@@ -38,7 +38,7 @@ ENTITY_DETECTION_LABELS = [
     "họ, tên, giới tính hoặc đặc điểm của một người",
     "số điều, khoản, điểm hoặc ngày tháng",
 ]
-CONTRACT_ENTITY_SCHEMA = "gliner-source-entities-only-contract-v30-review-by-llm"  # v30: context and party facts come from the LLM review
+CONTRACT_ENTITY_SCHEMA = "source-entities-only-contract-v36-gliner"
 # Contracts are read by gliner2.5-multi-v1 (boundary model, any span length) with these short labels and no decoys.
 # On the VMoot contract 2.5 returned whole phrases
 # GLiNER2 could not (HỢP ĐỒNG MUA BÁN PHẦN VỐN GÓP, Thành phố Hồ Chí Minh, Thư chào mời đầu tư) and every percentage
@@ -72,14 +72,19 @@ CONTRACT_GLINER25_LABELS = {
     "tên giấy tờ": "tên cụ thể của một quyết định, thông báo, biên bản, chứng thư bảo lãnh, phụ lục hay giấy chứng nhận, ví dụ Quyết định số 120/QĐ-UBND, Chứng thư bảo lãnh, Phụ lục 01, Giấy chứng nhận đăng ký doanh nghiệp số 0101234567",
     "thuật ngữ định nghĩa": "thuật ngữ viết hoa được hợp đồng định nghĩa trong ngoặc để gọi tắt xuyên suốt các điều khoản, ví dụ Giá Bán, Tài Sản Thuê, Khoản Đặt Cọc, Thời Hạn Đầu Tư, Purchase Price, the Trust",
     "tên tòa nhà hoặc dự án": "tên riêng của một tòa nhà, khu công nghiệp hay dự án cụ thể, ví dụ Tòa nhà Landmark 81, Khu công nghiệp Bắc Thăng Long, Dự án Khu đô thị Nam An Khánh",
+    "tài sản hoặc hàng hóa": "tài sản, bất động sản, hàng hóa, dịch vụ hoặc phần vốn cụ thể là đối tượng của hợp đồng, ví dụ 100 tấn thép cuộn cán nóng, Căn hộ số 05 tầng 12, 90% cổ phần của Công ty X",
+    # Read by Contractner until v32; one model now finds every mention.
+    "ngày tháng": "một ngày cụ thể có ngày, tháng hoặc năm, ví dụ 05/01/2021, ngày 12 tháng 3 năm 2019, March 3, 2018",
+    "địa chỉ": "địa chỉ cụ thể có số nhà hoặc tên đường, ví dụ Số 25 Lý Thường Kiệt, Phường Tràng Tiền, Quận Hoàn Kiếm, 500 Main Street, Suite 200",
+    "mã số hoặc liên lạc": "mã số doanh nghiệp, số giấy tờ tùy thân, số tài khoản, số điện thoại hay email, ví dụ 0312345678, 001085012345, 024 3825 1234, info@abc.vn",
 }
 CONTRACT_BLOCKS_PER_READ = 8
+CONTRACT_ENTITY_THRESHOLD = 0.5
 CONTRACT_CHUNK_WORDS = 384
 # The labels whose spans are kept (validate_mentions); a decoy's spans are dropped.
 ENTITY_LABELS = dict.fromkeys(
     ENTITY_DETECTION_LABELS[:-4]
-    + list(CONTRACT_GLINER25_LABELS)
-    + ["ngày tháng", "địa chỉ", "mã số hoặc liên lạc"],  # Contractner's labels gliner2.5 lacks (CONTRACTNER_LABELS)
+    + list(CONTRACT_GLINER25_LABELS),
     "ENTITY",
 )
 
@@ -239,55 +244,9 @@ class Gliner2Spans:
         return results
 
 
-# agilelab-org/Contractner: GLiNER multi v2.1 fine-tuned on SEC contracts (Apache-2.0). Asked with its own training
-# labels, as its card advises, and its readings put under this pipeline's labels. On CUAD's lawyer answers for 9
-# contracts it found 8/9 titles and agreement dates where gliner2.5 found none, and gliner2.5 found more parties
-# (50/53 to 43/53); on Vietnamese it found no company name (scratch/contractner-probe/probe2.out). So it only fills
-# what gliner2.5 did not read. Left out: Parties and Role (gliner2.5 reads them), Shares (read "Jupiter LLC"), Ratio,
-# and Regulation (read clause numbers "Điều 5", "Section 6.2.6", which relex links as references).
-CONTRACTNER_PATH = "runtime/models/contractner"
-CONTRACTNER_THRESHOLD = 0.8  # the card advises 0.8-0.9
-CONTRACTNER_LABELS = {
-    "Title": "tên hợp đồng",
-    "EffectiveDate": "ngày tháng",
-    "TerminationDate": "ngày tháng",
-    "RenewalTerm": "thời hạn",
-    "Address": "địa chỉ",
-    "PII_Ref": "mã số hoặc liên lạc",
-    "Price": "số tiền",
-    "Principal": "số tiền",
-    "Salary": "số tiền",
-    "Rent": "số tiền",
-    "Percentage": "tỉ lệ phần trăm",
-    "Court": "tên cơ quan hoặc tổ chức",
-    "Act": "tên luật hoặc nghị định",
-}
-_contractner = None
-
-
-def read_with_contractner(text):
-    """Contractner's mentions in text under this pipeline's labels, surest first, read in windows its 384 tokens hold.
-    shortcut: runs on the CPU (the card: about 0.26 s per 1,000 characters) so the 4 GB GPU keeps gliner2.5 alone;
-    move it to the GPU if long contracts get too slow."""
-    global _contractner
-    if _contractner is None:
-        from gliner import GLiNER
-
-        _contractner = GLiNER.from_pretrained(
-            os.getenv("CONTRACTNER_MODEL_PATH", CONTRACTNER_PATH), local_files_only=True, map_location="cpu"
-        ).eval()
-    found = {}
-    for offset, part in text_windows(text):
-        for e in _contractner.predict_entities(part, list(CONTRACTNER_LABELS), threshold=CONTRACTNER_THRESHOLD):
-            key = (offset + e["start"], offset + e["end"])
-            if key not in found or e["score"] > found[key]["score"]:
-                found[key] = dict(start=key[0], end=key[1], label=CONTRACTNER_LABELS[e["label"]], score=float(e["score"]))
-    return sorted(found.values(), key=lambda f: -f["score"])
-
-
 class ContractSpans:
-    """Contract NER by gliner2.5 with its own labels and overlap policy, then Contractner's mentions where gliner2.5
-    read nothing (dates, titles, addresses, numbers); overlaps across windows are settled by flat_source_entities."""
+    """Contract NER by gliner2.5 with its own labels and overlap policy; overlaps across windows are settled by
+    flat_source_entities."""
 
     batch = CONTRACT_BLOCKS_PER_READ
 
@@ -315,11 +274,6 @@ class ContractSpans:
                 a, b = s["start"] - starts[i], s["end"] - starts[i]
                 if b <= len(texts[i]):  # a span across two blocks has no single source
                     results[i].append(dict(start=a, end=b, text=texts[i][a:b], label=label, score=float(s["confidence"])))
-        for s in read_with_contractner(joined):
-            i = bisect_right(starts, s["start"]) - 1
-            a, b = s["start"] - starts[i], s["end"] - starts[i]
-            if b <= len(texts[i]) and not any(a < k["end"] and k["start"] < b for k in results[i]):
-                results[i].append(dict(start=a, end=b, text=texts[i][a:b], label=s["label"], score=s["score"]))
         return [sorted(spans, key=lambda s: s["start"]) for spans in results]
 
 
@@ -454,7 +408,7 @@ def complete_cut_names(items, texts):
 
 def infer_entities(units, predictor=None, *, contract=False):
     started = time.perf_counter()
-    threshold = float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5"))
+    threshold = CONTRACT_ENTITY_THRESHOLD if contract else float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5"))
     if not 0 <= threshold <= 1:
         raise ValueError("Invalid extraction threshold")
     pending = [
@@ -573,10 +527,11 @@ def _request_runtime(route, payload, timeout=600, *, expected_model=MODEL_ID):
 
 def request_entities(units, contract=False):
     result = _request_runtime(
-        "gliner_entities", dict(units=units, contract=contract), timeout=(5, None)
+        "gliner_entities", dict(units=units, contract=contract), timeout=(5, None),
+        expected_model=MODEL_ID,
     )
     if result.get("provider") != "gliner":
-        raise ValueError("Invalid GLiNER provider")
+        raise ValueError("Invalid entity provider")
     if result.get("entity_schema") != (CONTRACT_ENTITY_SCHEMA if contract else ENTITY_SCHEMA):
         raise ValueError("GLiNER runtime is outdated; restart AI Extract to load the entity schema")
     if result.get("extraction_mode") != "entities_only" or result.get("relations") != []:
@@ -1719,7 +1674,8 @@ def extract_graph_entities(tree, request_model=None, contract=False):
                     or item.get("name") != sources[source][start:end]
                     or item.get("entity_type") not in ENTITY_LABELS.values()
                     or not valid_score(
-                        item.get("confidence"), float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5"))
+                        item.get("confidence"),
+                        CONTRACT_ENTITY_THRESHOLD if contract else float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5")),
                     )
                 ):
                     raise ValueError("Ungrounded entity mention")
@@ -1741,7 +1697,7 @@ def extract_graph_entities(tree, request_model=None, contract=False):
                     item,
                     key=key,
                     source_ids=[item["source_id"]],
-                    origin="gliner_source_span",
+                    origin=item.get("origin", "gliner_source_span"),
                     review_status="unreviewed",
                 )
             metrics.append(result.get("metrics", {}))
@@ -1814,7 +1770,8 @@ def extract_graph_entities(tree, request_model=None, contract=False):
 # Layout-grounded reference linker v7 (GLiNER2 label identification + exact
 # label/number matching; numberless mentions become REFERENCES_UNCERTAIN).
 # ---------------------------------------------------------------------------
-LAYOUT_REFERENCE_SCHEMA = "gliner2-identified-entities-linked-v9"  # v9: citations of other works dropped
+LAYOUT_REFERENCE_SCHEMA = "gliner2-identified-entities-linked-v10-mmae"  # aligned with MultiModelAndExtract
+CONTRACT_LAYOUT_REFERENCE_SCHEMA = LAYOUT_REFERENCE_SCHEMA
 REFERENCE_PART_LABELS = [
     "number of a table, figure, equation or section",
     "label of a part or panel inside a figure or table",
@@ -1827,24 +1784,8 @@ REFERENCE_MENTION_LABELS = [
     "reference to an earlier step, instruction or passage",
 ]
 REFERENCE_MENTION_THRESHOLD = 0.4
-# A contract cites its own clauses in Vietnamese ("khoản 7 Điều 1 của Hợp Đồng này"): the English labels scored these
-# 0.35-0.52 on the Quảng Ninh template (3 of 5 under the threshold), this label 0.47-0.85. The generic identifier reads
-# the first number (khoản 7, not Điều 1), so a contract reads the Điều as its own field, and a law's Điều is not linked.
-# The schema's owner field is not used: on the VMoot contract it read "law" for every reference without "của Hợp đồng
-# này" (điều 4.4, mục 5.1, điều 10.8: 0 of 13 kept). A span is dropped only when classify_text calls it an annex (5 of
-# 5 annexes at 0.99+, nothing else) or a law name is found in it at 0.6 (Luật Nhà ở 0.78; "Hợp Đồng này" stays under
-# 0.6). The field still stays in the schema: without it the same spans lost their dieu reading. The Điều is read from
-# dieu, then muc ("mục 4.1" of Điều 4), then a dotted khoan ("điều khoản 10.8"); a bare khoản has no Điều.
-CONTRACT_LAYOUT_REFERENCE_SCHEMA = LAYOUT_REFERENCE_SCHEMA + "-contract-vi-v3"  # v3: dotted parts
-CONTRACT_REFERENCE_LABEL = "dẫn chiếu tới Điều, khoản, điểm của chính hợp đồng này"
-CONTRACT_REFERENCE_IDENTIFIER_SCHEMA = {
-    "reference": [
-        "khoan::str::số khoản",
-        "dieu::str::số Điều",
-        "owner::[contract|annex|law]::str::hợp đồng này, phụ lục, hay luật/nghị định",
-        "muc::str::số mục",
-    ]
-}
+
+
 def extract_json(model, text, structures, threshold):
     """model.extract_json with the legacy aggregate decoder: on gliner2.5 (records enabled) extract_json makes every
     str field required_one, so a reference with no "khoản" still got one invented."""
@@ -1857,12 +1798,6 @@ def extract_json(model, text, structures, threshold):
     return model.extract(text, schema, threshold=threshold)
 
 
-CONTRACT_REFERENCE_KINDS = [
-    "điều, mục hoặc khoản của chính hợp đồng này",
-    "điều của một luật hoặc nghị định",
-    "một phụ lục",
-]
-CONTRACT_REFERENCE_LAW_NAME = "tên một luật, bộ luật hoặc nghị định cụ thể như Luật Đất đai"
 REFERENCE_SELF_LABELS = ["table number", "figure number"]
 SELF_LABEL_LAYOUTS = {"figure_caption", "caption", "table", "figure"}
 KIND_LAYOUTS = {
@@ -1877,16 +1812,6 @@ REFERENCE_IDENTIFIER_SCHEMA = {
         "number::str::the number or code of the item, e.g. 3, 3a, IV, 5.2.3, (4), [12], *1",
     ]
 }
-# A bibliography citation names another publication; linked by number it landed on "VII. ACKNOWLEDGEMENTS" for "[7]"
-# and on "1 Introduction" for "Grezes et al., 2025" (6 of 32 links on 10 arXiv/DENSO documents). GLiNER2 reads the
-# span with its passage and drops it when it calls it a citation.
-REFERENCE_TARGETS = [
-    "points to a table, figure, equation, section, step or footnote of this same document",
-    "cites another publication, paper or book by its number in the reference list or by author and year",
-]
-# Tuned on 16 hand-made spans + 3 papers: citations scored 0.89-0.97 as citations; own references, Vietnamese clause
-# references included ("khoản 7 Điều 1 của Hợp Đồng này" 0.72, "Figure 1" in a real passage 0.74), at most 0.74.
-REFERENCE_CITATION_CONFIDENCE = 0.8
 REFERENCE_DIRECTIONS = {
     "earlier": "points back to something stated before it",
     "later": "points ahead to something that follows",
@@ -1913,14 +1838,12 @@ def layout_reference_policy(contract=False):
     return dict(
         model=model,
         revision=REVISION,
-        schema=CONTRACT_LAYOUT_REFERENCE_SCHEMA if contract else LAYOUT_REFERENCE_SCHEMA,
-        mention_labels=([CONTRACT_REFERENCE_LABEL] if contract else []) + REFERENCE_MENTION_LABELS,
+        schema=LAYOUT_REFERENCE_SCHEMA,
+        mention_labels=REFERENCE_MENTION_LABELS,
         mention_threshold=REFERENCE_MENTION_THRESHOLD,
         self_labels=REFERENCE_SELF_LABELS,
         identifier_schema=REFERENCE_IDENTIFIER_SCHEMA,
-        **(dict(clause_identifier_schema=CONTRACT_REFERENCE_IDENTIFIER_SCHEMA) if contract else {}),
         directions=REFERENCE_DIRECTIONS,
-        targets=REFERENCE_TARGETS,
         part_labels=REFERENCE_PART_LABELS,
         linking="same_kind_and_number_else_bge_m3_closest_same_kind_in_reading_direction",
         description_margin=REFERENCE_DESCRIPTION_MARGIN,
@@ -1966,47 +1889,8 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
     policy = layout_reference_policy(contract)
 
     def read_spans(model):
-        from .contract_clause_service import _number_value
-
         identities = {}
-        clause_identities = {}
-        clause_parts = {}
         spans = []
-
-        def clause_identity(text):
-            """[["clause", Điều number or None]], or None for an annex or a named law's Điều."""
-            if text not in clause_identities:
-                kind = model.classify_text(
-                    text, {"kind": dict(labels=CONTRACT_REFERENCE_KINDS, cls_threshold=0.0)}, include_confidence=True
-                )["kind"]["label"]
-                law = model.extract_entities(text, [CONTRACT_REFERENCE_LAW_NAME], threshold=0.6)["entities"]
-                if kind == CONTRACT_REFERENCE_KINDS[2] or law.get(CONTRACT_REFERENCE_LAW_NAME):
-                    clause_identities[text] = None
-                    return None
-                rows = extract_json(model, text, CONTRACT_REFERENCE_IDENTIFIER_SCHEMA, threshold=0.3)
-                row = next(iter(rows.get("reference") or []), {})
-                khoan = str(row.get("khoan") or "")
-                value = next(
-                    (
-                        v
-                        for v in (
-                            _number_value(str(raw or ""))
-                            for raw in (row.get("dieu"), row.get("muc"), khoan if "." in khoan else None)
-                        )
-                        if v is not None
-                    ),
-                    None,
-                )
-                clause_identities[text] = [["clause", None if value is None else str(value)]]
-                # The full dotted number the model read ("4.1" of "mục 4.1"), so the link can land on that passage.
-                dotted = (
-                    re.search(r"\d+(?:\.\d+)+", str(raw or ""))
-                    for raw in (row.get("dieu"), row.get("muc"), khoan)
-                )
-                clause_parts[text] = next(
-                    (m.group() for m in dotted if m and _number_value(m.group()) == value), None
-                )
-            return clause_identities[text]
 
         def identify(text):
             if text not in identities:
@@ -2041,7 +1925,7 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
         for block in blocks:
             text = block["text"][:2000]
             seen = set()
-            labels = policy["mention_labels"] + (
+            labels = REFERENCE_MENTION_LABELS + (
                 REFERENCE_SELF_LABELS if block.get("layout") in SELF_LABEL_LAYOUTS else []
             )
             found = model.extract_entities(
@@ -2051,10 +1935,7 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
                 include_spans=True,
                 include_confidence=True,
             )
-            # The contract label's spans go first, so the same span under an English label is not read again.
-            for entity_type, rows in sorted(
-                found.get("entities", {}).items(), key=lambda item: item[0] != CONTRACT_REFERENCE_LABEL
-            ):
+            for entity_type, rows in found.get("entities", {}).items():
                 role = "label" if entity_type in REFERENCE_SELF_LABELS else "reference"
                 for span in rows:
                     key = (span.get("start"), span.get("end"))
@@ -2065,13 +1946,7 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
                     ):
                         continue
                     seen.add(key)
-                    identifiers = (
-                        clause_identity(span["text"])
-                        if entity_type == CONTRACT_REFERENCE_LABEL
-                        else identify(span["text"])
-                    )
-                    if identifiers is None:
-                        continue
+                    identifiers = identify(span["text"])
                     if role == "label":
                         kind = entity_type.split()[0]
                         identifiers = [[kind, n] for _, n in identifiers if n] or [[kind, None]]
@@ -2087,24 +1962,9 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
                         direction=None,
                         role=role,
                     )
-                    if clause_parts.get(span["text"]):
-                        item["part"] = clause_parts[span["text"]]
                     if role == "label":
                         spans.append(item)
                         continue
-                    if item["kind"] != "footnote":
-                        # "[7]", "Grezes et al., 2025" cite another publication, not part VII or the introduction.
-                        # Papers reach here under the contract label too ("[7]" read as Điều 7).
-                        target = model.classify_text(
-                            "Reference: " + span["text"] + "\nPassage: " + text[:400],
-                            {"target": dict(labels=REFERENCE_TARGETS, cls_threshold=0.0)},
-                            include_confidence=True,
-                        )["target"]
-                        if (
-                            target["label"] == REFERENCE_TARGETS[1]
-                            and target["confidence"] >= REFERENCE_CITATION_CONFIDENCE
-                        ):
-                            continue
                     if not item["number"]:
                         raw = model.classify_text(
                             "Reference: " + span["text"] + "\nPassage: " + text[:400],

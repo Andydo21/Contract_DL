@@ -18,8 +18,8 @@ class LegalMarkTests(TestCase):
     def setUp(self):
         company = Company.objects.create(company_name='Tenant')
         self.contract = Contract.objects.create(title='Luật Trọng tài thương mại', contract_code='LTTTM', company=company)
-        manager = Role.objects.create(role_name='MANAGER')
-        admin = Role.objects.create(role_name='ADMIN')
+        manager, _ = Role.objects.get_or_create(role_name='MANAGER')
+        admin, _ = Role.objects.get_or_create(role_name='ADMIN')
         self.manager = get_user_model().objects.create_user(username='m', password='x', company=company, role=manager)
         self.admin = get_user_model().objects.create_user(username='a', password='x', company=company, role=admin)
         self.staff = get_user_model().objects.create_user(username='s', password='x', company=company)

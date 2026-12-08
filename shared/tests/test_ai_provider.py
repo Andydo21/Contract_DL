@@ -40,8 +40,25 @@ class AIProviderTests(TestCase):
         self.assertEqual(self.post(answers), (answers["k3"], ["k3"]))
 
     def test_an_error_that_is_not_the_keys_is_returned(self):
-        for response in (answer(400, "Invalid schema"), answer(503)):
-            self.assertEqual(self.post(dict(k1=response)), (response, ["k1"]))
+        response = answer(400, "Invalid schema")
+        self.assertEqual(self.post(dict(k1=response)), (response, ["k1"]))
+
+    def test_an_overloaded_model_hands_over_to_the_fallback_model(self):
+        models = []
+
+        def send(url, json, headers, timeout):
+            models.append(json["model"])
+            lite_refuses = json["model"] != "gemini-3.5-flash" and "reasoning_effort" in json
+            return answer(503 if json["model"] == "gemini-3.5-flash" else 400 if lite_refuses else 200)
+
+        with patch.object(ai_provider.requests, "post", send):
+            asked = dict(model="gemini-3.5-flash", reasoning_effort="none")
+            self.assertEqual(ai_provider.post_gemini(asked, 5).status_code, 200)
+            self.assertEqual(ai_provider.post_gemini(dict(model="gemini-3.5-flash-lite"), 5).status_code, 200)
+        self.assertEqual(models, ["gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.5-flash-lite"])
+        overloaded = answer(503)
+        with patch.object(ai_provider.requests, "post", lambda *a, **k: overloaded):  # the fallback too: returned
+            self.assertIs(ai_provider.post_gemini(dict(model="gemini-3.5-flash"), 5), overloaded)
 
     def test_all_keys_refused_is_one_clear_error_without_a_key(self):
         error, called = self.post({k: answer(403) for k in ("k1", "k2", "k3")})

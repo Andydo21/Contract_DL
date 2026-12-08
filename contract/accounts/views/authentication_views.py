@@ -64,6 +64,11 @@ def api_obtain_token(request):
         if user is not None:
             if not user.is_active:
                 return JsonResponse({'error': 'User account is inactive.'}, status=400)
+            if getattr(user, 'status', None) == 'ERROR':
+                return JsonResponse(
+                    {'error': 'User account certificate registration failed (status=ERROR). Retry certificate registration before obtaining a JWT.'},
+                    status=403,
+                )
             return JsonResponse(authentication_service.token_for(user))
         else:
             return JsonResponse({'error': 'Invalid credentials.'}, status=401)

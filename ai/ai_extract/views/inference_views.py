@@ -64,6 +64,7 @@ def register_contract_rag(app):
             loaded=service._runtime is not None,
             entity_schema=service.ENTITY_SCHEMA,
             entity_threshold=float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5")),
+            contract_entity_threshold=service.CONTRACT_ENTITY_THRESHOLD,
             semantic_relations_enabled=False,
             dependency_available=importlib.util.find_spec("gliner") is not None
             and importlib.util.find_spec("gliner2") is not None,

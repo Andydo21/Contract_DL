@@ -208,6 +208,31 @@ def lines_in_blocks(lines, blocks, width):
     return grouped
 
 
+def restore_vietocr_quotes(text):
+    """VietOCR's vocab lacks curly quotes (“ ”) and reads bold curly quote pairs as ?...? around a phrase.
+    A real Vietnamese question mark never opens a word, so ?<letter>...<alnum>? on one line is a quote pair."""
+    if text.count("?") < 2:
+        return text
+    chars = list(text)
+    n, i = len(chars), 0
+    while i < n:
+        if chars[i] == "?" and (i == 0 or chars[i - 1] in " ([{\t") and i + 1 < n and chars[i + 1].isalpha():
+            j = i + 2
+            while j < n and chars[j] != "\n":
+                if (
+                    chars[j] == "?"
+                    and chars[j - 1].isalnum()
+                    and (j + 1 == n or chars[j + 1] in " )]}.,;:\t")
+                ):
+                    chars[i] = '"'
+                    chars[j] = '"'
+                    i = j
+                    break
+                j += 1
+        i += 1
+    return "".join(chars)
+
+
 def read_lines(image, split=None, models=None):
     """Every detected text line with where it is, what it says and VietOCR's probability for it.
     split may cut detected boxes first, e.g. where a line runs over a table's column boundary."""
@@ -230,7 +255,7 @@ def read_lines(image, split=None, models=None):
     read, probability = [], []
     for offset in range(0, len(crops), LINE_BATCH):
         texts, probs = reader.predict_batch(crops[offset : offset + LINE_BATCH], return_prob=True)
-        read.extend(texts)
+        read.extend(restore_vietocr_quotes(t) for t in texts)
         probability.extend(float(p) for p in probs)
     return [
         dict(bbox=box, text=text.strip(), probability=p)
@@ -286,10 +311,10 @@ def read_blocks(image, blocks, models=None, confidence=False, split_lines=False)
             texts, probs = reader.predict_batch(
                 crops[offset : offset + LINE_BATCH], return_prob=True
             )
-            read.extend(texts)
+            read.extend(restore_vietocr_quotes(t) for t in texts)
             probability.extend(float(p) for p in probs)
         else:
-            read.extend(reader.predict_batch(crops[offset : offset + LINE_BATCH]))
+            read.extend(restore_vietocr_quotes(t) for t in reader.predict_batch(crops[offset : offset + LINE_BATCH]))
     texts, cursor = [], 0
     for block_lines in grouped:
         parts = read[cursor : cursor + len(block_lines)]

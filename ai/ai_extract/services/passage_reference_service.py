@@ -52,7 +52,32 @@ CLAUSE_WORDS = {
     "제조",
 }
 # A described mention must name a provision: "điều khoản giao hàng", not "Bên A" or "hợp đồng".
-PROVISION_WORDS = CLAUSE_WORDS | {"khoản", "mục", "phần", "provision", "provisions", "part"}
+PROVISION_WORDS = CLAUSE_WORDS | {
+    "khoản",
+    "điểm",
+    "mục",
+    "chương",
+    "phần",
+    "bảng",
+    "provision",
+    "provisions",
+    "part",
+    "subsection",
+    "subsections",
+    "chapter",
+    "chapters",
+    "exhibit",
+    "exhibits",
+    "schedule",
+    "schedules",
+    "annex",
+    "annexes",
+    "appendix",
+    "appendices",
+    "recital",
+    "recitals",
+}
+PROVISION_PHRASES = ("phụ lục", "điều khoản", "biểu mẫu")
 # "Section 5.15 of the China JV Operating Agreement" cites another document.
 OTHER_DOCUMENT = re.compile(
     r"\s*(?:of the|của)\s+(?!(?:agreement|hợp đồng)\b(?!\s+số))", re.IGNORECASE
@@ -323,7 +348,10 @@ def _names_this_document(law, text):
 
 
 def _names_provision(mention):
-    return any(word.strip('.,;:()[]"“”').casefold() in PROVISION_WORDS for word in mention.split())
+    low = mention.casefold()
+    return any(phrase in low for phrase in PROVISION_PHRASES) or any(
+        word.strip('.,;:()[]"“”').casefold() in PROVISION_WORDS for word in mention.split()
+    )
 
 
 def link_references(tree, requester=None, reranker=None):

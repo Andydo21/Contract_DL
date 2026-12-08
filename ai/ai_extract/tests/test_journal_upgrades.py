@@ -7,7 +7,6 @@ from django.test import SimpleTestCase
 from ai.ai_extract.services.gliner_entity_service import (
     LAYOUT_REFERENCE_ORIGIN,
     LAYOUT_REFERENCE_SCHEMA,
-    REFERENCE_TARGETS,
     cjk_aware_splitter,
     enrich_layout_references,
     footnote_mark_spans,
@@ -161,61 +160,36 @@ class JournalUpgradesTests(SimpleTestCase):
         self.assertEqual(links, {("n", "s19")})
         self.assertEqual(document["status"], "not_applicable")
 
-    def test_contract_reference_reads_the_dieu_not_the_khoan_and_skips_a_law_and_an_annex(self):
-        from ai.ai_extract.services.gliner_entity_service import (
-            CONTRACT_LAYOUT_REFERENCE_SCHEMA,
-            CONTRACT_REFERENCE_KINDS,
-            CONTRACT_REFERENCE_LABEL,
-            CONTRACT_REFERENCE_LAW_NAME,
-        )
-
-        own, mục, ten = "khoản 7 Điều 1 của Hợp Đồng này", "mục 4.1", "điều khoản 10.8"
-        law, annex = "Điều 142 của Luật Nhà ở", "Phụ lục 3"
-        text = f"Theo {own}, {mục}, {ten}, {law} và {annex}."
-        # owner is ignored: it reads "law" for the contract's own "mục 4.1" and "điều khoản 10.8".
-        rows = {own: dict(khoan="7", dieu="1", owner="contract"), mục: dict(muc="4.1", owner="law"),
-                ten: dict(khoan="10.8", owner="law"), law: dict(dieu="142", owner="law")}
+    def test_infer_reference_entities_uses_unified_mmae_identifier_flow(self):
+        text = "Theo Điều 5 và bảng dưới đây."
+        spans = [
+            dict(start=text.index("Điều 5"), end=text.index("Điều 5") + len("Điều 5"), text="Điều 5", confidence=0.8),
+            dict(start=text.index("bảng dưới đây"), end=text.index("bảng dưới đây") + len("bảng dưới đây"), text="bảng dưới đây", confidence=0.7),
+        ]
         model = Mock()
-        mentions = {"entities": {CONTRACT_REFERENCE_LABEL: [
-            dict(start=text.index(s), end=text.index(s) + len(s), text=s, confidence=0.6)
-            for s in (own, mục, ten, law, annex)]}}
-        model.extract_entities.side_effect = lambda t, labels, **_: (
-            {"entities": {CONTRACT_REFERENCE_LAW_NAME: [dict(text="Luật Nhà ở")] if t == law else []}}
-            if labels == [CONTRACT_REFERENCE_LAW_NAME] else mentions
+        model.extract_entities.return_value = {"entities": {"reference to an equation or section": [spans[0]], "reference to a table": [spans[1]]}}
+        model._parse_field_spec.return_value = ("number", "str", None, "")
+        model.extract.side_effect = lambda t, schema, threshold: (
+            {"identifier": [dict(kind="clause", number="5")]} if t == "Điều 5" else {"identifier": [dict(kind="table", number="")]}
         )
-        model.classify_text.side_effect = lambda t, *_, **__: {"kind": dict(
-            label=CONTRACT_REFERENCE_KINDS[2 if t == annex else 0], confidence=0.9),
-            # The model leans to "citation" on Vietnamese clause references, but below the drop threshold.
-            "target": dict(label=REFERENCE_TARGETS[1], confidence=0.72)}
-        model._parse_field_spec.return_value = ("dieu", "str", None, "")
-        model.extract.side_effect = lambda t, schema, threshold: {"reference": [rows[t]]}
+        model.classify_text.return_value = {"direction": [dict(label="later", confidence=0.9), dict(label="earlier", confidence=0.1)]}
 
         result = infer_reference_entities([dict(id="b", text=text)], predictor=model, contract=True)
 
-        self.assertEqual(result["schema"], CONTRACT_LAYOUT_REFERENCE_SCHEMA)
+        self.assertEqual(result["schema"], LAYOUT_REFERENCE_SCHEMA)
         self.assertEqual(
-            [(s["text"], s["identifiers"]) for s in result["spans"]],
-            [(own, [["clause", "1"]]), (mục, [["clause", "4"]]), (ten, [["clause", "10"]])],
+            [(s["text"], s["kind"], s["number"], s["direction"]) for s in result["spans"]],
+            [("Điều 5", "clause", "5", None), ("bảng dưới đây", "table", None, "later")],
         )
-        self.assertEqual([s.get("part") for s in result["spans"]], [None, "4.1", "10.8"])
 
-    def test_a_confident_citation_of_another_paper_is_not_a_reference(self):
-        from ai.ai_extract.services.gliner_entity_service import CONTRACT_REFERENCE_KINDS, CONTRACT_REFERENCE_LABEL
+    def test_restore_vietocr_quotes_fixes_paired_marks_and_keeps_questions(self):
+        from ai.ai_extract.services.ocr_service import restore_vietocr_quotes
 
-        text = "Building on [7], Figure 1 shows the controller."
-        spans = [dict(start=text.index(s), end=text.index(s) + len(s), text=s, confidence=0.6) for s in ("[7]", "Figure 1")]
-        model = Mock()
-        model.extract_entities.side_effect = lambda t, labels, **_: (
-            {"entities": {}} if len(labels) == 1 else {"entities": {CONTRACT_REFERENCE_LABEL: spans}})
-        model._parse_field_spec.return_value = ("dieu", "str", None, "")
-        model.extract.side_effect = lambda t, schema, threshold: {"reference": [dict(dieu="7" if t == "[7]" else "1")]}
-        verdict = {"[7]": (REFERENCE_TARGETS[1], 0.94), "Figure 1": (REFERENCE_TARGETS[1], 0.74)}
-        model.classify_text.side_effect = lambda t, *_, **__: {
-            "kind": dict(label=CONTRACT_REFERENCE_KINDS[0], confidence=0.9),
-            "target": dict(zip(("label", "confidence"), verdict.get(t.split("\n")[0][len("Reference: "):], ("", 0))))}
-        result = infer_reference_entities([dict(id="b", text=text)], predictor=model, contract=True)
-        # 0.74 is under the threshold: a doubtful verdict keeps the reference.
-        self.assertEqual([s["text"] for s in result["spans"]], ["Figure 1"])
+        self.assertEqual(
+            restore_vietocr_quotes("(?Mục tiêu đầu tư? hoặc ?Công ty?)"),
+            '("Mục tiêu đầu tư" hoặc "Công ty")',
+        )
+        self.assertEqual(restore_vietocr_quotes("Bên A có đồng ý không? Có phải không?"), "Bên A có đồng ý không? Có phải không?")
 
     def test_a_dotted_reference_lands_on_its_own_passage_not_the_article_heading(self):
         leaves = [
@@ -366,9 +340,9 @@ class JournalUpgradesTests(SimpleTestCase):
                         dict(
                             id="E3",
                             text="Table",
-                            table_rows=[["A", "1"]],
+                            table_rows=[["Group", "Val"], ["Motion", "1"], ["", "2"]],
                             table_header_rows=[1],
-                            merged_cells=[dict(row=1, column=1, rowspan=2, colspan=1)],
+                            merged_cells=[dict(row=2, column=1, rowspan=2, colspan=1)],
                         ),
                     ],
                 )
@@ -379,7 +353,8 @@ class JournalUpgradesTests(SimpleTestCase):
         rendered = render_source_pods(pods)
         self.assertIn("### [E1]", rendered)
         self.assertNotIn("### [E2]", rendered)
-        self.assertIn("r1c1:2x1", rendered)
+        self.assertIn("| Motion | 2 |", rendered)
+        self.assertNotIn("merged_cells", rendered)
         self.assertNotIn('"evidence_kind":"document"', rendered)
         flagged = unsupported_values(
             [dict(text="Speed is 999 rpm", evidence_ids=["E1"])],

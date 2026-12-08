@@ -68,14 +68,14 @@ class TokenLoginTests(TestCase):
         self.assertIn(response.status_code, (400, 401))
         self.assertNotIn('token', response.json())
 
-    @unittest.expectedFailure
     def test_token_login_error_status_user_should_be_rejected(self):
-        # BUG: api_obtain_token only checks is_active, never User.status; a user whose
-        # certificate failed (status 'ERROR') still receives a JWT.
+        # Policy: accounts whose blockchain certificate failed (status 'ERROR') cannot obtain a JWT
+        # until certificate registration is retried and status returns to 'ACTIVE'.
         self.user.status = 'ERROR'
         self.user.save()
         response = self._post_json({'username': 'alice', 'password': 'pw12345'})
-        self.assertNotEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 403)
+        self.assertNotIn('token', response.json())
 
 
 @override_settings(DEMO_AUTO_LOGIN=False)

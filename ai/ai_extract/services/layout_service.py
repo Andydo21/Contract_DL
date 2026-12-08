@@ -906,9 +906,7 @@ def extract_clauses_stage(run, progress, previous=None):
             parties=len(clauses["parties"]),
         )
         from .contract_clause_service import mark_common_names
-        from .entity_review_service import review_entities
 
-        review_entities(tree)
         mark_common_names(tree)
         layout_repository.save_run(run, ["structure"])
     return clauses
@@ -1099,11 +1097,9 @@ def analyze_document(
         extract_clauses_stage(run, progress, previous=previous)
     elif contract:
         from .contract_clause_service import mark_common_names
-        from .entity_review_service import review_entities
         from .gliner_identity_classifier import merge_contract_names
 
         merge_contract_names(tree)
-        review_entities(tree)
         mark_common_names(tree)
         layout_repository.save_run(run, ["structure"])
     with progress.stage("heading_hierarchy", pages=run.total_pages, provider="gliner2") as details:

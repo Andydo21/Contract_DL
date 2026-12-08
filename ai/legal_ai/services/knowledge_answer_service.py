@@ -815,6 +815,31 @@ def _compact_merged_cells(spans):
     return out
 
 
+def _fill_merged_cells(rows, spans):
+    """Write each merged cell's label directly into its spanned empty cells so models read the grid without
+    mapping 1-based rXcY coordinates back onto rows."""
+    width = max((len(row) for row in rows), default=0)
+    grid = [
+        [value if value is not None else "" for value in row] + [""] * (width - len(row))
+        for row in rows
+    ]
+    for span in spans or []:
+        if not isinstance(span, dict) or "row" not in span or "column" not in span:
+            continue
+        r0, c0 = int(span["row"]) - 1, int(span["column"]) - 1
+        rowspan, colspan = max(1, int(span.get("rowspan", 1))), max(1, int(span.get("colspan", 1)))
+        if not (0 <= r0 < len(grid) and 0 <= c0 < width):
+            continue
+        label = grid[r0][c0]
+        if not str(label).strip():
+            continue
+        for r in range(r0, min(len(grid), r0 + rowspan)):
+            for c in range(c0, min(width, c0 + colspan)):
+                if not str(grid[r][c]).strip():
+                    grid[r][c] = label
+    return grid
+
+
 def render_source_pods(pods):
     """Readable source scopes and grids, without serializing graph machinery."""
     blocks = []
@@ -861,14 +886,21 @@ def render_source_pods(pods):
             }
             if fields.get("evidence_kind") == "document":
                 fields.pop("evidence_kind", None)
-            if isinstance(fields.get("merged_cells"), list):
+            if "table_rows" in source and isinstance(fields.get("merged_cells"), list):
+                # Merged spans are filled directly into the rendered grid below; omit coordinate metadata to save tokens.
+                fields.pop("merged_cells", None)
+            elif isinstance(fields.get("merged_cells"), list):
                 fields["merged_cells"] = _compact_merged_cells(fields["merged_cells"])
             if fields:
                 pod_blocks.append(json.dumps(fields, ensure_ascii=False, separators=(",", ":")))
             if source.get("title"):
                 pod_blocks.append("#### " + source["title"])
             if "table_rows" in source:
-                rows = source["table_rows"]
+                rows = (
+                    _fill_merged_cells(source["table_rows"], source.get("merged_cells"))
+                    if source.get("merged_cells")
+                    else source["table_rows"]
+                )
                 width = max(len(row) for row in rows)
                 first_header = 1 in source.get("table_header_rows", [])
                 if not first_header:

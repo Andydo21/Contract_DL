@@ -148,12 +148,14 @@ class ClauseLinksTests(TestCase):
             dict(name='Chứng thư bảo lãnh', label='tên giấy tờ'),
             dict(name='Giá Mua', label='thuật ngữ định nghĩa'),
             dict(name='Luật Nhà ở', label='tên luật hoặc nghị định'),
+            dict(name='0123456789', label='mã số hoặc liên lạc', reviewed=True),
         ]
         everywhere = [dict(name='Hợp Đồng', label='tên hợp đồng'), dict(name='Bên Mua', label=None)]
         graph = dict(entities=[dict(r, source_id=s) for r in rows for s in 'ab'] + [dict(r, source_id=s) for r in everywhere for s in 'abc'])
         mark_common_names(dict(knowledge_graph=graph, contract_clauses=dict(clauses=clauses)))
-        # Bare values and places and names in 3 of 4 clauses are skipped; the rest link, a generic word too.
+        # Unreviewed values and places and names in 3 of 4 clauses are skipped; the rest link, a generic word and a
+        # value the LLM kept too.
         self.assertEqual(
             {l['quote'] for l in clause_links(clauses, graph)[0]},
-            {'thông báo', 'Chứng thư bảo lãnh', 'Giá Mua', 'Luật Nhà ở'},
+            {'thông báo', 'Chứng thư bảo lãnh', 'Giá Mua', 'Luật Nhà ở', '0123456789'},
         )
