@@ -29,6 +29,12 @@ urlpatterns = [
         views.api_summarize_contract,
         name="ai_summarize_contract",
     ),
+    # POST  /api/ai/contracts/<id>/summary/cancel/ → stop a queued or running summary
+    path(
+        "contracts/<int:contract_id>/summary/cancel/",
+        views.api_cancel_summary,
+        name="ai_cancel_summary",
+    ),
     # GET   /api/ai/contracts/<id>/summary/     → retrieve saved summary
     path(
         "contracts/<int:contract_id>/summary/",

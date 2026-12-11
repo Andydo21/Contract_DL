@@ -30,6 +30,7 @@ class ContractSummary(models.Model):
             ("running", "Running"),
             ("done", "Done"),
             ("failed", "Failed"),
+            ("cancelled", "Cancelled"),
         ],
         verbose_name="Run Status",
     )

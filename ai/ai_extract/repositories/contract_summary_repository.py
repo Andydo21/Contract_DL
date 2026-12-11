@@ -184,7 +184,8 @@ class ContractSummaryRepository:
             if row["run_status"] in ("queued", "running"):
                 continue
             # A run refused for this same text (say, an unreadable source) would only be refused again.
-            if row["run_status"] == "failed" and row["attempted_fingerprint"] in ("", fingerprint):
+            # A run refused for this same text, or one the person cancelled, waits until the text changes.
+            if row["run_status"] in ("failed", "cancelled") and row["attempted_fingerprint"] in ("", fingerprint):
                 continue
             # A summary the user had Gemini write is not outdated by the Qwen model it is compared with here.
             model_changed = bool(
@@ -245,9 +246,10 @@ class ContractSummaryRepository:
         if not ContractVersion.objects.filter(pk=version_id).exists():
             return
         ContractSummary.objects.get_or_create(version_id=version_id)
-        ContractSummary.objects.filter(version_id=version_id).update(
-            run_status=state, run_error=error, run_status_at=timezone.now()
-        )
+        rows = ContractSummary.objects.filter(version_id=version_id)
+        if state == "failed":  # a run the person cancelled stays cancelled when its call fails afterwards
+            rows = rows.exclude(run_status="cancelled")
+        rows.update(run_status=state, run_error=error, run_status_at=timezone.now())
 
     @staticmethod
     def run_status(version_id):
@@ -257,6 +259,28 @@ class ContractSummaryRepository:
             .values("run_status", "run_error", "run_status_at")
             .first()
         )
+
+    @staticmethod
+    def cancel_run(version_id, error="", fingerprint="") -> bool:
+        """Mark a queued or running run as cancelled; False when nothing was in progress. The run's own process
+        notices it before saving (still_running) and throws its answer away. fingerprint: the source a queued run
+        would have read, so the worker leaves it alone until that changes (a running run recorded it already)."""
+        rows = ContractSummary.objects.filter(version_id=version_id)
+        now = timezone.now()
+        queued = rows.filter(run_status="queued").update(
+            run_status="cancelled", run_error=error, run_status_at=now, attempted_fingerprint=fingerprint
+        )
+        running = rows.filter(run_status="running").update(
+            run_status="cancelled", run_error=error, run_status_at=now
+        )
+        return bool(queued or running)
+
+    @staticmethod
+    def still_running(version_id, started_at) -> bool:
+        """The run claimed at started_at is still the live one: not cancelled, not taken over by a later run."""
+        return ContractSummary.objects.filter(
+            version_id=version_id, run_status="running", run_status_at=started_at
+        ).exists()
 
     @staticmethod
     def try_start_run(version_id, lease_seconds, fingerprint="") -> bool:

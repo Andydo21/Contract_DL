@@ -175,7 +175,8 @@ class SummaryLabTests(TestCase):
             response = self.client.post(f'/api/contracts/{self.contract.pk}/versions/',
                                         {'file': upload, 'change_summary': 'v3', 'summarize': 'false'})
         self.assertEqual(response.status_code, 200)
-        post.assert_not_called()
+        # Only the rule-based read of value and term (no model) happens at upload; no summary run starts.
+        self.assertEqual([c.args[0] for c in post.call_args_list if c.args], ['http://summary.test/api/v1/read'])
         self.assertIsNone(summary_service.get_status(response.json()['version_id']))
 
     @patch(POST)
@@ -207,6 +208,62 @@ class SummaryLabTests(TestCase):
         response = self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', '{}', content_type='application/json')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(summary_service.get_status(self.new_version.pk)['state'], 'done')
+
+    def cancel(self):
+        return self.client.post(f'/api/ai/contracts/{self.contract.pk}/summary/cancel/',
+                                json.dumps({'version_id': self.new_version.pk}), content_type='application/json')
+
+    @patch(POST)
+    def test_a_run_cancelled_while_the_model_works_saves_nothing(self, post):
+        # The cancel arrives from another request while the model is still answering this one.
+        post.side_effect = lambda url, **kwargs: self.assertTrue(self.cancel().json()['cancelled']) or reply(SUMMARY)
+        self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
+        response = self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', '{}', content_type='application/json')
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(ContractSummary.objects.exclude(summary='').filter(version=self.new_version).exists())
+        status = self.client.get(f'/api/ai/contracts/{self.contract.pk}/summary/').json()['status']
+        self.assertEqual(status['state'], 'cancelled')
+        # Nothing holds the version any more: the next run goes ahead.
+        post.side_effect = None
+        post.return_value = reply(SUMMARY)
+        response = self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', '{}', content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(summary_service.get_status(self.new_version.pk)['state'], 'done')
+
+    @patch(POST)
+    def test_a_model_failure_after_the_cancel_stays_cancelled(self, post):
+        def fail(url, **kwargs):
+            self.cancel()
+            return reply({'detail': 'summary model request failed'}, status=502)
+        post.side_effect = fail
+        self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
+        self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', '{}', content_type='application/json')
+        self.assertEqual(summary_service.get_status(self.new_version.pk)['state'], 'cancelled')
+
+    @patch(POST)
+    def test_cancelling_with_nothing_in_progress_changes_nothing(self, post):
+        ContractSummary.objects.create(version=self.new_version, summary='Có', run_status='done')
+        data = self.cancel().json()
+        self.assertFalse(data['cancelled'])
+        self.assertEqual(data['status']['state'], 'done')
+
+    @patch(POST)
+    def test_the_worker_leaves_a_cancelled_queued_run_until_the_text_changes(self, post):
+        post.return_value = reply(SUMMARY)
+        self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
+        with override_settings(AI_SUMMARY_WORKER=True):
+            summary_service.schedule_auto_summary(self.new_version, True)
+        self.assertTrue(self.cancel().json()['cancelled'])
+        with patch('ai.ai_extract.services.summary_service.model_info', return_value=INFO), \
+                override_settings(AI_SUMMARY_AUTO=True):
+            self.assertEqual(summary_service.retry_failed_runs(), 0)
+            # Even a worker that listed it before the cancel leaves it be.
+            self.assertFalse(summary_service._worker_run(self.new_version.pk))
+        post.assert_not_called()
+
+    def test_another_companys_run_cannot_be_cancelled(self):
+        response = self.client.post(f'/api/ai/contracts/{self.foreign.pk}/summary/cancel/', '{}', content_type='application/json')
+        self.assertEqual(response.status_code, 404)
 
     def test_row_holding_only_a_run_state_is_not_presented_as_a_summary(self):
         summary_service.set_status(self.new_version.pk, 'queued')
