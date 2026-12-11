@@ -80,7 +80,9 @@ clause actually changed, with amounts and durations computed in code ("tÄƒng tá»
 | `SUMMARY_MODEL_ID` | `Qwen/Qwen3-8B-AWQ`; a LoRA name such as `summary-skill` |
 | `SUMMARY_CHUNK_CHARS` / `SUMMARY_MAX_CHUNKS` | `35000` / `16` (a contract up to ~35.000 characters is one call) |
 | `SUMMARY_PARALLEL` | `4` on the summary's own server, `1` on the shared gateway |
-| `SUMMARY_MAX_TOKENS` / `SUMMARY_LLM_TIMEOUT` | `1500` / `180` |
+| `SUMMARY_SPLIT` | `1`: on the summary's own server each chunk is read in four parallel calls, one per field group (`schemas.FIELD_GROUPS`); `0` = one call per chunk |
+| `SUMMARY_GROUP_MAX_TOKENS` | `900`: answer length of one field-group call; a field the group call leaves out is asked alone |
+| `SUMMARY_MAX_TOKENS` / `SUMMARY_LLM_TIMEOUT` | `3500` / `420` |
 | `SUMMARY_LOGPROBS` / `SUMMARY_LOW_TOKEN_PROB` / `SUMMARY_LOW_MEAN_PROB` | `1` / `0.3` / `0.7` |
 | `SUMMARY_MAX_FILE_MB` / `SUMMARY_MAX_OCR_PAGES` / `SUMMARY_OCR_LANGUAGES` | `25` / `60` / `vie+eng` |
 | `SUMMARY_CACHE_DIR` | the system temp folder (`ai_summary_cache`) |
@@ -90,7 +92,8 @@ same model can run in two places, and each request goes to the first that lists 
 once a minute):
 
 1. the summary's own server, `SUMMARY_LLM_URL`: `tools/kaggle_notebook.py` serves Qwen3-8B-AWQ on both GPUs
-   (or a candidate on the second) behind one reserved ngrok URL;
+   (or a candidate on the second) behind one reserved ngrok URL; `tools/colab_notebook.ipynb` is the backup when
+   Kaggle is down (one T4, same model and URL; never run both at once);
 2. the team's shared gateway, `VLLM_BASE_URL`, once it serves Qwen3-8B-AWQ.
 
 Starting or stopping either needs no change in `.env`. The model name is the same on both, so moving between them

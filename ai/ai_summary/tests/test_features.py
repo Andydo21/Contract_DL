@@ -17,6 +17,10 @@ def setUpModule():
     patcher = patch('ai.ai_summary.services.llm_service.requests.get', side_effect=requests.ConnectionError)
     patcher.start()
     unittest.addModuleCleanup(patcher.stop)
+    # One call per chunk, as these tests count calls; FieldGroupTests covers the calls split by field group.
+    split = patch.dict('os.environ', SUMMARY_SPLIT='0')
+    split.start()
+    unittest.addModuleCleanup(split.stop)
 
 
 LABOR = """HỢP ĐỒNG LAO ĐỘNG
@@ -211,7 +215,188 @@ class VerificationTests(Isolated):
         self.assertEqual(len(structured['penalties']), 2)
 
 
+class ShortAnswerTests(Isolated):
+    def test_the_schema_keeps_the_answer_short(self):
+        from ai.ai_summary.schemas import SUMMARY_SCHEMA
+        props = SUMMARY_SCHEMA['properties']
+        self.assertEqual({props[f]['maxItems'] for f in ('payment', 'benefits', 'penalties', 'termination', 'risks')}, {4})
+        self.assertEqual((props['obligations']['maxItems'], props['parties']['maxItems']), (6, 4))
+        self.assertIn('tối đa 4 mục', services.SYSTEM)
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_a_payment_item_repeating_the_salary_is_dropped(self, chat):
+        chat.return_value = LABOR_REPLY | dict(payment=[
+            dict(text='15.000.000 đồng/tháng', section='S3'),
+            dict(text='Phụ cấp ăn trưa 730.000 đồng/tháng', section='S3'),
+            dict(text='Trả bằng chuyển khoản vào ngày 05 hằng tháng', section='S3')])
+        payment = [i['text'] for i in services.summarize(LABOR)['structured']['payment']]
+        self.assertEqual(payment, ['Trả bằng chuyển khoản vào ngày 05 hằng tháng'])
+
+
+SALE = """HỢP ĐỒNG MUA BÁN HÀNG HÓA
+BÊN A (Bên mua): Công ty TNHH Alpha
+BÊN B (Bên bán): Công ty CP Beta
+Điều 1. Giá trị hợp đồng
+Tổng giá trị hợp đồng là 100.000.000 đồng.
+Điều 2. Thanh toán
+Bên A thanh toán một lần trong 10 ngày kể từ ngày nhận hàng."""
+
+
+def group_answer(source_reply):
+    """A fake model that answers each call with the fields of its schema only."""
+    return lambda system, prompt, schema, max_tokens, model: {k: v for k, v in source_reply.items() if k in schema['properties']}
+
+
+class TextLimitTests(unittest.TestCase):
+    """Every text value has a length limit, so a looping answer is closed by the grammar instead of max_tokens."""
+
+    def test_every_string_in_the_schema_has_a_length_limit(self):
+        from ai.ai_summary.schemas import summary_schema
+
+        def strings(node):
+            if isinstance(node, dict):
+                return ([node] if node.get('type') == 'string' else []) + [s for v in node.values() for s in strings(v)]
+            return [s for v in node for s in strings(v)] if isinstance(node, list) else []
+        for labour in (True, False):
+            found = strings(summary_schema(labour))
+            self.assertTrue(found)
+            self.assertTrue(all('maxLength' in s for s in found))
+
+    def test_a_value_cut_off_at_the_limit_ends_at_its_last_clause(self):
+        first = ('Bên B tham gia bảo hiểm xã hội bắt buộc, bảo hiểm y tế và bảo hiểm thất nghiệp. Lương đóng bảo hiểm '
+                 'là 10.300.000 đồng/tháng, gồm mức lương và các khoản phụ cấp thuộc diện đóng')
+        cut = (first + '; ' + 'Bên A đóng 17,5% vào quỹ bảo hiểm xã hội ' * 9)[:services.TEXT_MAX]
+        part = services._end_at_sentence(dict(insurance=cut, salary='9.500.000 đồng/tháng', _content=cut,
+                                              benefits=[dict(text=cut, section='S4')]))
+        expected = first + '.'
+        self.assertEqual((part['insurance'], part['benefits'][0]['text']), (expected, expected))
+        self.assertEqual((part['salary'], part['_content']), ('9.500.000 đồng/tháng', cut))
+
+    def test_a_cut_value_without_a_sentence_end_ends_at_a_word(self):
+        cut = ('phụ cấp ăn trưa ' * 40)[:services.TEXT_MAX]
+        trimmed = services._end_at_sentence(cut)
+        self.assertTrue(trimmed.endswith('…'))
+        self.assertTrue(trimmed[:-1].endswith(('phụ', 'cấp', 'ăn', 'trưa')))
+
+
+class FieldGroupTests(Isolated):
+    """The calls split by field group (schemas.FIELD_GROUPS) on the summary's own server."""
+
+    def setUp(self):
+        super().setUp()
+        for patcher in (patch.dict('os.environ', SUMMARY_SPLIT='1'), patch.object(services, 'workers', return_value=4)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_each_group_is_one_call_over_the_same_prompt_and_the_answers_are_merged(self, chat):
+        chat.side_effect = group_answer(LABOR_REPLY)
+        structured = services.summarize(LABOR)['structured']
+        self.assertEqual(chat.call_count, len(services.FIELD_GROUPS))
+        fields = [f for call in chat.call_args_list for f in call.args[2]['properties']]
+        self.assertEqual(len(fields), len(set(fields)))  # every field is asked once
+        self.assertEqual(len({call.args[1] for call in chat.call_args_list}), 1)  # one prompt, read once by the prefix cache
+        self.assertEqual(structured['salary'], '15.000.000 đồng/tháng')
+        self.assertEqual([p['name'] for p in structured['parties']], ['Công ty TNHH Phần mềm Bình Minh', 'Ông Nguyễn Văn Nam'])
+        self.assertEqual(structured['termination'][0]['section'], 'S6')
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_a_labour_contract_is_not_asked_for_a_contract_value(self, chat):
+        chat.side_effect = group_answer(LABOR_REPLY | dict(value='15.000.000 đồng'))
+        structured = services.summarize(LABOR)['structured']
+        schemas = [call.args[2] for call in chat.call_args_list]
+        self.assertFalse(any('value' in s['properties'] for s in schemas))
+        self.assertEqual(next(s for s in schemas if 'payment' in s['properties'])['properties']['payment']['maxItems'], 2)
+        self.assertEqual(structured['value'], '')
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_another_contract_is_not_asked_for_labour_fields(self, chat):
+        from ai.ai_summary.schemas import LABOUR_FIELDS
+        chat.side_effect = group_answer(reply(contract_type='Hợp đồng mua bán', value='100.000.000 đồng'))
+        structured = services.summarize(SALE)['structured']
+        asked = {f for call in chat.call_args_list for f in call.args[2]['properties']}
+        self.assertFalse(asked & set(LABOUR_FIELDS))
+        self.assertEqual(structured['value'], '100.000.000 đồng')
+        parties = next(call.args[2] for call in chat.call_args_list if 'parties' in call.args[2]['properties'])
+        self.assertEqual(parties['properties']['parties']['maxItems'], 2)  # Bên A and Bên B
+
+    def test_party_slots_follow_the_lettered_parties(self):
+        from ai.ai_summary.services.text_service import party_slots
+        self.assertEqual(party_slots(SALE, 4), 2)
+        self.assertEqual(party_slots(SALE + '\nBÊN C (Bên bảo lãnh): Ngân hàng Gamma', 4), 3)
+        self.assertEqual(party_slots('Bên bán giao hàng cho Bên mua; bên đó nhận hàng.', 4), 4)
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_a_group_whose_answer_loops_is_asked_again_one_field_at_a_time(self, chat):
+        looped = services.llm.LLMError('summary model returned unusable output: summary model hit max_tokens')
+        answer = group_answer(LABOR_REPLY)
+
+        def model(system, prompt, schema, max_tokens, model=None):
+            if 'working_time' in schema['required']:  # written over and over, in its group and alone
+                raise looped
+            return answer(system, prompt, schema, max_tokens, model)
+        chat.side_effect = model
+        structured = services.summarize(LABOR)['structured']
+        self.assertEqual((structured['salary'], structured['working_time']), (LABOR_REPLY['salary'], ''))
+        group = services.summary_schema(True, fields=services.FIELD_GROUPS[0])['required']
+        alone = {c.args[2]['required'][0] for c in chat.call_args_list if len(c.args[2]['required']) == 1}
+        self.assertEqual(alone, set(group))
+        self.assertTrue(all(c.args[3] == services.GROUP_MAX_TOKENS for c in chat.call_args_list if len(c.args[2]['required']) > 1))
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_fields_missing_from_a_repaired_answer_are_asked_one_at_a_time(self, chat):
+        answer = group_answer(LABOR_REPLY)
+
+        def model(system, prompt, schema, max_tokens, model=None):
+            part = answer(system, prompt, schema, max_tokens, model)
+            if len(schema['required']) > 1 and 'insurance' in schema['required']:
+                part.pop('insurance')  # closed after the whitespace that followed working_time
+            return part
+        chat.side_effect = model
+        structured = services.summarize(LABOR)['structured']
+        alone = [c.args[2]['required'] for c in chat.call_args_list if len(c.args[2]['required']) == 1]
+        self.assertEqual(alone, [['insurance']])
+        self.assertEqual(structured['insurance'], LABOR_REPLY['insurance'])
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_a_server_that_is_down_still_fails_the_summary(self, chat):
+        chat.side_effect = services.llm.LLMError('summary model request failed: HTTP 503')
+        with self.assertRaises(services.llm.LLMError):
+            services.summarize(LABOR)
+        self.assertLessEqual(chat.call_count, len(services.FIELD_GROUPS))
+        self.assertTrue(all(len(c.args[2]['required']) > 1 for c in chat.call_args_list))  # not asked field by field
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_a_second_look_whose_answer_loops_is_skipped(self, chat):
+        answer = group_answer(LABOR_REPLY | dict(insurance=''))
+
+        def model(system, prompt, schema, max_tokens, model=None):
+            if schema['required'] == ['insurance']:
+                raise services.llm.LLMError('summary model returned unusable output: summary model hit max_tokens')
+            return answer(system, prompt, schema, max_tokens, model)
+        chat.side_effect = model
+        result = services.summarize(LABOR)  # no error: the empty insurance is then read from the source sentence
+        self.assertEqual((result['second_look'], result['structured']['insurance']), (['Điều 5'], LABOR_REPLY['insurance']))
+
+    def test_gemini_and_the_shared_gateway_get_every_field_in_one_call(self):
+        self.assertEqual(len(services.field_groups()), len(services.FIELD_GROUPS))
+        with patch.object(services, 'current', return_value='gemini'):
+            self.assertEqual(services.field_groups(), (None,))
+        with patch.object(services, 'workers', return_value=1):
+            self.assertEqual(services.field_groups(), (None,))
+
+
 class MisfiledTests(Isolated):
+    @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_a_labour_allowance_filed_under_payment_is_moved_to_benefits(self, chat):
+        allowance = 'Phụ cấp ăn trưa 730.000 đồng/tháng.'
+        pay_day = 'Lương trả bằng chuyển khoản vào ngày 05 hằng tháng.'
+        chat.return_value = LABOR_REPLY | dict(benefits=[dict(text='Nghỉ phép năm 12 ngày.', section='S4')],
+                                               payment=[dict(text=pay_day, section='S3'), dict(text=allowance, section='S3')])
+        structured = services.summarize(LABOR)['structured']
+        self.assertEqual([i['text'] for i in structured['payment']], [pay_day])
+        self.assertEqual([i['text'] for i in structured['benefits']], ['Nghỉ phép năm 12 ngày.', allowance])
+
     @patch('ai.ai_summary.services.llm_service.chat_json')
     def test_termination_filed_under_penalties_is_moved(self, chat):
         text = 'Người lao động đơn phương chấm dứt hợp đồng phải báo trước 30 ngày'
@@ -248,6 +433,12 @@ class CoverageTests(Isolated):
         self.assertEqual(result['structured']['insurance'], 'Công ty đóng bảo hiểm xã hội theo quy định')
 
     @patch('ai.ai_summary.services.llm_service.chat_json')
+    def test_a_second_look_asks_only_for_the_fields_the_clause_was_skipped_for(self, chat):
+        chat.return_value = LABOR_REPLY | dict(insurance='')
+        services.summarize(LABOR)
+        self.assertEqual(chat.call_args_list[-1].args[2]['required'], ['insurance'])
+
+    @patch('ai.ai_summary.services.llm_service.chat_json')
     def test_no_extra_call_when_every_named_clause_is_covered(self, chat):
         chat.return_value = LABOR_REPLY
         result = services.summarize(LABOR)
@@ -262,6 +453,13 @@ class CoverageTests(Isolated):
     def test_placeholder_answer_counts_as_not_covered(self):
         sections = [dict(id='S1', label='Điều 1', text='Điều 1. Tiền lương\nLương 10.000.000 đồng.')]
         self.assertEqual(services._uncovered_sections(sections, [dict(salary='Không có')], True), sections)
+
+    def test_a_list_with_any_item_is_not_asked_again_for_its_other_clauses(self):
+        # With at most 4 items a list cannot cite every clause on its topic; that is not a skipped clause.
+        sections = [dict(id='S7', label='Điều 7', text='Điều 7. Nghĩa vụ của người lao động\nChấp hành nội quy.')]
+        part = dict(obligations=[dict(party='Người lao động', text='Báo trước 30 ngày', section='S6')])
+        self.assertEqual(services._uncovered_sections(sections, [part], True), [])
+        self.assertEqual(services._uncovered_sections(sections, [dict(obligations=[])], True), sections)
 
     @patch.object(services, 'MAX_FOCUSED', 2)
     def test_second_looks_are_capped(self):
