@@ -3,6 +3,7 @@ import logging
 from decimal import Decimal
 from django.core.files.base import ContentFile
 from django.db import transaction
+from django.utils import timezone
 from contract.contracts.repositories.contract_repository import ContractRepository
 from contract.contracts.repositories.contract_file_repository import ContractFileRepository
 from ai.analysis.repositories.ai_analysis_repository import AIAnalysisRepository
@@ -11,6 +12,13 @@ from ai.analysis.repositories.review_repository import ReviewRepository
 from contract.core.repositories.audit_log_repository import AuditLogRepository
 
 logger = logging.getLogger(__name__)
+
+
+def version_note(change_summary):
+    """Change note shown for a version; versions 1 created before 10/12 carry the old English default."""
+    if not change_summary or change_summary == 'Initial version':
+        return 'Phiên bản đầu tiên'
+    return change_summary
 
 
 def _store_document(file_obj, raw_content, text_name):
@@ -53,8 +61,9 @@ def _attach_document(version, stored, summarize):
 
 
 def _version_row(version, analysis):
-    return {'id': version.id, 'version_number': version.version_number, 'change_summary': version.change_summary or 'Initial version',
-            'created_at': version.created_at.isoformat(), 'file_hash': version.file_hash,
+    return {'id': version.id, 'version_number': version.version_number, 'change_summary': version_note(version.change_summary),
+            'created_at': version.created_at.isoformat(), 'created_label': timezone.localtime(version.created_at).strftime('%d/%m/%Y'),
+            'file_hash': version.file_hash,
             'overall_score': float(analysis.overall_score) if analysis and analysis.overall_score is not None else None,
             'risk_level': analysis.risk_level if analysis else 'NONE'}
 
@@ -190,7 +199,7 @@ class ContractService:
         return dict(details, file_path=f'/api/contracts/{c.id}/download-pdf/?version_id={version.id}', raw_content=raw_content,
                     clauses=clauses_data, analysis=analysis_data, findings=findings_data, reviews=reviews_data,
                     active_version_id=version.id, active_version_number=version.version_number,
-                    active_version_change_summary=version.change_summary, ai_summary=summary_data,
+                    active_version_change_summary=version_note(version.change_summary), ai_summary=summary_data,
                     has_workflow=has_workflow, workflow_id=workflow_id)
 
     def create_and_analyze_contract(self, code, title, contract_type, start_date, end_date, contract_value, file_obj=None, raw_content=None, company=None, summarize=None, after_create=None):

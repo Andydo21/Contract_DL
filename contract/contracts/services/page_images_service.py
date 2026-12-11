@@ -64,20 +64,33 @@ def images_to_pdf(uploads):
 
 # What a single uploaded document may be, and the bytes each kind starts with: a renamed .exe or a truncated
 # download is refused at the door instead of failing later inside the extraction.
-DOCUMENT_SIGNATURES = {'.pdf': (b'%PDF',), '.docx': (b'PK\x03\x04',), '.doc': (b'\xd0\xcf\x11\xe0',), '.txt': ()}
-MAX_TEXT_CHARS = 2_000_000
+# The old Word format (.doc) is refused too: neither the extraction nor the summary can read it, so taking it would only
+# give a contract whose every step fails afterwards.
+DOCUMENT_SIGNATURES = {'.pdf': (b'%PDF',), '.docx': (b'PK\x03\x04',), '.txt': ()}
 
 
 def max_document_bytes():
+    """Upload limit; never above what the summary reader takes (SUMMARY_MAX_FILE_MB), or a file would be accepted
+    here and then fail to be summarized."""
     from django.conf import settings
-    return int(getattr(settings, 'CONTRACT_UPLOAD_MAX_MB', 50))*1024*1024
+    from ai.ai_summary.services.reader_service import MAX_BYTES as SUMMARY_MAX_BYTES
+    return min(int(getattr(settings, 'CONTRACT_UPLOAD_MAX_MB', 25))*1024*1024, SUMMARY_MAX_BYTES)
+
+
+def max_text_chars():
+    """Pasted text limit: what the summary accepts, and well under Django's 2.5 MB form-field limit
+    (DATA_UPLOAD_MAX_MEMORY_SIZE), which would otherwise answer a bare 400 for a long paste."""
+    from django.conf import settings
+    return int(getattr(settings, 'AI_SUMMARY_MAX_TEXT_CHARS', 500_000))
 
 
 def check_document(upload):
     """Refuse a single file that is too large, of a kind the pipeline does not read, or not what its name says."""
     suffix = Path(upload.name or '').suffix.lower()
+    if suffix == '.doc':
+        raise PageImagesError(f'File Word cũ (.doc) không đọc được: hãy mở {upload.name} bằng Word, lưu lại thành .docx hoặc PDF rồi tải lên.')
     if suffix not in DOCUMENT_SIGNATURES and suffix not in IMAGE_SUFFIXES:
-        raise PageImagesError(f'Không nhận loại file "{suffix or upload.name}". Hãy tải PDF, DOCX, DOC, TXT hoặc ảnh.')
+        raise PageImagesError(f'Không nhận loại file "{suffix or upload.name}". Hãy tải PDF, DOCX, TXT hoặc ảnh.')
     limit = max_document_bytes()
     if upload.size is not None and upload.size > limit:
         raise PageImagesError(f'File {upload.name} vượt quá {limit//(1024*1024)} MB.')
@@ -105,8 +118,9 @@ def check_document(upload):
 
 
 def check_raw_content(text):
-    if text and len(text) > MAX_TEXT_CHARS:
-        raise PageImagesError(f'Nội dung dán vào dài quá {MAX_TEXT_CHARS:,} ký tự; hãy tải file thay vì dán.'.replace(',', '.'))
+    limit = max_text_chars()
+    if text and len(text) > limit:
+        raise PageImagesError(f'Nội dung dán vào dài quá {limit:,} ký tự; hãy tải file thay vì dán.'.replace(',', '.'))
 
 
 def document_upload(uploads):

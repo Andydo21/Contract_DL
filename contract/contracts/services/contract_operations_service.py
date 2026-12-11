@@ -110,6 +110,47 @@ def _managed_contract(contract_id, user):
         return None, ServiceResult({'error': LAW_ADMIN_ONLY}, status=403)
     return contract, None
 
+# Read from the document itself, never typed at upload: what the contract states about its value and term.
+DOCUMENT_FIELDS = ('contract_type', 'start_date', 'end_date', 'contract_value')
+
+def fields_from_document(file_obj, raw_content):
+    """Type, dates and value the uploaded file (or pasted text) states, cleaned like an edit; {} when it says none
+    or cannot be read (a scan without OCR, a damaged file). Read by rules, so the upload does not wait on a model."""
+    from contract.contracts.models import Contract
+    from ai.ai_extract.services.summary_service import read_suggestions
+    try:
+        if file_obj:
+            data = file_obj.read()
+            file_obj.seek(0)
+            name = file_obj.name
+        elif (raw_content or '').strip():
+            data, name = raw_content.encode('utf-8'), 'contract.txt'
+        else:
+            return {}
+        found = read_suggestions(name, data)
+        return _clean_contract_fields({k: found[k] for k in DOCUMENT_FIELDS if found.get(k) not in (None, '')}, Contract())
+    except Exception as error:  # the upload never fails because the document could not be read
+        logger.info('Reading contract fields from the document failed: %s', error)
+        return {}
+
+def _refresh_from_document(user, contract, version, found):
+    """A new version brings its own value and term: overwrite what the new document states, keep what it does not
+    (a value the manager added because the document is silent). The type is the manager's classification and stays."""
+    import json
+    from contract.contracts.repositories.contract_repository import ContractRepository
+    changed = {name: value for name, value in found.items()
+               if name != 'contract_type' and value is not None and getattr(contract, name) != value}
+    start, end = changed.get('start_date', contract.start_date), changed.get('end_date', contract.end_date)
+    if start and end and end < start:  # the new pair would contradict itself with an old date: leave the dates alone
+        changed.pop('start_date', None)
+        changed.pop('end_date', None)
+    if not changed:
+        return
+    diff = {name: [None if getattr(contract, name) is None else str(getattr(contract, name)), str(value)] for name, value in changed.items()}
+    ContractRepository.update_contract(contract, changed)
+    data_repository.log_contract_action(user, contract, f'Updated contract: đọc từ văn bản v{version.version_number}',
+                                        json.dumps(diff, ensure_ascii=False))
+
 def update_contract(contract_id, user, data):
     """PATCH/PUT: change a contract's metadata (code, title, type, dates, value)."""
     import json
@@ -396,10 +437,6 @@ def create_contract(user, method, form, uploads):
         fields = _clean_contract_fields({name: form.get(name) for name in EDITABLE_FIELDS if form.get(name) not in (None, '')}, Contract())
     except ValueError as error:
         return ServiceResult({'error': str(error)}, status=400)
-    code, title = fields['contract_code'], fields['title']
-    contract_type = fields.get('contract_type', '')
-    start_date, end_date = fields.get('start_date'), fields.get('end_date')
-    contract_value = fields.get('contract_value')  # left blank = not known yet, which is not zero
     from contract.contracts.services.page_images_service import PageImagesError, check_raw_content, document_upload
     try:
         file_obj = document_upload(uploads)
@@ -408,6 +445,15 @@ def create_contract(user, method, form, uploads):
         return ServiceResult({'error': str(error)}, status=400)
     if not file_obj and not (raw_content or '').strip():
         return ServiceResult({'error': 'Cần tải tệp hợp đồng hoặc dán nội dung hợp đồng.'}, status=400)
+    # The form only asks for what the document cannot say (code, title, classification); value and term come from
+    # the document. A value sent anyway (API clients) still wins.
+    fields = {**fields_from_document(file_obj, raw_content), **fields}
+    if fields.get('start_date') and fields.get('end_date') and fields['end_date'] < fields['start_date']:
+        fields.pop('start_date'), fields.pop('end_date')
+    code, title = fields['contract_code'], fields['title']
+    contract_type = fields.get('contract_type', '')
+    start_date, end_date = fields.get('start_date'), fields.get('end_date')
+    contract_value = fields.get('contract_value')  # not stated anywhere = not known yet, which is not zero
 
     def record(contract):  # in the creating transaction: a contract never exists without its audit row
         if form.get('document_kind') == 'legal':
@@ -460,11 +506,15 @@ def contract_versions(contract_id, user, method, form, uploads):
             return ServiceResult({'error': str(error)}, status=400)
         if not file_obj and not (raw_content or '').strip():
             return ServiceResult({'error': 'Either a file or text content is required for the new version.'}, status=400)
+        found = fields_from_document(file_obj, raw_content)
+
+        def record(v):  # same transaction as the version: its audit row and the value/term its document states
+            data_repository.log_contract_action(user, v.contract, f'Added version: v{v.version_number}')
+            _refresh_from_document(user, v.contract, v, found)
         try:
             version = contract_service.create_new_version(
                 contract_id=contract_id, file_obj=file_obj, raw_content=raw_content, change_summary=change_summary,
-                summarize=summarize_choice(form),
-                after_create=lambda v: data_repository.log_contract_action(user, v.contract, f'Added version: v{v.version_number}'))
+                summarize=summarize_choice(form), after_create=record)
         except ValueError as error:
             return ServiceResult({'error': str(error)}, status=400)
         except Exception:

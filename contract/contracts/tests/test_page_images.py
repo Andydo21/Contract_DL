@@ -78,3 +78,57 @@ class UploadTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn('Trang 2', response.json()['error'])
         self.assertFalse(Contract.objects.filter(contract_code='P-3').exists())
+
+
+class SingleFileTests(SimpleTestCase):
+    """One uploaded file is refused at the door when no later step could read it."""
+
+    def check(self, name, content):
+        from contract.contracts.services.page_images_service import check_document
+        return check_document(SimpleUploadedFile(name, content))
+
+    def refused(self, name, content, message):
+        with self.assertRaises(PageImagesError) as raised:
+            self.check(name, content)
+        self.assertIn(message, str(raised.exception))
+
+    def test_the_kinds_the_pipeline_reads_are_taken(self):
+        for name, content in (('hd.pdf', b'%PDF-1.7 body'), ('hd.pdf', b'\r\n%PDF-1.4 junk first'),
+                              ('hd.docx', b'PK\x03\x04 zip'), ('hd.txt', 'Điều 1. Nội dung'.encode())):
+            with self.subTest(name=name, head=content[:6]):
+                self.assertEqual(self.check(name, content).read(), content, 'the file is handed on unread')
+        upload = photo('trang.png', 'blue', kind='PNG')
+        self.assertIs(self.check(upload.name, upload.read()).name, 'trang.png')
+
+    def test_old_word_files_are_refused_with_what_to_do(self):
+        self.refused('hd.doc', b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1', 'lưu lại thành .docx hoặc PDF')
+
+    def test_other_kinds_and_files_without_an_extension_are_refused(self):
+        for name in ('virus.exe', 'bang.xlsx', 'hop-dong'):
+            with self.subTest(name=name):
+                self.refused(name, b'data', 'Không nhận loại file')
+
+    def test_a_file_whose_content_is_not_what_its_name_says_is_refused(self):
+        self.refused('hd.pdf', b'MZ\x90\x00 an exe renamed', 'không phải PDF')
+        self.refused('hd.docx', b'%PDF-1.4 a pdf renamed', 'không phải DOCX')
+        self.refused('hd.txt', b'text\x00\x01binary', 'không phải văn bản thuần')
+        self.refused('anh.jpg', b'not an image at all', 'không phải ảnh đọc được')
+
+    def test_an_empty_or_oversized_file_is_refused(self):
+        self.refused('hd.pdf', b'', 'rỗng')
+        with override_settings(CONTRACT_UPLOAD_MAX_MB=1):
+            self.refused('hd.pdf', b'%PDF' + b'0' * (1024 * 1024), 'vượt quá 1 MB')
+
+    def test_the_upload_limit_never_exceeds_what_the_summary_reads(self):
+        from ai.ai_summary.services.reader_service import MAX_BYTES
+        from contract.contracts.services.page_images_service import max_document_bytes
+        with override_settings(CONTRACT_UPLOAD_MAX_MB=500):
+            self.assertEqual(max_document_bytes(), MAX_BYTES)
+
+    def test_pasted_text_stops_at_the_summary_limit_with_a_clear_message(self):
+        from contract.contracts.services.page_images_service import check_raw_content
+        with override_settings(AI_SUMMARY_MAX_TEXT_CHARS=10):
+            check_raw_content('x' * 10)
+            with self.assertRaises(PageImagesError) as raised:
+                check_raw_content('x' * 11)
+        self.assertIn('dài quá 10 ký tự', str(raised.exception))

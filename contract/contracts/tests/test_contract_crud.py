@@ -257,6 +257,38 @@ class ContractCrudTests(TestCase):
         self.assertEqual((created.contract_value, created.end_date), (Decimal('1500.50'), date(2026, 12, 31)))
         self.assertTrue(AuditLog.objects.filter(contract=created, action='Created contract: C-9').exists())
 
+    TERM = ['Điều 2. Thời hạn', 'Hợp đồng có hiệu lực từ ngày 01/01/2026 đến hết ngày 30/06/2027.']
+    DOCUMENT = '\n'.join(['HỢP ĐỒNG DỊCH VỤ', 'Số: HD-2026-555', 'Điều 1. Giá trị hợp đồng',
+                          'Tổng giá trị hợp đồng là 180.000.000 đồng.'] + TERM)
+
+    def test_value_and_term_are_read_from_the_document_not_typed(self):
+        response = self.create(contract_code='C-20', raw_content=self.DOCUMENT)
+        self.assertEqual(response.status_code, 200, response.content)
+        created = Contract.objects.get(contract_code='C-20')
+        self.assertEqual((created.contract_value, created.start_date, created.end_date),
+                         (Decimal('180000000.00'), date(2026, 1, 1), date(2027, 6, 30)))
+        self.assertEqual(created.contract_type, 'Dịch vụ')  # left blank: the document's own type
+        typed = self.create(contract_code='C-21', raw_content=self.DOCUMENT, contract_type='Thuê ngoài')
+        self.assertEqual(typed.status_code, 200, typed.content)
+        self.assertEqual(Contract.objects.get(contract_code='C-21').contract_type, 'Thuê ngoài')  # the manager's class wins
+
+    def test_a_document_that_states_nothing_leaves_the_fields_unknown(self):
+        self.assertEqual(self.create(contract_code='C-22').status_code, 200)
+        created = Contract.objects.get(contract_code='C-22')
+        self.assertEqual((created.contract_value, created.start_date, created.end_date), (None, None, None))
+
+    def test_a_new_version_brings_its_own_value_and_keeps_what_it_does_not_state(self):
+        self.client.force_login(self.manager)
+        document = '\n'.join(['HỢP ĐỒNG DỊCH VỤ', 'Điều 1. Giá trị hợp đồng', 'Tổng giá trị hợp đồng là 250.000.000 đồng.'])
+        with patch('ai.ai_extract.services.bulk_service.extract_after_upload', return_value=None):
+            response = self.client.post(f'/api/contracts/{self.contract.pk}/versions/', dict(raw_content=document, summarize='false'))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.contract.refresh_from_db()
+        self.assertEqual((self.contract.contract_value, self.contract.start_date), (Decimal('250000000.00'), date(2026, 1, 1)))
+        self.assertEqual(self.contract.contract_type, '')  # the classification is never rewritten by a version
+        row = AuditLog.objects.get(contract=self.contract, action__startswith='Updated contract: đọc từ văn bản')
+        self.assertEqual(json.loads(row.payload), {'contract_value': ['100.00', '250000000.00']})
+
     def test_the_list_reports_the_newest_analysis_of_the_latest_version(self):
         from contract.contracts.models import AIAnalysis
         version = ContractVersion.objects.get(contract=self.contract)
