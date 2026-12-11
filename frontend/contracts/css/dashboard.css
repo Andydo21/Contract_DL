@@ -983,7 +983,7 @@ textarea.form-control {
     border-radius: 8px;
     color: var(--text-main);
     font: 12.5px 'Inter', sans-serif;
-    color-scheme: dark;
+    color-scheme: light;
 }
 
 .list-select:focus-visible,
@@ -1112,3 +1112,24 @@ textarea.form-control {
 .form-error[hidden] {
     display: none;
 }
+
+/* List-only page: the list takes the full width and cards sit in a grid;
+   the contract itself opens on /contracts/<id>/ */
+.workspace-grid.list-only { grid-template-columns: minmax(0, 1fr); }
+.workspace-grid.list-only .contracts-panel { max-height: none; overflow: visible; }
+.workspace-grid.list-only .search-container { max-width: 920px; }
+.workspace-grid.list-only .contracts-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    align-items: stretch;
+    overflow: visible;
+    padding-right: 0;
+}
+.workspace-grid.list-only .contracts-list > .list-empty,
+.workspace-grid.list-only .contracts-list > .list-more,
+.workspace-grid.list-only .contracts-list > div:not(.contract-card) { grid-column: 1 / -1; }
+
+/* Dropdown list of the filter/sort selects: light popup, readable text */
+.list-select option { background: #ffffff; color: #171a21; }
+
+.upload-auto-note { margin: 0 0 16px; font-size: 12px; line-height: 1.45; color: var(--text-muted); }

@@ -62,8 +62,7 @@
     font-size: 14px;
     line-height: 1.7;
     color: var(--text-main, #1e232c);
-    max-height: 520px;
-    overflow-y: auto;
+    /* No scrollbar of its own: the page or panel around it scrolls, one scrollbar per screen. */
 }
 .summary-panel .sp-empty { margin: 0; font-size: 13.5px; color: var(--text-muted, #444e62); }
 .summary-panel .sp-note { font-size: 12.5px; color: var(--text-muted, #444e62); margin-top: 6px; }
@@ -97,7 +96,7 @@
 .summary-panel .sp-btn.primary { background: linear-gradient(135deg, #2563eb, #6d28d9); border: none; }
 .summary-panel .sp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .summary-panel .sp-link { font-size: 12.5px; color: #05359d; text-decoration: none; }
-.summary-panel.sp-quick { margin: 0 0 16px; max-height: 360px; overflow-y: auto; }
+.summary-panel.sp-quick { margin: 0 0 16px; }  /* inside the upload dialog, which scrolls */
 
 /* Upload modal: "summarize right away" choice next to the file input */
 .summary-choice {
@@ -151,8 +150,6 @@
     font-family: inherit;
     font-size: 13px;
     line-height: 1.6;
-    max-height: 260px;
-    overflow-y: auto;
 }
 .summary-panel .sp-changes { margin-top: 10px; font-size: 13px; }
 .summary-panel .sp-changes summary { cursor: pointer; color: #05359d; font-weight: 600; }

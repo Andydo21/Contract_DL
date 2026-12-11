@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Contract Guard AI - Log In</title>
+    <title>Contract Guard AI - Đăng nhập</title>
     
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -201,6 +201,13 @@
             text-decoration: underline;
         }
     </style>
+    <style>/* same button look as the signed-in pages (common/css/theme.css) */
+        .btn-submit { height: 42px; padding: 0 16px; background: #2563eb; border: 1px solid #2563eb; border-radius: 8px; font: 600 14px 'Inter', sans-serif; box-shadow: none; }
+        .btn-submit:hover { background: #1d4ed8; border-color: #1d4ed8; transform: none; box-shadow: none; }
+    </style>
+    <script src="{% static 'common/js/i18n_en.js' %}?v=1.2.2"></script>
+    <script src="{% static 'common/js/i18n_vi.js' %}?v=1.2.0"></script>
+    <script src="{% static 'common/js/i18n.js' %}?v=1.2.0"></script>
 </head>
 <body>
 
@@ -208,7 +215,7 @@
         <div class="logo-section">
             <i class="fa-solid fa-shield-halved"></i>
             <h1>Contract Guard AI</h1>
-            <p>Enterprise Risk Management & Ledger Verification</p>
+            <p>Quản lý rủi ro hợp đồng & kiểm chứng trên sổ cái</p>
         </div>
 
         {% if notice %}<div class="error-message" role="status" style="background:#ecfdf5; border-color:#a7f3d0; color:#065f46;"><i class="fa-solid fa-circle-check"></i><span>{{ notice }}</span></div>{% endif %}
@@ -224,26 +231,26 @@
             <input type="hidden" name="next" value="{{ next }}">
             
             <div class="form-group">
-                <label for="username">Username</label>
+                <label for="username">Tên đăng nhập</label>
                 <div class="input-wrapper">
                     <i class="fa-solid fa-user"></i>
-                    <input type="text" id="username" name="username" class="form-control" placeholder="Enter your username" required autocomplete="username">
+                    <input type="text" id="username" name="username" class="form-control" placeholder="Nhập tên đăng nhập" required autocomplete="username">
                 </div>
             </div>
 
             <div class="form-group">
-                <label for="password">Password</label>
+                <label for="password">Mật khẩu</label>
                 <div class="input-wrapper">
                     <i class="fa-solid fa-lock"></i>
-                    <input type="password" id="password" name="password" class="form-control" placeholder="Enter your password" required autocomplete="current-password">
+                    <input type="password" id="password" name="password" class="form-control" placeholder="Nhập mật khẩu" required autocomplete="current-password">
                 </div>
             </div>
 
-            <button type="submit" class="btn-submit">Sign In</button>
+            <button type="submit" class="btn-submit">Đăng nhập</button>
         </form>
 
         <div class="auth-footer">
-            Don't have an account? <a href="{% url 'signup' %}">Create account</a>
+            Chưa có tài khoản? <a href="{% url 'signup' %}">Tạo tài khoản</a>
         </div>
     </div>
 </body>

@@ -133,7 +133,7 @@ async function fetchWorkflows() {
         }
     } catch (error) {
         console.error('Failed to fetch workflows:', error);
-        showToast('Error loading workflows. Please try again.', 'error');
+        showToast('Không tải được quy trình. Hãy thử lại.', 'error');
         renderErrorState();
     } finally {
         showLoading(false);
@@ -152,7 +152,7 @@ function showLoading(isLoading) {
             grid.innerHTML = `
                 <div class="loading-state" id="loading-state">
                     <div class="spinner"></div>
-                    <p>Loading workflows...</p>
+                    <p>Đang tải quy trình...</p>
                 </div>
             `;
         }
@@ -202,8 +202,8 @@ function renderWorkflows() {
         grid.innerHTML = `
             <div class="empty-state">
                 <i class="fa-solid fa-folder-open empty-icon"></i>
-                <h3>No Workflows Found</h3>
-                <p>There are no workflows matching the selected status filter.</p>
+                <h3>Không có quy trình nào</h3>
+                <p>Không có quy trình nào khớp bộ lọc trạng thái.</p>
             </div>
         `;
         return;
@@ -234,7 +234,7 @@ function renderWorkflows() {
                         ${w.contract_title ? `
                             <div class="contract-code-title" style="font-size: 12.5px; font-weight: 600; color: #083492; margin-top: 4px;">
                                 <i class="fa-solid fa-file-contract"></i> Contract: 
-                                <a href="http://localhost:8000/contracts/${w.contract_id}/" style="color: inherit; text-decoration: underline;" title="View Contract Details">
+                                <a href="http://localhost:8000/contracts/${w.contract_id}/" style="color: inherit; text-decoration: underline;" title="Xem chi tiết hợp đồng">
                                     ${w.contract_title} ${w.contract_code ? `(${w.contract_code})` : ''}
                                 </a>
                             </div>
@@ -252,7 +252,7 @@ function renderWorkflows() {
                 ${w.reasons ? `
                     <div class="wf-reasons-box">
                         <div class="wf-reasons-header">
-                            <i class="fa-solid fa-brain"></i> AI Reasoning
+                            <i class="fa-solid fa-brain"></i> Lý do phân loại của AI
                         </div>
                         <div class="wf-reasons-body">
                             ${(typeof w.reasons === 'string' ? w.reasons.split('\n') : []).map(r => `<div class="reason-item">${r}</div>`).join('')}
@@ -265,7 +265,7 @@ function renderWorkflows() {
                         <div class="progress-bar-fill" style="width: ${progressPercent}%"></div>
                     </div>
                     <div class="wf-meta">
-                        <span>Progress: ${progressPercent}% (${approvedSteps}/${totalSteps})</span>
+                        <span>Tiến độ: ${progressPercent}% (${approvedSteps}/${totalSteps})</span>
                         <span><i class="fa-regular fa-clock"></i> ${dateStr}</span>
                     </div>
                 </div>
@@ -308,12 +308,12 @@ function renderWorkflows() {
                                                     <option value="${id}" ${s.role_id == id ? 'selected' : ''}>${name}</option>
                                                 `).join('')}
                                             </select>
-                                        ` : `• Role: ${requiredRoleName}`}
+                                        ` : `• Vai trò: ${requiredRoleName}`}
                                     </div>
                                     ${isBlockedByDependency ? `
                                         <div style="font-size: 11px; color: #af0606; background: rgba(239, 68, 68, 0.12); padding: 3px 8px; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid rgba(239, 68, 68, 0.25); margin-top: 4px;">
                                             <i class="fa-solid fa-lock" style="font-size: 10px;"></i>
-                                            Khóa bởi: <strong>Step ${blockingDeps[0].prerequisite_step_order}: ${blockingDeps[0].prerequisite_step_name}</strong> (Chưa xong)
+                                            Khóa bởi: <strong>Bước ${blockingDeps[0].prerequisite_step_order}: ${blockingDeps[0].prerequisite_step_name}</strong> (Chưa xong)
                                         </div>
                                     ` : ''}
                                     ${(s.approvals && s.approvals.length > 0) ? `
@@ -325,11 +325,11 @@ function renderWorkflows() {
                                 </div>
                                 ${canReview ? `
                                     <button class="btn-step-action" onclick="openReviewModal(${s.id}, '${s.step_name}', '${w.workflow_name}', ${w.version_id})">
-                                        Review
+                                        Duyệt
                                     </button>
                                 ` : ''}
                                  ${isManagerOrAdmin ? `
-                                     <button class="btn-delete-step" onclick="openDeleteConfirmModal(${s.id}, '${s.step_name}')" title="Delete Step">
+                                     <button class="btn-delete-step" onclick="openDeleteConfirmModal(${s.id}, '${s.step_name}')" title="Xóa bước">
                                          <i class="fa-solid fa-trash-can"></i>
                                      </button>
                                  ` : ''}
@@ -366,11 +366,11 @@ function renderWorkflows() {
                     <div class="wf-card-footer">
                         <div class="completion-info">
                             ${w.status === 'COMPLETED' ? `
-                                <span class="text-success" style="font-size: 12px; font-weight: 600;"><i class="fa-solid fa-circle-check"></i> Fully Approved on ${completedStr}</span>
+                                <span class="text-success" style="font-size: 12px; font-weight: 600;"><i class="fa-solid fa-circle-check"></i> Đã duyệt xong ngày ${completedStr}</span>
                             ` : w.status === 'REJECTED' ? `
-                                <span class="text-danger" style="font-size: 12px; font-weight: 600;"><i class="fa-solid fa-circle-xmark"></i> Rejected on ${completedStr}</span>
+                                <span class="text-danger" style="font-size: 12px; font-weight: 600;"><i class="fa-solid fa-circle-xmark"></i> Bị từ chối ngày ${completedStr}</span>
                             ` : `
-                                <span class="text-muted" style="font-size: 12px;">Workflow waiting for activation</span>
+                                <span class="text-muted" style="font-size: 12px;">Quy trình đang chờ kích hoạt</span>
                             `}
                         </div>
                     </div>
@@ -389,10 +389,10 @@ function renderErrorState() {
     grid.innerHTML = `
         <div class="empty-state error">
             <i class="fa-solid fa-triangle-exclamation empty-icon text-danger"></i>
-            <h3>Connection Failed</h3>
-            <p>Could not communicate with the Workflow microservice. Please verify the service is running locally on port 8003.</p>
-            <button class="btn" style="margin-top: 16px; background: var(--accent-primary);" onclick="fetchWorkflows()">
-                <i class="fa-solid fa-arrows-rotate"></i> Retry Connection
+            <h3>Mất kết nối</h3>
+            <p>Không liên lạc được dịch vụ quy trình. Hãy kiểm tra dịch vụ đang chạy ở cổng 8003.</p>
+            <button class="btn" style="margin-top: 16px;" onclick="fetchWorkflows()">
+                <i class="fa-solid fa-arrows-rotate"></i> Thử kết nối lại
             </button>
         </div>
     `;
@@ -505,7 +505,7 @@ window.updateStepRole = async function (stepId, roleId) {
 
         const data = await response.json();
         if (data.success) {
-            showToast('Step role updated successfully!', 'success');
+            showToast('Đã cập nhật vai trò của bước.', 'success');
             // Find the step in allWorkflows local cache and update it
             for (let wf of allWorkflows) {
                 let st = wf.steps.find(s => s.id === stepId);
@@ -516,11 +516,11 @@ window.updateStepRole = async function (stepId, roleId) {
             }
             renderWorkflows();
         } else {
-            showToast(data.error || 'Failed to update step role.', 'error');
+            showToast(data.error || 'Không cập nhật được vai trò của bước.', 'error');
         }
     } catch (error) {
         console.error('Error updating step role:', error);
-        showToast('Error communicating with server.', 'error');
+        showToast('Lỗi kết nối máy chủ.', 'error');
     }
 };
 
@@ -577,7 +577,7 @@ window.submitInsertStep = async function () {
 
     const stepName = nameInput ? nameInput.value.trim() : '';
     if (!stepName) {
-        showToast('Step name is required!', 'error');
+        showToast('Hãy nhập tên bước.', 'error');
         return;
     }
 
@@ -608,15 +608,15 @@ window.submitInsertStep = async function () {
 
         const data = await response.json();
         if (data.success) {
-            showToast('Workflow step inserted successfully!', 'success');
+            showToast('Đã thêm bước vào quy trình.', 'success');
             closeInsertStepModal();
             fetchWorkflows(); // Reload workflows board
         } else {
-            showToast(data.error || 'Failed to insert step.', 'error');
+            showToast(data.error || 'Không thêm được bước.', 'error');
         }
     } catch (error) {
         console.error('Error inserting workflow step:', error);
-        showToast('Error communicating with server.', 'error');
+        showToast('Lỗi kết nối máy chủ.', 'error');
     } finally {
         if (btnSubmit) btnSubmit.disabled = false;
     }
@@ -629,7 +629,7 @@ window.openDeleteConfirmModal = function (stepId, stepName) {
     stepIdToDelete = stepId;
     const modalText = document.getElementById('delete-modal-text');
     if (modalText) {
-        modalText.textContent = `Are you sure you want to delete the step "${stepName}"? This action cannot be undone.`;
+        modalText.textContent = `Xóa bước "${stepName}"? Thao tác này không hoàn tác được.`;
     }
     const modal = document.getElementById('delete-confirm-modal');
     if (modal) modal.classList.add('active');
@@ -667,15 +667,15 @@ async function submitDeleteWorkflowStep() {
 
         const data = await response.json();
         if (data.success) {
-            showToast('Workflow step deleted successfully!', 'success');
+            showToast('Đã xóa bước khỏi quy trình.', 'success');
             closeDeleteConfirmModal();
             fetchWorkflows(); // Reload workflows board
         } else {
-            showToast(data.error || 'Failed to delete step.', 'error');
+            showToast(data.error || 'Không xóa được bước.', 'error');
         }
     } catch (error) {
         console.error('Error deleting workflow step:', error);
-        showToast('Error communicating with server.', 'error');
+        showToast('Lỗi kết nối máy chủ.', 'error');
     } finally {
         if (btnSubmit) {
             btnSubmit.disabled = false;

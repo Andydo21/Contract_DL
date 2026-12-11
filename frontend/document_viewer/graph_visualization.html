@@ -8,7 +8,7 @@
     {% if graph_visualization.focus_key %}<input type="hidden" name="graph_node" value="{{ graph_visualization.focus_key }}">{% endif %}
     {% if graph_page_fixed %}<span>Chỉ các phần tử của trang {{ page.page_number }} và mục cấu trúc liên quan.</span>{% else %}<label>Trang <select name="graph_page"><option value="">Toàn tài liệu</option>{% for page in pages %}<option value="{{ page.page_number }}" {% if graph_visualization.page == page.page_number %}selected{% endif %}>Trang {{ page.page_number }}</option>{% endfor %}</select></label>{% endif %}
     <label>Quan hệ <select name="graph_relation"><option value="structure" {% if graph_visualization.relation == 'structure' %}selected{% endif %}>Cấu trúc và nguồn</option><option value="all" {% if graph_visualization.relation == 'all' %}selected{% endif %}>Tất cả loại</option>{% for kind in graph_visualization.relation_options %}<option {% if graph_visualization.relation == kind %}selected{% endif %}>{{ kind }}</option>{% endfor %}</select></label>
-    <button type="submit" class="primary-button">Xem graph</button>
+    <button type="submit" class="primary-button">Xem đồ thị</button>
     {% if graph_visualization.offset %}<button name="graph_offset" value="{{ graph_visualization.previous_offset }}">← Nhóm trước</button>{% endif %}
     {% if graph_visualization.has_next %}<button name="graph_offset" value="{{ graph_visualization.next_offset }}">Nhóm tiếp →</button>{% endif %}
   </form>

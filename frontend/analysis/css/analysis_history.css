@@ -366,3 +366,10 @@ header {
 }
 .empty-state i { font-size: 40px; color: var(--accent-primary); opacity: 0.5; }
 .empty-state h3 { font-family: 'Inter', sans-serif; font-size: 16px; color: var(--text-secondary); }
+
+/* One scrollbar for the page: the list and the filters grow with their content instead of scrolling inside a
+   screen-high box (two or three scrollbars side by side before); the filters stay in view while scrolling. */
+.app-container { height: auto; min-height: 100vh; }
+.page-body { align-items: start; }
+.filter-sidebar { overflow: visible; position: sticky; top: 20px; }
+.analyses-list { overflow: visible; }

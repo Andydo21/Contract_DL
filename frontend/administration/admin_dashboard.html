@@ -5,7 +5,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Contract Guard AI - Admin Control Center</title>
+    <title>Contract Guard AI - Quản trị hệ thống</title>
 
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -510,7 +510,10 @@
             z-index: 10;
         }
     </style>
-    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.1.7">
+    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.2.3">
+    <script src="{% static 'common/js/i18n_en.js' %}?v=1.2.2"></script>
+    <script src="{% static 'common/js/i18n_vi.js' %}?v=1.2.0"></script>
+    <script src="{% static 'common/js/i18n.js' %}?v=1.2.0"></script>
 </head>
 
 <body class="cg-app">
@@ -534,7 +537,7 @@
                 </div>
                 <div class="stat-info">
                     <div class="stat-val" id="stat-contracts">0</div>
-                    <div class="stat-nam">Analyzed Contracts</div>
+                    <div class="stat-nam">Hợp đồng đã phân tích</div>
                 </div>
             </div>
 
@@ -544,7 +547,7 @@
                 </div>
                 <div class="stat-info">
                     <div class="stat-val" id="stat-users">0</div>
-                    <div class="stat-nam">System Users</div>
+                    <div class="stat-nam">Người dùng hệ thống</div>
                 </div>
             </div>
 
@@ -554,7 +557,7 @@
                 </div>
                 <div class="stat-info">
                     <div class="stat-val" id="stat-companies">0</div>
-                    <div class="stat-nam">Registered Companies</div>
+                    <div class="stat-nam">Doanh nghiệp đã đăng ký</div>
                 </div>
             </div>
 
@@ -564,7 +567,7 @@
                 </div>
                 <div class="stat-info">
                     <div class="stat-val" id="stat-blockchain">Fabric</div>
-                    <div class="stat-nam">Blockchain Network</div>
+                    <div class="stat-nam">Mạng blockchain</div>
                 </div>
             </div>
         </div>
@@ -578,16 +581,15 @@
                 <!-- OCR System Configuration -->
                 <div class="glass-card">
                     <h3 class="card-title">
-                        <i class="fa-solid fa-gears" style="color: var(--tab-active)"></i> System Configuration
+                        <i class="fa-solid fa-gears" style="color: var(--tab-active)"></i> Cấu hình hệ thống
                     </h3>
                     <div class="toggle-container">
                         <div>
                             <div
                                 style="font-family: 'Inter', sans-serif; font-size: 15px; font-weight: 600; color: #171a21;">
-                                Skip OCR Processing</div>
+                                Bỏ qua OCR</div>
                             <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px; max-width: 260px;">
-                                When enabled, OCR scanning will be bypassed for scan-based pages. Native PDF extraction
-                                is used.
+                                Khi bật, các trang scan không chạy OCR; chỉ đọc lớp chữ có sẵn trong PDF.
                             </div>
                         </div>
                         <label class="toggle-switch">
@@ -600,8 +602,7 @@
                 <!-- Service Health Check -->
                 <div class="glass-card" style="position: relative;" id="health-card">
                     <h3 class="card-title">
-                        <i class="fa-solid fa-circle-nodes" style="color: var(--accent-success)"></i> Service
-                        Connectivity
+                        <i class="fa-solid fa-circle-nodes" style="color: var(--accent-success)"></i> Kết nối dịch vụ
                     </h3>
                     <div class="health-list" id="health-services-container">
                         <!-- Loaded dynamically -->
@@ -618,13 +619,13 @@
 
                     <div class="tabs-nav">
                         <button class="tab-btn active" onclick="switchTab('tab-users-mgmt')">
-                            <i class="fa-solid fa-user-shield"></i> User Registries
+                            <i class="fa-solid fa-user-shield"></i> Người dùng
                         </button>
                         <button class="tab-btn" onclick="switchTab('tab-audit-logs')">
-                            <i class="fa-solid fa-receipt"></i> System Audit Trail
+                            <i class="fa-solid fa-receipt"></i> Nhật ký hệ thống
                         </button>
                         <button class="tab-btn" onclick="switchTab('tab-key-mgmt'); loadKeys();">
-                            <i class="fa-solid fa-key"></i> Key Management
+                            <i class="fa-solid fa-key"></i> Quản lý khóa
                         </button>
                         <button class="tab-btn" onclick="switchTab('tab-legal'); loadLegalDocuments();">
                             <i class="fa-solid fa-scale-balanced"></i> Văn bản pháp luật
@@ -642,8 +643,7 @@
                                     style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; width:210px;">
                                 <div style="font-size: 12px; color: var(--text-muted);">Tổng số: <span
                                         id="users-count" style="color: #171a21; font-weight: 600;">0</span></div>
-                                <button onclick="openUserModal()"
-                                    style="background:#16a34a; color:#fff; border:none; border-radius:8px; padding:7px 14px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                <button type="button" class="cg-btn cg-btn-sm cg-btn-primary" onclick="openUserModal()">
                                     <i class="fa-solid fa-user-plus"></i> Thêm người dùng
                                 </button>
                             </div>
@@ -653,13 +653,13 @@
                                 <thead>
                                     <tr>
                                         <th>ID</th>
-                                        <th>Username</th>
-                                        <th>Company</th>
-                                        <th>Role</th>
-                                        <th>Status</th>
-                                        <th title="Block của chữ ký đầu tiên: lúc đó khóa của người dùng được ghi lên Fabric">Block Number</th>
+                                        <th>Tên đăng nhập</th>
+                                        <th>Doanh nghiệp</th>
+                                        <th>Vai trò</th>
+                                        <th>Trạng thái</th>
+                                        <th title="Block của chữ ký đầu tiên: lúc đó khóa của người dùng được ghi lên Fabric">Số block</th>
                                         <th>Tx Hash</th>
-                                        <th style="text-align: right;">Actions</th>
+                                        <th style="text-align: right;">Thao tác</th>
                                     </tr>
                                 </thead>
                                 <tbody id="users-table-body">
@@ -673,12 +673,11 @@
                     <div id="tab-audit-logs" class="tab-content">
                         <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
                             <h4 style="margin: 0; font-family: 'Inter', sans-serif; font-size: 16px; color: #171a21;">
-                                Recent Activity Logs</h4>
+                                Hoạt động gần đây</h4>
                             <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                <input id="log-search" type="search" placeholder="Lọc operator, action, mã..." oninput="filterAuditLogsTable()"
+                                <input id="log-search" type="search" placeholder="Lọc người thực hiện, hành động, mã..." oninput="filterAuditLogsTable()"
                                     style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; width:210px;">
-                                <button type="button" onclick="exportAuditLogsCsv()"
-                                    style="background:#fff; color:#1e293b; border:1px solid #cbd5e1; border-radius:8px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                <button type="button" class="cg-btn cg-btn-sm" onclick="exportAuditLogsCsv()">
                                     <i class="fa-solid fa-file-csv" style="color:#16a34a;"></i> Xuất CSV
                                 </button>
                             </div>
@@ -688,12 +687,12 @@
                                 <thead>
                                     <tr>
                                         <th>ID</th>
-                                        <th>Time</th>
-                                        <th>Operator</th>
-                                        <th>Action Taken</th>
-                                        <th>Target Code</th>
-                                        <th>Payload</th>
-                                        <th>IP Address</th>
+                                        <th>Thời gian</th>
+                                        <th>Người thực hiện</th>
+                                        <th>Hành động</th>
+                                        <th>Mã đối tượng</th>
+                                        <th>Dữ liệu</th>
+                                        <th>Địa chỉ IP</th>
                                     </tr>
                                 </thead>
                                 <tbody id="logs-table-body">
@@ -706,21 +705,18 @@
                         <div
                             style="display: flex; justify-content: space-between; align-items: center; margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(15, 23, 42, 0.09);">
                             <div style="font-size: 12px; color: var(--text-muted);">
-                                Showing <span id="log-showing-start" style="color: #171a21; font-weight: 600;">0</span> to
-                                <span id="log-showing-end" style="color: #171a21; font-weight: 600;">0</span> of <span
-                                    id="log-total" style="color: #171a21; font-weight: 600;">0</span> logs
+                                Hiển thị <span id="log-showing-start" style="color: #171a21; font-weight: 600;">0</span> đến
+                                <span id="log-showing-end" style="color: #171a21; font-weight: 600;">0</span> trên <span
+                                    id="log-total" style="color: #171a21; font-weight: 600;">0</span> dòng
                             </div>
                             <div style="display: flex; gap: 8px; align-items: center;">
-                                <button class="tab-btn" id="btn-log-prev" onclick="prevLogPage()"
-                                    style="padding: 6px 12px; font-size: 12px; height: auto;">
-                                    <i class="fa-solid fa-chevron-left"></i> Previous
+                                <button class="cg-btn cg-btn-sm" id="btn-log-prev" onclick="prevLogPage()">
+                                    <i class="fa-solid fa-chevron-left"></i> Trước
                                 </button>
                                 <span id="log-page-info"
-                                    style="font-size: 13px; color: #171a21; display: inline-flex; align-items: center; font-weight: 600; padding: 0 8px;">Page
-                                    1 of 1</span>
-                                <button class="tab-btn" id="btn-log-next" onclick="nextLogPage()"
-                                    style="padding: 6px 12px; font-size: 12px; height: auto;">
-                                    Next <i class="fa-solid fa-chevron-right"></i>
+                                    style="font-size: 13px; color: #171a21; display: inline-flex; align-items: center; font-weight: 600; padding: 0 8px;">Trang 1/1</span>
+                                <button class="cg-btn cg-btn-sm" id="btn-log-next" onclick="nextLogPage()">
+                                    Sau <i class="fa-solid fa-chevron-right"></i>
                                 </button>
                             </div>
                         </div>
@@ -737,16 +733,13 @@
                                     style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; width:200px;">
                                 <span style="font-size:12px; color:var(--text-muted);">Đang dùng làm căn cứ:
                                     <span id="legal-count" style="color:#171a21; font-weight:600;">0</span></span>
-                                <button onclick="openLegalModal()"
-                                    style="background:#16a34a; color:#fff; border:none; border-radius:8px; padding:7px 14px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                <button type="button" class="cg-btn cg-btn-sm cg-btn-primary" onclick="openLegalModal()">
                                     <i class="fa-solid fa-plus"></i> Thêm văn bản
                                 </button>
-                                <button id="btn-legal-bulk-extract" onclick="startLegalBulk('extract')" disabled
-                                    style="background:#2563eb; color:#fff; border:none; border-radius:8px; padding:7px 14px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; opacity:.5;">
+                                <button type="button" class="cg-btn cg-btn-sm" id="btn-legal-bulk-extract" onclick="startLegalBulk('extract')" disabled>
                                     <i class="fa-solid fa-bolt"></i> Trích xuất lại đã chọn (<span id="legal-selected-count">0</span>)
                                 </button>
-                                <button id="btn-legal-bulk-rerun" onclick="startLegalBulk('rerun')" disabled
-                                    style="background:#fff; color:#1e293b; border:1px solid #cbd5e1; border-radius:8px; padding:7px 14px; font-size:12px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px; opacity:.5;">
+                                <button type="button" class="cg-btn cg-btn-sm" id="btn-legal-bulk-rerun" onclick="startLegalBulk('rerun')" disabled>
                                     <i class="fa-solid fa-diagram-project"></i> Chạy lại đồ thị
                                 </button>
                             </div>
@@ -780,7 +773,7 @@
                         <div style="background:#fff; border-radius:12px; width:100%; max-width:480px; padding:22px; box-shadow:0 20px 40px rgba(0,0,0,.2);">
                             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
                                 <h4 id="user-modal-title" style="margin:0; font-size:16px; color:#171a21;">Thêm người dùng</h4>
-                                <button onclick="closeUserModal()" style="background:none; border:none; font-size:18px; cursor:pointer; color:#64748b;">&times;</button>
+                                <button class="modal-close" onclick="closeUserModal()">&times;</button>
                             </div>
                             <form id="admin-user-form" onsubmit="submitUserModal(event)">
                                 <input type="hidden" id="user-form-id">
@@ -814,12 +807,12 @@
                                 </div>
                                 <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:16px; font-size:12px;">
                                     <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="user-form-active" type="checkbox" checked> Đang hoạt động</label>
-                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="user-form-staff" type="checkbox"> Staff</label>
-                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="user-form-superuser" type="checkbox"> Superuser</label>
+                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="user-form-staff" type="checkbox"> Nhân viên (staff)</label>
+                                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input id="user-form-superuser" type="checkbox"> Siêu quản trị</label>
                                 </div>
                                 <div style="display:flex; justify-content:flex-end; gap:8px;">
-                                    <button type="button" onclick="closeUserModal()" style="background:#fff; color:#334155; border:1px solid #cbd5e1; border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer;">Hủy</button>
-                                    <button id="user-form-submit" type="submit" style="background:#2563eb; color:#fff; border:none; border-radius:8px; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer;">Lưu</button>
+                                    <button type="button" class="cg-btn" onclick="closeUserModal()">Hủy</button>
+                                    <button id="user-form-submit" type="submit" class="cg-btn cg-btn-primary">Lưu</button>
                                 </div>
                             </form>
                         </div>
@@ -830,7 +823,7 @@
                         <div style="background:#fff; border-radius:12px; width:100%; max-width:520px; padding:22px; box-shadow:0 20px 40px rgba(0,0,0,.2);">
                             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
                                 <h4 id="legal-modal-title" style="margin:0; font-size:16px; color:#171a21;">Thêm văn bản pháp luật</h4>
-                                <button onclick="closeLegalModal()" style="background:none; border:none; font-size:18px; cursor:pointer; color:#64748b;">&times;</button>
+                                <button class="modal-close" onclick="closeLegalModal()">&times;</button>
                             </div>
                             <form id="legal-doc-form" onsubmit="submitLegalModal(event)">
                                 <input type="hidden" id="legal-form-id">
@@ -877,8 +870,8 @@
                                     <input id="legal-form-public" type="checkbox" checked> Dùng chung cho toàn hệ thống
                                 </label>
                                 <div style="display:flex; justify-content:flex-end; gap:8px;">
-                                    <button type="button" onclick="closeLegalModal()" style="background:#fff; color:#334155; border:1px solid #cbd5e1; border-radius:8px; padding:8px 14px; font-size:13px; cursor:pointer;">Hủy</button>
-                                    <button id="legal-form-submit" type="submit" style="background:#2563eb; color:#fff; border:none; border-radius:8px; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer;">Lưu</button>
+                                    <button type="button" class="cg-btn" onclick="closeLegalModal()">Hủy</button>
+                                    <button id="legal-form-submit" type="submit" class="cg-btn cg-btn-primary">Lưu</button>
                                 </div>
                             </form>
                         </div>
@@ -889,11 +882,10 @@
                         <div
                             style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
                             <h4 style="margin:0; font-family:'Inter',sans-serif; font-size:16px; color:#171a21;">
-                                <i class="fa-solid fa-key" style="color:#2f07a7;"></i> Cryptographic Key Registry
+                                <i class="fa-solid fa-key" style="color:#2f07a7;"></i> Danh sách khóa mật mã
                             </h4>
-                            <button onclick="openCreateKeyModal()"
-                                style="background:#2563eb; color:#fff; border:none; border-radius:8px; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; gap:6px;">
-                                <i class="fa-solid fa-plus"></i> New Key
+                            <button type="button" class="cg-btn cg-btn-sm cg-btn-primary" onclick="openCreateKeyModal()">
+                                <i class="fa-solid fa-plus"></i> Khóa mới
                             </button>
                         </div>
                         <div class="table-container">
@@ -901,21 +893,20 @@
                                 <thead>
                                     <tr>
                                         <th>ID</th>
-                                        <th>Company ID</th>
-                                        <th>Alias</th>
-                                        <th>Provider</th>
-                                        <th>Algorithm</th>
-                                        <th>Version</th>
-                                        <th>Status</th>
-                                        <th>Created</th>
-                                        <th style="text-align:right;">Actions</th>
+                                        <th>Mã doanh nghiệp</th>
+                                        <th>Bí danh</th>
+                                        <th>Nơi lưu</th>
+                                        <th>Thuật toán</th>
+                                        <th>Phiên bản</th>
+                                        <th>Trạng thái</th>
+                                        <th>Ngày tạo</th>
+                                        <th style="text-align:right;">Thao tác</th>
                                     </tr>
                                 </thead>
                                 <tbody id="keys-table-body">
                                     <tr>
                                         <td colspan="9"
-                                            style="text-align:center; color:var(--text-muted); padding:24px;">Loading
-                                            keys...</td>
+                                            style="text-align:center; color:var(--text-muted); padding:24px;">Đang tải khóa...</td>
                                     </tr>
                                 </tbody>
                             </table>
@@ -943,7 +934,7 @@
         }
 
         // Global spinner toggles
-        function setCardLoading(cardId, isLoading, text = "Loading data...") {
+        function setCardLoading(cardId, isLoading, text = "Đang tải dữ liệu...") {
             const card = document.getElementById(cardId);
             let overlay = card.querySelector('.loading-overlay');
             if (isLoading) {
@@ -982,8 +973,8 @@
         // Fetch overall stats
         async function fetchAdminStats(page = 1) {
             currentLogPage = page;
-            setCardLoading('main-content-card', true, 'Connecting to servers...');
-            setCardLoading('health-card', true, 'Testing connections...');
+            setCardLoading('main-content-card', true, 'Đang kết nối máy chủ...');
+            setCardLoading('health-card', true, 'Đang kiểm tra kết nối...');
 
             try {
                 const resp = await fetch(`/api/admin/stats/?page=${page}`);
@@ -1023,7 +1014,7 @@
                     // Render Audit Logs
                     const logsTbody = document.getElementById('logs-table-body');
                     if (data.logs.length === 0) {
-                        logsTbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 30px 0;">No audit logs recorded.</td></tr>`;
+                        logsTbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 30px 0;">Chưa có nhật ký nào.</td></tr>`;
                         document.getElementById('log-showing-start').innerText = 0;
                         document.getElementById('log-showing-end').innerText = 0;
                         document.getElementById('log-total').innerText = 0;
@@ -1040,7 +1031,7 @@
                                 <td><span style="font-family: monospace; color: #0328ba;">${l.contract_code || 'N/A'}</span></td>
                                 <td>
                                     ${l.payload ? `
-                                        <button class="tab-btn" onclick="showPayloadModal(decodeURIComponent(this.getAttribute('data-payload')))" data-payload="${encodeURIComponent(l.payload)}" style="padding: 4px 8px; font-size: 11px; height: auto; text-transform: none; display: inline-flex; align-items: center; gap: 4px; font-family: 'Inter', sans-serif;">
+                                        <button class="cg-btn cg-btn-sm" onclick="showPayloadModal(decodeURIComponent(this.getAttribute('data-payload')))" data-payload="${encodeURIComponent(l.payload)}">
                                             <i class="fa-solid fa-eye"></i> View
                                         </button>
                                     ` : '<span style="color: var(--text-muted);">-</span>'}
@@ -1059,7 +1050,7 @@
                         document.getElementById('log-showing-start').innerText = start;
                         document.getElementById('log-showing-end').innerText = end;
                         document.getElementById('log-total').innerText = pag.total_logs;
-                        document.getElementById('log-page-info').innerText = `Page ${pag.page} of ${pag.total_pages}`;
+                        document.getElementById('log-page-info').innerText = `Trang ${pag.page}/${pag.total_pages}`;
 
                         // Disable/enable pagination buttons
                         document.getElementById('btn-log-prev').disabled = (pag.page <= 1);
@@ -1073,11 +1064,11 @@
                     }
 
                 } else {
-                    alert('Failed to load admin stats from server.');
+                    alert('Không tải được số liệu quản trị.');
                 }
             } catch (err) {
                 console.error(err);
-                alert('Connection error while fetching admin stats.');
+                alert('Lỗi kết nối khi tải số liệu quản trị.');
             } finally {
                 setCardLoading('main-content-card', false);
                 setCardLoading('health-card', false);
@@ -1086,7 +1077,7 @@
 
         // Toggle OCR setting
         async function toggleOcrMode(skipOcr) {
-            setCardLoading('main-content-card', true, 'Saving configuration...');
+            setCardLoading('main-content-card', true, 'Đang lưu cấu hình...');
             try {
                 const resp = await fetch('/api/admin/config/ocr/', {
                     method: 'POST',
@@ -1096,16 +1087,16 @@
 
                 const data = await resp.json();
                 if (resp.ok) {
-                    alert(`OCR override configuration updated: SKIP_OCR=${data.skip_ocr}`);
+                    alert(`Đã lưu cấu hình OCR: ${data.skip_ocr ? 'bỏ qua OCR' : 'chạy OCR'}`);
                     fetchAdminStats(currentLogPage);
                 } else {
-                    alert(`Error: ${data.error}`);
+                    alert(`Lỗi: ${data.error}`);
                     // Revert UI check
                     document.getElementById('ocr-toggle').checked = !skipOcr;
                 }
             } catch (err) {
                 console.error(err);
-                alert('Failed to save OCR configuration.');
+                alert('Không lưu được cấu hình OCR.');
                 document.getElementById('ocr-toggle').checked = !skipOcr;
             } finally {
                 setCardLoading('main-content-card', false);
@@ -1129,7 +1120,7 @@
                 }
             } catch (err) {
                 console.error(err);
-                alert('Failed to retry anchoring user.');
+                alert('Không neo lại được người dùng.');
             } finally {
                 setCardLoading('main-content-card', false);
             }
@@ -1137,11 +1128,11 @@
 
         // Delete user
         async function deleteUser(userId, username) {
-            if (!confirm(`Are you absolutely sure you want to delete user "${username}" (ID: ${userId})? This action cannot be undone.`)) {
+            if (!confirm(`Xóa người dùng "${username}" (ID: ${userId})? Thao tác này không hoàn tác được.`)) {
                 return;
             }
 
-            setCardLoading('main-content-card', true, 'Deleting account registry...');
+            setCardLoading('main-content-card', true, 'Đang xóa tài khoản...');
             try {
                 const resp = await fetch(`/api/admin/users/${userId}/delete/`, {
                     method: 'POST',
@@ -1149,14 +1140,14 @@
                 });
                 const data = await resp.json();
                 if (resp.ok) {
-                    alert(`Successfully deleted user: ${username}`);
+                    alert(`Đã xóa người dùng: ${username}`);
                     fetchAdminStats(currentLogPage);
                 } else {
-                    alert(`Deletion failed: ${data.error}`);
+                    alert(`Xóa thất bại: ${data.error}`);
                 }
             } catch (err) {
                 console.error(err);
-                alert('Failed to delete user.');
+                alert('Không xóa được người dùng.');
             } finally {
                 setCardLoading('main-content-card', false);
             }
@@ -1220,7 +1211,7 @@
                     </td>
                     <td style="text-align: right;">
                         <div class="action-btn-group" style="justify-content: flex-end;">
-                            <button class="action-btn" onclick="openUserModal(${u.id})" title="Sửa người dùng" style="color:#334155;">
+                            <button class="cg-btn-icon" onclick="openUserModal(${u.id})" title="Sửa người dùng">
                                 <i class="fa-regular fa-pen-to-square"></i>
                             </button>
                             ${(u.status === 'ERROR' || !u.block_number) ? `
@@ -1400,10 +1391,10 @@
                     ? `<a href="/ai-extract/contracts/${d.contract_id}/pages/1/" target="_blank" title="Xem tài liệu (bố cục, OCR & đồ thị)" style="color:#2563eb; padding:4px 7px; border:1px solid #bfdbfe; border-radius:6px; text-decoration:none; font-size:12px;"><i class="fa-regular fa-eye"></i></a>`
                     : '';
                 const editBtn = d.can_switch
-                    ? `<button type="button" onclick="openLegalModal(${d.id})" title="Sửa thông tin" style="background:#fff; color:#334155; padding:4px 7px; border:1px solid #cbd5e1; border-radius:6px; cursor:pointer; font-size:12px;"><i class="fa-regular fa-pen-to-square"></i></button>`
+                    ? `<button type="button" class="cg-btn-icon" onclick="openLegalModal(${d.id})" title="Sửa thông tin"><i class="fa-regular fa-pen-to-square"></i></button>`
                     : '';
                 const delBtn = d.can_switch
-                    ? `<button type="button" onclick="deleteLegalDocument(${d.id})" title="Xóa văn bản" style="background:#fff; color:#dc2626; padding:4px 7px; border:1px solid #fecaca; border-radius:6px; cursor:pointer; font-size:12px;"><i class="fa-regular fa-trash-can"></i></button>`
+                    ? `<button type="button" class="cg-btn-icon danger" onclick="deleteLegalDocument(${d.id})" title="Xóa văn bản"><i class="fa-regular fa-trash-can"></i></button>`
                     : '';
                 return `<tr style="${d.off ? 'opacity:.6;' : ''}">
                     <td>${selector}</td>
@@ -1553,7 +1544,7 @@
                     <div><strong>${legalText(modeLabel)}</strong> · <span>${legalText(statusText)}</span>${stageLabel && isActive ? ` · <span>${legalText(stageLabel)}</span>` : ''}</div>
                     <div style="display:flex; align-items:center; gap:10px;">
                         <span style="font-weight:700;">${pct}% <span style="font-weight:400; opacity:.8;">(${done}/${items.length} văn bản)</span></span>
-                        ${isActive ? `<button type="button" onclick="cancelLegalBulk('${legalText(job.id)}')" style="background:#fff; color:#dc2626; border:1px solid #fecaca; border-radius:6px; padding:3px 9px; font-size:11px; font-weight:600; cursor:pointer;"><i class="fa-solid fa-stop"></i> Hủy job</button>` : ''}
+                        ${isActive ? `<button type="button" class="cg-btn cg-btn-sm cg-btn-danger" onclick="cancelLegalBulk('${legalText(job.id)}')"><i class="fa-solid fa-stop"></i> Hủy job</button>` : ''}
                     </div>
                 </div>
                 <div style="width:100%; height:8px; background:rgba(15,23,42,.1); border-radius:999px; overflow:hidden; margin-bottom:8px;">
@@ -1646,38 +1637,38 @@
 
         // Key Management JavaScript Functions
         async function loadKeys() {
-            setCardLoading('main-content-card', true, 'Loading cryptographic keys...');
+            setCardLoading('main-content-card', true, 'Đang tải khóa mật mã...');
             try {
                 const resp = await fetch('/api/admin/keys/');
-                if (!resp.ok) throw new Error('Failed to load keys');
+                if (!resp.ok) throw new Error('Không tải được danh sách khóa');
                 const data = await resp.json();
                 const tbody = document.getElementById('keys-table-body');
                 tbody.innerHTML = '';
 
                 if (!data.keys || data.keys.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:24px;">No cryptographic keys registered yet.</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:24px;">Chưa có khóa mật mã nào.</td></tr>`;
                     return;
                 }
 
                 data.keys.forEach(k => {
                     let statusBadge = '';
                     if (k.status === 'ACTIVE') {
-                        statusBadge = `<span class="badge badge-active">ACTIVE</span>`;
+                        statusBadge = `<span class="badge badge-active">Đang dùng</span>`;
                     } else if (k.status === 'ROTATED') {
-                        statusBadge = `<span class="badge badge-pending">ROTATED</span>`;
+                        statusBadge = `<span class="badge badge-pending">Đã thay</span>`;
                     } else {
                         statusBadge = `<span class="badge badge-error">${k.status}</span>`;
                     }
 
                     const actionBtn = k.status === 'ACTIVE'
-                        ? `<button onclick="rotateKey(${k.id})" class="action-btn" title="Rotate Key (create new version)" style="color:#2f07a7; margin-right:6px;"><i class="fa-solid fa-sync"></i></button>
-                           <button onclick="revokeKey(${k.id})" class="action-btn" title="Revoke Key permanently" style="color:var(--accent-error);"><i class="fa-solid fa-trash-can"></i></button>`
+                        ? `<button onclick="rotateKey(${k.id})" class="cg-btn-icon" title="Thay khóa (tạo phiên bản mới)" style="margin-right:6px;"><i class="fa-solid fa-sync"></i></button>
+                           <button onclick="revokeKey(${k.id})" class="cg-btn-icon danger" title="Thu hồi khóa vĩnh viễn"><i class="fa-solid fa-trash-can"></i></button>`
                         : `<span style="color:var(--text-muted); font-size:12px;">N/A</span>`;
 
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td><strong>#${k.id}</strong></td>
-                        <td>Company ID: ${k.company_id}</td>
+                        <td>Doanh nghiệp #${k.company_id}</td>
                         <td><span style="color:#171a21; font-weight:600;">${k.key_alias}</span></td>
                         <td><span style="font-family:monospace; font-size:12px; color:#0328ba;">${k.key_provider}</span></td>
                         <td><span style="font-family:monospace; font-size:12px; color:#083492;">${k.algorithm}</span></td>
@@ -1691,7 +1682,7 @@
             } catch (err) {
                 console.error(err);
                 document.getElementById('keys-table-body').innerHTML = `
-                    <tr><td colspan="9" style="text-align:center; color:var(--accent-error); padding:24px;">Error: ${err.message}</td></tr>
+                    <tr><td colspan="9" style="text-align:center; color:var(--accent-error); padding:24px;">Lỗi: ${err.message}</td></tr>
                 `;
             } finally {
                 setCardLoading('main-content-card', false);
@@ -1716,15 +1707,15 @@
                     aliasInput.value = `company-${select.value}-signing-key`;
                 }
             };
-            select.innerHTML = '<option value="">Loading companies...</option>';
+            select.innerHTML = '<option value="">Đang tải doanh nghiệp...</option>';
             modal.style.display = 'flex';
 
             try {
                 const resp = await fetch('/api/identity/companies/');
-                if (!resp.ok) throw new Error('Failed to load companies');
+                if (!resp.ok) throw new Error('Không tải được doanh nghiệp');
                 const companies = await resp.json();
 
-                select.innerHTML = '<option value="">-- Select Company --</option>';
+                select.innerHTML = '<option value="">-- Chọn doanh nghiệp --</option>';
                 companies.forEach(c => {
                     const opt = document.createElement('option');
                     opt.value = c.id;
@@ -1732,7 +1723,7 @@
                     select.appendChild(opt);
                 });
             } catch (err) {
-                select.innerHTML = '<option value="">Failed to load companies</option>';
+                select.innerHTML = '<option value="">Không tải được doanh nghiệp</option>';
                 console.error(err);
             }
         }
@@ -1750,11 +1741,11 @@
             const algorithm = document.getElementById('key-algorithm').value;
 
             if (!company_id || !key_alias || !key_reference) {
-                alert('Please fill out all required fields.');
+                alert('Hãy điền đủ các trường bắt buộc.');
                 return;
             }
 
-            setCardLoading('create-key-modal-card', true, 'Generating keys...');
+            setCardLoading('create-key-modal-card', true, 'Đang tạo khóa...');
             try {
                 const resp = await fetch('/api/admin/keys/', {
                     method: 'POST',
@@ -1769,55 +1760,55 @@
                 });
 
                 const data = await resp.json();
-                if (!resp.ok) throw new Error(data.error || 'Failed to create key');
+                if (!resp.ok) throw new Error(data.error || 'Không tạo được khóa');
 
-                alert('Cryptographic key registered successfully!');
+                alert('Đã đăng ký khóa mật mã.');
                 closeCreateKeyModal();
                 loadKeys();
             } catch (err) {
-                alert(`Error creating key: ${err.message}`);
+                alert(`Không tạo được khóa: ${err.message}`);
             } finally {
                 setCardLoading('create-key-modal-card', false);
             }
         }
 
         async function rotateKey(keyId) {
-            if (!confirm('Are you sure you want to rotate this key? A new version of this key will be generated and the old key will be marked as inactive.')) {
+            if (!confirm('Thay khóa này? Hệ thống tạo phiên bản khóa mới và đánh dấu khóa cũ là ngừng dùng.')) {
                 return;
             }
-            setCardLoading('main-content-card', true, 'Rotating key...');
+            setCardLoading('main-content-card', true, 'Đang thay khóa...');
             try {
                 const resp = await fetch(`/api/admin/keys/${keyId}/rotate/`, {
                     method: 'POST',
                     headers: { 'X-CSRFToken': getCookie('csrftoken') }
                 });
                 const data = await resp.json();
-                if (!resp.ok) throw new Error(data.error || 'Failed to rotate key');
-                alert(`Key rotated successfully! New version is v${data.new_key.key_version}`);
+                if (!resp.ok) throw new Error(data.error || 'Không thay được khóa');
+                alert(`Đã thay khóa. Phiên bản mới: v${data.new_key.key_version}`);
                 loadKeys();
             } catch (err) {
-                alert(`Error rotating key: ${err.message}`);
+                alert(`Không thay được khóa: ${err.message}`);
             } finally {
                 setCardLoading('main-content-card', false);
             }
         }
 
         async function revokeKey(keyId) {
-            if (!confirm('WARNING: Are you absolutely sure you want to revoke this key? Revocation is permanent and all subsequent approval actions will require a new key.')) {
+            if (!confirm('CẢNH BÁO: thu hồi khóa này? Thu hồi là vĩnh viễn, các lần duyệt sau phải dùng khóa mới.')) {
                 return;
             }
-            setCardLoading('main-content-card', true, 'Revoking key...');
+            setCardLoading('main-content-card', true, 'Đang thu hồi khóa...');
             try {
                 const resp = await fetch(`/api/admin/keys/${keyId}/revoke/`, {
                     method: 'POST',
                     headers: { 'X-CSRFToken': getCookie('csrftoken') }
                 });
                 const data = await resp.json();
-                if (!resp.ok) throw new Error(data.error || 'Failed to revoke key');
-                alert('Key has been revoked successfully!');
+                if (!resp.ok) throw new Error(data.error || 'Không thu hồi được khóa');
+                alert('Đã thu hồi khóa.');
                 loadKeys();
             } catch (err) {
-                alert(`Error revoking key: ${err.message}`);
+                alert(`Không thu hồi được khóa: ${err.message}`);
             } finally {
                 setCardLoading('main-content-card', false);
             }
@@ -1846,9 +1837,9 @@
             style="width: 600px; max-height: 80vh; overflow-y: auto; position: relative; margin-bottom: 0; padding: 24px;">
             <h3 class="card-title"
                 style="margin-top: 0; margin-bottom: 16px; border-bottom: 1px solid rgba(15, 23, 42, 0.112); padding-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
-                <span><i class="fa-solid fa-code" style="color: var(--tab-active)"></i> Action Payload Details</span>
+                <span><i class="fa-solid fa-code" style="color: var(--tab-active)"></i> Chi tiết dữ liệu hành động</span>
                 <button onclick="closePayloadModal()"
-                    style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 20px; outline: none;"><i
+                    style="outline: none;"><i
                         class="fa-solid fa-xmark"></i></button>
             </h3>
             <pre id="payload-modal-content"
@@ -1863,67 +1854,61 @@
             style="width: 500px; position: relative; margin-bottom: 0; padding: 28px;">
             <h3 class="card-title"
                 style="margin-top: 0; margin-bottom: 20px; border-bottom: 1px solid rgba(15, 23, 42, 0.112); padding-bottom: 12px; display: flex; justify-content: space-between; align-items: center;">
-                <span><i class="fa-solid fa-key" style="color: #2f07a7"></i> Generate Cryptographic Key</span>
+                <span><i class="fa-solid fa-key" style="color: #2f07a7"></i> Tạo khóa mật mã</span>
                 <button onclick="closeCreateKeyModal()"
-                    style="background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 20px; outline: none;"><i
+                    style="outline: none;"><i
                         class="fa-solid fa-xmark"></i></button>
             </h3>
             <form onsubmit="createKeySubmit(event)">
                 <div style="margin-bottom:16px;">
-                    <label style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Target
-                        Company *</label>
+                    <label style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Doanh nghiệp *</label>
                     <select id="key-company-id"
                         style="width:100%; padding:10px; border-radius:8px; background:rgba(15, 23, 42, 0.09); border:1px solid rgba(15, 23, 42, 0.14); color:#171a21; outline:none;"
                         required>
-                        <option value="">Loading companies...</option>
+                        <option value="">Đang tải doanh nghiệp...</option>
                     </select>
                 </div>
 
                 <div style="margin-bottom:16px;">
-                    <label style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Key
-                        Alias *</label>
-                    <input type="text" id="key-alias" placeholder="e.g. signature-key-co-a"
+                    <label style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Bí danh khóa *</label>
+                    <input type="text" id="key-alias" placeholder="VD: signature-key-co-a"
                         style="width:100%; padding:10px; border-radius:8px; background:rgba(15, 23, 42, 0.09); border:1px solid rgba(15, 23, 42, 0.14); color:#171a21; outline:none; box-sizing:border-box;"
                         required />
                 </div>
 
                 <div style="margin-bottom:16px;">
-                    <label style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Key
-                        Provider</label>
+                    <label style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Nơi lưu khóa</label>
                     <select id="key-provider"
                         style="width:100%; padding:10px; border-radius:8px; background:rgba(15, 23, 42, 0.09); border:1px solid rgba(15, 23, 42, 0.14); color:#171a21; outline:none;">
-                        <option value="LOCAL">Local Vault (Software HSM)</option>
+                        <option value="LOCAL">Kho cục bộ (HSM phần mềm)</option>
                         <option value="KMS">AWS Key Management Service</option>
                         <option value="VAULT">HashiCorp Vault</option>
                     </select>
                 </div>
 
                 <div style="margin-bottom:16px;">
-                    <label style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Key
-                        Reference / UUID *</label>
-                    <input type="text" id="key-reference" placeholder="e.g. arn:aws:kms:us-east-1:123456789:key/uuid..."
+                    <label style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Tham chiếu khóa / UUID *</label>
+                    <input type="text" id="key-reference" placeholder="VD: arn:aws:kms:us-east-1:123456789:key/uuid..."
                         style="width:100%; padding:10px; border-radius:8px; background:rgba(15, 23, 42, 0.09); border:1px solid rgba(15, 23, 42, 0.14); color:#171a21; outline:none; box-sizing:border-box;"
                         required />
                 </div>
 
                 <div style="margin-bottom:20px;">
                     <label
-                        style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Cryptographic
-                        Algorithm</label>
+                        style="display:block; font-size:13px; font-weight:600; color:#171a21; margin-bottom:6px;">Thuật toán mật mã</label>
                     <select id="key-algorithm"
                         style="width:100%; padding:10px; border-radius:8px; background:rgba(15, 23, 42, 0.09); border:1px solid rgba(15, 23, 42, 0.14); color:#171a21; outline:none;">
-                        <option value="RSA-2048">RSA (2048-bit Key Size)</option>
+                        <option value="RSA-2048">RSA (khóa 2048 bit)</option>
                         <option value="ECDSA-SHA256">ECDSA Secp256k1</option>
-                        <option value="ED25519">Ed25519 Curve</option>
+                        <option value="ED25519">Đường cong Ed25519</option>
                     </select>
                 </div>
 
                 <div style="display:flex; justify-content:flex-end; gap:12px;">
-                    <button type="button" onclick="closeCreateKeyModal()"
-                        style="padding:10px 18px; border-radius:8px; background:rgba(15, 23, 42, 0.045); border:1px solid rgba(15, 23, 42, 0.14); color:var(--text-muted); cursor:pointer; font-size:13px; font-weight:600;">Cancel</button>
-                    <button type="submit"
-                        style="padding:10px 18px; border-radius:8px; background:#2563eb; border:none; color:#fff; cursor:pointer; font-size:13px; font-weight:600; box-shadow:0 4px 14px rgba(37, 99, 235, 0.105);">Register
-                        Key</button>
+                    <button type="button" class="cg-btn" onclick="closeCreateKeyModal()"
+                       >Hủy</button>
+                    <button type="submit" class="cg-btn cg-btn-primary"
+                       >Đăng ký khóa</button>
                 </div>
             </form>
         </div>

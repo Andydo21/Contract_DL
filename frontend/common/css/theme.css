@@ -340,3 +340,99 @@ body.cg-app {
 /* wide tables and tab rows scroll inside their own box instead of widening the page */
 .cg-app .table-container { overflow-x: auto; max-width: 100%; }
 .cg-app .tabs-nav, .cg-app .panel-tabs { overflow-x: auto; flex-wrap: nowrap; }
+
+/* ---------- buttons and tabs: one look on every page ----------
+   Sizes: 36px (default), 30px (small: toolbars, cards, tables), 30px square (icon only).
+   Kinds: primary (blue), secondary (white), danger (red outline), danger-solid (confirm a delete), success (green).
+   The pages keep their own class names (their scripts look them up); this block gives all of them the same look,
+   and `.cg-app:not(#cg-x)` (an id's weight) makes it outrank each page's own stylesheet. */
+.cg-btn,
+.cg-app:not(#cg-x) :is(.btn, .ca-btn, .sp-btn, .list-tool, .btn-panel-action, .btn-step-action, .btn-view, .primary-button, .btn-submit, .ledger-card button) {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    height: 36px; padding: 0 14px; box-sizing: border-box;
+    border-radius: 8px; border: 1px solid var(--cg-border-strong);
+    background: var(--cg-surface); color: var(--cg-text);
+    font: 600 13px/1 var(--cg-font); letter-spacing: 0; text-transform: none; text-decoration: none;
+    white-space: nowrap; cursor: pointer; box-shadow: none; transform: none;
+    transition: background-color .15s, border-color .15s, color .15s;
+}
+.cg-btn:hover,
+.cg-app:not(#cg-x) :is(.btn, .ca-btn, .sp-btn, .list-tool, .btn-panel-action, .btn-step-action, .btn-view, .primary-button, .btn-submit, .ledger-card button):hover:not(:disabled) {
+    background: var(--cg-hover); border-color: #b8c2d1; color: var(--cg-text); transform: none; box-shadow: none;
+}
+.cg-btn:disabled, .cg-app:not(#cg-x) :is(.btn, .ca-btn, .sp-btn, .list-tool, .ledger-card button):disabled { opacity: .5; cursor: not-allowed; }
+.cg-btn i, .cg-app:not(#cg-x) :is(.btn, .ca-btn, .sp-btn, .list-tool) i { font-size: 12.5px; }
+
+/* primary: the one main action of an area */
+.cg-btn-primary,
+.cg-app:not(#cg-x) :is(.btn:not(.btn-secondary, .btn-upload-version, .btn-quiet, .btn-reset, .btn-danger, .btn-reject, .btn-approve, .party-remove, .cg-btn-danger, .cg-btn-danger-solid, .cg-btn-success),
+            .ca-btn.primary, .sp-btn.primary, .btn-step-action, .btn-view, .primary-button, .btn-submit, .ledger-card button) {
+    background: var(--cg-primary); border-color: var(--cg-primary); color: #ffffff;
+}
+.cg-btn-primary:hover,
+.cg-app:not(#cg-x) :is(.btn:not(.btn-secondary, .btn-upload-version, .btn-quiet, .btn-reset, .btn-danger, .btn-reject, .btn-approve, .party-remove, .cg-btn-danger, .cg-btn-danger-solid, .cg-btn-success),
+            .ca-btn.primary, .sp-btn.primary, .btn-step-action, .btn-view, .primary-button, .btn-submit, .ledger-card button):hover:not(:disabled) {
+    background: var(--cg-primary-hover); border-color: var(--cg-primary-hover); color: #ffffff;
+}
+/* danger: delete, reject, cancel a running job */
+.cg-btn-danger,
+.cg-app:not(#cg-x) :is(.btn-danger, .btn-reject, .ca-btn.danger, .sp-btn.danger, .list-tool.danger, .btn-panel-action.reject, .cg-btn-danger) {
+    background: var(--cg-surface); border-color: #fecaca; color: var(--cg-danger);
+}
+.cg-btn-danger:hover,
+.cg-app:not(#cg-x) :is(.btn-danger, .btn-reject, .ca-btn.danger, .sp-btn.danger, .list-tool.danger, .btn-panel-action.reject, .cg-btn-danger):hover:not(:disabled) {
+    background: var(--cg-danger-soft); border-color: #fca5a5; color: #b91c1c;
+}
+.cg-btn-danger-solid, .cg-app:not(#cg-x) .cg-btn-danger-solid, .cg-app:not(#cg-x) .ca-btn.danger.solid {
+    background: var(--cg-danger); border-color: var(--cg-danger); color: #ffffff;
+}
+.cg-btn-danger-solid:hover, .cg-app:not(#cg-x) .cg-btn-danger-solid:hover:not(:disabled) { background: #b91c1c; border-color: #b91c1c; color: #ffffff; }
+/* success: approve, sign */
+.cg-btn-success, .cg-app:not(#cg-x) :is(.btn-approve, .btn-panel-action.approve, .cg-btn-success) {
+    background: var(--cg-success); border-color: var(--cg-success); color: #ffffff;
+}
+.cg-btn-success:hover, .cg-app:not(#cg-x) :is(.btn-approve, .btn-panel-action.approve, .cg-btn-success):hover:not(:disabled) {
+    background: #047857; border-color: #047857; color: #ffffff;
+}
+/* secondary is the base look: .btn-secondary, .btn-upload-version, .btn-quiet, .btn-reset, .ca-btn, .sp-btn, .list-tool */
+.cg-app:not(#cg-x) :is(.btn-secondary, .btn-upload-version, .btn-quiet, .btn-reset, .ca-btn.ghost) {
+    background: var(--cg-surface); border-color: var(--cg-border-strong); color: var(--cg-text);
+}
+
+/* small */
+.cg-btn-sm, .cg-app:not(#cg-x) :is(.cg-btn-sm, .list-tool, .sp-btn, .btn-step-action) { height: 30px; padding: 0 11px; font-size: 12.5px; gap: 6px; }
+/* icon only */
+.cg-btn-icon,
+.cg-app:not(#cg-x) :is(.cg-btn-icon, .action-btn, .copy-btn, .btn-refresh, .btn-delete-step, .party-remove) {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 30px; height: 30px; padding: 0; box-sizing: border-box;
+    border-radius: 8px; border: 1px solid var(--cg-border-strong);
+    background: var(--cg-surface); color: var(--cg-text-2); font-size: 12.5px; cursor: pointer; box-shadow: none;
+}
+.cg-app:not(#cg-x) .btn-refresh { width: 36px; height: 36px; }
+.cg-btn-icon:hover,
+.cg-app:not(#cg-x) :is(.cg-btn-icon, .action-btn, .copy-btn, .btn-refresh, .btn-delete-step, .party-remove):hover { background: var(--cg-hover); color: var(--cg-text); }
+.cg-app:not(#cg-x) :is(.cg-btn-icon.danger, .btn-delete-step, .party-remove) { color: var(--cg-danger); border-color: #fecaca; }
+.cg-app:not(#cg-x) :is(.cg-btn-icon.danger, .btn-delete-step, .party-remove):hover { background: var(--cg-danger-soft); color: #b91c1c; }
+
+/* tabs and filter pills: one segmented look */
+.cg-app:not(#cg-x) :is(.panel-tab-btn, .tab-btn, .modal-tab-btn, .filter-btn) {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    height: 34px; min-height: 0; padding: 0 14px; box-sizing: border-box; flex: none;
+    border-radius: 8px; border: 1px solid transparent;
+    background: transparent; color: var(--cg-text-2) !important;
+    font: 600 13px/1 var(--cg-font); text-transform: none; letter-spacing: 0; white-space: nowrap;
+    cursor: pointer; box-shadow: none; transform: none;
+}
+.cg-app:not(#cg-x) :is(.panel-tab-btn, .tab-btn, .modal-tab-btn, .filter-btn):hover { background: var(--cg-hover); color: var(--cg-text) !important; }
+.cg-app:not(#cg-x) :is(.panel-tab-btn, .tab-btn, .modal-tab-btn, .filter-btn).active {
+    background: var(--cg-primary-soft); border-color: #c7d7fe; color: var(--cg-primary) !important;
+}
+.cg-app:not(#cg-x) :is(.panel-tab-btn, .tab-btn, .modal-tab-btn, .filter-btn)::after { display: none; }
+
+/* modal close (×) */
+.cg-app:not(#cg-x) :is(.modal-close, .modal-close-btn, .ca-close) {
+    width: 30px; height: 30px; display: inline-grid; place-items: center; padding: 0;
+    border: 0; border-radius: 8px; background: transparent; color: var(--cg-muted); font-size: 16px; cursor: pointer;
+}
+.cg-app:not(#cg-x) :is(.modal-close, .modal-close-btn, .ca-close):hover { background: var(--cg-hover); color: var(--cg-text); }

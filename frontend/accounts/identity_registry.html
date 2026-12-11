@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Contract Guard AI - Enterprise Identity Registry</title>
+    <title>Contract Guard AI - Doanh nghiệp & nhân sự</title>
     
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -342,7 +342,10 @@
             to { opacity: 1; }
         }
     </style>
-    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.1.7">
+    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.2.3">
+    <script src="{% static 'common/js/i18n_en.js' %}?v=1.2.2"></script>
+    <script src="{% static 'common/js/i18n_vi.js' %}?v=1.2.0"></script>
+    <script src="{% static 'common/js/i18n.js' %}?v=1.2.0"></script>
 </head>
 <body class="cg-app">
     {% include 'common/_sidebar.html' with active='identity' %}
@@ -360,10 +363,10 @@
         <!-- Tabs Navigation -->
         <div class="tabs-nav">
             <button class="tab-btn active" onclick="switchTab('tab-companies')">
-                <i class="fa-solid fa-building"></i> Registered Companies
+                <i class="fa-solid fa-building"></i> Doanh nghiệp đã đăng ký
             </button>
             <button class="tab-btn" onclick="switchTab('tab-users')">
-                <i class="fa-solid fa-users-gear"></i> Authorized Staff
+                <i class="fa-solid fa-users-gear"></i> Nhân sự được cấp quyền
             </button>
         </div>
 
@@ -374,19 +377,19 @@
                 <!-- Left: Register Company Form -->
                 <div class="glass-card" style="position: relative;" id="company-card">
                     <h3 class="card-title">
-                        <i class="fa-solid fa-plus-circle"></i> Register Company
+                        <i class="fa-solid fa-plus-circle"></i> Đăng ký doanh nghiệp
                     </h3>
                     <form id="company-form" onsubmit="registerCompany(event)">
                         <div class="form-group">
-                            <label class="form-label">Company Name *</label>
-                            <input type="text" id="company_name" class="form-control" placeholder="e.g. FPT Software" required>
+                            <label class="form-label">Tên doanh nghiệp *</label>
+                            <input type="text" id="company_name" class="form-control" placeholder="VD: FPT Software" required>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">Tax Code *</label>
+                            <label class="form-label">Mã số thuế *</label>
                             <input type="text" id="tax_code" class="form-control" placeholder="e.g. 0101243567" required>
                         </div>
                         <button type="submit" class="btn-submit" id="btn-submit-company">
-                            <i class="fa-solid fa-anchor"></i> Anchor & Register
+                            <i class="fa-solid fa-anchor"></i> Neo lên sổ cái & đăng ký
                         </button>
                     </form>
                 </div>
@@ -394,26 +397,26 @@
                 <!-- Right: Companies Table -->
                 <div class="glass-card">
                     <h3 class="card-title">
-                        <i class="fa-solid fa-list"></i> Ledger Registry
+                        <i class="fa-solid fa-list"></i> Danh sách trên sổ cái
                     </h3>
                     <div class="table-container">
                         <table class="registry-table">
                             <thead>
                                 <tr>
                                     <th>ID</th>
-                                    <th>Company Name</th>
-                                    <th>Tax Code</th>
-                                    <th>Status</th>
-                                    <th>Block Number</th>
+                                    <th>Tên doanh nghiệp</th>
+                                    <th>Mã số thuế</th>
+                                    <th>Trạng thái</th>
+                                    <th>Số block</th>
                                     <th>Tx Hash</th>
-                                    <th style="text-align:right;">Actions</th>
+                                    <th style="text-align:right;">Thao tác</th>
                                 </tr>
                             </thead>
                             <tbody id="companies-table-body">
                                 <tr>
                                     <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
                                         <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 20px; margin-bottom: 8px;"></i>
-                                        <p>Loading registry from ledger...</p>
+                                        <p>Đang tải danh sách từ sổ cái...</p>
                                     </td>
                                 </tr>
                             </tbody>
@@ -431,35 +434,35 @@
                 <!-- Left: Register User Form -->
                 <div class="glass-card" style="position: relative;" id="user-card">
                     <h3 class="card-title">
-                        <i class="fa-solid fa-user-plus"></i> Register Staff
+                        <i class="fa-solid fa-user-plus"></i> Đăng ký nhân sự
                     </h3>
                     <form id="user-form" onsubmit="registerUser(event)">
                         <div class="form-group">
-                            <label class="form-label">Username *</label>
-                            <input type="text" id="user_username" class="form-control" placeholder="e.g. anhnv" required>
+                            <label class="form-label">Tên đăng nhập *</label>
+                            <input type="text" id="user_username" class="form-control" placeholder="VD: anhnv" required>
                         </div>
                         <div class="form-group">
                             <label class="form-label">Email *</label>
-                            <input type="email" id="user_email" class="form-control" placeholder="e.g. anhnv@company.com" required>
+                            <input type="email" id="user_email" class="form-control" placeholder="VD: anhnv@congty.com" required>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">Password *</label>
+                            <label class="form-label">Mật khẩu *</label>
                             <input type="password" id="user_password" class="form-control" placeholder="••••••••" required>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">Company *</label>
+                            <label class="form-label">Doanh nghiệp *</label>
                             <select id="user_company" class="form-control" required>
-                                <option value="">Select Company...</option>
+                                <option value="">Chọn doanh nghiệp...</option>
                             </select>
                         </div>
                         <div class="form-group">
-                            <label class="form-label">Role *</label>
+                            <label class="form-label">Vai trò *</label>
                             <select id="user_role" class="form-control" required>
-                                <option value="">Select Role...</option>
+                                <option value="">Chọn vai trò...</option>
                             </select>
                         </div>
                         <button type="submit" class="btn-submit" id="btn-submit-user">
-                            <i class="fa-solid fa-user-shield"></i> Anchor & Register
+                            <i class="fa-solid fa-user-shield"></i> Neo lên sổ cái & đăng ký
                         </button>
                     </form>
                 </div>
@@ -467,27 +470,27 @@
                 <!-- Right: Users Table -->
                 <div class="glass-card">
                     <h3 class="card-title">
-                        <i class="fa-solid fa-users"></i> Authorized Staff Registry
+                        <i class="fa-solid fa-users"></i> Danh sách nhân sự được cấp quyền
                     </h3>
                     <div class="table-container">
                         <table class="registry-table">
                             <thead>
                                 <tr>
                                     <th>ID</th>
-                                    <th>Username</th>
-                                    <th>Company</th>
-                                    <th>Role</th>
-                                    <th>Status</th>
-                                    <th title="Block của chữ ký đầu tiên: lúc đó khóa của người dùng được ghi lên Fabric">Block Number</th>
+                                    <th>Tên đăng nhập</th>
+                                    <th>Doanh nghiệp</th>
+                                    <th>Vai trò</th>
+                                    <th>Trạng thái</th>
+                                    <th title="Block của chữ ký đầu tiên: lúc đó khóa của người dùng được ghi lên Fabric">Số block</th>
                                     <th>Tx Hash</th>
-                                    <th>Ledger State</th>
+                                    <th>Trạng thái sổ cái</th>
                                 </tr>
                             </thead>
                             <tbody id="users-table-body">
                                 <tr>
                                     <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 40px 0;">
                                         <i class="fa-solid fa-circle-notch fa-spin" style="font-size: 20px; margin-bottom: 8px;"></i>
-                                        <p>Loading staff registry...</p>
+                                        <p>Đang tải danh sách nhân sự...</p>
                                     </td>
                                 </tr>
                             </tbody>
@@ -521,7 +524,7 @@
         }
 
         // Helper to show card loading state
-        function setCardLoading(cardId, isLoading, text = "Anchoring to Blockchain...") {
+        function setCardLoading(cardId, isLoading, text = "Đang neo lên blockchain...") {
             const card = document.getElementById(cardId);
             let overlay = card.querySelector('.loading-overlay');
             
@@ -545,7 +548,7 @@
         // Copy to clipboard
         function copyToClipboard(text) {
             navigator.clipboard.writeText(text).then(() => {
-                alert('Copied to clipboard!');
+                alert('Đã sao chép.');
             });
         }
 
@@ -558,7 +561,7 @@
                 
                 window._companiesCache = data || [];
                 if (data.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 30px 0;">No companies registered.</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 30px 0;">Chưa có doanh nghiệp nào.</td></tr>`;
                     return;
                 }
                 
@@ -586,14 +589,14 @@
                             ` : '<span style="color: var(--text-muted);">N/A</span>'}
                         </td>
                         <td style="text-align:right; white-space:nowrap;">
-                            <button type="button" onclick="editCompany(${c.id})" title="Sửa doanh nghiệp" style="background:#fff; border:1px solid #cbd5e1; color:#334155; border-radius:6px; padding:4px 7px; cursor:pointer; margin-right:4px;"><i class="fa-regular fa-pen-to-square"></i></button>
-                            <button type="button" onclick="deleteCompany(${c.id})" title="Xóa doanh nghiệp" style="background:#fff; border:1px solid #fecaca; color:#dc2626; border-radius:6px; padding:4px 7px; cursor:pointer;"><i class="fa-regular fa-trash-can"></i></button>
+                            <button type="button" class="cg-btn-icon" onclick="editCompany(${c.id})" title="Sửa doanh nghiệp" style="margin-right:4px;"><i class="fa-regular fa-pen-to-square"></i></button>
+                            <button type="button" class="cg-btn-icon danger" onclick="deleteCompany(${c.id})" title="Xóa doanh nghiệp"><i class="fa-regular fa-trash-can"></i></button>
                         </td>
                     </tr>
                 `).join('');
             } catch (err) {
                 console.error(err);
-                document.getElementById('companies-table-body').innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--accent-error); padding: 30px 0;">Error loading companies list.</td></tr>`;
+                document.getElementById('companies-table-body').innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--accent-error); padding: 30px 0;">Không tải được danh sách doanh nghiệp.</td></tr>`;
             }
         }
 
@@ -634,7 +637,7 @@
                 const tbody = document.getElementById('users-table-body');
                 
                 if (data.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 30px 0;">No staff registered.</td></tr>`;
+                    tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 30px 0;">Chưa có nhân sự nào.</td></tr>`;
                     return;
                 }
                 
@@ -665,13 +668,13 @@
                         <td>
                             <div style="display: flex; align-items: center; gap: 8px;">
                                 ${u.status === 'ERROR' || u.status === 'PENDING' ? `
-                                    <button class="tx-link" style="border: none; cursor: pointer; font-family: inherit; font-size: 11px; display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.4); color: #9f0808; border-radius: 6px;" onclick="retryUser(${u.id})">
-                                        <i class="fa-solid fa-user-check"></i> ${u.status === 'PENDING' ? 'Duyệt' : 'Retry Anchor'}
+                                    <button class="cg-btn cg-btn-sm cg-btn-danger" onclick="retryUser(${u.id})">
+                                        <i class="fa-solid fa-user-check"></i> ${u.status === 'PENDING' ? 'Duyệt' : 'Neo lại'}
                                     </button>
                                 ` : `
-                                    <a href="/contract-ledger/" class="tx-link">Signing credentials</a>
+                                    <a href="/contract-ledger/" class="tx-link">Khóa ký</a>
                                 `}
-                                <button class="copy-btn" style="color: #9f0808; font-size: 13px;" onclick="deleteUser(${u.id}, '${u.username}')" title="Delete Staff">
+                                <button class="cg-btn-icon danger" onclick="deleteUser(${u.id}, '${u.username}')" title="Xóa nhân sự">
                                     <i class="fa-solid fa-trash-can"></i>
                                 </button>
                             </div>
@@ -680,7 +683,7 @@
                 `).join('');
             } catch (err) {
                 console.error(err);
-                document.getElementById('users-table-body').innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--accent-error); padding: 30px 0;">Error loading staff list.</td></tr>`;
+                document.getElementById('users-table-body').innerHTML = `<tr><td colspan="7" style="text-align: center; color: var(--accent-error); padding: 30px 0;">Không tải được danh sách nhân sự.</td></tr>`;
             }
         }
 
@@ -690,7 +693,7 @@
                 const resp = await fetch('/api/identity/companies/');
                 const data = await resp.json();
                 const select = document.getElementById('user_company');
-                select.innerHTML = '<option value="">Select Company...</option>' + 
+                select.innerHTML = '<option value="">Chọn doanh nghiệp...</option>' + 
                     data.map(c => `<option value="${c.id}">${c.company_name} (${c.tax_code})</option>`).join('');
             } catch (err) {
                 console.error(err);
@@ -703,7 +706,7 @@
                 const resp = await fetch('/api/identity/roles/');
                 const data = await resp.json();
                 const select = document.getElementById('user_role');
-                select.innerHTML = '<option value="">Select Role...</option>' + 
+                select.innerHTML = '<option value="">Chọn vai trò...</option>' + 
                     data.map(r => `<option value="${r.id}">${r.role_name}</option>`).join('');
             } catch (err) {
                 console.error(err);
@@ -716,7 +719,7 @@
             const name = document.getElementById('company_name').value;
             const taxCode = document.getElementById('tax_code').value;
             
-            setCardLoading('company-card', true, 'Anchoring Company to Fabric...');
+            setCardLoading('company-card', true, 'Đang neo doanh nghiệp lên Fabric...');
             
             try {
                 const resp = await fetch('/api/identity/companies/register/', {
@@ -731,11 +734,11 @@
                     loadCompanies();
                     alert(`Đã đăng ký doanh nghiệp ${name}.`);
                 } else {
-                    alert(`Error: ${data.error}`);
+                    alert(`Lỗi: ${data.error}`);
                 }
             } catch (err) {
                 console.error(err);
-                alert('Connection error. Failed to register company.');
+                alert('Lỗi kết nối: không đăng ký được doanh nghiệp.');
             } finally {
                 setCardLoading('company-card', false);
             }
@@ -750,7 +753,7 @@
             const companyId = document.getElementById('user_company').value;
             const roleId = document.getElementById('user_role').value;
             
-            setCardLoading('user-card', true, 'Anchoring Staff to Fabric...');
+            setCardLoading('user-card', true, 'Đang neo nhân sự lên Fabric...');
             
             try {
                 const resp = await fetch('/api/identity/users/register/', {
@@ -771,11 +774,11 @@
                     loadUsers();
                     alert(`Đã tạo tài khoản ${username} và cấp chứng thư Blockchain.\nSố block sẽ hiện sau khi người dùng ký lần đầu.`);
                 } else {
-                    alert(`Error: ${data.error}`);
+                    alert(`Lỗi: ${data.error}`);
                 }
             } catch (err) {
                 console.error(err);
-                alert('Connection error. Failed to register staff.');
+                alert('Lỗi kết nối: không đăng ký được nhân sự.');
             } finally {
                 setCardLoading('user-card', false);
             }
@@ -783,7 +786,7 @@
 
         // Retry Anchoring a staff member stuck in ERROR
         async function retryUser(userId) {
-            setCardLoading('user-card', true, 'Retrying Anchor to Fabric...');
+            setCardLoading('user-card', true, 'Đang neo lại lên Fabric...');
             try {
                 const resp = await fetch(`/api/admin/users/${userId}/retry/`, {
                     method: 'POST',
@@ -794,11 +797,11 @@
                     loadUsers();
                     alert('Tài khoản đã được cấp chứng thư và duyệt.');
                 } else {
-                    alert(`Retry Error: ${data.error}`);
+                    alert(`Neo lại thất bại: ${data.error}`);
                 }
             } catch (err) {
                 console.error(err);
-                alert('Failed to connect to server.');
+                alert('Không kết nối được máy chủ.');
             } finally {
                 setCardLoading('user-card', false);
             }
@@ -806,7 +809,7 @@
 
         // Delete staff member
         async function deleteUser(userId, username) {
-            if (!confirm(`Are you sure you want to delete staff account '${username}'?`)) return;
+            if (!confirm(`Xóa tài khoản nhân sự '${username}'?`)) return;
             try {
                 const resp = await fetch(`/api/admin/users/${userId}/delete/`, {
                     method: 'POST',
@@ -816,11 +819,11 @@
                 if (resp.ok) {
                     loadUsers();
                 } else {
-                    alert(`Delete Error: ${data.error}`);
+                    alert(`Xóa thất bại: ${data.error}`);
                 }
             } catch (err) {
                 console.error(err);
-                alert('Failed to delete staff member.');
+                alert('Không xóa được nhân sự.');
             }
         }
 

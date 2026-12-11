@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Contract Guard AI - Sign Up</title>
+    <title>Contract Guard AI - Đăng ký</title>
     
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -223,14 +223,21 @@
             text-decoration: underline;
         }
     </style>
+    <style>/* same button look as the signed-in pages (common/css/theme.css) */
+        .btn-submit { height: 42px; padding: 0 16px; background: #2563eb; border: 1px solid #2563eb; border-radius: 8px; font: 600 14px 'Inter', sans-serif; box-shadow: none; }
+        .btn-submit:hover { background: #1d4ed8; border-color: #1d4ed8; transform: none; box-shadow: none; }
+    </style>
+    <script src="{% static 'common/js/i18n_en.js' %}?v=1.2.2"></script>
+    <script src="{% static 'common/js/i18n_vi.js' %}?v=1.2.0"></script>
+    <script src="{% static 'common/js/i18n.js' %}?v=1.2.0"></script>
 </head>
 <body>
 
     <div class="login-container">
         <div class="logo-section">
             <i class="fa-solid fa-user-plus"></i>
-            <h1>Create Account</h1>
-            <p>Join Contract Guard Enterprise Network</p>
+            <h1>Tạo tài khoản</h1>
+            <p>Tham gia mạng doanh nghiệp Contract Guard</p>
         </div>
 
         {% if error %}
@@ -244,36 +251,36 @@
             {% csrf_token %}
             
             <div class="form-group">
-                <label for="username">Username</label>
+                <label for="username">Tên đăng nhập</label>
                 <div class="input-wrapper">
                     <i class="fa-solid fa-user"></i>
-                    <input type="text" id="username" name="username" class="form-control" placeholder="Choose a username" required autocomplete="username">
+                    <input type="text" id="username" name="username" class="form-control" placeholder="Chọn tên đăng nhập" required autocomplete="username">
                 </div>
             </div>
 
             <div class="form-group">
-                <label for="email">Email Address</label>
+                <label for="email">Địa chỉ email</label>
                 <div class="input-wrapper">
                     <i class="fa-solid fa-envelope"></i>
-                    <input type="email" id="email" name="email" class="form-control" placeholder="Enter your email" required autocomplete="email">
+                    <input type="email" id="email" name="email" class="form-control" placeholder="Nhập email" required autocomplete="email">
                 </div>
             </div>
 
             <div class="form-group">
-                <label for="password">Password</label>
+                <label for="password">Mật khẩu</label>
                 <div class="input-wrapper">
                     <i class="fa-solid fa-lock"></i>
-                    <input type="password" id="password" name="password" class="form-control" placeholder="Choose a strong password" required minlength="8" autocomplete="new-password" aria-describedby="key-note">
+                    <input type="password" id="password" name="password" class="form-control" placeholder="Chọn mật khẩu mạnh" required minlength="8" autocomplete="new-password" aria-describedby="key-note">
                 </div>
                 <p id="key-note" style="margin-top:8px; font-size:12px; line-height:1.5; color:#64748b;">Khóa ký riêng được tạo ngay trên trình duyệt này và mã hóa bằng mật khẩu trên (ít nhất 8 ký tự). Đăng ký xong, file khóa tự tải về: hãy cất kỹ, máy chủ không giữ bản nào. Đổi mật khẩu đăng nhập sau này không đổi mật khẩu của file khóa.</p>
             </div>
 
             <div class="form-group">
-                <label for="company">Company / Organization</label>
+                <label for="company">Doanh nghiệp / tổ chức</label>
                 <div class="input-wrapper">
                     <i class="fa-solid fa-building"></i>
                     <select id="company" name="company_id" class="form-control" required>
-                        <option value="" disabled selected>Select your company</option>
+                        <option value="" disabled selected>Chọn doanh nghiệp</option>
                         {% for comp in companies %}
                         <option value="{{ comp.id }}">{{ comp.company_name }}</option>
                         {% endfor %}
@@ -283,11 +290,11 @@
             </div>
 
             <div class="form-group">
-                <label for="role">Enterprise Role</label>
+                <label for="role">Vai trò</label>
                 <div class="input-wrapper">
                     <i class="fa-solid fa-briefcase"></i>
                     <select id="role" name="role_id" class="form-control" required>
-                        <option value="" disabled selected>Select your role</option>
+                        <option value="" disabled selected>Chọn vai trò</option>
                         {% for r in roles %}
                         <option value="{{ r.id }}"{% if r.id in signing_roles %} data-signs{% endif %}>{{ r.role_name }}</option>
                         {% endfor %}
@@ -296,11 +303,11 @@
                 </div>
             </div>
 
-            <button type="submit" class="btn-submit">Register & Anchor Identity</button>
+            <button type="submit" class="btn-submit">Đăng ký & neo danh tính</button>
         </form>
 
         <div class="auth-footer">
-            Already have an account? <a href="{% url 'login' %}">Sign In</a>
+            Đã có tài khoản? <a href="{% url 'login' %}">Đăng nhập</a>
         </div>
     </div>
 <script src="{% static 'ledger/js/key_protection.js' %}?v=1.0.0"></script>

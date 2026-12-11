@@ -35,7 +35,7 @@
   <label>Mật khẩu khóa riêng (bỏ trống nếu file khóa cũ chưa đặt mật khẩu)<input id="key-password" type="password" autocomplete="off"></label>
   {% if push %}<input type="hidden" id="step" value="0"><button id="sign">Ký và đẩy lên quy trình</button>{% else %}<label>{% if reject %}Bước bị từ chối (cả quy trình sẽ dừng){% else %}Bước cần ký duyệt trong quy trình{% endif %}<select id="step"></select></label>
   {% if reject %}<label>Lý do từ chối (được ký cùng quyết định)<textarea id="reject-reason" rows="3" maxlength="1000"></textarea></label>
-  <button id="sign" style="background:#b91c1c">Ký từ chối</button>{% else %}  <button id="sign">Ký và gửi vào hàng đợi</button><button id="anchor">Ghi hash phiên bản vào ledger</button>{% endif %}{% endif %}{% endif %}
+  <button id="sign" class="cg-btn-danger-solid">Ký từ chối</button>{% else %}  <button id="sign">Ký và gửi vào hàng đợi</button><button id="anchor">Ghi hash phiên bản vào ledger</button>{% endif %}{% endif %}{% endif %}
   <p class="ledger-note">Yêu cầu lặp lại dùng cùng mã thao tác. CONFIRMED chỉ xuất hiện sau khi Fabric commit. Thay đổi file cần tạo phiên bản mới.</p>
  </section>
  <section class="ledger-card"><h2>3. Kiểm chứng file</h2>

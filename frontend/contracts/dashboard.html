@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Contract Guard AI - Dashboard</title>
+    <title>Contract Guard AI - Danh sách hợp đồng</title>
     
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -15,10 +15,13 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
     <!-- External CSS -->
-    <link rel="stylesheet" href="{% static 'contracts/css/dashboard.css' %}?v=2.2.1">
-    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.1.7">
-    <link rel="stylesheet" href="{% static 'contracts/css/summary_panel.css' %}?v=1.7.0">
-    <link rel="stylesheet" href="{% static 'contracts/css/contract_actions.css' %}?v=1.3.0">
+    <link rel="stylesheet" href="{% static 'contracts/css/dashboard.css' %}?v=2.4.0">
+    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.2.3">
+    <link rel="stylesheet" href="{% static 'contracts/css/summary_panel.css' %}?v=1.8.0">
+    <link rel="stylesheet" href="{% static 'contracts/css/contract_actions.css' %}?v=1.4.0">
+    <script src="{% static 'common/js/i18n_en.js' %}?v=1.2.2"></script>
+    <script src="{% static 'common/js/i18n_vi.js' %}?v=1.2.0"></script>
+    <script src="{% static 'common/js/i18n.js' %}?v=1.2.0"></script>
 </head>
 <body class="cg-app"{% if user.is_superuser or user.role.role_name|upper == 'ADMIN' %} data-summary-lab="1"{% endif %}{% if user.is_superuser or user.role.role_name|upper == 'MANAGER' or user.role.role_name|upper == 'ADMIN' %} data-summary-rerun="1"{% endif %}>
     {% include 'common/_sidebar.html' with active='contracts' %}
@@ -43,9 +46,9 @@
         </div>
 
         <!-- Main Grid -->
-        <div class="workspace-grid">
+        <div class="workspace-grid list-only">
             
-            <!-- Left Panel: Contract List -->
+            <!-- Contract list: a card opens the contract on its own page -->
             <div class="contracts-panel">
                 <div class="panel-header">
                     <h3 class="panel-title">Hợp đồng</h3>
@@ -107,16 +110,6 @@
                 </div>
             </div>
 
-            <!-- Right Panel: Analysis Details -->
-            <div class="analysis-panel" id="analysis-detail-panel">
-                <!-- Empty state shown initially -->
-                <div class="empty-state">
-                    <i class="fa-solid fa-file-contract empty-icon"></i>
-                    <h2>No Contract Selected</h2>
-                    <p>Choose an uploaded contract from the list to display its metadata, AI risk assessments, clauses, and expert reviews.</p>
-                </div>
-            </div>
-
         </div>
     </div>
     </div><!-- /cg-main -->
@@ -125,19 +118,19 @@
     <div class="modal-overlay" id="risks-modal">
         <div class="modal-content" style="position: relative; max-width: 800px; width: 90%;">
             <div class="modal-header">
-                <h3 class="panel-title"><i class="fa-solid fa-triangle-exclamation"></i> Master Risk Categories</h3>
+                <h3 class="panel-title"><i class="fa-solid fa-triangle-exclamation"></i> Danh mục rủi ro</h3>
                 <button class="modal-close" id="btn-close-risks"><i class="fa-solid fa-xmark"></i></button>
             </div>
             
             <div class="risks-modal-grid" style="display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 24px; margin-top: 16px;">
                 <!-- Left: List of current Master Risks -->
-                <div class="risks-list-column" style="display: flex; flex-direction: column; gap: 12px; max-height: 420px; overflow-y: auto; padding-right: 8px;">
+                <div class="risks-list-column" style="display: flex; flex-direction: column; gap: 12px;">
                     <div id="proposed-risks-section" style="display: none; flex-direction: column; gap: 10px;">
                         <h4 style="font-family: 'Inter', sans-serif; font-size: 14px; color: var(--text-secondary); margin-bottom: 0;">Rủi ro mới chờ duyệt</h4>
                         <p style="font-size: 11.5px; color: var(--text-muted); margin: 0;">AI tự đặt tên cho các rủi ro chưa thuộc danh mục. Duyệt để thành danh mục chính thức; lần phân tích sau sẽ xếp vào đó.</p>
                         <div id="modal-proposed-risks" style="display: flex; flex-direction: column; gap: 10px;"></div>
                     </div>
-                    <h4 style="font-family: 'Inter', sans-serif; font-size: 14px; color: var(--text-secondary); margin-bottom: 8px;">Active Risk Definitions</h4>
+                    <h4 style="font-family: 'Inter', sans-serif; font-size: 14px; color: var(--text-secondary); margin-bottom: 8px;">Các loại rủi ro đang dùng</h4>
                     <div id="modal-risks-container" style="display: flex; flex-direction: column; gap: 10px;">
                         <!-- Loaded dynamically via JS -->
                     </div>
@@ -146,27 +139,27 @@
                 <!-- Right: Form to add new Risk -->
                 {% if user.is_superuser or user.role.role_name|upper == 'MANAGER' or user.role.role_name|upper == 'ADMIN' %}
                 <div class="risks-form-column" style="border-left: 1px solid var(--panel-border); padding-left: 20px;">
-                    <h4 style="font-family: 'Inter', sans-serif; font-size: 14px; color: var(--text-secondary); margin-bottom: 16px;">Add New Risk Category</h4>
+                    <h4 style="font-family: 'Inter', sans-serif; font-size: 14px; color: var(--text-secondary); margin-bottom: 16px;">Thêm loại rủi ro</h4>
                     <form id="add-risk-form">
                         <div class="form-group" style="margin-bottom: 16px;">
-                            <label class="form-label">Risk Name *</label>
-                            <input type="text" name="risk_name" class="form-control" placeholder="e.g. Intellectual Property" required>
+                            <label class="form-label">Tên rủi ro *</label>
+                            <input type="text" name="risk_name" class="form-control" placeholder="VD: Sở hữu trí tuệ" required>
                         </div>
                         <div class="form-group" style="margin-bottom: 16px;">
-                            <label class="form-label">Severity Level *</label>
+                            <label class="form-label">Mức độ *</label>
                             <select name="severity_level" class="form-control" required style="background-color: #f4f6fa;">
-                                <option value="LOW">LOW</option>
-                                <option value="MEDIUM" selected>MEDIUM</option>
-                                <option value="HIGH">HIGH</option>
-                                <option value="CRITICAL">CRITICAL</option>
+                                <option value="LOW">Thấp</option>
+                                <option value="MEDIUM" selected>Trung bình</option>
+                                <option value="HIGH">Cao</option>
+                                <option value="CRITICAL">Nghiêm trọng</option>
                             </select>
                         </div>
                         <div class="form-group" style="margin-bottom: 20px;">
-                            <label class="form-label">Description *</label>
-                            <textarea name="description" class="form-control" style="min-height: 100px;" placeholder="Describe the risk conditions..." required></textarea>
+                            <label class="form-label">Mô tả *</label>
+                            <textarea name="description" class="form-control" style="min-height: 100px;" placeholder="Mô tả khi nào rủi ro này xảy ra..." required></textarea>
                         </div>
                         <button type="submit" class="btn" style="width: 100%;">
-                            <i class="fa-solid fa-plus"></i> Create Risk
+                            <i class="fa-solid fa-plus"></i> Tạo loại rủi ro
                         </button>
                     </form>
                 </div>
@@ -187,7 +180,7 @@
             </div>
 
             <div class="modal-header">
-                <h3 class="panel-title">Upload New Contract</h3>
+                <h3 class="panel-title">Tải hợp đồng mới lên</h3>
                 <button class="modal-close" id="btn-close-upload"><i class="fa-solid fa-xmark"></i></button>
             </div>
             
@@ -203,33 +196,15 @@
                     </div>
                 </div>
 
-
-
-                <div class="form-row" style="margin-bottom: 16px;">
-                    <div class="form-group">
-                        <label class="form-label" for="upload-type">Loại hợp đồng</label>
-                        <input type="text" name="contract_type" id="upload-type" class="form-control" placeholder="VD: Lao động, Dịch vụ, Mua bán" maxlength="100">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" for="upload-value">Giá trị hợp đồng (đ)</label>
-                        <input type="number" step="0.01" min="0" inputmode="decimal" name="contract_value" id="upload-value" class="form-control" placeholder="Để trống nếu chưa xác định">
-                    </div>
+                <div class="form-group" style="margin-bottom: 6px;">
+                    <label class="form-label" for="upload-type">Loại hợp đồng</label>
+                    <input type="text" name="contract_type" id="upload-type" class="form-control" placeholder="VD: Lao động, Dịch vụ, Mua bán" maxlength="100">
                 </div>
-
-                <div class="form-row" style="margin-bottom: 16px;">
-                    <div class="form-group">
-                        <label class="form-label" for="upload-start">Ngày bắt đầu</label>
-                        <input type="date" name="start_date" id="upload-start" class="form-control">
-                    </div>
-                    <div class="form-group">
-                        <label class="form-label" for="upload-end">Ngày kết thúc</label>
-                        <input type="date" name="end_date" id="upload-end" class="form-control">
-                    </div>
-                </div>
+                <p class="upload-auto-note">Giá trị, ngày bắt đầu và ngày kết thúc được đọc tự động từ văn bản. Văn bản không ghi thì bổ sung sau bằng nút <strong>Sửa</strong> ở trang hợp đồng.</p>
 
                 <div class="form-group" style="margin-bottom: 16px;">
                     <label class="form-label" for="upload-text">Dán nội dung hợp đồng (thay cho tải file)</label>
-                    <textarea name="raw_content" id="upload-text" class="form-control" style="min-height: 100px;" placeholder="Dán toàn bộ nội dung hợp đồng vào đây…"></textarea>
+                    <textarea name="raw_content" id="upload-text" maxlength="500000" class="form-control" style="min-height: 100px;" placeholder="Dán toàn bộ nội dung hợp đồng vào đây…"></textarea>
                 </div>
 
                 <div class="form-group" style="margin-bottom: 24px;">
@@ -238,7 +213,7 @@
                         <label for="file-input" style="display: block; cursor: pointer; width: 100%; height: 100%;">
                             <i class="fa-solid fa-cloud-arrow-up file-icon"></i>
                             <p id="file-drop-text">Kéo thả file vào đây, hoặc bấm để chọn file</p>
-                            <input type="file" name="file" id="file-input" multiple accept=".pdf,.docx,.doc,.txt,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" style="display: none;">
+                            <input type="file" name="file" id="file-input" multiple accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" style="display: none;">
                         </label>
                     </div>
                     <div id="page-image-list"></div>
@@ -250,7 +225,7 @@
                         <input type="checkbox" name="summarize" value="true" checked>
                         <span>Tóm tắt ngay sau khi tải lên<small>AI tự đọc file (PDF/DOCX/TXT) và tóm tắt, không cần chạy trích xuất trước.</small></span>
                     </label>
-                    <button type="button" class="btn" id="btn-quick-summary" style="background: rgba(37, 99, 235, 0.12); border: 1px solid rgba(37, 99, 235, 0.35); color: #1d4ed8; box-shadow: none;">
+                    <button type="button" class="btn btn-secondary" id="btn-quick-summary">
                         <i class="fa-solid fa-bolt"></i> Xem tóm tắt nhanh
                     </button>
                 </div>
@@ -261,7 +236,7 @@
                 <div class="form-error" id="upload-error" role="alert" hidden></div>
 
                 <div style="display: flex; justify-content: flex-end; gap: 12px;">
-                    <button type="button" class="btn" id="btn-cancel-upload" style="background: rgba(15, 23, 42, 0.045); border: 1px solid rgba(15, 23, 42, 0.14); color: var(--text-main); box-shadow: none;">Hủy</button>
+                    <button type="button" class="btn btn-secondary" id="btn-cancel-upload">Hủy</button>
                     <button type="submit" class="btn">Tải hợp đồng lên</button>
                 </div>
             </form>
@@ -270,8 +245,8 @@
 
     <!-- External JavaScript -->
     <script src="{% static 'contracts/js/page_images.js' %}?v=2.1.3"></script>
-    <script src="{% static 'contracts/js/summary_panel.js' %}?v=1.11.2"></script>
-    <script src="{% static 'contracts/js/contract_actions.js' %}?v=1.3.0"></script>
-    <script src="{% static 'contracts/js/dashboard.js' %}?v=2.5.0"></script>
+    <script src="{% static 'contracts/js/summary_panel.js' %}?v=1.13.0"></script>
+    <script src="{% static 'contracts/js/contract_actions.js' %}?v=1.4.0"></script>
+    <script src="{% static 'contracts/js/dashboard.js' %}?v=2.8.0"></script>
 </body>
 </html>

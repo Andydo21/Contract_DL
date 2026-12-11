@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Workflow Detail – {{ workflow.workflow_name }}</title>
+    <title>Chi tiết quy trình – {{ workflow.workflow_name }}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -377,7 +377,10 @@
             border-left: 2px solid var(--accent-2);
         }
     </style>
-    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.1.7">
+    <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.2.3">
+    <script src="{% static 'common/js/i18n_en.js' %}?v=1.2.2"></script>
+    <script src="{% static 'common/js/i18n_vi.js' %}?v=1.2.0"></script>
+    <script src="{% static 'common/js/i18n.js' %}?v=1.2.0"></script>
 </head>
 <body class="cg-app">
     <div class="app-shell">
@@ -397,7 +400,7 @@
                             <h2>{{ workflow.workflow_name }}</h2>
                             {% if contract %}
                                 <a href="http://localhost:8000/contracts/{{ contract.id }}/" class="contract-meta-link">
-                                    <i class="fa-solid fa-file-contract"></i> {{ contract.title }} {% if contract.contract_code %}({{ contract.contract_code }}){% endif %} - Version {{ version_number }}
+                                    <i class="fa-solid fa-file-contract"></i> {{ contract.title }} {% if contract.contract_code %}({{ contract.contract_code }}){% endif %} - Phiên bản {{ version_number }}
                                 </a>
                             {% endif %}
                         </div>
@@ -406,29 +409,29 @@
 
                     <div class="wf-grid-meta">
                         <div class="meta-item">
-                            <span class="meta-label">AI Category</span>
+                            <span class="meta-label">Phân loại AI</span>
                             <span class="meta-value" style="font-weight: 700; color: #0328ba;">
                                 <i class="fa-solid fa-robot"></i> {{ workflow.workflow_type|default:"WF_GENERAL" }}
                             </span>
                         </div>
                         <div class="meta-item">
-                            <span class="meta-label">Steps Completed</span>
-                            <span class="meta-value" id="progress-val">Calculating...</span>
+                            <span class="meta-label">Số bước đã xong</span>
+                            <span class="meta-value" id="progress-val">Đang tính...</span>
                         </div>
                         <div class="meta-item">
-                            <span class="meta-label">Started At</span>
+                            <span class="meta-label">Bắt đầu</span>
                             <span class="meta-value" id="started-date">N/A</span>
                         </div>
                         <div class="meta-item">
-                            <span class="meta-label">Ended At</span>
-                            <span class="meta-value" id="ended-date">Active</span>
+                            <span class="meta-label">Kết thúc</span>
+                            <span class="meta-value" id="ended-date">Đang chạy</span>
                         </div>
                     </div>
 
                     {% if workflow.reasons %}
                         <div class="wf-reasons-box" style="margin-top: 0;">
                             <div class="wf-reasons-header">
-                                <i class="fa-solid fa-brain"></i> AI Reasoning and Classification Details
+                                <i class="fa-solid fa-brain"></i> Lý do và chi tiết phân loại của AI
                             </div>
                             <div class="wf-reasons-body" style="display: flex; flex-direction: column; gap: 8px;">
                                 {% for reason in workflow.reasons.splitlines %}
@@ -456,7 +459,7 @@
                             </label>
                             <select id="prereq-step-select" style="background: #ffffff; color: #171a21; border: 1px solid rgba(15, 23, 42, 0.2); border-radius: 8px; padding: 9px 12px; font-size: 12.5px; font-weight: 500; outline: none; width: 100%;">
                                 {% for s in workflow.steps %}
-                                    <option value="{{ s.id }}">Step {{ s.step_order }}: {{ s.step_name }} ({{ s.status }})</option>
+                                    <option value="{{ s.id }}">Bước {{ s.step_order }}: {{ s.step_name }} ({{ s.status }})</option>
                                 {% endfor %}
                             </select>
                         </div>
@@ -471,14 +474,14 @@
                             </label>
                             <select id="dependent-step-select" style="background: #ffffff; color: #171a21; border: 1px solid rgba(15, 23, 42, 0.2); border-radius: 8px; padding: 9px 12px; font-size: 12.5px; font-weight: 500; outline: none; width: 100%;">
                                 {% for s in workflow.steps %}
-                                    <option value="{{ s.id }}">Step {{ s.step_order }}: {{ s.step_name }} ({{ s.status }})</option>
+                                    <option value="{{ s.id }}">Bước {{ s.step_order }}: {{ s.step_name }} ({{ s.status }})</option>
                                 {% endfor %}
                             </select>
                         </div>
 
                         <div style="display: flex; flex-direction: column; gap: 6px;">
-                            <label style="font-size: 11.5px; font-weight: 600; color: transparent; user-select: none;">Action</label>
-                            <button type="button" onclick="submitAddDependency()" style="background: #2563eb; color: #fff; border: none; border-radius: 8px; padding: 9px 18px; font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; height: 38px; box-shadow: 0 4px 12px rgba(37, 99, 235, 0.087); transition: var(--transition);" onmouseover="this.style.filter='brightness(1.15)'" onmouseout="this.style.filter='none'">
+                            <label style="font-size: 11.5px; font-weight: 600; color: transparent; user-select: none;">Thao tác</label>
+                            <button type="button" class="cg-btn cg-btn-primary" onclick="submitAddDependency()" style="white-space: nowrap;" onmouseover="this.style.filter='brightness(1.15)'" onmouseout="this.style.filter='none'">
                                 <i class="fa-solid fa-plus-circle"></i> Thêm đường nối
                             </button>
                         </div>
@@ -493,7 +496,7 @@
                     
                     <!-- Steps Timeline -->
                     <div class="timeline-section">
-                        <h3 class="section-title"><i class="fa-solid fa-route"></i> Approval Route Sequence</h3>
+                        <h3 class="section-title"><i class="fa-solid fa-route"></i> Thứ tự các bước duyệt</h3>
                         
                         <div class="timeline-list" id="timeline-list">
                             {% for s in workflow.steps %}
@@ -503,24 +506,24 @@
                                         <div class="node-header">
                                             <span class="node-name">{{ s.step_name }}</span>
                                             <div style="display: flex; align-items: center; gap: 8px;">
-                                                <span class="node-role-badge" id="role-badge-{{ s.id }}">Role ID: {{ s.role_id }}</span>
+                                                <span class="node-role-badge" id="role-badge-{{ s.id }}">Mã vai trò: {{ s.role_id }}</span>
                                                 {% if request.user.role.role_name == 'MANAGER' or request.user.role.role_name == 'ADMIN' or request.user.is_superuser %}
                                                     <select class="step-role-selector" style="background: rgba(15, 23, 42, 0.09); color: #0328ba; border: 1px solid rgba(15, 23, 42, 0.14); border-radius: 6px; padding: 2px 6px; font-size: 11px; font-weight: 600; cursor: pointer; outline: none;" onchange="changeStepRole({{ s.id }}, this.value)">
                                                         <option value="1" {% if s.role_id == 1 %}selected{% endif %}>ADMIN</option>
-                                                        <option value="4" {% if s.role_id == 4 %}selected{% endif %}>LEGAL_EXPERT</option>
+                                                        <option value="4" {% if s.role_id == 4 %}selected{% endif %}>Chuyên gia pháp lý</option>
                                                         <option value="5" {% if s.role_id == 5 %}selected{% endif %}>MANAGER</option>
-                                                        <option value="6" {% if s.role_id == 6 %}selected{% endif %}>FINANCE</option>
-                                                        <option value="7" {% if s.role_id == 7 %}selected{% endif %}>TECHNICAL</option>
-                                                        <option value="8" {% if s.role_id == 8 %}selected{% endif %}>SECURITY</option>
-                                                        <option value="9" {% if s.role_id == 9 %}selected{% endif %}>COMPLIANCE</option>
-                                                        <option value="10" {% if s.role_id == 10 %}selected{% endif %}>PROCUREMENT</option>
-                                                        <option value="11" {% if s.role_id == 11 %}selected{% endif %}>EXECUTIVE</option>
+                                                        <option value="6" {% if s.role_id == 6 %}selected{% endif %}>Tài chính</option>
+                                                        <option value="7" {% if s.role_id == 7 %}selected{% endif %}>Kỹ thuật</option>
+                                                        <option value="8" {% if s.role_id == 8 %}selected{% endif %}>An ninh</option>
+                                                        <option value="9" {% if s.role_id == 9 %}selected{% endif %}>Tuân thủ</option>
+                                                        <option value="10" {% if s.role_id == 10 %}selected{% endif %}>Mua sắm</option>
+                                                        <option value="11" {% if s.role_id == 11 %}selected{% endif %}>Ban điều hành</option>
                                                     </select>
                                                 {% endif %}
                                             </div>
                                         </div>
                                         <div class="node-status-row">
-                                            <span>Step {{ s.step_order }} • {{ s.status }}</span>
+                                            <span>Bước {{ s.step_order }} • {{ s.status }}</span>
                                             <span id="date-{{ s.id }}"></span>
                                         </div>
                                         {% if s.can_sign %}
@@ -545,7 +548,7 @@
                                                 {% for prereq in s.prerequisites %}
                                                     <div style="font-size: 11.5px; color: {% if prereq.is_blocking %}#af0606{% else %}#6ee7b7{% endif %}; background: {% if prereq.is_blocking %}rgba(239, 68, 68, 0.12){% else %}rgba(16, 185, 129, 0.12){% endif %}; padding: 4px 10px; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; border: 1px solid {% if prereq.is_blocking %}rgba(239, 68, 68, 0.25){% else %}rgba(16, 185, 129, 0.25){% endif %};">
                                                         <i class="fa-solid {% if prereq.is_blocking %}fa-lock{% else %}fa-lock-open{% endif %}"></i>
-                                                        Phụ thuộc đường nối: <strong>Step {{ prereq.prereq_step_order }}: {{ prereq.prereq_step_name }}</strong> ({% if prereq.is_blocking %}Chưa hoàn thành{% else %}Đã duyệt{% endif %})
+                                                        Phụ thuộc đường nối: <strong>Bước {{ prereq.prereq_step_order }}: {{ prereq.prereq_step_name }}</strong> ({% if prereq.is_blocking %}Chưa hoàn thành{% else %}Đã duyệt{% endif %})
                                                     </div>
                                                 {% endfor %}
                                             </div>
@@ -554,7 +557,7 @@
                                         {% if s.approvals %}
                                             <div class="step-signatures-list" style="margin-top: 10px; font-size: 12px; border-top: 1px dashed rgba(15, 23, 42, 0.09); padding-top: 8px;">
                                                 <div style="font-weight: 600; color: #05359d; margin-bottom: 4px; display: flex; align-items: center; gap: 4px;">
-                                                    <i class="fa-solid fa-signature"></i> Digital Signatures / Approvals:
+                                                    <i class="fa-solid fa-signature"></i> Chữ ký số / lượt duyệt:
                                                 </div>
                                                 <ul style="margin: 0; padding-left: 16px; list-style-type: square; color: var(--text-sec);">
                                                     {% for app in s.approvals %}
@@ -578,10 +581,10 @@
 
                     <!-- Actions Panel -->
                     <div class="approval-panel">
-                        <h3 class="section-title"><i class="fa-solid fa-signature"></i> Workflow Sign-off</h3>
+                        <h3 class="section-title"><i class="fa-solid fa-signature"></i> Ký duyệt quy trình</h3>
                         <div id="action-panel-content">
                             <!-- Populated by Javascript -->
-                            <div class="panel-locked-pill">Loading status...</div>
+                            <div class="panel-locked-pill">Đang tải trạng thái...</div>
                         </div>
                     </div>
 
@@ -650,7 +653,7 @@
             // Calculate completed steps
             const totalSteps = workflowData.steps.length;
             const approvedSteps = workflowData.steps.filter(s => s.status === 'APPROVED').length;
-            document.getElementById('progress-val').innerText = totalSteps > 0 ? `${approvedSteps} of ${totalSteps} Approved (${Math.round(approvedSteps/totalSteps*100)}%)` : 'No steps defined';
+            document.getElementById('progress-val').innerText = totalSteps > 0 ? `Đã duyệt ${approvedSteps}/${totalSteps} (${Math.round(approvedSteps/totalSteps*100)}%)` : 'Chưa có bước nào';
 
             // Render custom dependencies list UI
             renderDependenciesList();
@@ -691,7 +694,7 @@
             if (workflowData.status === 'COMPLETED') {
                 panel.innerHTML = `
                     <div class="panel-locked-pill" style="color: var(--green); border-color: rgba(16, 185, 129, 0.2); background: rgba(16, 185, 129, 0.03);">
-                        <i class="fa-solid fa-circle-check"></i> This workflow has been fully approved and completed.
+                        <i class="fa-solid fa-circle-check"></i> Quy trình đã được duyệt xong.
                     </div>
                 `;
                 return;
@@ -700,7 +703,7 @@
             if (workflowData.status === 'REJECTED') {
                 panel.innerHTML = `
                     <div class="panel-locked-pill" style="color: var(--red); border-color: rgba(239, 68, 68, 0.2); background: rgba(239, 68, 68, 0.03);">
-                        <i class="fa-solid fa-circle-xmark"></i> This workflow was rejected and terminated.
+                        <i class="fa-solid fa-circle-xmark"></i> Quy trình đã bị từ chối và kết thúc.
                     </div>
                 `;
                 return;
@@ -709,7 +712,7 @@
             if (!activeStep) {
                 panel.innerHTML = `
                     <div class="panel-locked-pill">
-                        <i class="fa-solid fa-info-circle"></i> No active steps pending review.
+                        <i class="fa-solid fa-info-circle"></i> Không có bước nào đang chờ duyệt.
                     </div>
                 `;
                 return;
@@ -720,10 +723,10 @@
                 <p class="panel-desc">Bước đang chờ: <strong id="panel-step-name"></strong> (vai trò <strong>${requiredRoleName}</strong>). Duyệt bước này cần chữ ký số trên đúng phiên bản hợp đồng.</p>
 
                 <div class="action-buttons-group">
-                    ${_ctx.isManager ? `<a class="btn-panel-action reject" style="text-decoration: none;" href="/contract-ledger/?version_id=${workflowData.version_id}&step_id=${activeStep.id}&reject=1">
+                    ${_ctx.isManager ? `<a class="btn-panel-action reject" href="/contract-ledger/?version_id=${workflowData.version_id}&step_id=${activeStep.id}&reject=1">
                         <i class="fa-solid fa-xmark"></i> Ký từ chối
                     </a>` : ''}
-                    <a class="btn-panel-action approve" style="text-decoration: none;" href="/contract-ledger/?version_id=${workflowData.version_id}&step_id=${activeStep.id}">
+                    <a class="btn-panel-action approve" href="/contract-ledger/?version_id=${workflowData.version_id}&step_id=${activeStep.id}">
                         <i class="fa-solid fa-signature"></i> ${activeStep.requires_signature ? 'Ký hợp đồng' : 'Ký duyệt'}
                     </a>
                 </div>
@@ -761,19 +764,19 @@
                     <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; background: rgba(15, 23, 42, 0.027); border: 1px solid rgba(15, 23, 42, 0.112); padding: 12px 16px; border-radius: 10px; flex-wrap: wrap;">
                         <div style="display: flex; align-items: center; gap: 12px; font-size: 12.5px; flex: 1; min-width: 300px; flex-wrap: wrap;">
                             <div style="flex: 1; min-width: 180px; background: rgba(37, 99, 235, 0.1); border: 1px solid rgba(37, 99, 235, 0.2); padding: 6px 12px; border-radius: 8px; font-weight: 600; color: #0328ba;">
-                                <i class="fa-solid fa-play" style="font-size: 10px; color: #083492; margin-right: 4px;"></i> Step ${dep.prerequisite_step_order}: ${dep.prerequisite_step_name}
+                                <i class="fa-solid fa-play" style="font-size: 10px; color: #083492; margin-right: 4px;"></i> Bước ${dep.prerequisite_step_order}: ${dep.prerequisite_step_name}
                             </div>
                             <div style="color: var(--accent); font-size: 16px; flex-shrink: 0;">
                                 <i class="fa-solid fa-arrow-right-long"></i>
                             </div>
                             <div style="flex: 1; min-width: 180px; background: rgba(244, 114, 182, 0.1); border: 1px solid rgba(244, 114, 182, 0.2); padding: 6px 12px; border-radius: 8px; font-weight: 600; color: #b00f6b;">
-                                <i class="fa-solid fa-lock" style="font-size: 10px; color: #9a0c56; margin-right: 4px;"></i> Step ${dep.dependent_step_order}: ${dep.dependent_step_name}
+                                <i class="fa-solid fa-lock" style="font-size: 10px; color: #9a0c56; margin-right: 4px;"></i> Bước ${dep.dependent_step_order}: ${dep.dependent_step_name}
                             </div>
                             <div style="flex-shrink: 0;">
                                 ${statusBadge}
                             </div>
                         </div>
-                        <button type="button" onclick="submitDeleteDependency(${dep.id})" style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.25); color: #af0606; padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; transition: var(--transition); flex-shrink: 0;" onmouseover="this.style.background='#ef4444'; this.style.color='#171a21';" onmouseout="this.style.background='rgba(239, 68, 68, 0.12)'; this.style.color='#af0606';">
+                        <button type="button" class="cg-btn cg-btn-sm cg-btn-danger" onclick="submitDeleteDependency(${dep.id})" style="white-space: nowrap; flex-shrink: 0;" onmouseover="this.style.background='#ef4444'; this.style.color='#171a21';" onmouseout="this.style.background='rgba(239, 68, 68, 0.12)'; this.style.color='#af0606';">
                             <i class="fa-solid fa-trash-can"></i> Xóa nối
                         </button>
                     </div>
@@ -855,15 +858,15 @@
                 });
                 const result = await response.json();
                 if (response.ok && result.success) {
-                    showToast('Step required role updated successfully!', 'success');
+                    showToast('Đã cập nhật vai trò cần ký của bước.', 'success');
                     setTimeout(() => {
                         window.location.reload();
                     }, 800);
                 } else {
-                    showToast(result.error || 'Failed to update step role', 'error');
+                    showToast(result.error || 'Không cập nhật được vai trò của bước', 'error');
                 }
             } catch (err) {
-                showToast(`Network error: ${err}`, 'error');
+                showToast(`Lỗi mạng: ${err}`, 'error');
             }
         }
 
