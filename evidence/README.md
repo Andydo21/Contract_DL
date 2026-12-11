@@ -11,6 +11,7 @@ Chép ngày 03/12/2026 từ thư mục tạm của phiên rút gọn báo cáo (
 | 2026-12-04_test_tu_dong/ | `pg_group1.txt` (kết quả từng gói nhóm thứ nhất trên PostgreSQL, commit 5bb17da), `pg_group1.ps1`, `workflow_pg.txt` (workflow_service chạy riêng, không gắn shared: 72 OK) | Bảng 5.2 nhóm thứ nhất, 5.2.1, 5.4 (bản v7) |
 | 2026-12-04_test_case_hung/ | `TEST_CASES_HUNG.md` (51 test case đã chạy, 51/51 đạt; báo cáo chỉ dùng 39 ca TC-HD và TC-TT của Hùng, vì 12 ca TC-PQ về xác thực và phân quyền thuộc phần của An từ 04/12), results, log, script Playwright. Mô hình Qwen3-8B-AWQ thật | 5.2.2, Bảng 5.3, 5.4, 6.1 (bản v7) |
 | 2026-11-14_test_case_chuc_nang/ | `TEST_CASES.md` bản trên nhánh newStructure (có TC-AN-03b) | Bảng 5.3, 5.2.2 |
+| 2026-12-10_tom_tat_hdld_dai/ | 8 hợp đồng lao động dài tóm tắt bằng một lượt gọi (v21) và bốn nhóm mục (v22): thời gian, giá trị hợp đồng, các bên; bộ 9 mẫu 76/76 và bộ dẫn chiếu 30/31 chạy lại; kiểm thử trình duyệt 15/15 và hủy tóm tắt (`ui/`). Code chưa commit lúc đo; Claude chạy, Hùng chưa chạy lại. Xem README trong thư mục | 4.3.2, 5.2.2 (bản v12) |
 
 Bản tích hợp đã chạy: nhánh cục bộ `merge/noocr-newstructure-a1ce532` (NoOCR 7d5ee8c + newStructure a1ce532). Không chép `seed.py` và `ui_an.py` vì có mật khẩu của tài khoản thử nghiệm.
 
