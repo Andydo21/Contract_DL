@@ -44,28 +44,23 @@
         const known = /summary model request failed|chat\/completions/i.test(message)
             ? 'Model tóm tắt trên Kaggle chưa kết nối được (notebook đang tắt hoặc mất tunnel ngrok). Bật lại rồi bấm thử lại.'
             : /Gemini request failed/i.test(message) ? 'Gemini chưa trả lời được (quá tải hoặc API key hết hạn mức). Hãy thử lại sau hoặc chuyển sang Qwen ở thanh bên.'
-            : /LLM_URL .*is not configured/i.test(message) ? 'Chưa cấu hình model tóm tắt (VLLM_BASE_URL hoặc SUMMARY_LLM_URL trong .env).' : '';
+            : /LLM_URL .*is not configured/i.test(message) ? 'Chưa cấu hình mô hình tóm tắt (VLLM_BASE_URL hoặc SUMMARY_LLM_URL trong .env).' : '';
         if (known) console.warn('ai_summary:', message);
         return known || message.replace(/^ai_summary: /, '');
     }
 
     function optionsBar(onChange) {
-        const perspective = el('select', {class: 'sp-select', title: 'Góc nhìn'},
-            el('option', {value: 'general'}, 'Góc nhìn chung'),
-            el('option', {value: 'employee'}, 'Người lao động'),
-            el('option', {value: 'hr'}, 'HR / quản lý'));
         const length = el('select', {class: 'sp-select', title: 'Độ dài'},
             el('option', {value: 'detailed'}, 'Chi tiết'),
             el('option', {value: 'short'}, 'Ngắn'),
             el('option', {value: 'one_sentence'}, '1 câu'));
         const explain = el('input', {type: 'checkbox'});
-        [perspective, length, explain].forEach(input => input.addEventListener('change', onChange));
+        [length, explain].forEach(input => input.addEventListener('change', onChange));
         return {
-            node: el('div', {class: 'sp-options'}, perspective, length,
+            node: el('div', {class: 'sp-options'}, length,
                      el('label', {class: 'sp-check'}, explain, 'Giải thích thuật ngữ')),
-            value: () => ({perspective: perspective.value, length: length.value, explain_terms: explain.checked}),
+            value: () => ({length: length.value, explain_terms: explain.checked}),
             set: view => {
-                perspective.value = view.perspective;
                 length.value = view.length;
                 explain.checked = view.explain_terms;
             },
@@ -74,7 +69,7 @@
 
     function sourceLine(source, origin) {
         if (!source) return '';
-        if (origin === 'database') return `Nguồn: text trong database · ${source.chars.toLocaleString('vi-VN')} ký tự`;
+        if (origin === 'database') return `Nguồn: văn bản trong cơ sở dữ liệu · ${source.chars.toLocaleString('vi-VN')} ký tự`;
         const parts = [KINDS[source.kind] || source.kind, `${source.chars.toLocaleString('vi-VN')} ký tự`];
         if (source.pages) parts.push(`${source.pages} trang`);
         if (source.ocr_pages && source.ocr_pages.length) parts.push(`OCR ${source.ocr_pages.length} trang scan`);
@@ -148,7 +143,7 @@
         }
         if (data.unverified && data.unverified.length) {
             notes.push(el('details', {class: 'sp-more'},
-                el('summary', {}, `${data.unverified.length} giá trị model đưa ra nhưng không khớp văn bản gốc — đã loại`),
+                el('summary', {}, `${data.unverified.length} giá trị mô hình đưa ra nhưng không khớp văn bản gốc — đã loại`),
                 el('ul', {}, data.unverified.map(u => el('li', {}, `${fieldLabel(u.field)}: “${u.text}” — ${u.reason || 'số không có trong nguồn'}`)))));
         }
         const low = lowConfidence(data.structured || {});
@@ -156,7 +151,7 @@
         return [...keyDates(data.key_dates), ...checklist(data.checklist), ...notes];
     }
 
-    const DEFAULT_VIEW = {perspective: 'general', length: 'detailed', explain_terms: false};
+    const DEFAULT_VIEW = {length: 'detailed', explain_terms: false};
     const IN_PROGRESS = new Set(['queued', 'running']);
     // Lookarounds, not \b: JavaScript does not count Đ as a word character.
     const CITATION = /(?<=\()(Điều \d+[a-zđ]?|Article \d+|Phần mở đầu)(?=\))/g;
@@ -455,35 +450,35 @@
             const [label, tone] = working || (running && this.serverRun) ? [this.progressLabel(), 'busy']
                 : running || queued ? AUTO[status.state]
                 : loading ? ['Đang tải…', 'busy']
-                : saved && saved.stale ? [saved.auto_refresh ? 'Text đã đổi, chờ cập nhật' : 'Text đã đổi', saved.auto_refresh ? 'busy' : '']
+                : saved && saved.stale ? [saved.auto_refresh ? 'Văn bản đã đổi, chờ cập nhật' : 'Văn bản đã đổi', saved.auto_refresh ? 'busy' : '']
                 : cancelling ? ['Đang hủy…', 'busy']
                 : failed && !text ? AUTO.failed
                 : cancelled && !text ? AUTO.cancelled
                 : text ? ['Đã có tóm tắt', 'ok'] : ['Chưa tóm tắt', ''];
-            const meta = result ? `${result.model_id} · ${result.cached ? 'từ cache' : `${(result.elapsed_ms / 1000).toFixed(1)}s`}`
+            const meta = result ? `${result.model_id} · ${result.cached ? 'từ bộ nhớ đệm' : `${(result.elapsed_ms / 1000).toFixed(1)}s`}`
                 : saved && saved.summary ? `${saved.model_id} · ${new Date(saved.updated_at).toLocaleString('vi-VN')}` : '';
 
             // What the text on screen was made from; before there is one, what a run would use.
             const origin = (text && ((result || saved.result) || {}).origin)
                 || (saved && saved.has_text ? 'database' : saved && saved.file_name ? 'file' : '');
-            const sourceText = origin === 'database' ? 'Tóm tắt từ text hợp đồng trong database. '
+            const sourceText = origin === 'database' ? 'Tóm tắt từ văn bản hợp đồng trong cơ sở dữ liệu. '
                 : origin !== 'file' ? ''
                 : text ? `Tóm tắt từ file ${(saved && saved.file_name) || 'gốc'}. `
-                : `Chưa có text trong database nên đọc trực tiếp từ ${saved.file_name}. `;
+                : `Chưa có văn bản trong cơ sở dữ liệu nên đọc trực tiếp từ ${saved.file_name}. `;
 
             const body = [];
             if (saved && saved.stale && !working) body.push(el('div', {class: 'sp-note warn'}, saved.auto_refresh
-                ? 'Bản dưới đây được tạo từ text cũ. Hệ thống tự tóm tắt lại khi text ổn định và model trên Kaggle đang hoạt động.'
-                : `Bản dưới đây được tạo từ text cũ. ${document.body.dataset.summaryRerun === '1'
-                    ? 'Bấm' : 'Hãy nhờ quản lí bấm'} “Tóm tắt lại” để cập nhật theo text hiện tại.`));
+                ? 'Bản dưới đây được tạo từ văn bản cũ. Hệ thống tự tóm tắt lại khi văn bản ổn định và máy chủ mô hình đang hoạt động.'
+                : `Bản dưới đây được tạo từ văn bản cũ. ${document.body.dataset.summaryRerun === '1'
+                    ? 'Bấm' : 'Hãy nhờ quản lí bấm'} “Tóm tắt lại” để cập nhật theo văn bản hiện tại.`));
             if (loading) body.push(el('p', {class: 'sp-empty'}, 'Đang tải bản tóm tắt…'));
             else if (text) body.push(this.textWithCitations(text));
             else if (running || working) body.push(el('p', {class: 'sp-empty'}, 'Hệ thống đang đọc file và tóm tắt. Trang sẽ tự cập nhật khi xong.'));
             else if (queued) body.push(el('p', {class: 'sp-empty'}, 'Đang chờ đến lượt, chưa bắt đầu tóm tắt. Nếu chờ lâu, có thể máy chủ Qwen chưa bật: chọn Gemini ở thanh bên trái rồi bấm “Tóm tắt ngay”.'));
             else if (saved && !saved.preliminary) body.push(el('p', {class: 'sp-empty'}, saved.has_text || saved.file_name
-                ? 'Chưa có bản tóm tắt cho phiên bản này.' : 'Phiên bản này chưa có text hay file để tóm tắt.'));
+                ? 'Chưa có bản tóm tắt cho phiên bản này.' : 'Phiên bản này chưa có văn bản hay file để tóm tắt.'));
             else if (saved && saved.preliminary && !running && !working) {
-                body.push(el('div', {class: 'sp-note warn'}, 'Bản sơ bộ: các giá trị chép nguyên từ văn bản, chưa qua AI. ' + (saved.auto_retry === false || cancelled ? 'Hãy bấm thử lại để có bản đầy đủ.' : 'Bản đầy đủ sẽ tự chạy khi model hoạt động lại.')),
+                body.push(el('div', {class: 'sp-note warn'}, 'Bản sơ bộ: các giá trị chép nguyên từ văn bản, chưa qua AI. ' + (saved.auto_retry === false || cancelled ? 'Hãy bấm thử lại để có bản đầy đủ.' : 'Bản đầy đủ sẽ tự chạy khi mô hình hoạt động lại.')),
                           el('pre', {class: 'sp-text'}, saved.preliminary));
             }
             if (citation) {
@@ -493,6 +488,13 @@
                     el('pre', {}, citation.text)));
             }
             if (result || (saved && saved.result)) body.push(...details(result || saved.result));
+            // The contract's saved value or dates differ from what the document states: shown, never corrected.
+            const mismatches = text && saved && !working && !running ? saved.mismatches || [] : [];
+            if (mismatches.length) body.push(el('div', {class: 'sp-note warn sp-mismatch'},
+                el('strong', {}, 'Thông tin lưu trên hợp đồng khác với văn bản:'),
+                el('ul', {}, mismatches.map(m => el('li', {}, `${m.label}: đang lưu ${m.stored}, văn bản ghi ${m.document}`))),
+                el('span', {}, document.body.dataset.summaryRerun === '1'
+                    ? 'Nếu thông tin đang lưu sai, sửa bằng nút “Sửa” ở đầu trang.' : 'Nếu thông tin đang lưu sai, hãy báo quản lý sửa lại.')));
             if (saved && saved.summary && saved.versions && saved.versions.length > 1) body.push(this.changesSection(saved, changes));
             const previous = saved && saved.result && saved.result.previous;
             if (previous && previous.summary) {
@@ -546,7 +548,7 @@
                         text ? el('button', {class: 'sp-btn', type: 'button', onclick: event => this.copy(text, event.currentTarget)},
                             el('i', {class: 'fa-regular fa-copy'}), ' Sao chép') : null,
                         saved && saved.summary ? el('button', {class: 'sp-btn', type: 'button', ...(exporting || working ? {disabled: ''} : {}),
-                                                              title: result ? 'Tải bản đang xem (đúng góc nhìn và độ dài đã chọn)' : 'Tải bản tóm tắt kèm ngày quan trọng và nội dung còn thiếu',
+                                                              title: result ? 'Tải bản đang xem (đúng độ dài đã chọn)' : 'Tải bản tóm tắt kèm ngày quan trọng và nội dung còn thiếu',
                                                               onclick: () => this.exportWord()},
                             el('i', {class: exporting ? 'fa-solid fa-circle-notch fa-spin' : 'fa-regular fa-file-word'}), exporting ? ' Đang tạo file…' : ' Tải Word') : null),
                     // Summary Lab is for admins (the page marks them on <body>).
@@ -609,9 +611,10 @@
     }
 
     // Values the document states about itself, for the person to check before saving. Never calls the model.
-    async function suggest(file) {
+    async function suggest(file, text) {
         const form = new FormData();
-        form.append('file', file);
+        if (file) form.append('file', file);
+        else form.append('text', text);
         return (await api('/api/ai/summary-lab/read/', form)).suggest;
     }
 
@@ -623,7 +626,7 @@
 
     // Chips on each contract card: summary state, missing clauses, approaching end date.
     function decorateCards(data) {
-        const STATES = {queued: ['Đang chờ tóm tắt', 'busy'], running: ['Đang tóm tắt', 'busy'], stale: ['Text đã đổi', 'busy'],
+        const STATES = {queued: ['Đang chờ tóm tắt', 'busy'], running: ['Đang tóm tắt', 'busy'], stale: ['Văn bản đã đổi', 'busy'],
                         failed: ['Tóm tắt lỗi', 'bad'], cancelled: ['Đã hủy tóm tắt', ''], done: ['Đã tóm tắt', 'ok']};
         document.querySelectorAll('.contract-card').forEach(card => {
             card.querySelector('.card-summary')?.remove();

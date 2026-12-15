@@ -1132,4 +1132,4 @@ textarea.form-control {
 /* Dropdown list of the filter/sort selects: light popup, readable text */
 .list-select option { background: #ffffff; color: #171a21; }
 
-.upload-auto-note { margin: 0 0 16px; font-size: 12px; line-height: 1.45; color: var(--text-muted); }
+.upload-auto-note { margin: 0 0 10px; font-size: 12px; line-height: 1.45; color: var(--text-muted); }

@@ -612,8 +612,8 @@ AMENDS = dict(value=r'giá|phí|tiền|fee|price|amount', salary=r'lương|salar
 WARN = ' ⚠ cần kiểm tra'
 
 
-def render(analysis, perspective='general', length='detailed', explain=False):
-    """Text for one audience and length, built only from verified fields (no model call)."""
+def render(analysis, length='detailed', explain=False):
+    """Text for one length, built only from verified fields (no model call)."""
     s, labels, checklist = analysis['structured'], analysis['labels'], analysis.get('checklist')
     confidence = s.get('confidence', {})
     missing_text = 'Nguồn chưa nêu'
@@ -682,25 +682,6 @@ def render(analysis, perspective='general', length='detailed', explain=False):
         if amendments:
             sentence += f' Có {len(amendments)} điều khoản được sửa đổi, bổ sung (xem bản chi tiết).'
         lines = [sentence]
-    elif perspective == 'employee':
-        employee = [p['role'] for p in s['parties'] if re.search(r'người lao động', p['role'], re.I)] or ['Bên B']
-        mine = lambda i: any(r.lower() in i.get('party', '').lower() for r in employee) or \
-            re.search(r'người lao động', i.get('party', ''), re.I)
-        lines = (scalar('job', label='Công việc của bạn') + scalar('salary', label='Lương của bạn')
-                 + items('benefits', 'Bạn được hưởng') + scalar('working_time') + scalar('insurance', always=bool(checklist))
-                 + items('obligations', 'Bạn phải', mine) + scalar('term') + scalar('effective_date')
-                 + items('penalties', 'Bạn có thể bị phạt hoặc phải bồi thường khi') + items('termination', 'Khi chấm dứt hợp đồng')
-                 + items('risks') + items('amendments'))
-        if gaps:
-            lines += ['Hợp đồng chưa ghi rõ (bạn nên hỏi lại):'] + gap_lines()
-    elif perspective == 'hr':
-        lines = (scalar('contract_type') + party_lines(True) + scalar('job') + scalar('term', True)
-                 + scalar('effective_date', True) + scalar('salary') + scalar('value') + scalar('insurance', always=bool(checklist))
-                 + scalar('working_time') + items('payment') + items('termination') + items('penalties') + items('amendments') + items('other_amounts'))
-        if checklist:
-            done = sum(item['status'] == 'found' for item in checklist['items'])
-            lines += [f"Tuân thủ {checklist['basis']}: {done}/{len(checklist['items'])} nội dung"]
-            lines += gap_lines()
     else:
         lines = (scalar('contract_type') + party_lines(length == 'detailed') + scalar('purpose', always=not s['job'])
                  + scalar('job') + scalar('salary') + scalar('value', always=not s['salary']) + scalar('term', True)
@@ -712,7 +693,7 @@ def render(analysis, perspective='general', length='detailed', explain=False):
 
 
 def read_document(data, filename=''):
-    """reader.read cached by content: changing perspective or length must not OCR a scan again."""
+    """reader.read cached by content: changing the length must not OCR a scan again."""
     key = f"read-{READER_VERSION}-{hashlib.sha256(data).hexdigest()}"
     document = _cache_get(key)
     if document is None:
@@ -810,12 +791,12 @@ def analyze(text, metadata=None, force=False, model=None):
     return dict(result, cached=False)
 
 
-def summarize(text, metadata=None, force=False, model=None, perspective='general', length='detailed', explain=False):
+def summarize(text, metadata=None, force=False, model=None, length='detailed', explain=False):
     """model overrides SUMMARY_MODEL_ID for one request (model comparison and evaluation)."""
     started = time.monotonic()
     model = None if current() == 'gemini' else model  # the override names a Qwen model
     analysis = analyze(text, metadata, force, model)
-    summary = render(analysis, perspective, length, explain)
+    summary = render(analysis, length, explain)
     return dict({k: v for k, v in analysis.items() if k not in ('labels', 'section_texts')}, summary=summary,
                 key_dates=insights.key_dates(analysis['structured'], normalize(text)),
                 analysis_version=analysis_version(model),
@@ -845,7 +826,7 @@ def _describe(old, new):
     return f'từ “{old}” thành “{new}”'
 
 
-def compare(old_text, new_text, force=False, model=None, perspective='general', length='detailed', explain=False):
+def compare(old_text, new_text, force=False, model=None, length='detailed', explain=False):
     """Summarize two versions (each cached) and describe only what changed, computed field by field."""
     started = time.monotonic()
     model = None if current() == 'gemini' else model
@@ -902,6 +883,6 @@ def compare(old_text, new_text, force=False, model=None, perspective='general', 
     if explain:
         lines = legal.explain_terms(lines)
     return dict(changes=changes, summary='\n'.join(lines),
-                old=dict(summary=render(old, perspective, length, explain), structured=a, cached=old['cached']),
-                new=dict(summary=render(new, perspective, length, explain), structured=b, cached=new['cached']),
+                old=dict(summary=render(old, length, explain), structured=a, cached=old['cached']),
+                new=dict(summary=render(new, length, explain), structured=b, cached=new['cached']),
                 elapsed_ms=int((time.monotonic() - started) * 1000))

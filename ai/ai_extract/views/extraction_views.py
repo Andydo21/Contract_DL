@@ -151,7 +151,7 @@ def api_summary_export(request, contract_id):
 
 @extraction_api("POST")
 def api_summary_lab_read(request):
-    return summary_service.summary_lab_read(request.user, request.FILES.get("file"))
+    return summary_service.summary_lab_read(request.user, request.FILES.get("file"), request.POST.get("text"))
 
 
 @extraction_api("POST")

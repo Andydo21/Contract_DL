@@ -325,6 +325,7 @@ document.addEventListener('DOMContentLoaded', () => {
         lastSelected = null;
         fileDropText.innerHTML = 'Kéo thả file vào đây, hoặc bấm để chọn file';
         showUploadError('');
+        clearReadValues();
         inputChanged();
         document.getElementById('upload-file-hint').hidden = true;
         uploadModal.classList.add('active');
@@ -358,29 +359,60 @@ document.addEventListener('DOMContentLoaded', () => {
         fileWarning.hidden = !problem;
     }
 
-    // Prefill only what the person has not typed; they review it before saving.
-    async function prefillFromFile() {
+    // Value and term are read from the document and shown for the person to confirm: each box gets the sentence it
+    // was read from, or a note that the document does not state it. Nothing here calls the model.
+    const READ_FIELDS = ['contract_code', 'title', 'contract_type', 'contract_value', 'start_date', 'end_date'];
+    const TERM_FIELDS = ['contract_value', 'start_date', 'end_date'];
+    const sourceNote = name => uploadForm.querySelector(`.upload-source[data-for="${name}"]`);
+
+    function clearReadValues() {
+        READ_FIELDS.forEach(name => { delete uploadForm.elements[name].dataset.auto; });
+        TERM_FIELDS.forEach(name => { const note = sourceNote(name); note.hidden = true; note.textContent = ''; });
+    }
+
+    // A box the person typed in is theirs; a box this form filled from an earlier file or text may be refilled.
+    const fillable = input => !input.value || input.value === input.dataset.auto;
+
+    let readToken = 0;
+    async function prefillFromDocument() {
         const file = selectedFile();
+        const text = file ? '' : uploadForm.raw_content.value.trim();
         const hint = document.getElementById('upload-file-hint');
         hint.hidden = true;
-        if (!file || SummaryPanel.fileProblem(file)) return;
+        if (file ? SummaryPanel.fileProblem(file) : text.length < 40) return;
+        const token = ++readToken;
         try {
-            const values = await SummaryPanel.suggest(file);
-            if (selectedFile() !== file) return;
-            const filled = Object.entries(values).filter(([name, value]) => {
+            const values = await SummaryPanel.suggest(file, text);
+            if (token !== readToken) return;  // the person chose another file or kept typing
+            const sources = values.sources || {};
+            let filled = 0;
+            READ_FIELDS.forEach(name => {
                 const input = uploadForm.elements[name];
-                if (!input || !value || input.value) return false;
+                const value = values[name] === null || values[name] === undefined ? '' : String(values[name]);
+                if (!fillable(input)) return;
                 input.value = value;
-                return true;
+                if (value) { input.dataset.auto = value; filled++; } else delete input.dataset.auto;
             });
-            hint.textContent = filled.length ? `Đã gợi ý ${filled.length} ô từ nội dung file. Hãy kiểm tra lại trước khi lưu.` : '';
-            hint.hidden = !filled.length;
+            TERM_FIELDS.forEach(name => {
+                const note = sourceNote(name);
+                const found = values[name] !== null && values[name] !== undefined && values[name] !== '';
+                note.textContent = found ? `Đọc từ: “${sources[name] || ''}”` : 'Không thấy trong văn bản: nhập tay nếu biết, hoặc để trống.';
+                note.classList.toggle('missing', !found);
+                note.hidden = false;
+            });
+            hint.textContent = filled ? `Đã điền sẵn ${filled} ô từ nội dung hợp đồng. Hãy kiểm tra lại trước khi lưu.` : '';
+            hint.hidden = !filled;
         } catch (error) {
             console.warn('upload prefill:', error.message);  // the form still works by hand
         }
     }
 
-    uploadForm.raw_content.addEventListener('input', inputChanged);
+    let typingTimer = null;
+    uploadForm.raw_content.addEventListener('input', () => {
+        inputChanged();
+        clearTimeout(typingTimer);
+        typingTimer = setTimeout(prefillFromDocument, 800);
+    });
     quickSummaryBtn.addEventListener('click', async () => {
         const file = selectedFile();
         const text = uploadForm.raw_content.value.trim();
@@ -405,7 +437,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (chosen !== lastSelected || !files.length) {
             lastSelected = chosen;
             inputChanged();
-            prefillFromFile();
+            prefillFromDocument();
         }
         if (!files.length) return;
         fileDropText.innerHTML = files.length > 1

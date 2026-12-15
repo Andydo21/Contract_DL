@@ -104,20 +104,17 @@ class LegalTests(unittest.TestCase):
 
 class RenderTests(Isolated):
     @patch('ai.ai_summary.services.llm_service.chat_json')
-    def test_perspectives_and_lengths_share_one_model_call(self, chat):
+    def test_lengths_share_one_model_call(self, chat):
         chat.return_value = LABOR_REPLY
         general = services.summarize(LABOR)
-        employee = services.summarize(LABOR, perspective='employee')
-        hr = services.summarize(LABOR, perspective='hr', length='short')
+        short = services.summarize(LABOR, length='short')
         one = services.summarize(LABOR, length='one_sentence')
         self.assertEqual(chat.call_count, 1)
         self.assertIn('Lương: 15.000.000 đồng/tháng', general['summary'])
         self.assertNotIn('Mục đích/đối tượng', general['summary'])
         self.assertIn('Không thấy nội dung về đào tạo, bồi dưỡng, nâng cao trình độ', general['summary'])
-        self.assertIn('Lương của bạn: 15.000.000 đồng/tháng', employee['summary'])
-        self.assertIn('Bạn phải:', employee['summary'])
-        self.assertIn('Hợp đồng chưa ghi rõ (bạn nên hỏi lại):', employee['summary'])
-        self.assertIn('Tuân thủ Điều 21 khoản 1 BLLĐ 2019, đối chiếu theo từ khóa: 6/10 nội dung', hr['summary'])
+        self.assertIn('Thiếu nội dung bắt buộc (Điều 21 khoản 1 BLLĐ 2019, đối chiếu theo từ khóa):', short['summary'])
+        self.assertIn('… và 2 nội dung khác (xem bản chi tiết)', short['summary'])
         self.assertEqual(len(one['summary'].splitlines()), 1)
         self.assertIn('Thiếu 4 nội dung bắt buộc', one['summary'])
 
@@ -132,8 +129,8 @@ class RenderTests(Isolated):
     def test_short_lists_say_what_was_left_out_and_party_is_not_repeated(self, chat):
         chat.return_value = LABOR_REPLY | dict(obligations=[dict(
             party='Người lao động', text='Người lao động phải báo trước 30 ngày', section='S6')])
-        hr = services.summarize(LABOR, perspective='hr', length='short')['summary']
-        self.assertIn('… và 2 nội dung khác (xem bản chi tiết)', hr)
+        short = services.summarize(LABOR, length='short')['summary']
+        self.assertIn('… và 2 nội dung khác (xem bản chi tiết)', short)
         general = services.summarize(LABOR)['summary']
         self.assertIn('• Người lao động: Phải báo trước 30 ngày (Điều 6)', general)
 

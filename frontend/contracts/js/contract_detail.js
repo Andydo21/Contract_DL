@@ -574,6 +574,67 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 5. Upload new version modal logic
+    // Value and term: the boxes start with what the contract stores; the new document's values replace them once read,
+    // each with the sentence it was read from, and the person confirms before saving (the server stores what is sent).
+    const versionTerms = (() => {
+        const form = document.getElementById('upload-version-form');
+        const meta = document.getElementById('contract-meta');
+        const FIELDS = ['contract_value', 'start_date', 'end_date'];
+        if (!form || !meta || !form.elements.contract_value) return {reset() {}, read() {}};
+        let saved = {};
+        const note = name => form.querySelector(`.upload-source[data-for="${name}"]`);
+        const shown = (name, value) => !value ? '' : name === 'contract_value'
+            ? Number(value).toLocaleString('vi-VN') : value.split('-').reverse().join('/');  // the label says (đ)
+        let token = 0, timer = null;
+        function reset() {
+            token++;
+            saved = {contract_value: meta.dataset.value ? String(Number(meta.dataset.value)) : '',
+                     start_date: meta.dataset.start || '', end_date: meta.dataset.end || ''};
+            FIELDS.forEach(name => {
+                const input = form.elements[name];
+                input.value = saved[name];
+                input.dataset.auto = saved[name];
+                note(name).hidden = true;
+                note(name).textContent = '';
+            });
+        }
+        async function read() {
+            const textTab = form.querySelector('.tab-pane.active')?.id === 'text-tab';
+            let files = [];
+            try { files = versionPages ? versionPages.files() : []; } catch (error) { return; }  // not set up yet
+            const file = !textTab && files.length === 1 ? files[0] : null;
+            const text = textTab ? (form.raw_content.value || '').trim() : '';
+            if (file ? SummaryPanel.fileProblem(file) : text.length < 40) return;
+            const mine = ++token;
+            try {
+                const found = await SummaryPanel.suggest(file, text);
+                if (mine !== token) return;
+                const sources = found.sources || {};
+                FIELDS.forEach(name => {
+                    const input = form.elements[name];
+                    const value = found[name] === null || found[name] === undefined ? '' : String(found[name]);
+                    const own = input.value && input.value !== input.dataset.auto;  // typed by the person: theirs
+                    const box = note(name);
+                    if (value) {
+                        if (!own) { input.value = value; input.dataset.auto = value; }
+                        box.textContent = Number(value) === Number(saved[name]) || value === saved[name] ? 'Khớp với văn bản mới.'
+                            : saved[name] ? `Văn bản mới ghi: ${shown(name, value)} (đang lưu: ${shown(name, saved[name])}). Đọc từ: “${sources[name] || ''}”`
+                            : `Văn bản mới ghi: ${shown(name, value)} (hợp đồng chưa có). Đọc từ: “${sources[name] || ''}”`;
+                    } else {
+                        if (!own) { input.value = saved[name]; input.dataset.auto = saved[name]; }
+                        box.textContent = 'Văn bản mới không ghi; đang giữ thông tin lưu trên hợp đồng.';
+                    }
+                    box.classList.toggle('missing', !value);
+                    box.hidden = false;
+                });
+            } catch (error) {
+                console.warn('version prefill:', error.message);  // the boxes keep the saved values
+            }
+        }
+        form.raw_content?.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(read, 800); });
+        return {reset, read};
+    })();
+
     const btnUploadNew = document.getElementById('btn-upload-new-version');
     const uploadModal = document.getElementById('upload-version-modal');
     const btnCloseModal = document.getElementById('modal-close-btn');
@@ -582,6 +643,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnUploadNew && uploadModal) {
         // Open Modal
         btnUploadNew.addEventListener('click', () => {
+            versionTerms.reset();
             uploadModal.classList.add('active');
         });
         
@@ -643,7 +705,8 @@ document.addEventListener('DOMContentLoaded', () => {
         selectedFileName.style.display = files.length ? 'block' : 'none';
         selectedFileName.innerHTML = !files.length ? '' : files.length > 1
             ? `<i class="fa-solid fa-images"></i> ${files.length} ảnh sẽ được ghép thành một văn bản theo thứ tự bên dưới`
-            : `<i class="fa-solid fa-file-circle-check"></i> Selected: ${files[0].name}`;
+            : `<i class="fa-solid fa-file-circle-check"></i> Đã chọn: ${files[0].name}`;
+        versionTerms.read();
     };
     const versionPages = fileInput && window.PageImages
         ? window.PageImages.attach(fileInput, document.getElementById('version-page-image-list'), showSelection) : null;
@@ -1085,6 +1148,16 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
             metaVals[1].textContent = contract.contract_type || 'Chưa nhập';
             metaVals[2].textContent = ContractActions.money(contract.contract_value);
         }
+        // A new version may have changed value and term: the Sửa dialog and the next version form read them from here.
+        const metaBox = document.getElementById('contract-meta');
+        if (metaBox && 'contract_value' in contract) {
+            metaBox.dataset.value = contract.contract_value === null || contract.contract_value === undefined ? '' : String(contract.contract_value);
+            metaBox.dataset.start = contract.start_date || '';
+            metaBox.dataset.end = contract.end_date || '';
+            metaBox.dataset.type = contract.contract_type || '';
+            const period = document.getElementById('meta-period');
+            if (period) period.textContent = ContractActions.period(contract.start_date, contract.end_date) || 'Chưa nhập';
+        }
 
         // 6. Update Gauge & Risk Score
         const gauge = document.getElementById('gauge-val');
@@ -1269,11 +1342,13 @@ document.addEventListener('DOMContentLoaded', () => {
 document.addEventListener('DOMContentLoaded', () => {
     const meta = document.getElementById('contract-meta');
     if (!meta || !window.ContractActions) return;
-    const contract = {
+    // Read when a dialog opens: a new version uploaded on this page may have changed value and term since.
+    const current = () => ({
         id: Number(meta.dataset.id), contract_code: meta.dataset.code, title: meta.dataset.title, contract_type: meta.dataset.type,
         start_date: meta.dataset.start || null, end_date: meta.dataset.end || null,
         contract_value: meta.dataset.value === '' ? null : Number(meta.dataset.value),
-    };
+    });
+    const contract = current();
     // Dates and the amount the way people here write them.
     document.getElementById('meta-value').textContent = ContractActions.money(contract.contract_value);
     document.getElementById('meta-period').textContent = ContractActions.period(contract.start_date, contract.end_date) || 'Chưa nhập';
@@ -1282,7 +1357,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btn-history-contract')?.addEventListener('click', event =>
         ContractActions.history(contract, {opener: event.currentTarget}));
     document.getElementById('btn-edit-contract')?.addEventListener('click', event =>
-        ContractActions.edit(contract, {opener: event.currentTarget, versionId: meta.dataset.versionId, onSaved: () => {
+        ContractActions.edit(current(), {opener: event.currentTarget, versionId: meta.dataset.versionId, onSaved: () => {
             ContractActions.announce('Đã lưu thay đổi.');  // the reload takes the first message away with it
             window.location.reload();
         }}));

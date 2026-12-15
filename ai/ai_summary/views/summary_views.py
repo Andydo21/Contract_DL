@@ -68,8 +68,7 @@ def guard(request, force=False, texts=(), fields=()):
 
 
 def form_options(request):
-    return RenderOptions(perspective=request.POST.get('perspective', 'general'),
-                         length=request.POST.get('length', 'detailed'),
+    return RenderOptions(length=request.POST.get('length', 'detailed'),
                          explain_terms=request.POST.get('explain_terms', 'false').lower() in ('1', 'true', 'yes', 'on'))
 
 
@@ -86,11 +85,11 @@ def source_info(document):
 @api_login_required
 @summary_api
 def summarize_contract(request):
-    """Summary of a plain text (JSON: text, contract_metadata, perspective, length, explain_terms, force, model)."""
+    """Summary of a plain text (JSON: text, contract_metadata, length, explain_terms, force, model)."""
     payload = SummarizeRequest(**json_body(request))
     guard(request, payload.force, [payload.text])
     return JsonResponse(services.summarize(payload.text, payload.contract_metadata, payload.force, payload.model,
-                                           payload.perspective, payload.length, payload.explain_terms))
+                                           payload.length, payload.explain_terms))
 
 
 @require_POST
@@ -101,7 +100,7 @@ def compare_versions(request):
     payload = CompareRequest(**json_body(request))
     guard(request, payload.force, [payload.old_text, payload.new_text])
     return JsonResponse(services.compare(payload.old_text, payload.new_text, payload.force, payload.model,
-                                         payload.perspective, payload.length, payload.explain_terms))
+                                         payload.length, payload.explain_terms))
 
 
 @require_POST
@@ -143,7 +142,7 @@ def summarize_file(request):
     document = read_upload(request, 'file')
     metadata = json.loads(request.POST.get('contract_metadata') or '{}')
     result = services.summarize(document['text'], metadata, form_flag(request, 'force'), request.POST.get('model') or None,
-                                options.perspective, options.length, options.explain_terms)
+                                options.length, options.explain_terms)
     return JsonResponse({**result, 'source': source_info(document)})
 
 
@@ -155,7 +154,7 @@ def compare_files(request):
     guard(request, form_flag(request, 'force'), fields=['old_file', 'new_file'])
     old, new = read_upload(request, 'old_file'), read_upload(request, 'new_file')
     result = services.compare(old['text'], new['text'], form_flag(request, 'force'), request.POST.get('model') or None,
-                              options.perspective, options.length, options.explain_terms)
+                              options.length, options.explain_terms)
     return JsonResponse({**result, 'old_source': source_info(old), 'new_source': source_info(new)})
 
 

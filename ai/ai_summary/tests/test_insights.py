@@ -57,7 +57,7 @@ class PreliminaryTests(unittest.TestCase):
         self.assertEqual(values['contract_code'], '15/2025/HĐLĐ')
         self.assertEqual(values['title'], 'HỢP ĐỒNG LAO ĐỘNG')
         self.assertEqual(values['contract_type'], 'Lao động')
-        self.assertEqual(values['contract_value'], 15_000_000)
+        self.assertIsNone(values['contract_value'])  # a salary is not a contract value
         self.assertEqual((values['start_date'], values['end_date']), ('2025-03-01', '2026-02-28'))
 
     def test_ocr_damaged_scan_is_still_understood(self):
@@ -73,6 +73,17 @@ class PreliminaryTests(unittest.TestCase):
         self.assertFalse(legal.tolerant_search(r'\bnam\b', 'ký năm 2025', exact_only=True))
         self.assertTrue(legal.tolerant_search(r'bảo hiểm xã hội', 'bao hiem xa hoi'))
         self.assertTrue(legal.tolerant_search(r'người sử dụng', 'NGƯỜI SỬDỤNG'))
+
+    def test_other_contracts_keep_their_stated_value(self):
+        values = insights.suggest('HỢP ĐỒNG CUNG CẤP DỊCH VỤ\nĐiều 5. Tổng giá trị hợp đồng là 180.000.000 đồng.')
+        self.assertEqual(values['contract_value'], 180_000_000)
+
+    def test_each_value_comes_with_the_sentence_it_was_read_from(self):
+        values = insights.suggest('HỢP ĐỒNG CUNG CẤP DỊCH VỤ\nĐiều 3. Hợp đồng có hiệu lực từ ngày 01/01/2026 đến hết ngày 30/06/2027.\n'
+                                  'Điều 5. Tổng giá trị hợp đồng là 180.000.000 đồng.')
+        self.assertEqual(values['sources']['contract_value'], 'Tổng giá trị hợp đồng là 180.000.000 đồng.')
+        self.assertIn('01/01/2026 đến hết ngày 30/06/2027', values['sources']['end_date'])
+        self.assertNotIn('contract_value', insights.suggest(LABOR)['sources'])  # nothing read, nothing to show
 
     def test_suggestion_stays_empty_rather_than_guessing(self):
         values = insights.suggest('Biên bản họp nội bộ ngày hôm nay, không có số liệu nào đáng kể.')

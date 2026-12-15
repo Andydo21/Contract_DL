@@ -166,6 +166,20 @@
 }
 .summary-panel .sp-date.soon { background: rgba(251, 191, 36, 0.12); color: #a65602; }
 .summary-panel .sp-date-label, .summary-panel .sp-date small { color: var(--text-muted, #444e62); font-size: 11.5px; }
+/* Value and term read from an uploaded document, shown for the person to confirm (new contract, new version) */
+.upload-terms { border: 1px solid var(--border-color, #e2e8f0); border-radius: 10px; padding: 12px 14px 4px; margin: 0 0 16px; }
+.upload-terms legend { padding: 0 6px; margin: 0; }
+.upload-source { display: block; margin-top: 4px; font-size: 11.5px; line-height: 1.4; color: var(--text-muted, #64748b); }
+.upload-source.missing { color: #b45309; }
+.upload-terms .form-group { margin-bottom: 12px; }
+.upload-terms .form-row { display: flex; gap: 12px; }
+.upload-terms .form-row > .form-group { flex: 1; }
+.upload-terms input.form-control { width: 100%; box-sizing: border-box; }
+#upload-version-modal .upload-terms { margin: 16px 0 0; }
+#upload-version-modal .upload-auto-note { margin: 0 0 10px; font-size: 12px; line-height: 1.45; color: var(--text-muted, #64748b); }
+#upload-version-modal .upload-terms .form-label { display: block; margin-bottom: 6px; font-weight: 500; font-size: 13px; }
+#upload-version-modal .upload-terms input.form-control { padding: 8px 10px; border: 1px solid rgba(15, 23, 42, 0.14); border-radius: 8px; font-size: 13px; background: #fff; color: #171a21; }
+.summary-panel .sp-mismatch ul { margin: 4px 0; padding-left: 18px; }
 .summary-file-hint { margin: -8px 0 16px; font-size: 12.5px; color: #05359d; }
 
 .summary-panel .sp-changes-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: #05359d; }

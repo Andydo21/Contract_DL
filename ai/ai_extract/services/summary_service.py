@@ -57,11 +57,10 @@ def _summary_answer(path, payload, files, form):
 
     def options():
         chosen = RenderOptions(
-            perspective=form.get("perspective", "general"),
             length=form.get("length", "detailed"),
             explain_terms=flag(form.get("explain_terms", False)),
         )
-        return chosen.perspective, chosen.length, chosen.explain_terms
+        return chosen.length, chosen.explain_terms
 
     if path == "/health":
         connected = llm.is_connected()
@@ -76,12 +75,12 @@ def _summary_answer(path, payload, files, form):
     if path == "/api/v1/summarize":
         p = SummarizeRequest(**payload)
         return pipeline.summarize(
-            p.text, p.contract_metadata, p.force, p.model, p.perspective, p.length, p.explain_terms
+            p.text, p.contract_metadata, p.force, p.model, p.length, p.explain_terms
         )
     if path == "/api/v1/compare":
         p = CompareRequest(**payload)
         return pipeline.compare(
-            p.old_text, p.new_text, p.force, p.model, p.perspective, p.length, p.explain_terms
+            p.old_text, p.new_text, p.force, p.model, p.length, p.explain_terms
         )
     if path == "/api/v1/prepare":
         return pipeline.prepare(SummarizeRequest(**payload).text)
@@ -154,16 +153,15 @@ def flag(value):
 
 
 def render_options(data):
-    """Audience, length and glossary options accepted by ai_summary; anything else falls back to defaults."""
-    perspective, length = data.get("perspective", "general"), data.get("length", "detailed")
+    """Length and glossary options accepted by ai_summary; anything else falls back to defaults."""
+    length = data.get("length", "detailed")
     return dict(
-        perspective=perspective if perspective in ("general", "employee", "hr") else "general",
         length=length if length in ("one_sentence", "short", "detailed") else "detailed",
         explain_terms=flag(data.get("explain_terms", False)),
     )
 
 
-DEFAULT_OPTIONS = dict(perspective="general", length="detailed", explain_terms=False)
+DEFAULT_OPTIONS = dict(length="detailed", explain_terms=False)
 
 
 def form_fields(options, force=False, metadata=None):
@@ -620,6 +618,9 @@ def summary(user, contract_id, version_id=None):
         dict(id=v.id, number=v.version_number)
         for v in ContractSummaryRepository.versions_of(contract)
     ]
+    stale = bool(
+        obj and ContractSummaryRepository.is_stale(obj.source_fingerprint, fingerprint, file_fingerprint)
+    )
     return dict(
         id=obj.id if obj else None,
         contract_id=contract.id,
@@ -630,12 +631,7 @@ def summary(user, contract_id, version_id=None):
         preliminary=stored.get("preliminary", "") if not obj else "",
         has_previous=any(v["number"] < version.version_number for v in versions),
         versions=versions,
-        stale=bool(
-            obj
-            and ContractSummaryRepository.is_stale(
-                obj.source_fingerprint, fingerprint, file_fingerprint
-            )
-        ),
+        stale=stale,
         # Whether the worker finishes a failed run by itself (a Gemini one waits for the person).
         auto_retry=stored.get("retry", True),
         # Whether the worker brings a stale summary up to date by itself, or the person has to re-run it.
@@ -647,7 +643,35 @@ def summary(user, contract_id, version_id=None):
         file_name=ContractSummaryRepository.display_name(record),
         has_text=bool(fingerprint)
         and not ContractSummaryRepository.extraction_unfinished(version.id),
+        # What the contract stores and what its document says, side by side when they differ.
+        mismatches=stored_vs_document(contract, version, stored, versions) if obj and not stale else [],
     )
+
+
+def stored_vs_document(contract, version, result, versions):
+    """Value and dates saved on the contract that differ from what the summary read in the document.
+
+    Only for the latest version: the contract's fields describe that one. Neither side is wrong by itself (a
+    manager may know the price changed), so this is shown, never corrected. A side that is empty is not a
+    difference: the document may not state it, or nobody typed it.
+    """
+    from ai.ai_summary.services.text_service import amount_in
+
+    if versions and version.version_number != max(v["number"] for v in versions):
+        return []
+    out = []
+    stored_value = contract.contract_value
+    read_value = amount_in((result.get("structured") or {}).get("value") or "")
+    if stored_value is not None and read_value and int(stored_value) != int(read_value):
+        out.append(dict(field="contract_value", label="Giá trị (đ)",
+                        stored=f"{int(stored_value):,}".replace(",", "."), document=f"{int(read_value):,}".replace(",", ".")))
+    dates = {d.get("kind"): d for d in result.get("key_dates") or [] if d.get("date")}
+    for field, kind, label in (("start_date", "start", "Ngày bắt đầu"), ("end_date", "end", "Ngày kết thúc")):
+        saved, read = getattr(contract, field), dates.get(kind)
+        if saved and read and saved.isoformat() != read["date"]:
+            out.append(dict(field=field, label=label, stored=saved.strftime("%d/%m/%Y"),
+                            document=_display_date(read["date"]) + (" (tính từ thời hạn)" if read.get("computed") else "")))
+    return out
 
 
 def changes_from_previous(user, contract_id, version_id=None, against_id=None):
@@ -781,7 +805,6 @@ def clause_sections(user, contract_id, version_id=None):
     return call_summary("/api/v1/sections", files={"file": (source["name"], source["data"])})
 
 
-PERSPECTIVES = dict(general="", employee="góc nhìn người lao động", hr="góc nhìn HR / quản lý")
 LENGTHS = dict(detailed="", short="bản ngắn", one_sentence="bản một câu")
 CHECKLIST_STATUS = dict(partial="thiếu một phần", missing="không thấy")
 
@@ -806,7 +829,6 @@ def export_docx(user, contract_id, version_id=None, options=None):
         filter(
             None,
             (
-                PERSPECTIVES[options["perspective"]],
                 LENGTHS[options["length"]],
                 "có giải thích thuật ngữ" if options["explain_terms"] else "",
             ),
@@ -863,10 +885,15 @@ def summary_lab_page(user):
     )
 
 
-def summary_lab_read(user, upload):
-    """What the document says about itself, to prefill the upload form; nothing is saved and the model is not called."""
-    if upload is None:
+def summary_lab_read(user, upload, text=None):
+    """What the document (a file, or pasted text) says about itself, to prefill the upload form; nothing is saved
+    and the model is not called."""
+    if upload is None and not (text or "").strip():
         raise ExtractionError("Field 'file' is required.")
+    if upload is None:
+        guard(user, texts=[text], model_call=False)
+        data = call_summary("/api/v1/read", files={"file": ("contract.txt", text.encode("utf-8"))})
+        return dict(suggest=data["suggest"], source=data["source"])
     guard(user, uploads=[upload], model_call=False)
     data = call_summary("/api/v1/read", files={"file": (upload.name, upload.read())})
     return dict(suggest=data["suggest"], source=data["source"])

@@ -15,11 +15,11 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
     <!-- External CSS -->
-    <link rel="stylesheet" href="{% static 'contracts/css/dashboard.css' %}?v=2.4.0">
+    <link rel="stylesheet" href="{% static 'contracts/css/dashboard.css' %}?v=2.5.0">
     <link rel="stylesheet" href="{% static 'common/css/theme.css' %}?v=2.2.3">
-    <link rel="stylesheet" href="{% static 'contracts/css/summary_panel.css' %}?v=1.8.0">
+    <link rel="stylesheet" href="{% static 'contracts/css/summary_panel.css' %}?v=1.9.0">
     <link rel="stylesheet" href="{% static 'contracts/css/contract_actions.css' %}?v=1.4.0">
-    <script src="{% static 'common/js/i18n_en.js' %}?v=1.2.2"></script>
+    <script src="{% static 'common/js/i18n_en.js' %}?v=1.4.0"></script>
     <script src="{% static 'common/js/i18n_vi.js' %}?v=1.2.0"></script>
     <script src="{% static 'common/js/i18n.js' %}?v=1.2.0"></script>
 </head>
@@ -200,7 +200,6 @@
                     <label class="form-label" for="upload-type">Loại hợp đồng</label>
                     <input type="text" name="contract_type" id="upload-type" class="form-control" placeholder="VD: Lao động, Dịch vụ, Mua bán" maxlength="100">
                 </div>
-                <p class="upload-auto-note">Giá trị, ngày bắt đầu và ngày kết thúc được đọc tự động từ văn bản. Văn bản không ghi thì bổ sung sau bằng nút <strong>Sửa</strong> ở trang hợp đồng.</p>
 
                 <div class="form-group" style="margin-bottom: 16px;">
                     <label class="form-label" for="upload-text">Dán nội dung hợp đồng (thay cho tải file)</label>
@@ -218,6 +217,30 @@
                     </div>
                     <div id="page-image-list"></div>
                 </div>
+
+                <!-- Read from the document when a file is chosen or text is pasted; the person checks them before saving -->
+                <fieldset class="upload-terms">
+                    <legend class="form-label">Giá trị và thời hạn</legend>
+                    <p class="upload-auto-note" id="upload-terms-note">Sau khi chọn file hoặc dán nội dung, hệ thống đọc giá trị và ngày ghi trong văn bản rồi điền sẵn vào đây. Hãy kiểm tra lại trước khi lưu; văn bản không ghi thì để trống.</p>
+                    <div class="form-group">
+                        <label class="form-label" for="upload-value">Giá trị hợp đồng (đ)</label>
+                        <input type="number" name="contract_value" id="upload-value" class="form-control" min="0" step="0.01" inputmode="decimal" placeholder="Để trống nếu chưa xác định">
+                        <small class="upload-source" data-for="contract_value" hidden></small>
+                    </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label" for="upload-start">Ngày bắt đầu</label>
+                            <input type="date" name="start_date" id="upload-start" class="form-control">
+                            <small class="upload-source" data-for="start_date" hidden></small>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label" for="upload-end">Ngày kết thúc</label>
+                            <input type="date" name="end_date" id="upload-end" class="form-control">
+                            <small class="upload-source" data-for="end_date" hidden></small>
+                        </div>
+                    </div>
+                    <input type="hidden" name="fields_checked" value="1">
+                </fieldset>
 
                 <!-- Summary comes first: summarize the input right away, before extraction / risk analysis -->
                 <div class="summary-choice">
@@ -245,8 +268,8 @@
 
     <!-- External JavaScript -->
     <script src="{% static 'contracts/js/page_images.js' %}?v=2.1.3"></script>
-    <script src="{% static 'contracts/js/summary_panel.js' %}?v=1.13.0"></script>
+    <script src="{% static 'contracts/js/summary_panel.js' %}?v=1.15.0"></script>
     <script src="{% static 'contracts/js/contract_actions.js' %}?v=1.4.0"></script>
-    <script src="{% static 'contracts/js/dashboard.js' %}?v=2.8.0"></script>
+    <script src="{% static 'contracts/js/dashboard.js' %}?v=2.9.0"></script>
 </body>
 </html>

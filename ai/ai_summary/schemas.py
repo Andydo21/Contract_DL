@@ -2,12 +2,10 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-Perspective = Literal['general', 'employee', 'hr']
 Length = Literal['one_sentence', 'short', 'detailed']
 
 
 class RenderOptions(BaseModel):
-    perspective: Perspective = 'general'
     length: Length = 'detailed'
     explain_terms: bool = False
 

@@ -151,6 +151,21 @@ def _refresh_from_document(user, contract, version, found):
     data_repository.log_contract_action(user, contract, f'Updated contract: đọc từ văn bản v{version.version_number}',
                                         json.dumps(diff, ensure_ascii=False))
 
+TERM_FIELDS = ('start_date', 'end_date', 'contract_value')
+
+def _save_confirmed_terms(user, contract, version, confirmed):
+    """Value and term a manager confirmed while uploading a version; logged like an edit, only what changed."""
+    import json
+    from contract.contracts.repositories.contract_repository import ContractRepository
+    changed = {name: value for name, value in confirmed.items() if getattr(contract, name) != value}
+    if not changed:
+        return
+    diff = {name: [None if getattr(contract, name) is None else str(getattr(contract, name)),
+                   None if value is None else str(value)] for name, value in changed.items()}
+    ContractRepository.update_contract(contract, changed)
+    data_repository.log_contract_action(user, contract, f'Updated contract: xác nhận khi tải v{version.version_number}',
+                                        json.dumps(diff, ensure_ascii=False))
+
 def update_contract(contract_id, user, data):
     """PATCH/PUT: change a contract's metadata (code, title, type, dates, value)."""
     import json
@@ -445,11 +460,13 @@ def create_contract(user, method, form, uploads):
         return ServiceResult({'error': str(error)}, status=400)
     if not file_obj and not (raw_content or '').strip():
         return ServiceResult({'error': 'Cần tải tệp hợp đồng hoặc dán nội dung hợp đồng.'}, status=400)
-    # The form only asks for what the document cannot say (code, title, classification); value and term come from
-    # the document. A value sent anyway (API clients) still wins.
-    fields = {**fields_from_document(file_obj, raw_content), **fields}
-    if fields.get('start_date') and fields.get('end_date') and fields['end_date'] < fields['start_date']:
-        fields.pop('start_date'), fields.pop('end_date')
+    # The web form shows the value and term read from the document and the person confirms or corrects them
+    # (fields_checked): what they sent is final, and a box they left empty stays empty. Other clients still get the
+    # value and term the document states, unless they send their own.
+    if form.get('fields_checked') != '1':
+        fields = {**fields_from_document(file_obj, raw_content), **fields}
+        if fields.get('start_date') and fields.get('end_date') and fields['end_date'] < fields['start_date']:
+            fields.pop('start_date'), fields.pop('end_date')
     code, title = fields['contract_code'], fields['title']
     contract_type = fields.get('contract_type', '')
     start_date, end_date = fields.get('start_date'), fields.get('end_date')
@@ -506,11 +523,24 @@ def contract_versions(contract_id, user, method, form, uploads):
             return ServiceResult({'error': str(error)}, status=400)
         if not file_obj and not (raw_content or '').strip():
             return ServiceResult({'error': 'Either a file or text content is required for the new version.'}, status=400)
-        found = fields_from_document(file_obj, raw_content)
+        if form.get('fields_checked') == '1':
+            # The web form showed the value and term the new document states next to the saved ones, and the person
+            # confirmed or corrected them: those are saved as sent, an emptied box included.
+            from contract.contracts.models import Contract
+            try:
+                confirmed = _clean_contract_fields({name: form.get(name) or None for name in TERM_FIELDS}, Contract())
+            except ValueError as error:
+                return ServiceResult({'error': str(error)}, status=400)
 
-        def record(v):  # same transaction as the version: its audit row and the value/term its document states
-            data_repository.log_contract_action(user, v.contract, f'Added version: v{v.version_number}')
-            _refresh_from_document(user, v.contract, v, found)
+            def record(v):  # same transaction as the version: its audit row and the confirmed value/term
+                data_repository.log_contract_action(user, v.contract, f'Added version: v{v.version_number}')
+                _save_confirmed_terms(user, v.contract, v, confirmed)
+        else:
+            found = fields_from_document(file_obj, raw_content)
+
+            def record(v):  # same transaction as the version: its audit row and the value/term its document states
+                data_repository.log_contract_action(user, v.contract, f'Added version: v{v.version_number}')
+                _refresh_from_document(user, v.contract, v, found)
         try:
             version = contract_service.create_new_version(
                 contract_id=contract_id, file_obj=file_obj, raw_content=raw_content, change_summary=change_summary,

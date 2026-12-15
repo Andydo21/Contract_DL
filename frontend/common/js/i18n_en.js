@@ -59,13 +59,15 @@ window.CG_I18N_EN = {
  "BẢNG": "TABLE",
  "BẢNG · Granite": "TABLE · Granite",
  "Bản cũ": "Old version",
- "Bản dưới đây được tạo từ text cũ. Hệ thống tự tóm tắt lại khi text ổn định và model trên Kaggle đang hoạt động.": "The version below was made from old text. The system summarizes again when the text is stable and the Kaggle model is running.",
+ "Bản dưới đây được tạo từ văn bản cũ. Hệ thống tự tóm tắt lại khi văn bản ổn định và máy chủ mô hình đang hoạt động.": "The version below was made from old text. The system summarizes again when the text is stable and the model server is running.",
+ "Bản dưới đây được tạo từ văn bản cũ.": "The version below was made from old text.",
+ "“Tóm tắt lại” để cập nhật theo văn bản hiện tại.": "“Summarize again” to bring it up to date with the current text.",
  "Bản gốc": "Original",
  "Bản mới": "New version",
  "Bản nháp": "Draft",
  "Bản sơ bộ: các giá trị chép nguyên từ văn bản, chưa qua AI.": "Preliminary: values copied verbatim from the document, not processed by AI.",
  "Bản sửa đổi / phụ lục": "Amendment / appendix",
- "Bản đầy đủ sẽ tự chạy khi model hoạt động lại.": "The full version will run automatically when the model is back.",
+ "Bản đầy đủ sẽ tự chạy khi mô hình hoạt động lại.": "The full version will run automatically when the model is back.",
  "Bảng": "Table",
  "Bảng trong nguồn tài liệu": "Tables in the document sources",
  "Bảo hiểm": "Insurance",
@@ -129,7 +131,7 @@ window.CG_I18N_EN = {
  "Chưa có vùng Granite đã lưu cho trang này. Dữ liệu cũ cần phân tích lại; Office chưa render trang sẽ không có overlay Granite.": "No saved Granite regions for this page. Old data needs a new analysis; Office files without rendered pages have no Granite overlay.",
  "Chưa có workflow nào được tạo.": "No workflow has been created yet.",
  "Chưa có đường nối phụ thuộc nào giữa các bước.": "No dependency links between steps yet.",
- "Chưa cấu hình model tóm tắt (VLLM_BASE_URL hoặc SUMMARY_LLM_URL trong .env).": "The summary model is not configured (VLLM_BASE_URL or SUMMARY_LLM_URL in .env).",
+ "Chưa cấu hình mô hình tóm tắt (VLLM_BASE_URL hoặc SUMMARY_LLM_URL trong .env).": "The summary model is not configured (VLLM_BASE_URL or SUMMARY_LLM_URL in .env).",
  "Chưa duyệt được bước:": "Could not approve the step:",
  "Chưa ghi hash": "Hash not recorded",
  "Chưa ghi nhận thay đổi nào cho hợp đồng này.": "No changes recorded for this contract yet.",
@@ -286,8 +288,6 @@ window.CG_I18N_EN = {
  "Granite (nét đứt xanh)": "Granite (dashed cyan)",
  "Graph chỉ vẽ phần khớp bộ lọc; mặc định gồm cấu trúc và MENTIONS của GLiNER. Loại thực thể là nhãn của node, không phải tên cạnh. Cây đề mục có thể chứa các mục cha dùng chung cho nhiều trang.": "The graph only draws what matches the filter; by default structure and GLiNER MENTIONS. The entity type is the node label, not the edge name. The heading tree may hold parent items shared by several pages.",
  "Graph quan hệ Neo4j có hướng": "Directed Neo4j relation graph",
- "Góc nhìn": "Perspective",
- "Góc nhìn chung": "General perspective",
  "GỢI Ý": "SUGGESTION",
  "Gợi ý soạn thảo": "Drafting suggestion",
  "Gợi ý từ văn bản": "Suggest from document",
@@ -296,7 +296,6 @@ window.CG_I18N_EN = {
  "Gửi trong": "Sent in",
  "Gửi vào quy trình": "Push to workflow",
  "Gửi đánh giá chuyên gia": "Sent expert review",
- "HR / quản lý": "HR / management",
  "Hai lần nhập mật khẩu không giống nhau.": "The two passwords do not match.",
  "Hai phiên bản của một hợp đồng": "Two versions of one contract",
  "Hash đang chờ ghi lên Fabric": "Hash waiting to be written to Fabric",
@@ -569,6 +568,16 @@ window.CG_I18N_EN = {
  "Ngày có hiệu lực": "Effective date",
  "Ngày hiệu lực": "Effective date",
  "Ngày kết thúc": "End date",
+ "Các ô đang là thông tin lưu trên hợp đồng. Sau khi chọn file hoặc dán nội dung, hệ thống đọc văn bản mới và điền giá trị văn bản ghi; hãy kiểm tra lại trước khi lưu.": "The boxes hold the details saved on the contract. After you choose a file or paste the text, the system reads the new document and fills in what it states; check them before saving.",
+ "Khớp với văn bản mới.": "Matches the new document.",
+ "Văn bản mới không ghi; đang giữ thông tin lưu trên hợp đồng.": "The new document does not state it; the saved detail is kept.",
+ "Thông tin lưu trên hợp đồng khác với văn bản:": "The details saved on the contract differ from the document:",
+ "Nếu thông tin đang lưu sai, sửa bằng nút “Sửa” ở đầu trang.": "If the saved details are wrong, change them with the “Edit” button at the top of the page.",
+ "Nếu thông tin đang lưu sai, hãy báo quản lý sửa lại.": "If the saved details are wrong, ask a manager to correct them.",
+ "Giá trị và thời hạn": "Value and term",
+ "Sau khi chọn file hoặc dán nội dung, hệ thống đọc giá trị và ngày ghi trong văn bản rồi điền sẵn vào đây. Hãy kiểm tra lại trước khi lưu; văn bản không ghi thì để trống.": "After you choose a file or paste the text, the system reads the value and dates the document states and fills them in here. Check them before saving; leave empty what the document does not state.",
+ "Để trống nếu chưa xác định": "Leave empty if not determined",
+ "Không thấy trong văn bản: nhập tay nếu biết, hoặc để trống.": "Not found in the document: type it if you know it, or leave it empty.",
  "Ngày kết thúc phải sau ngày bắt đầu.": "The end date must be after the start date.",
  "Ngày tạo": "Created",
  "Người dùng": "Users",
@@ -618,7 +627,7 @@ window.CG_I18N_EN = {
  "Phiên bản mới": "New version",
  "Phiên bản mới đã được tải lên thành công!": "The new version was uploaded!",
  "Phiên bản mới đã được tải lên, nhưng hệ thống chưa kết nối được với mô hình AI để phân tích ngay.": "The new version was uploaded, but the system cannot reach the AI model to analyze it now.",
- "Phiên bản này chưa có text hay file để tóm tắt.": "This version has no text or file to summarize yet.",
+ "Phiên bản này chưa có văn bản hay file để tóm tắt.": "This version has no text or file to summarize yet.",
  "Phiên bản này chưa có text hay file.": "This version has no text or file yet.",
  "Phiên bản này không có bước nào đang chờ bạn ký duyệt.": "This version has no step waiting for your approval.",
  "Phiên bản để so sánh": "Version to compare",
@@ -693,8 +702,8 @@ window.CG_I18N_EN = {
  "Sửa thông tin hợp đồng": "Edit contract details",
  "Sửa văn bản pháp luật": "Edit legal document",
  "Text gửi cho model (4.000 ký tự đầu)": "Text sent to the model (first 4,000 characters)",
- "Text đã đổi": "Text changed",
- "Text đã đổi, chờ cập nhật": "Text changed, waiting to update",
+ "Văn bản đã đổi": "Text changed",
+ "Văn bản đã đổi, chờ cập nhật": "Text changed, waiting to update",
  "Text đọc được": "Readable text",
  "Tham chiếu": "Reference",
  "Tham chiếu chưa chắc": "Uncertain reference",
@@ -808,7 +817,7 @@ window.CG_I18N_EN = {
  "Tóm tắt ngay sau khi tải lên": "Summarize right after upload",
  "Tóm tắt nhanh (chưa lưu)": "Quick summary (not saved)",
  "Tóm tắt phiên bản mới ngay sau khi tải lên": "Summarize the new version right after upload",
- "Tóm tắt từ text hợp đồng trong database.": "Summary from the contract text in the database.",
+ "Tóm tắt từ văn bản hợp đồng trong cơ sở dữ liệu.": "Summary from the contract text in the database.",
  "Tóm tắt từ text hợp đồng trong database; chưa có text thì ai_summary tự đọc file gốc (PDF, DOCX, TXT). Xem text gửi cho model, tóm tắt và đối chiếu từng giá trị với nguồn.": "Summary from the contract text in the database; without text, ai_summary reads the original file (PDF, DOCX, TXT). Shows the text sent to the model, the summary, and each value checked against its source.",
  "Tùy chọn nâng cao (khóa cũ / dán Public key PEM thủ công)": "Advanced options (old key / paste a Public key PEM manually)",
  "Tạo RSA 3072 & tự đăng ký khóa": "Create RSA 3072 & register the key",
@@ -819,7 +828,7 @@ window.CG_I18N_EN = {
  "Tạo và duyệt khóa ký. Để ký hoặc kiểm chứng một hợp đồng, mở quy trình phê duyệt của hợp đồng đó và bấm vào bước ký.": "Create and approve signing keys. To sign or verify a contract, open its approval workflow and click the signing step.",
  "Tải Word": "Download Word",
  "Tải bản tóm tắt kèm ngày quan trọng và nội dung còn thiếu": "Download the summary with key dates and missing content",
- "Tải bản đang xem (đúng góc nhìn và độ dài đã chọn)": "Download the version shown (with the chosen perspective and length)",
+ "Tải bản đang xem (đúng độ dài đã chọn)": "Download the version shown (with the chosen length)",
  "Tải file gốc": "Download original file",
  "Tải file lên": "Upload file",
  "Tải hợp đồng lên": "Upload contract",
@@ -952,7 +961,7 @@ window.CG_I18N_EN = {
  "trên trang": "on page",
  "trích xuất lại": "extract again",
  "tính từ thời hạn": "from the term",
- "từ cache": "from cache",
+ "từ bộ nhớ đệm": "from cache",
  "tự tóm tắt lỗi": "auto-summary failed",
  "và mục cấu trúc liên quan.": "and the related structure items.",
  "vùng con riêng:": "own subregions:",
@@ -1063,7 +1072,7 @@ window.CG_I18N_EN = {
  "Đang tải...": "Loading...",
  "Đang tải…": "Loading…",
  "Đang xem các cạnh nối trực tiếp với node đã chọn trong trang.": "Showing the edges directly linked to the selected node on the page.",
- "Đang xem góc nhìn khác; bản lưu vẫn là bản chung, chi tiết.": "Viewing another perspective; the saved version is still the general, detailed one.",
+ "Đang xem bản ngắn hoặc có giải thích thuật ngữ; bản lưu vẫn là bản chi tiết.": "Viewing the short or glossary version; the saved version is still the detailed one.",
  "Đang xóa tài khoản...": "Deleting the account...",
  "Đang xóa…": "Deleting…",
  "Đang xếp hạng nguồn": "Ranking sources",
@@ -1198,6 +1207,38 @@ window.CG_I18N_EN = {
  "✗ không thấy": "✗ not found"
 },
   patterns: [
+ [
+  "^Văn bản mới ghi: (.+) \\(đang lưu: (.+)\\)\\. Đọc từ: “(.+)”$",
+  "The new document states $1 (saved: $2). Read from: “$3”"
+ ],
+ [
+  "^Văn bản mới ghi: (.+) \\(hợp đồng chưa có\\)\\. Đọc từ: “(.+)”$",
+  "The new document states $1 (not saved yet). Read from: “$2”"
+ ],
+ [
+  "^Đã chọn: (.+)$",
+  "Selected: $1"
+ ],
+ [
+  "^Giá trị \\(đ\\): đang lưu (.+), văn bản ghi (.+)$",
+  "Value (VND): saved $1, the document states $2"
+ ],
+ [
+  "^Ngày bắt đầu: đang lưu (.+), văn bản ghi (.+)$",
+  "Start date: saved $1, the document states $2"
+ ],
+ [
+  "^Ngày kết thúc: đang lưu (.+), văn bản ghi (.+)$",
+  "End date: saved $1, the document states $2"
+ ],
+ [
+  "^Đọc từ: “(.+)”$",
+  "Read from: “$1”"
+ ],
+ [
+  "^Đã điền sẵn (\\d+) ô từ nội dung hợp đồng\\. Hãy kiểm tra lại trước khi lưu\\.$",
+  "Filled $1 boxes from the contract text. Check them before saving."
+ ],
  [
   "^Không hủy được: (.+)$",
   "Could not cancel: \u0001"
@@ -1351,7 +1392,7 @@ window.CG_I18N_EN = {
   "$1 values removed"
  ],
  [
-  "^(.+?)\\ giá\\ trị\\ model\\ đưa\\ ra\\ nhưng\\ không\\ khớp\\ văn\\ bản\\ gốc\\ —\\ đã\\ loại$",
+  "^(.+?)\\ giá\\ trị\\ mô\\ hình\\ đưa\\ ra\\ nhưng\\ không\\ khớp\\ văn\\ bản\\ gốc\\ —\\ đã\\ loại$",
   "$1 values produced by the model do not match the original text — removed"
  ],
  [
@@ -1439,7 +1480,7 @@ window.CG_I18N_EN = {
   "Rejected on $1"
  ],
  [
-  "^Chưa\\ có\\ text\\ trong\\ database\\ nên\\ đọc\\ trực\\ tiếp\\ từ\\ (.+?)\\.$",
+  "^Chưa\\ có\\ văn\\ bản\\ trong\\ cơ\\ sở\\ dữ\\ liệu\\ nên\\ đọc\\ trực\\ tiếp\\ từ\\ (.+?)\\.$",
   "No text in the database, so it is read directly from $1."
  ],
  [
@@ -1611,7 +1652,7 @@ window.CG_I18N_EN = {
   "Neo4j: $1 · Relation analysis: $2"
  ],
  [
-  "^Nguồn:\\ text\\ trong\\ database\\ ·\\ (.+?)\\ ký\\ tự$",
+  "^Nguồn:\\ văn\\ bản\\ trong\\ cơ\\ sở\\ dữ\\ liệu\\ ·\\ (.+?)\\ ký\\ tự$",
   "Source: text in the database · $1 characters"
  ],
  [
