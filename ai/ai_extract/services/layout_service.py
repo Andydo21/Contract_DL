@@ -882,7 +882,7 @@ def get_reusable_stages(previous, tree):
 
 
 def extract_clauses_stage(run, progress, previous=None):
-    """Run GLiNER-relex clause & party extraction for one run (usable standalone in batch Phase 2)."""
+    """Run GLiNER2 clause extraction and the LLM entity review for one run (usable standalone in batch Phase 2)."""
     tree = run.structure
     previous, reuse = get_reusable_stages(previous, tree)
     with progress.stage("contract_clauses", pages=run.total_pages, provider="gliner") as details:
@@ -906,7 +906,10 @@ def extract_clauses_stage(run, progress, previous=None):
             parties=len(clauses["parties"]),
         )
         from .contract_clause_service import mark_common_names
+        from .entity_review_service import review_entities
 
+        if settings.A3_ENTITY_REVIEW_ENABLED:
+            review_entities(tree)
         mark_common_names(tree)
         layout_repository.save_run(run, ["structure"])
     return clauses
@@ -932,6 +935,20 @@ def finish_extraction_batch(runs, *, on_phase=None):
             status="disabled", images=[], objects=[], relations=[], text_links=[]
         )
         active.append((run, PageExtractionSession(run)))
+
+    def linkable(run):
+        return (
+            run.status == "COMPLETED"
+            and (run.structure.get("graph_index") or {}).get("status") == "ready"
+        )
+
+    def later_in_batch(run):
+        # Each pair of the batch is linked once, by the later document, which links both directions.
+        index = next(i for i, (r, _) in enumerate(active) if r is run)
+        return {r.version.contract_id for r, _ in active[index + 1 :] if linkable(r)} - {
+            run.version.contract_id
+        }
+
     for phase, fn in (
         (
             "clauses",
@@ -954,9 +971,8 @@ def finish_extraction_batch(runs, *, on_phase=None):
         (
             "cross_links",
             lambda r, s: (
-                link_related_documents(r, s.progress)
-                if r.status == "COMPLETED"
-                and (r.structure.get("graph_index") or {}).get("status") == "ready"
+                link_related_documents(r, s.progress, deferred_contract_ids=later_in_batch(r))
+                if linkable(r)
                 else None
             ),
         ),
@@ -1051,6 +1067,7 @@ def analyze_document(
         resolve_identities,
         MODEL_ID as IDENTITY_MODEL,
         PREGRAPH_IDENTITY_SCHEMA,
+        CONTRACT_IDENTITY_SCHEMA,
         SCHEMA as CLASSIFIER_SCHEMA,
     )
 
@@ -1078,11 +1095,11 @@ def analyze_document(
         stored = previous.get("identity_resolution") or {}
         result = reuse(
             stored if stored.get("classifier_schema") == CLASSIFIER_SCHEMA else None,
-            PREGRAPH_IDENTITY_SCHEMA,
+            CONTRACT_IDENTITY_SCHEMA if contract else PREGRAPH_IDENTITY_SCHEMA,
         )
         details.update(reused=result is not None)
         if result is None:
-            result = resolve_identities(run, tree)
+            result = resolve_identities(run, tree, contract=contract)
         else:
             tree["identity_resolution"] = result
         details.update(
@@ -1097,9 +1114,10 @@ def analyze_document(
         extract_clauses_stage(run, progress, previous=previous)
     elif contract:
         from .contract_clause_service import mark_common_names
-        from .gliner_identity_classifier import merge_contract_names
+        from .entity_review_service import review_entities
 
-        merge_contract_names(tree)
+        if settings.A3_ENTITY_REVIEW_ENABLED:
+            review_entities(tree)
         mark_common_names(tree)
         layout_repository.save_run(run, ["structure"])
     with progress.stage("heading_hierarchy", pages=run.total_pages, provider="gliner2") as details:

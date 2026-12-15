@@ -7,16 +7,6 @@ SEMANTIC_RELATIONS = {
         "references",
         "references_uncertain",
         "same_as_uncertain",
-        "defines",
-        "obligates",
-        "depends_on",
-        "part_of",
-        "describes",
-        "applies_to",
-        "has_amount",
-        "has_deadline",
-        "pays_to",
-        "operates_in",
     )
 }
 SEMANTIC_EDGE_TYPES = tuple(SEMANTIC_RELATIONS.values())

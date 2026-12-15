@@ -368,7 +368,7 @@ class TextModelRuntime:
         return self.models[name]
 
     def park(self, except_name=None):
-        """Free the GPU for OCR or GLiNER relex: text models and the kept GLiNER2 classifier."""
+        """Free the GPU for OCR: text models and the kept GLiNER2 model."""
         from .gliner_identity_classifier import release_classifier
 
         release_classifier()

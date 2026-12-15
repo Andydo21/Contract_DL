@@ -459,8 +459,8 @@ class DocumentGraphTests(SimpleTestCase):
         specific = dict(
             from_key="a",
             to_key="b",
-            type="APPLIES_TO",
-            predicate="applies_to",
+            type="REFERENCES",
+            predicate="references",
             quote="Applies under condition X.",
             source_leaf_id="u1",
             origin="gliner_relex_source_span",
@@ -470,7 +470,7 @@ class DocumentGraphTests(SimpleTestCase):
         duplicate = dict(specific, type="RELATED")
         other_source = dict(duplicate, source_leaf_id="u2")
         other_condition = dict(duplicate, condition_quotes=["condition Y"])
-        other_predicate = dict(duplicate, predicate="depends_on")
+        other_predicate = dict(duplicate, predicate="references_uncertain")
         near = dict(from_key="a", to_key="b", type="NEAR")
         above = dict(near, type="ABOVE")
         left = dict(near, type="LEFT_OF")
@@ -586,56 +586,6 @@ class DocumentGraphTests(SimpleTestCase):
         tree["identity_resolution"] = dict(look_alike=[dict(row, decision="different")])
         _, _, edges = graph.projection(run, tree)
         self.assertFalse(any(e["type"] == "SAME_AS_UNCERTAIN" for e in edges))
-
-    def test_projection_preserves_source_provenance_and_model_origin(self):
-        run, tree = fixture()
-        tree["knowledge_graph"] = graph.infer_relations(
-            tree, lambda units: dict(answer(units), relations=[])
-        )
-        self.assertEqual(tree["knowledge_graph"]["status"], "complete")
-        scope, nodes, edges = graph.projection(run, tree)
-        self.assertEqual(scope["company_id"], 1)
-        self.assertTrue(all(n["snapshot_key"] == scope["key"] for n in nodes))
-        relation = next(e for e in edges if e["type"] == "MENTIONS")
-        self.assertEqual(relation["source_leaf_id"], "u1")
-        self.assertIn(relation["quote"], tree["leaves"][0]["text"])
-        self.assertEqual(relation["origin"], "gliner_source_span")
-        self.assertFalse(any(e["type"] == "PART_OF" for e in edges))
-        self.assertTrue(any(n.get("bbox_json") == "[0, 0, 100, 100]" for n in nodes))
-
-    def test_invented_names_quotes_ids_and_predicates_reject_batch(self):
-        _, tree = fixture()
-        for field, value in [
-            ("source_id", "foreign"),
-            ("quote", "Fabricated connection"),
-            ("predicate", "DELETE"),
-        ]:
-            bad = answer([])
-            bad["relations"][0][field] = value
-            result = graph.infer_relations(tree, lambda units: bad)
-            self.assertEqual(result["relations"], [])
-            self.assertEqual(result["status"], "unavailable")
-        bad = answer([])
-        bad["entities"][0]["name"] = "Invented machine"
-        self.assertEqual(graph.infer_relations(tree, lambda units: bad)["entities"], [])
-
-    def test_outage_stops_without_repeated_calls_and_preserves_structure(self):
-        _, tree = fixture()
-        tree["leaves"] = [
-            dict(tree["leaves"][0], chunk_id=str(i), text="x" * 8000) for i in range(5)
-        ]
-        before = deepcopy(tree)
-        with patch.object(graph, "infer_relations", wraps=graph.infer_relations):
-            calls = []
-
-            def fail(units):
-                calls.append(units)
-                raise RuntimeError("offline")
-
-            result = graph.infer_relations(tree, fail)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(result["status"], "unavailable")
-        self.assertEqual(tree, before)
 
     def test_tenant_version_run_and_fingerprint_change_snapshot_key(self):
         run, tree = fixture()

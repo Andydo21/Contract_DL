@@ -784,23 +784,27 @@ class GLiNEREntityTests(SimpleTestCase):
     def test_contract_reads_joined_blocks_with_gliner25(self):
         from ai.ai_extract.services.gliner_entity_service import ContractSpans
 
-        text = "HỢP ĐỒNG MUA BÁN PHẦN VỐN GÓP ký ngày 16/4/2022"
+        text = "Ông PHAN VĂN Y ký với Công ty Jupiter LLC"
         span = lambda a, b, s: dict(start=a, end=b, text=text[a:b], confidence=s)
         v25 = Mock(device="cuda:0")
         # 2.5 reads both blocks joined; its spans go back to their own block, and one across the join is dropped.
         joined = text + "\nBên B"
-        at = text.index("16/4/2022")
+        at = text.index("Jupiter")
         v25.extract_entities_long.return_value = dict(entities={
-            "tên hợp đồng": [span(0, 29, 0.8)],
-            "ngày tháng": [span(at, at + 9, 0.7)],
-            "tên công ty": [dict(start=48, end=53, text="Bên B", confidence=0.9), dict(start=40, end=53, text=joined[40:53], confidence=0.9)],
+            "họ tên người": [span(4, 14, 0.8)],
+            "tên công ty": [span(at, at + 11, 0.7), dict(start=len(text) + 1, end=len(joined), text="Bên B", confidence=0.9),
+                            dict(start=at, end=len(joined), text=joined[at:], confidence=0.9)],
         })
         result = infer_entities([dict(id="u", text=text), dict(id="v", text="Bên B")], ContractSpans(v25), contract=True)
         self.assertEqual(v25.extract_entities_long.call_args.args[0], joined + "\n")
-        self.assertIn("ngày tháng", v25.extract_entities_long.call_args.args[1])
+        # Only names of people and organizations are asked for; dates, amounts and numbers are not.
+        self.assertEqual(
+            set(v25.extract_entities_long.call_args.args[1]),
+            {"tên công ty", "tên ngân hàng", "tên cơ quan hoặc tổ chức", "họ tên người"},
+        )
         self.assertEqual(
             [(e["source_id"], e["name"], e["label"]) for e in result["entities"]],
-            [("u", "HỢP ĐỒNG MUA BÁN PHẦN VỐN GÓP", "tên hợp đồng"), ("u", "16/4/2022", "ngày tháng"), ("v", "Bên B", "tên công ty")],
+            [("u", "PHAN VĂN Y", "họ tên người"), ("u", "Jupiter LLC", "tên công ty"), ("v", "Bên B", "tên công ty")],
         )
 
     def test_hallucinated_label_span_and_low_confidence_are_rejected(self):
@@ -897,45 +901,6 @@ class GLiNEREntityTests(SimpleTestCase):
         )
         self.assertEqual(result["status"], "unavailable")
         self.assertEqual(result["relations"], [])
-
-    def test_relation_survives_projection_with_predicate_confidence_and_source(self):
-        source = "ABC supports XYZ."
-        items = [
-            dict(
-                source_id="u1", start=a, end=a + 3, name=name, entity_type="ENTITY", confidence=0.9
-            )
-            for a, name in ((0, "ABC"), (13, "XYZ"))
-        ]
-        link = dict(
-            source_id="u1",
-            from_key=mention_key(items[0]),
-            to_key=mention_key(items[1]),
-            predicate="part_of",
-            quote=source,
-            confidence=0.9,
-        )
-        tree = dict(
-            nodes=[dict(id="root", kind="document", parent_id=None)],
-            source_fingerprint="x",
-            leaves=[dict(chunk_id="u1", text=source, node_id="root", ancestor_ids=["root"])],
-        )
-        tree["knowledge_graph"] = dict(
-            entities=[dict(e, key=mention_key(e), source_ids=[e["source_id"]]) for e in items],
-            relations=[dict(link, origin="gliner_relex_source_span")],
-        )
-        run = SimpleNamespace(
-            pk=1,
-            version_id=2,
-            version=SimpleNamespace(contract=SimpleNamespace(pk=3, company_id=4)),
-        )
-        _, _, edges = projection(run, tree)
-        relation = next(e for e in edges if e["type"] == "PART_OF")
-        self.assertEqual(
-            (relation["predicate"], relation["confidence"], relation["source_leaf_id"]),
-            ("part_of", 0.9, "u1"),
-        )
-        self.assertEqual(relation["quote"], source)
-        self.assertEqual(relation["review_status"], "unreviewed")
 
     def test_boolean_score_and_self_relations_are_rejected(self):
         source = "ABC supports XYZ."

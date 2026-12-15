@@ -1,5 +1,6 @@
 """Contract-version selection and clause access for extraction workflows."""
 
+import collections
 from contract.contracts.models import ContractVersion
 from ai.ai_extract.models import Clause
 from ai.legal_ai.repositories.contract_repository import visible_contracts
@@ -91,7 +92,7 @@ def replace_clause_entities(version, clauses, entities):
             owner.setdefault(source, []).append(
                 (row, " ".join(str(item.get("content") or "").split()))
             )
-    found = {}
+    found, spellings, roles = {}, {}, {}
     for entity in entities:
         # A name that does not link is still listed when the model review kept it (a date, an account number);
         # without that review only amounts and periods are.
@@ -102,6 +103,9 @@ def replace_clause_entities(version, clauses, entities):
         if not name or (entity.get("common_name") and not entity.get("reviewed") and not any(c.isalpha() for c in name)):
             continue
         key = entity.get("identity_name_key") or name.casefold()
+        spellings.setdefault(key, collections.Counter())[name] += 1
+        if entity.get("role"):
+            roles.setdefault(key, {})[str(entity["role"])] = None
         for source in entity.get("source_ids") or [entity.get("source_id")]:
             # A block split between clauses belongs to the one whose words hold the name.
             candidates = owner.get(source, [])
@@ -116,6 +120,10 @@ def replace_clause_entities(version, clauses, entities):
                         normalized_value=key,
                         confidence_score=round(float(entity.get("confidence") or 0), 2),
                     )
+    # "PHAN VĂN Y" and "Phan Văn Y" are one name: one spelling (the most frequent) and all its roles on every row.
+    for row in found.values():
+        row.entity_value = spellings[row.normalized_value].most_common(1)[0][0][:2000]
+        row.role = " / ".join(roles.get(row.normalized_value, {}))[:500]
     with transaction.atomic():
         # The parties' rows came with the clauses and stay.
         ExtractedEntity.objects.filter(clause__version=version).exclude(

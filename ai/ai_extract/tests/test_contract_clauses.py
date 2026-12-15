@@ -8,22 +8,15 @@ from django.test import SimpleTestCase, TestCase
 from ai.ai_extract.models import Clause, ExtractedEntity
 from ai.ai_extract.services.contract_clause_service import (
     CLAUSE_LABEL,
-    PARTY_LABEL,
-    REFERENCE_LABEL,
-    ROLE_OPTIONS,
     SCHEMA,
-    assign_roles,
     build_clauses,
     clause_starts,
     find_clause_numbers,
-    find_parties,
     infer_contract_clauses,
-    link_roles,
     prepare_contract_clauses,
     source_text,
 )
 from ai.ai_extract.services.document_graph_service import projection
-from ai.ai_extract.services.gliner_identity_classifier import merge_contract_names
 from contract.contracts.models import Company, Contract, ContractVersion
 
 TEXT = (
@@ -45,6 +38,17 @@ def number(digit, occurrence=0):
 def party(role, name, confidence=0.99):
     start = TEXT.index(name)
     return dict(role=role, name=name, start=start, end=start + len(name), confidence=confidence)
+
+
+def heading_lines(*lines):
+    """Each line opens with a span; an inline "theo X" line puts X mid-line, as a citation."""
+    text = "\n".join(lines)
+    spans, cursor = [], 0
+    for line in lines:
+        label = line.removeprefix("theo ")
+        spans.append(dict(text=label, start=cursor + len(line) - len(label)))
+        cursor += len(line) + 1
+    return spans, text
 
 
 SPANS = dict(
@@ -83,22 +87,14 @@ class ClauseBoundaryTests(SimpleTestCase):
         self.assertEqual(result["clauses"][0]["clause_type"], "preamble")
 
     def test_tax_codes_and_amounts_do_not_extend_the_clause_sequence(self):
-        spans = [
-            dict(text=text, start=index)
-            for index, text in enumerate(
-                ["0101234567", "Điều 1", "Điều 2", "Điều 3", "24 tháng", "12/2026"]
-            )
-        ]
+        spans, text = heading_lines("0101234567", "Điều 1", "Điều 2", "Điều 3", "24 tháng", "12/2026")
         self.assertEqual(
-            [s["text"] for s in clause_starts(spans, TEXT)], ["Điều 1", "Điều 2", "Điều 3"]
+            [s["text"] for s in clause_starts(spans, text)], ["Điều 1", "Điều 2", "Điều 3"]
         )
 
     def test_one_heading_the_model_missed_does_not_split_the_sequence(self):
-        spans = [
-            dict(text=text, start=index)
-            for index, text in enumerate(["Article 1", "Article 2", "Article 4", "Article 5"])
-        ]
-        self.assertEqual(len(clause_starts(spans, TEXT)), 4)
+        spans, text = heading_lines("Article 1", "Article 2", "Article 4", "Article 5")
+        self.assertEqual(len(clause_starts(spans, text)), 4)
 
     def test_clause_numbers_are_read_in_other_languages_and_numeral_systems(self):
         for headings in (
@@ -112,11 +108,8 @@ class ClauseBoundaryTests(SimpleTestCase):
             ["Cláusula 1", "Cláusula 2", "Cláusula 3"],
         ):
             with self.subTest(headings=headings):
-                reference = dict(text=headings[-1], start=1)
-                spans = [dict(text=headings[0], start=0), reference] + [
-                    dict(text=text, start=index) for index, text in enumerate(headings[1:], 2)
-                ]
-                self.assertEqual([s["text"] for s in clause_starts(spans, TEXT)], headings)
+                spans, text = heading_lines(headings[0], "theo " + headings[-1], *headings[1:])
+                self.assertEqual([s["text"] for s in clause_starts(spans, text)], headings)
 
     def test_han_tens_keep_their_value(self):
         spans = [
@@ -158,71 +151,6 @@ class ClauseBoundaryTests(SimpleTestCase):
             [(p["role"], p["name"]) for p in result["parties"]],
             [(None, "CÔNG TY MINH ANH"), ("B", "CÔNG TY HÒA BÌNH")],
         )
-
-    def test_gliner_names_parties_without_role_words_or_duplicates(self):
-        spans = [
-            dict(label=PARTY_LABEL, text="CÔNG TY B", start=20, end=29, score=0.9),
-            dict(label=REFERENCE_LABEL, text="BÊN A", start=0, end=5, score=0.99),
-            dict(label=PARTY_LABEL, text="Công ty A", start=8, end=17, score=0.8),
-            dict(label=PARTY_LABEL, text="CÔNG TY A", start=40, end=49, score=0.95),
-        ]
-        network = SimpleNamespace(inference=lambda **options: [spans])
-        self.assertEqual(
-            [(p["name"], p["confidence"]) for p in find_parties("x", network)],
-            [("CÔNG TY B", 0.9), ("CÔNG TY A", 0.95)],
-        )
-
-    def named(self, text, *names):
-        return [
-            dict(
-                name=name, start=text.index(name), end=text.index(name) + len(name), confidence=0.9
-            )
-            for name in names
-        ]
-
-    def test_gliner2_links_the_roles_from_each_partys_context(self):
-        text = "Minh Anh, Hòa Bình, Bên A, Bên B"
-        parties = self.named(text, "Minh Anh", "Hòa Bình")
-        label = {v: k for k, v in ROLE_OPTIONS.items()}
-        answers = iter([label["B"], label["A"]])
-        linked = link_roles(
-            text, parties, SimpleNamespace(classify_text=lambda t, o: dict(role=next(answers)))
-        )
-        self.assertEqual([p["role"] for p in linked], ["B", "A"])
-
-    def test_roles_need_exactly_one_a_and_one_b(self):
-        text = "Công ty A. Công ty B."
-        parties = [
-            dict(name="Công ty A", start=0, end=9, confidence=0.9),
-            dict(name="Công ty B", start=11, end=20, confidence=0.9),
-        ]
-        label = {v: k for k, v in ROLE_OPTIONS.items()}
-        answers = iter([label[None], label["A"]])
-        linked = assign_roles(
-            text, parties, SimpleNamespace(classify_text=lambda t, o: dict(role=next(answers)))
-        )
-        self.assertEqual([p["role"] for p in linked], [None, None])
-
-    def test_gliner2_only_links_roles_and_a_role_claimed_twice_stays_unresolved(self):
-        text = "Bên A: Công ty A. Bên B: Công ty B."
-        parties = [
-            dict(name="Công ty A", start=7, end=16, confidence=0.9),
-            dict(name="Công ty B", start=25, end=34, confidence=0.9),
-        ]
-        label = {v: k for k, v in ROLE_OPTIONS.items()}
-        answers = iter([label["A"], label["B"]])
-        linked = assign_roles(
-            text,
-            [dict(p) for p in parties],
-            SimpleNamespace(classify_text=lambda t, o: dict(role=next(answers))),
-        )
-        self.assertEqual([p["role"] for p in linked], ["A", "B"])
-        same = assign_roles(
-            text,
-            [dict(p) for p in parties],
-            SimpleNamespace(classify_text=lambda t, o: dict(role=label["B"])),
-        )
-        self.assertEqual([p["role"] for p in same], [None, None])
 
     def test_each_source_block_is_read_separately_with_document_offsets(self):
         seen = []
@@ -343,6 +271,21 @@ class ClausePersistenceTests(TestCase):
         value = dict(entities[0], label="ngày tháng", common_name=True)
         self.assertEqual(replace_clause_entities(self.version, clauses, [value]), 0)
         self.assertEqual(replace_clause_entities(self.version, clauses, [dict(value, reviewed=True)]), 1)
+
+    def test_one_name_in_two_spellings_is_listed_once_with_all_its_roles(self):
+        from ai.ai_extract.repositories.extraction_repository import replace_clause_entities
+
+        self.prepare()
+        clauses = self.tree["contract_clauses"]["clauses"]
+        entities = [
+            dict(name=name, role=role, identity_name_key="bên a", confidence=0.9, source_ids=["a"])
+            for name, role in (("BÊN A", "Bên mua"), ("Bên A", "Người trả tiền"))
+        ]
+        self.assertEqual(replace_clause_entities(self.version, clauses, entities), 2)
+        rows = ExtractedEntity.objects.filter(normalized_value="bên a")
+        self.assertEqual(
+            {(r.entity_value, r.role) for r in rows}, {("BÊN A", "Bên mua / Người trả tiền")}
+        )
 
     def test_contract_api_exposes_parties_and_clause_type_for_the_frontend(self):
         from contract.contracts.services.contract_service import ContractService
@@ -512,53 +455,15 @@ class ClausePersistenceTests(TestCase):
         self.assertFalse(any(n.get("category") == "contract_clause" for n in nodes))
 
 
-class MergeContractNameTests(SimpleTestCase):
-    def tree(self, decisions=(), status="complete"):
+class MarkCommonNamesTests(SimpleTestCase):
+    def test_a_reviewed_place_never_links_clauses_but_a_reviewed_value_does(self):
+        from ai.ai_extract.services.contract_clause_service import mark_common_names
+
+        clauses = [dict(source_ids=[f"s{i}"]) for i in range(4)]
         entities = [
-            dict(
-                key=f"k{i}",
-                name=name,
-                source_id=f"s{i}",
-                start=0,
-                canonical_key=f"c{i}",
-                identity_resolution_status="unresolved",
-            )
-            for i, name in enumerate(("Bên A", "bên a", "Bên A", "Tòa án"))
+            dict(name=name, label=label, source_id=source, reviewed=True)
+            for name, label in (("Việt Nam", "tên địa danh"), ("1,000,000 USD", "số tiền"))
+            for source in ("s0", "s1")
         ]
-        pairs = [
-            dict(
-                id="p",
-                left=dict(scope=dict(source_id="s0", mention_start=0)),
-                right=dict(scope=dict(source_id="s2", mention_start=0)),
-            )
-        ]
-        return dict(
-            contract_clauses=dict(status=status),
-            knowledge_graph=dict(entities=entities),
-            identity_resolution=dict(status="complete", pairs=pairs, decisions=list(decisions)),
-        )
-
-    def keys(self, tree):
-        return [e["canonical_key"] for e in tree["knowledge_graph"]["entities"]]
-
-    def test_repeated_name_becomes_one_entity(self):
-        tree = self.tree([dict(id="p", status="unresolved")])
-        self.assertEqual(merge_contract_names(tree), 2)
-        self.assertEqual(self.keys(tree), ["c0", "c0", "c0", "c3"])
-        self.assertEqual(tree["identity_resolution"]["canonical_entities"], 2)
-
-    def test_explicit_different_keeps_them_apart(self):
-        tree = self.tree([dict(id="p", status="different")])
-        merge_contract_names(tree)
-        self.assertEqual(self.keys(tree), ["c0", "c0", "c2", "c3"])
-
-    def test_rerun_changes_nothing(self):
-        tree = self.tree()
-        merge_contract_names(tree)
-        self.assertEqual(merge_contract_names(tree), 0)
-        self.assertEqual(self.keys(tree), ["c0", "c0", "c0", "c3"])
-
-    def test_document_that_is_not_a_contract_is_left_alone(self):
-        tree = self.tree(status="no_clauses")
-        self.assertEqual(merge_contract_names(tree), 0)
-        self.assertEqual(self.keys(tree), ["c0", "c1", "c2", "c3"])
+        mark_common_names(dict(knowledge_graph=dict(entities=entities), contract_clauses=dict(clauses=clauses)))
+        self.assertEqual([e["common_name"] for e in entities], [True, True, False, False])

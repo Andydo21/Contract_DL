@@ -80,7 +80,7 @@ def clause_links(clauses, graph):
     for entity in graph.get('entities', []):
         index = owner.get(entity.get('source_id'))
         if index is not None and not entity.get('common_name'):
-            key = entity.get('canonical_key') or ' '.join(str(entity.get('name', '')).split()).casefold()
+            key = entity.get('refers_to_key') or entity.get('canonical_key') or ' '.join(str(entity.get('name', '')).split()).casefold()
             mentions.setdefault(key, {}).setdefault(index, entity)
     for key, by_clause in mentions.items():
         for index, entity in by_clause.items():

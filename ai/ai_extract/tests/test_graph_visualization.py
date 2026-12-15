@@ -28,8 +28,8 @@ class GraphVisualizationTests(SimpleTestCase):
         ) as read:
             graph_payload(run, 2, 3, page=1)
         self.assertIn("MENTIONS", read.call_args.args[1])
-        self.assertIn("APPLIES_TO", read.call_args.args[1])
-        self.assertIn("HAS_DEADLINE", read.call_args.args[1])
+        self.assertIn("REFERENCES", read.call_args.args[1])
+        self.assertIn("SAME_AS_UNCERTAIN", read.call_args.args[1])
 
     def test_embedded_graph_json_escapes_document_text(self):
         html = render_to_string(

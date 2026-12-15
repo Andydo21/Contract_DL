@@ -380,3 +380,34 @@ class CancelExtractionTests(SimpleTestCase):
         fail.assert_called_once_with([7], "Đã hủy bởi người dùng")
         self.assertEqual(bulk_service.read_job(running["id"])["status"], "failed")
         self.assertFalse((Path(self.folder.name) / f"{running['id']}.cancel").exists())
+
+
+class BatchCrossLinkTests(SimpleTestCase):
+    def test_each_pair_of_a_staged_batch_is_linked_once_by_the_later_document(self):
+        from ai.ai_extract.services import layout_service
+
+        def ready(run, session, sync_graph):
+            run.status = "COMPLETED"
+            run.structure["graph_index"] = dict(status="ready")
+
+        runs = [
+            SimpleNamespace(pk=i, status="RUNNING", structure={}, version=SimpleNamespace(contract_id=i))
+            for i in (1, 2, 3)
+        ]
+        linked = []
+        service = "ai.ai_extract.services.layout_service."
+        with (
+            patch(service + "PageExtractionSession"),
+            patch(service + "extract_clauses_stage"),
+            patch(service + "analyze_document"),
+            patch(service + "_index_dense_stage"),
+            patch(service + "_finalize_graph_stage", side_effect=ready),
+            patch(
+                service + "link_related_documents",
+                side_effect=lambda run, progress, deferred_contract_ids=(): linked.append(
+                    (run.pk, deferred_contract_ids)
+                ),
+            ),
+        ):
+            layout_service.finish_extraction_batch(runs)
+        self.assertEqual(linked, [(1, {2, 3}), (2, {3}), (3, set())])

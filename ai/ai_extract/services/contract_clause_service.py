@@ -1,35 +1,23 @@
-"""Find contract clauses and parties with the models, without text patterns.
+"""Find contract clauses with the model, without text patterns.
 
-A clause runs from one model-detected clause number to the next one. GLiNER relex
-reads clause numbers and party names in any language. GLiNER2 links each party
-to Bên A or B from its context; anything but one A and one B stays unresolved.
-A stand-in such as "Bên A" later in the text finds its party through the
-refers_to the LLM review gives it (entity_review_service).
+A clause runs from one model-detected clause number to the next one; gliner2-multi
+reads the clause numbers in any language. Parties are not read here: the names of
+people and organizations come from entity extraction (gliner_entity_service).
 """
 
-import collections
-import contextlib
 import re
 
-SCHEMA = "contract-clauses-v7"
+SCHEMA = "contract-clauses-v8-gliner2-multi"
 CLAUSE_LABEL = "clause number"
-PARTY_LABEL = "contracting party"
-# Offered so GLiNER does not report the words "Bên A" themselves as a party.
-REFERENCE_LABEL = "party role reference such as Bên A or Party B"
-ROLE_OPTIONS = {"Party A (Bên A)": "A", "Party B (Bên B)": "B", "neither party": None}
 PARTY_ENTITY_TYPES = {"A": "PARTY_A", "B": "PARTY_B", None: "PARTY"}
-# Measured on 7 laws with 767 articles: .6 merged 7 articles into the one before, .4 none, with no extra or mid-line cut.
-CLAUSE_CONFIDENCE = 0.4
+# gliner2-multi on 2 laws + 6 contracts: .4 missed "ĐIỀU V." / "ĐIỀU X" alone on a block (scored .32/.29), .25 kept
+# them and added nothing (scratch/entity-eval/clause_label_probe.py). shortcut: tuned on those 8; measure on more.
+CLAUSE_CONFIDENCE = 0.25
 # A clause number may follow the previous one after one heading the model missed.
 MAX_NUMBER_STEP = 2
 SUB_NUMBER = re.compile(r"\d\.\d")
 CLAUSE_BATCH_SIZE = 8
-PARTY_CONFIDENCE = 0.7
-ROLE_CONTEXT_BEFORE = 60
-ROLE_CONTEXT_AFTER = 40
 MIN_CLAUSES = 2
-OPENING_CHARS = 1500
-PARTY_SEARCH_CHARS = 6000
 ROMAN_NUMBER = re.compile(r"\b(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})\b")
 ROMAN_VALUES = dict(i=1, v=5, x=10, l=50, c=100)
 HAN_NUMBER = re.compile("[一二三四五六七八九十百]+")
@@ -80,23 +68,6 @@ def find_clause_numbers(text, units, network):
     return sorted(found.values(), key=lambda item: item["start"])
 
 
-def find_parties(text, network):
-    """GLiNER names the contracting parties; each name is kept once at its best score."""
-    best = {}
-    for span in _read_spans(network, [text], [PARTY_LABEL, REFERENCE_LABEL], PARTY_CONFIDENCE)[0]:
-        if span["label"] != PARTY_LABEL:
-            continue
-        key = " ".join(span["text"].casefold().split())
-        if key not in best or best[key]["confidence"] < span["score"]:
-            best[key] = dict(
-                name=span["text"].strip(),
-                start=span["start"],
-                end=span["end"],
-                confidence=float(span["score"]),
-            )
-    return sorted(best.values(), key=lambda party: party["start"])
-
-
 def party_index(name, parties):
     """The party a name stands for: the same name as one of them, else None."""
     from .gliner_identity_classifier import identity_name_key
@@ -107,39 +78,8 @@ def party_index(name, parties):
     )
 
 
-def link_roles(text, parties, predictor=None):
-    """GLiNER2 reads each party's context and links it to Bên A or B."""
-    from .gliner_identity_classifier import run_with_classifier
-
-    if predictor is None:
-        from . import gliner_entity_service as entity_service
-
-        entity_service.unload()
-    return run_with_classifier(lambda model: assign_roles(text, parties, model), predictor)
-
-
-def assign_roles(text, parties, predictor):
-    """GLiNER2 links each party to Bên A or B; anything but one A and one B stays unresolved."""
-    for party in parties:
-        context = text[
-            max(0, party["start"] - ROLE_CONTEXT_BEFORE) : party["end"] + ROLE_CONTEXT_AFTER
-        ]
-        party["role"] = ROLE_OPTIONS.get(
-            predictor.classify_text(context, {"role": list(ROLE_OPTIONS)}).get("role")
-        )
-    counts = collections.Counter(party["role"] for party in parties if party["role"])
-    if counts != {"A": 1, "B": 1}:
-        for party in parties:
-            party["role"] = None
-    return parties
-
-
-def infer_contract_clauses(text, units=None, predictor=None, network=None):
-    """Runtime side: return raw clause-number and party spans for one document.
-
-    Parties are read from the opening passage together, because one block alone
-    lacks the two-party context.
-    """
+def infer_contract_clauses(text, units=None, network=None):
+    """Runtime side: return raw clause-number spans for one document."""
     if not isinstance(text, str):
         raise ValueError("Invalid contract text")
     units = units or [[0, len(text)]]
@@ -148,37 +88,18 @@ def infer_contract_clauses(text, units=None, predictor=None, network=None):
     ):
         raise ValueError("Invalid contract source units")
     from . import gliner_entity_service as entity_service
-    from .gliner_identity_classifier import MODEL_ID, REVISION
+    from .gliner_identity_classifier import MODEL_ID
 
-    owned = network is None
-    if owned:
-        import torch
-
-        precision = torch.autocast("cuda", dtype=torch.float16)
-        network = entity_service.runtime()
-    else:
-        precision = contextlib.nullcontext()
-    with precision:
-        starts = find_clause_numbers(text, units, network)
-        first = clause_starts(starts, text)
-        # Parties are introduced before the first clause; a heading-first
-        # contract still gets one passage of opening text to search.
-        opening = (
-            text[: first[0]["start"]] if first and first[0]["start"] > 0 else text[:OPENING_CHARS]
+    if network is None:
+        return entity_service.run_with_gliner25(
+            lambda model: infer_contract_clauses(text, units, network=entity_service.Gliner2Spans(model))
         )
-        opening = opening[:PARTY_SEARCH_CHARS]
-        parties = find_parties(opening, network)
-    if owned:
-        del network
-    if parties:
-        parties = link_roles(opening, parties, predictor)
+    starts = find_clause_numbers(text, units, network)
     return dict(
         schema=SCHEMA,
-        model=entity_service.RELEX_MODEL_ID,
-        role_model=MODEL_ID,
-        role_revision=REVISION,
+        model=MODEL_ID,
         starts=starts,
-        parties=parties,
+        parties=[],
     )
 
 
@@ -228,7 +149,7 @@ def _number_value(text):
 def numbering_word(text):
     """ "Điều 5" and "tháng 5" carry the same number; the word in front tells a clause from a date."""
     words = text.split()
-    return re.sub(r"[\d\W_]", "", words[0]).casefold() if words else ""
+    return re.sub(r"[\d\W_]", "", HAN_NUMBER.sub("", words[0])).casefold() if words else ""
 
 
 def _opens_line(text, span):
@@ -239,7 +160,7 @@ def _opens_line(text, span):
 def clause_starts(spans, text):
     """Keep the best sequence of nearly consecutive numbers; a tax code or amount is too far away.
     "theo Điều 5" inside Điều 4 has the same number as the heading of Điều 5, so a number counts
-    for more when it opens a line, is not a sub-number such as 5.1, and repeats the previous word.
+    for more when it opens a line and is not a sub-number such as 5.1; it only follows a number with the same word.
     A line opened by a numbering word ("Điều 2", "Article 2", "第二条") outweighs a bare "2." there: an
     amending law quotes the numbered items of the law it changes, and nine quoted "2. … 9." items
     outscored its own six articles."""
@@ -260,20 +181,25 @@ def clause_starts(spans, text):
         1 + opens[i] + (not SUB_NUMBER.search(span["text"])) + 3 * (opens[i] and bool(words[i]))
         for i, (_, span) in enumerate(numbered)
     ]
-    best = [(weight[index], [index]) for index in range(len(numbered))]
+    titled = [opens[i] and bool(words[i]) for i in range(len(numbered))]
+    # (titled headings, weight, members): eighteen bare defined-term items outweighed Điều 1-3 by length alone.
+    best = [(titled[index], weight[index], [index]) for index in range(len(numbered))]
     for index, (value, _) in enumerate(numbered):
         for previous in range(index):
-            if 0 < value - numbered[previous][0] <= MAX_NUMBER_STEP:
-                score = best[previous][0] + weight[index] + (words[previous] == words[index])
-                if score > best[index][0]:
-                    best[index] = (score, best[previous][1] + [index])
-    return [numbered[index][1] for index in max(best, key=lambda row: (row[0], len(row[1])))[1]]
+            if words[previous] == words[index] and 0 < value - numbered[previous][0] <= MAX_NUMBER_STEP:
+                row = best[previous]
+                candidate = (row[0] + titled[index], row[1] + weight[index], row[2] + [index])
+                if candidate[:2] > best[index][:2]:
+                    best[index] = candidate
+    # One titled line alone ("Section 5" wrapped to a line start) must not beat eighteen bare "1." headings.
+    chain = max(best, key=lambda row: (row[0] * (row[0] >= MIN_CLAUSES), row[1], len(row[2])))
+    return [numbered[index][1] for index in chain[2]]
 
 
 def _heading_start(text, span):
-    """A span holding only '1' belongs to the word before it, such as 'Điều 1'."""
+    """A span holding only '1' or 'VI' belongs to the word before it, such as 'Điều 1' or 'ĐIỀU VI'."""
     start = span["start"]
-    if not span["text"].strip().isdigit():
+    if len(span["text"].split()) != 1:
         return start
     cursor = start
     while cursor > 0 and text[cursor - 1].isspace():
@@ -404,15 +330,16 @@ def mark_common_names(tree):
     clauses = (tree.get("contract_clauses") or {}).get("clauses") or []
     owner = {source: index for index, clause in enumerate(clauses) for source in clause.get("source_ids", [])}
     # The key contract_data_repository.clause_links groups mentions by.
-    key = lambda e: e.get("canonical_key") or " ".join(str(e.get("name", "")).split()).casefold()
+    key = lambda e: e.get("refers_to_key") or e.get("canonical_key") or " ".join(str(e.get("name", "")).split()).casefold()
     spread = {}
     for entity in entities:
         if entity.get("source_id") in owner:
             spread.setdefault(key(entity), set()).add(owner[entity["source_id"]])
     for entity in entities:
-        named = entity.get("reviewed") or (
+        # A place never links clauses, reviewed or not: "Việt Nam" as nationality and as governing law is not one thing.
+        named = entity.get("label") != "tên địa danh" and (entity.get("reviewed") or (
             entity.get("label") not in VALUE_LABELS and any(c.isalpha() for c in str(entity.get("name", "")))
-        )
+        ))
         everywhere = len(spread.get(key(entity), ())) > len(clauses) / 2
         entity["common_name"] = not named or everywhere
 
@@ -441,9 +368,4 @@ def prepare_contract_clauses(tree, version, requester=None):
     tree["contract_clauses"] = result
     if result["status"] == "complete":
         attach_clause_headings(tree, result["clauses"])
-    # One name is one node, so a later mention links back to the earlier one; GLiNER2's
-    # "different" keeps two things with one name apart. Retrieval gates these links by the question.
-    from .gliner_identity_classifier import merge_contract_names
-
-    merge_contract_names(tree)
     return result

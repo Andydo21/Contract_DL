@@ -245,44 +245,6 @@ class KnowledgeAnswerChecks(SimpleTestCase):
         self.assertNotIn("E3", table)
         self.assertEqual(rendered.count("*3 Constant ambient temperature"), 1)
 
-    def test_semantic_relation_in_one_passage_keeps_endpoints_negation_and_conditions(self):
-        from copy import deepcopy
-        from ai.legal_ai.services.knowledge_answer_service import (
-            answer_source_pods,
-            render_source_pods,
-        )
-
-        text = "A must not pay B until acceptance."
-        sources = [dict(evidence_id="E1", text=text)]
-        graph = dict(
-            nodes=[
-                dict(id=i, kind="entity", label=name, evidence_ids=["E1"])
-                for i, name in ((1, "A"), (2, "B"))
-            ],
-            edges=[
-                dict(
-                    from_id=1,
-                    to_id=2,
-                    type="PAYS_TO",
-                    quote=text,
-                    scope_quote=text,
-                    review_status="unreviewed",
-                    polarity="negative",
-                    modality="must",
-                    condition_quotes=["until acceptance"],
-                )
-            ],
-        )
-        original = deepcopy(graph)
-        pods = answer_source_pods(sources, graph)
-        rendered = render_source_pods(pods)
-        self.assertIn('"A" --PAYS_TO--> "B"', rendered)
-        self.assertIn("negative", rendered)
-        self.assertIn("until acceptance", rendered)
-        self.assertIn("unreviewed", rendered)
-        self.assertEqual(rendered.count(text), 1)
-        self.assertEqual(graph, original)
-
     def test_look_alike_names_reach_the_llm_as_an_unverified_candidate(self):
         from ai.legal_ai.services.knowledge_answer_service import (
             answer_source_pods,
@@ -1529,7 +1491,7 @@ class FocusedRepairIntegrationTests(SimpleTestCase):
         ]
         graph = dict(
             nodes=[dict(id=i, evidence_ids=["E" + str(i)]) for i in (1, 2, 3)],
-            edges=[dict(type="DEPENDS_ON", from_id=2, to_id=3)],
+            edges=[dict(type="REFERENCES", from_id=2, to_id=3)],
         )
         calls = []
 

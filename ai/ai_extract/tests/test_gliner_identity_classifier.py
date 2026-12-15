@@ -251,6 +251,16 @@ class WholeDocumentIdentityTests(TestCase):
         self.assertNotEqual(keys[0], keys[1])
         model.assert_not_called()
 
+    def test_a_contract_joins_equal_names_without_asking_the_model(self):
+        from ai.ai_extract.services.gliner_identity_classifier import resolve_identities, CONTRACT_IDENTITY_SCHEMA
+
+        run, tree = self.fixture()
+        model = Mock()
+        result = resolve_identities(run, tree, model, propose_names=lambda names: [], contract=True)
+        model.assert_not_called()
+        self.assertEqual(result["canonical_entities"], 1)
+        self.assertEqual(result["schema"], CONTRACT_IDENTITY_SCHEMA)
+
     def test_remote_positive_decision_cannot_merge_name_only_occurrences(self):
         from ai.ai_extract.services.gliner_identity_classifier import resolve_identities
 

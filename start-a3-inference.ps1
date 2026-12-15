@@ -42,8 +42,6 @@ $env:SURYA_INFERENCE_AUTOSTART = 'False'
 $env:SURYA_PAGE_GENERATION_TIMEOUT = '0'
 $env:SURYA_REQUEST_GENERATION_TIMEOUT = '0'
 $taskModels = Join-Path $PSScriptRoot 'runtime\models'
-$env:GLINER_MODEL_PATH = Join-Path $taskModels 'gliner-relex-multi-v1.0'
-$env:NLI_MODEL_PATH = Join-Path $taskModels 'nli-deberta-v3-xsmall'
 if (Test-Path -LiteralPath "$taskModels\bge-m3\model.safetensors") { $env:BGE_MODEL_PATH = "$taskModels\bge-m3" }
 $taskLlama = Get-ChildItem -LiteralPath "$taskModels\llama" -Filter llama-server.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($taskLlama -and (Test-Path -LiteralPath "$taskModels\surya\surya-2.gguf") -and (Test-Path -LiteralPath "$taskModels\surya\surya-2-mmproj.gguf")) {

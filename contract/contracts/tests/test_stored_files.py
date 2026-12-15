@@ -136,6 +136,15 @@ class ClauseLinksTests(TestCase):
                          {('reference', 'Điều 8', 'Điều 8'), ('entity', 'Điều 8', 'Luật Nhà ở')})
         self.assertIn(('reference_uncertain', 'Điều 1', 'điều trên'), {(l['kind'], l['target_title'], l['quote']) for l in eighth})
 
+    def test_a_stand_in_links_the_clauses_of_the_name_it_refers_to(self):
+        from contract.contracts.repositories.contract_data_repository import clause_links
+
+        clauses = [dict(title='Điều 1', source_ids=['a']), dict(title='Điều 6', source_ids=['b'])]
+        graph = dict(entities=[dict(source_id='a', name='PHAN VĂN Y', canonical_key='c1'),
+                               dict(source_id='b', name='Bên Bán', canonical_key='c2', refers_to_key='c1')])
+        self.assertEqual([(l['kind'], l['target_title'], l['quote']) for l in clause_links(clauses, graph)[1]],
+                         [('entity', 'Điều 1', 'Bên Bán')])
+
     def test_only_names_link_clauses(self):
         from contract.contracts.repositories.contract_data_repository import clause_links
         from ai.ai_extract.services.contract_clause_service import mark_common_names

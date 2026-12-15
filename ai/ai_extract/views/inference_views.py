@@ -60,14 +60,13 @@ def register_contract_rag(app):
         return dict(
             provider="gliner",
             model=service.MODEL_ID,
-            clause_model=service.RELEX_MODEL_ID,
-            loaded=service._runtime is not None,
+            clause_model=service.MODEL_ID,
+            loaded=service._gliner25 is not None,
             entity_schema=service.ENTITY_SCHEMA,
             entity_threshold=float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5")),
             contract_entity_threshold=service.CONTRACT_ENTITY_THRESHOLD,
             semantic_relations_enabled=False,
-            dependency_available=importlib.util.find_spec("gliner") is not None
-            and importlib.util.find_spec("gliner2") is not None,
+            dependency_available=importlib.util.find_spec("gliner2") is not None,
             task="entity_extraction_only",
         )
 
@@ -96,10 +95,7 @@ def register_contract_rag(app):
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
                 release_surya_backend()
-                try:
-                    return service.infer_entities(units, contract=data.get("contract") is True)
-                finally:
-                    service.unload()
+                return service.infer_entities(units, contract=data.get("contract") is True)
         except Exception as error:
             import logging
 
@@ -115,10 +111,8 @@ def register_contract_rag(app):
 
             with gpu_stage(), torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
-                from ai.ai_extract.services.gliner_entity_service import unload
 
                 release_surya_backend()
-                unload()
                 return infer_passage_links(data.get("pairs"))
         except ValueError as error:
             raise HTTPException(400, "Invalid passage source pairs") from error
@@ -139,10 +133,8 @@ def register_contract_rag(app):
 
             with gpu_stage(), torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
-                from ai.ai_extract.services.gliner_entity_service import unload
 
                 release_surya_backend()
-                unload()
                 return infer_mentions(data.get("units"))
         except ValueError as error:
             raise HTTPException(400, "Invalid passage units") from error
@@ -163,14 +155,10 @@ def register_contract_rag(app):
 
             with gpu_stage(), torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
-                from ai.ai_extract.services.gliner_entity_service import unload
 
                 release_surya_backend()
-                unload()
-                try:
-                    return infer_contract_clauses(data.get("text"), data.get("units"))
-                finally:
-                    unload()
+                # gliner2-multi stays loaded: entity extraction and references read with it next.
+                return infer_contract_clauses(data.get("text"), data.get("units"))
         except ValueError as error:
             raise HTTPException(400, "Invalid contract text") from error
         except Exception as error:
@@ -210,10 +198,8 @@ def register_contract_rag(app):
             with gpu_stage(), torch.inference_mode():
                 # GLiNER2 stays loaded beside the text models; make_room frees them only when memory runs short.
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
-                from ai.ai_extract.services.gliner_entity_service import unload
 
                 release_surya_backend()
-                unload()
                 return infer_roles(data.get("units"), task=data.get("task", "role"))
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
@@ -236,10 +222,8 @@ def register_contract_rag(app):
 
             with gpu_stage(), torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
-                from ai.ai_extract.services.gliner_entity_service import unload
 
                 release_surya_backend()
-                unload()
                 return infer_pairs(data.get("pairs"))
         except ValueError as error:
             raise HTTPException(400, "Invalid identity sources") from error
@@ -258,7 +242,6 @@ def register_contract_rag(app):
         from ai.ai_extract.services.gliner_entity_service import (
             infer_reference_entities,
             infer_reference_pairs,
-            unload,
         )
 
         try:
@@ -269,7 +252,6 @@ def register_contract_rag(app):
                     from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
                     release_surya_backend()
-                    unload()
                     return infer_reference_entities(data.get("blocks"), contract=data.get("contract") is True)
             pairs = data.get("pairs")
             if not isinstance(pairs, list) or any(
@@ -283,7 +265,6 @@ def register_contract_rag(app):
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
                 release_surya_backend()
-                unload()
                 return infer_reference_pairs(pairs)
         except ValueError as error:
             raise HTTPException(400, "Invalid described reference sources or output") from error
@@ -308,7 +289,6 @@ def register_contract_rag(app):
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
                 release_surya_backend()
-                service.unload()
                 return service.infer_structure_pairs(data.get("pairs"))
         except ValueError as error:
             raise HTTPException(400, "Invalid structure sources") from error
@@ -435,9 +415,7 @@ def register_contract_rag(app):
             ):
                 return dict(model="BAAI/bge-m3", embeddings=embed_queries(texts), device="cpu")
             with gpu_stage(), torch.inference_mode():
-                from ai.ai_extract.services.gliner_entity_service import unload as unload_gliner
-
-                unload_gliner()
+                # GLiNER2 stays resident beside bge-m3; make_room frees it only when the GPU runs short.
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
                 release_surya_backend()
@@ -488,9 +466,7 @@ def register_contract_rag(app):
             import torch
 
             with gpu_stage(), torch.inference_mode():
-                from ai.ai_extract.services.gliner_entity_service import unload as unload_gliner
-
-                unload_gliner()
+                # GLiNER2 stays resident beside bge-m3; make_room frees it only when the GPU runs short.
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
                 release_surya_backend()

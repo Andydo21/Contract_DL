@@ -11,11 +11,11 @@ import hashlib
 
 # Multilingual GLiNER2 (mDeBERTa-v3). The English base (deberta-v3) read Vietnamese contexts poorly: it kept
 # "Bộ Ngoại giao" apart from itself and flipped its verdict when the two passages swapped places.
-# Now gliner2.5-multi (same API, already loaded for contract entities) so only one GLiNER2-family model is resident.
-# The margins below were calibrated on gliner2-multi-v1. No commit hash is known for the local copy.
-MODEL_ID = "fastino/gliner2.5-multi-v1"
-REVISION = "local-gliner2.5-multi-v1"
-MODEL_PATH = "runtime/models/gliner2.5-multi-v1"
+# gliner2-multi-v1 is the one GLiNER2 model resident (names, clause numbers, references); the margins below were
+# calibrated on it.
+MODEL_ID = "fastino/gliner2-multi-v1"
+REVISION = "ce747d79a8e362d3dee0b0b26d1201f7f1a8615a"
+MODEL_PATH = "runtime/models/gliner2-multi-v1"
 SCHEMA = "gliner2-context-merge-v5-calibrated-margins"
 PASSAGE_REVIEW_SCHEMA = "gliner2-specific-passage-link-v1"
 PASSAGE_LINK_LABELS = {
@@ -376,7 +376,7 @@ def infer_pairs(pairs, predictor=None):
 
 
 def run_with_classifier(operation, predictor=None):
-    """Run operation with the shared gliner2.5 model (run_with_gliner25), loaded once and kept between requests."""
+    """Run operation with the shared GLiNER2 model (run_with_gliner25), loaded once and kept between requests."""
     if predictor is not None:
         return operation(predictor)
     from .gliner_entity_service import run_with_gliner25
@@ -385,7 +385,7 @@ def run_with_classifier(operation, predictor=None):
 
 
 def release_classifier():
-    """Free the GPU copy of gliner2.5 (a CPU copy only costs RAM and stays)."""
+    """Free the GPU copy of the GLiNER2 model (a CPU copy only costs RAM and stays)."""
     import os
     from .gliner_entity_service import release_gliner25
 
@@ -419,56 +419,10 @@ from collections import defaultdict
 from uuid import uuid5, NAMESPACE_URL
 
 PREGRAPH_IDENTITY_SCHEMA = "generic-entity-local-compaction-v2-grounded-context"
+# A contract uses one name for one thing: its equal names join without GLiNER2, which on contract 1000312 called 42
+# pairs of equal names different ("Jupiter LLC"/"Jupiter LLC", "Bên Mua"/"Bên Mua"), every one wrong.
+CONTRACT_IDENTITY_SCHEMA = PREGRAPH_IDENTITY_SCHEMA + "-contract-equal-names"
 IDENTITY_TYPES = {"ENTITY"}
-def merge_contract_names(tree):
-    """A contract uses a repeated name for one thing, so only GLiNER2's explicit 'different' keeps two apart."""
-    identity = tree.get("identity_resolution") or {}
-    entities = (tree.get("knowledge_graph") or {}).get("entities", [])
-    if (tree.get("contract_clauses") or {}).get("status") != "complete" or identity.get(
-        "status"
-    ) != "complete":
-        return 0
-    position = {(e.get("source_id"), e.get("start")): e for e in entities}
-    pairs = {p["id"]: p for p in identity.get("pairs", [])}
-    apart = set()
-    for row in identity.get("decisions", []):
-        if row.get("status") == "different":
-            left, right = [
-                position.get(
-                    (
-                        pairs[row["id"]][side]["scope"]["source_id"],
-                        pairs[row["id"]][side]["scope"]["mention_start"],
-                    )
-                )
-                for side in ("left", "right")
-            ]
-            if left and right:
-                apart.add(frozenset((left["canonical_key"], right["canonical_key"])))
-    kept = {}
-    moved = {}
-    for entity in entities:
-        canonical = entity.get("canonical_key")
-        if not canonical or canonical in moved:
-            continue
-        group = kept.setdefault(identity_name_key(entity["name"]), [])
-        target = next((c for c in group if c == canonical or frozenset((c, canonical)) not in apart), None)
-        if target is None:
-            group.append(canonical)
-        elif target != canonical:
-            moved[canonical] = target
-    for entity in entities:
-        if entity.get("canonical_key") in moved:
-            entity.update(
-                canonical_key=moved[entity["canonical_key"]],
-                identity_resolution_status="contract_name_merged",
-            )
-    identity.update(
-        canonical_entities=len({e.get("canonical_key") for e in entities}),
-        contract_merged_groups=len(moved),
-    )
-    return len(moved)
-
-
 # Differently written names ("Uy ban"/"Ủy ban", "Toà"/"Tòa"). Fusion of shared words and BGE proposes,
 # the reranker scores, and GLiNER2 may only refuse after reading both passages. Measured on Hộ tịch and
 # Trọng tài: rerank >= 9 merged 6 true pairs and no false one; 8 already joined "Hội đồng"~"Hiệp hội".
@@ -529,7 +483,7 @@ def renamed(side, name):
     )
 
 
-def resolve_identities(run, tree, request_model=None, propose_names=find_similar_names):
+def resolve_identities(run, tree, request_model=None, propose_names=find_similar_names, contract=False):
     request_model = request_model or request_identity_pairs
     company = run.version.contract.company_id
     leaves = {l["chunk_id"]: l for l in tree["leaves"]}
@@ -658,7 +612,7 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
     leaders = {name: [group[0]] for name, group in named.items()}
     waiting = [
         dict(mention=m, name=name, tried=0) for name, group in named.items() for m in group[1:]
-    ]
+    ] if not contract else []
     while waiting:
         asked = {}
         for row in waiting:
@@ -679,7 +633,7 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
                     promoted.add(row["name"])
                     leaders[row["name"]].append(row["mention"])
                 continue
-            # Only a clear difference earns another comparison; merge_contract_names treats anything else as one thing.
+            # Only a clear difference earns another comparison.
             verdict = verdicts[row["identity"]]
             usable = all(
                 identity_context_available(pairs[row["identity"]][side])
@@ -736,6 +690,10 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
             key = parent[key]
         return key
 
+    if contract:
+        for group in named.values():
+            for mention in group[1:]:
+                parent[root(mention["key"])] = root(group[0]["key"])
     prohibited = []
     positive = []
     rejections = []
@@ -821,7 +779,7 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
                 identity_model=MODEL_ID,
                 identity_revision=REVISION,
                 identity_name_key=identity_name_key(mention["group_name"]),
-                identity_schema=PREGRAPH_IDENTITY_SCHEMA,
+                identity_schema=CONTRACT_IDENTITY_SCHEMA if contract else PREGRAPH_IDENTITY_SCHEMA,
             )
         groups.append(
             dict(
@@ -835,7 +793,7 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
         if entity["key"] in assignments:
             entity.update(assignments[entity["key"]])
     result = dict(
-        schema=PREGRAPH_IDENTITY_SCHEMA,
+        schema=CONTRACT_IDENTITY_SCHEMA if contract else PREGRAPH_IDENTITY_SCHEMA,
         classifier_schema=SCHEMA,
         status="complete",
         model=MODEL_ID,

@@ -1,4 +1,4 @@
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase
 from ai.ai_extract.services.document_structure_service import table_context
 from ai.legal_ai.services.knowledge_answer_service import (
     bind_graph_context,
@@ -6,8 +6,6 @@ from ai.legal_ai.services.knowledge_answer_service import (
     graph_source_order,
     model_graph_context,
 )
-from ai.ai_extract.services.document_graph_service import infer_relations, projection
-from types import SimpleNamespace
 
 
 class RelationContextTests(SimpleTestCase):
@@ -532,47 +530,6 @@ class RelationContextTests(SimpleTestCase):
         )
         self.assertEqual(result["status"], "ambiguous_columns")
         self.assertNotIn("cells", result)
-
-    @override_settings(A3_KNOWLEDGE_ENABLED=True)
-    def test_context_reaches_ner_and_qualification_stays_in_original_source(self):
-        text = "A supports B if accepted."
-        leaf = dict(
-            chunk_id="u1",
-            text=text,
-            ancestor_ids=["root"],
-            node_id="root",
-            structure_metadata=dict(table_headers=["Party", "Duty"], table_values=["A", text]),
-        )
-
-        def model(units):
-            self.assertEqual(units[0]["text"], text)
-            entities = [
-                dict(
-                    name=name,
-                    source_id="u1",
-                    start=text.index(name),
-                    end=text.index(name) + 1,
-                    entity_type="ENTITY",
-                    confidence=0.95,
-                )
-                for name in ("A", "B")
-            ]
-            return dict(entities=entities, relations=[])
-
-        tree = dict(
-            leaves=[leaf], nodes=[dict(id="root", kind="document")], source_fingerprint="test"
-        )
-        tree["knowledge_graph"] = infer_relations(tree, model)
-        self.assertEqual(tree["knowledge_graph"]["status"], "complete")
-        run = SimpleNamespace(
-            pk=1,
-            version_id=1,
-            version=SimpleNamespace(contract=SimpleNamespace(company_id=1, pk=1)),
-        )
-        _, _, edges = projection(run, tree)
-        self.assertFalse(any(e["type"] == "SUPPORTS" for e in edges))
-        self.assertEqual(sum(e["type"] == "MENTIONS" for e in edges), 2)
-        self.assertEqual(tree["leaves"][0]["text"], text)
 
 
 class EdgeBindingDefaultsTests(SimpleTestCase):

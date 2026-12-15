@@ -642,7 +642,7 @@ class PromptDeduplicationTests(SimpleTestCase):
         graph = dict(
             nodes=[dict(id=i, evidence_ids=["E" + str(i)]) for i in range(1, 5)],
             edges=[
-                dict(from_id=2, to_id=3, type="DEPENDS_ON"),
+                dict(from_id=2, to_id=3, type="REFERENCES"),
                 dict(from_id=3, to_id=4, type="REFERENCES"),
             ],
         )

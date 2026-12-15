@@ -22,7 +22,7 @@
     <p class="graph-note">ABOVE / LEFT_OF / NEAR chỉ thể hiện vị trí từ bbox. Quan hệ bảng do model đề xuất giữ trạng thái chưa duyệt; không đồng nghĩa đã xác minh nội dung.</p>
     <div class="graph-toolbar"><button type="button" id="graph-fit">Vừa khung</button><button type="button" id="graph-clear">Bỏ chọn</button><label><input type="checkbox" id="graph-labels" {% if graph_visualization.relation != 'structure' and graph_visualization.relation != 'all' %}checked{% endif %}> Tên tất cả cạnh</label><span>Cuộn để zoom · kéo nền để di chuyển · kéo node để sắp xếp</span></div>
     <div class="graph-workspace"><div class="graph-canvas"><svg id="neo4j-svg" role="img" aria-label="Graph quan hệ Neo4j có hướng" tabindex="0"></svg></div><aside id="graph-details" aria-live="polite">Chọn một node hoặc cạnh để xem chi tiết.</aside></div>
-    <p class="graph-note">MENTIONS: đoạn nguồn nhắc đến thực thể. APPLIES_TO, HAS_DEADLINE, DEPENDS_ON… là các quan hệ ngữ nghĩa do GLiNER đề xuất, có nguồn để đối chiếu; số quan hệ không phải số vùng OCR đã xử lý.</p>
+    <p class="graph-note">MENTIONS: đoạn nguồn nhắc đến thực thể. REFERENCES, RELATED_PASSAGE nối các đoạn với nhau; SAME_AS_UNCERTAIN đánh dấu hai tên có thể là một; số quan hệ không phải số vùng OCR đã xử lý.</p>
     <div id="graph-legend" class="graph-counts"></div>
   {% elif graph_visualization.status == 'unavailable' %}<p>Chưa đọc được Neo4j. Nội dung trích xuất vẫn có thể xem bên dưới; kiểm tra kết nối graph rồi tải lại.</p>
   {% else %}<p>Chưa có snapshot Neo4j khớp phiên bản và lượt trích xuất này.</p>{% endif %}

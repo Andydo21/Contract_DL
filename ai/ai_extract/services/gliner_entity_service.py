@@ -7,15 +7,12 @@ import math
 import os
 import re
 import time
-from pathlib import Path
 from ai.ai_extract import STRUCTURE_REVIEW_SCHEMA
 
 from .gliner_identity_classifier import MODEL_ID as GLINER2_MODEL_ID  # noqa: E402
 
 # Each task takes the model that measured best on the same text and labels (evidence/legal_entities/README.md):
-# GLiNER relex finds clause numbers and party names (contract_clause_service); GLiNER2 reads the long, described labels
-# of legal entities (363 mentions and 19 names shared across 9 laws, against 157 and 3 for relex).
-RELEX_MODEL_ID = "knowledgator/gliner-relex-multi-v1.0"
+# one GLiNER2 model, gliner2-multi-v1, reads clause numbers (contract_clause_service), names and references.
 MODEL_ID = GLINER2_MODEL_ID
 ENTITY_SCHEMA = "gliner-source-entities-only-v18-legal-bodies-and-terms"
 ENTITY_SOURCE_BATCH_SIZE = 64  # GPU windows stay bounded independently inside infer_entities.
@@ -38,14 +35,16 @@ ENTITY_DETECTION_LABELS = [
     "họ, tên, giới tính hoặc đặc điểm của một người",
     "số điều, khoản, điểm hoặc ngày tháng",
 ]
-CONTRACT_ENTITY_SCHEMA = "source-entities-only-contract-v36-gliner"
+CONTRACT_ENTITY_SCHEMA = "source-entities-only-contract-v38-gliner2-multi"
 # Contracts are read by gliner2.5-multi-v1 (boundary model, any span length) with these short labels and no decoys.
 # On the VMoot contract 2.5 returned whole phrases
 # GLiNER2 could not (HỢP ĐỒNG MUA BÁN PHẦN VỐN GÓP, Thành phố Hồ Chí Minh, Thư chào mời đầu tư) and every percentage
 # (10%, 8%/năm, 90%), but none of its four dates (16/4/2022, 07/9/2010, ...), even under a label of their own, which
 # GLiNER2 reads. Decoys made 2.5 worse (90% and Phụ lục 3 lost); examples are not from the test contracts, as 2.5
 # copies them.
-GLINER25_MODEL_PATH = "runtime/models/gliner2.5-multi-v1"
+# shortcut: the gliner2.5 notes above were measured on gliner2.5; since 2026-12-14 one model, gliner2-multi-v1, reads
+# names, clause numbers and references (scratch/entity-eval/three_models*.py: names F1 .88 vs .92 with 2.5).
+GLINER25_MODEL_PATH = "runtime/models/gliner2-multi-v1"
 # The examples are proper names only: with "công ty, ngân hàng", "phường", "đường" in them 2.5 returned those bare
 # words. Read over 32 blocks in 1024-word chunks
 # (CONTRACT_BLOCKS_PER_READ): on the Quảng Ninh template 95 -> 65 names, Công ty, Ngân hàng, Nhà nước, pháp luật,
@@ -56,27 +55,12 @@ GLINER25_MODEL_PATH = "runtime/models/gliner2.5-multi-v1"
 # VMoot (79 -> 55); quận, tỉnh, thị xã, căn hộ, giấy chứng nhận, năm, Công ty, Bên Bán, bảo hiểm cháy nổ, cổ phần gone.
 # Lost on VMoot: FareGo alone (only "Ngân hàng FareGo"), 10%, 100%, Phường K/M, Quận N, Hợp đồng thuê địa điểm đầu tư.
 # A separate district label returned nothing and a "số nhà" address label only digits, so places are one label.
+# A contract keeps only names of people and organizations; numbered things are clauses and parts (on request).
 CONTRACT_GLINER25_LABELS = {
     "tên công ty": "tên riêng của một doanh nghiệp, kể cả tên nước ngoài viết liền, ví dụ Công ty TNHH Minh Phát, Tập đoàn Vingroup, Grab, Samsung Electronics",
     "tên ngân hàng": "tên riêng của một ngân hàng, ví dụ Ngân hàng TMCP Á Châu, Vietcombank, HSBC",
     "tên cơ quan hoặc tổ chức": "tên riêng của một cơ quan nhà nước hay tổ chức cụ thể, ví dụ Bộ Tài chính, Sở Tài nguyên và Môi trường tỉnh Bình Dương, Trung tâm Trọng tài Thương mại Hà Nội",
     "họ tên người": "họ và tên của một người, ví dụ Nguyễn Văn An, Trần Thị Bình",
-    "số tiền": "khoản tiền có con số và đơn vị tiền, ví dụ 250.000.000 đồng, 20,000 EUR",
-    "tỉ lệ phần trăm": "tỉ lệ có con số, ví dụ 15%, 6%/năm, 0,05%/ngày, mười phần trăm",
-    "thời hạn": "khoảng thời gian có con số, ví dụ 45 ngày, 7 ngày làm việc, ba (03) tháng, 5 năm",
-    "tên hợp đồng": "tên đầy đủ của một hợp đồng cụ thể, ví dụ Hợp đồng thuê nhà ở, Hợp đồng mua bán hàng hóa, Hợp đồng chuyển nhượng quyền sử dụng đất số 05/2020",
-    "tên địa danh": "tên riêng của một nước, tỉnh, thành phố, quận hay phường, ví dụ Nhật Bản, Đà Nẵng, Hải Châu, Bến Nghé, Texas",
-    # Laws apart from papers, so a law and a paper are never one name. Both contracts: every law and decree found; added junk pháp luật
-    # đất đai/nhà ở/xây dựng, Thuế giá trị gia tăng, Hợp Chủng Quốc Hoa Kỳ, and quận, tỉnh, thị xã as places.
-    "tên luật hoặc nghị định": "tên riêng của một luật, bộ luật, nghị định hay thông tư cụ thể, ví dụ Luật Đất đai, Bộ luật Dân sự, Nghị định số 15/2021/NĐ-CP, Thông tư số 10/2020/TT-BXD",
-    "tên giấy tờ": "tên cụ thể của một quyết định, thông báo, biên bản, chứng thư bảo lãnh, phụ lục hay giấy chứng nhận, ví dụ Quyết định số 120/QĐ-UBND, Chứng thư bảo lãnh, Phụ lục 01, Giấy chứng nhận đăng ký doanh nghiệp số 0101234567",
-    "thuật ngữ định nghĩa": "thuật ngữ viết hoa được hợp đồng định nghĩa trong ngoặc để gọi tắt xuyên suốt các điều khoản, ví dụ Giá Bán, Tài Sản Thuê, Khoản Đặt Cọc, Thời Hạn Đầu Tư, Purchase Price, the Trust",
-    "tên tòa nhà hoặc dự án": "tên riêng của một tòa nhà, khu công nghiệp hay dự án cụ thể, ví dụ Tòa nhà Landmark 81, Khu công nghiệp Bắc Thăng Long, Dự án Khu đô thị Nam An Khánh",
-    "tài sản hoặc hàng hóa": "tài sản, bất động sản, hàng hóa, dịch vụ hoặc phần vốn cụ thể là đối tượng của hợp đồng, ví dụ 100 tấn thép cuộn cán nóng, Căn hộ số 05 tầng 12, 90% cổ phần của Công ty X",
-    # Read by Contractner until v32; one model now finds every mention.
-    "ngày tháng": "một ngày cụ thể có ngày, tháng hoặc năm, ví dụ 05/01/2021, ngày 12 tháng 3 năm 2019, March 3, 2018",
-    "địa chỉ": "địa chỉ cụ thể có số nhà hoặc tên đường, ví dụ Số 25 Lý Thường Kiệt, Phường Tràng Tiền, Quận Hoàn Kiếm, 500 Main Street, Suite 200",
-    "mã số hoặc liên lạc": "mã số doanh nghiệp, số giấy tờ tùy thân, số tài khoản, số điện thoại hay email, ví dụ 0312345678, 001085012345, 024 3825 1234, info@abc.vn",
 }
 CONTRACT_BLOCKS_PER_READ = 8
 CONTRACT_ENTITY_THRESHOLD = 0.5
@@ -147,63 +131,10 @@ def text_windows(text, words_per_window=160, overlap=24):
         start = stop - overlap
 
 
-_runtime = None
-
-
 def unload():
-    """Release GLiNER relex and resident gliner2.5."""
-    global _runtime
+    """Release the resident GLiNER2 model (gliner2-multi-v1)."""
     release_gliner25()
-    if _runtime is None:
-        gc.collect()
-        return dict(model=RELEX_MODEL_ID, loaded=False)
-    _runtime = None
-    gc.collect()
-    import torch
-
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
-    return dict(model=RELEX_MODEL_ID, loaded=False)
-
-
-def runtime():
-    global _runtime
-    if _runtime is None:
-        import torch
-        from gliner import GLiNER
-
-        if not torch.cuda.is_available():
-            raise RuntimeError("GLiNER requires configured CUDA GPU")
-        from .inference_runtime_service import MODEL_BYTES, make_room
-
-        make_room("relex", 4 * 1024**3)
-        path = Path(os.getenv("GLINER_MODEL_PATH", "runtime/models/gliner-relex-multi-v1.0"))
-        if (
-            not (path / "gliner_config.json").is_file()
-            or not (path / "model.safetensors").is_file()
-        ):
-            raise RuntimeError("GLiNER checkpoint not installed")
-        _runtime = GLiNER.from_pretrained(
-            str(path),
-            cache_dir=os.getenv("GLINER_ENCODER_CACHE", "runtime/models/gliner-encoder-cache"),
-            local_files_only=True,
-            map_location="cuda",
-            strict=True,
-            dtype=torch.float16,
-            low_cpu_mem_usage=True,
-        ).eval()
-        print(
-            json.dumps(
-                dict(
-                    event="gliner_load",
-                    model=RELEX_MODEL_ID,
-                    device="cuda",
-                    task="entity_extraction",
-                )
-            ),
-            flush=True,
-        )
-    return _runtime
+    return dict(model=MODEL_ID, loaded=False)
 
 
 class Gliner2Spans:
@@ -289,11 +220,8 @@ def run_with_gliner25(operation):
 
     global _gliner25
     cpu = os.getenv("GLINER2_DEVICE", "cuda") == "cpu"
-    if not cpu:
-        if _runtime is not None:
-            unload()
-        if _gliner25 is None:
-            make_room("gliner25", 4 * 1024**3)
+    if not cpu and _gliner25 is None:
+        make_room("gliner25", MODEL_BYTES)
     if _gliner25 is None:
         from gliner2 import AutoExtractor
 
@@ -1771,7 +1699,15 @@ def extract_graph_entities(tree, request_model=None, contract=False):
 # label/number matching; numberless mentions become REFERENCES_UNCERTAIN).
 # ---------------------------------------------------------------------------
 LAYOUT_REFERENCE_SCHEMA = "gliner2-identified-entities-linked-v10-mmae"  # aligned with MultiModelAndExtract
-CONTRACT_LAYOUT_REFERENCE_SCHEMA = LAYOUT_REFERENCE_SCHEMA
+# A contract's references ("mục 4.1", "điều 10.8", "Điều 5") are read by gliner2-multi-v1, MultiModelAndExtract's model,
+# with the Vietnamese cross-reference label of passage_reference_service.LAW_MENTION_LABEL: it read 5 of 6 such
+# references of contract 1000312, gliner2.5 none with any label (scratch/entity-eval/ref_model_probe.py).
+CONTRACT_LAYOUT_REFERENCE_SCHEMA = LAYOUT_REFERENCE_SCHEMA + "-contract-gliner2-multi-v4"
+# In a long definitions passage the label scored "mục 5.1" 0.29, "mục 4.1" 0.25, "điều 4.4" 0.38 (contract 1000312,
+# scratch/entity-eval/ref_block_probe.py); a numberless span (a defined term) is dropped, so the label's floor is lower.
+# shortcut: tuned on one contract; measure on more contracts before trusting it.
+CONTRACT_REFERENCE_THRESHOLD = 0.25
+CONTRACT_REFERENCE_LABELS = ["cross-reference to an Điều (article), khoản (clause) or điểm (point)"]
 REFERENCE_PART_LABELS = [
     "number of a table, figure, equation or section",
     "label of a part or panel inside a figure or table",
@@ -1838,8 +1774,9 @@ def layout_reference_policy(contract=False):
     return dict(
         model=model,
         revision=REVISION,
-        schema=LAYOUT_REFERENCE_SCHEMA,
-        mention_labels=REFERENCE_MENTION_LABELS,
+        schema=CONTRACT_LAYOUT_REFERENCE_SCHEMA if contract else LAYOUT_REFERENCE_SCHEMA,
+        mention_labels=REFERENCE_MENTION_LABELS + (CONTRACT_REFERENCE_LABELS if contract else []),
+        contract_mention_threshold=CONTRACT_REFERENCE_THRESHOLD if contract else None,
         mention_threshold=REFERENCE_MENTION_THRESHOLD,
         self_labels=REFERENCE_SELF_LABELS,
         identifier_schema=REFERENCE_IDENTIFIER_SCHEMA,
@@ -1925,22 +1862,24 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
         for block in blocks:
             text = block["text"][:2000]
             seen = set()
-            labels = REFERENCE_MENTION_LABELS + (
+            labels = policy["mention_labels"] + (
                 REFERENCE_SELF_LABELS if block.get("layout") in SELF_LABEL_LAYOUTS else []
             )
             found = model.extract_entities(
                 text,
                 labels,
-                threshold=REFERENCE_MENTION_THRESHOLD,
+                threshold=CONTRACT_REFERENCE_THRESHOLD if contract else REFERENCE_MENTION_THRESHOLD,
                 include_spans=True,
                 include_confidence=True,
             )
             for entity_type, rows in found.get("entities", {}).items():
                 role = "label" if entity_type in REFERENCE_SELF_LABELS else "reference"
+                floor = CONTRACT_REFERENCE_THRESHOLD if contract else REFERENCE_MENTION_THRESHOLD
                 for span in rows:
                     key = (span.get("start"), span.get("end"))
                     if (
-                        key in seen
+                        span.get("confidence", 1.0) < floor
+                        or key in seen
                         or type(key[0]) is not int
                         or text[key[0] : key[1]] != span.get("text")
                     ):
@@ -1965,6 +1904,26 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
                     if role == "label":
                         spans.append(item)
                         continue
+                    if not item["number"] and (
+                        entity_type in CONTRACT_REFERENCE_LABELS or item["confidence"] < REFERENCE_MENTION_THRESHOLD
+                    ):
+                        # The contract label also takes defined terms ("Giá Mua"); below MMAE's 0.4 only a numbered
+                        # span counts ("mục 5.1" scored 0.29 as "reference to an earlier ... passage").
+                        continue
+                    if (
+                        entity_type in CONTRACT_REFERENCE_LABELS
+                        and item["number"]
+                        and item["kind"] not in {"table", "figure", "equation", "footnote"}
+                    ):
+                        # The label names an Điều/khoản, so it cites a clause also when GLiNER2 gave no kind
+                        # ("điều khoản 10.8", OCR's "Diều 6"); other labels keep their kind ("Phụ lục 4" is no clause).
+                        item["kind"] = "clause"
+                        item["identifiers"] = identifiers = [["clause", n] for _, n in identifiers if n]
+                    if contract and item["number"] and "." in item["number"]:
+                        # "mục 4.1" cites Điều 4 (the clause label) and its passage 4.1 (enrich_layout_references).
+                        article = item["number"].split(".")[0]
+                        item.update(part=item["number"], number=article,
+                                    identifiers=[[k, article] for k, n in identifiers if n])
                     if not item["number"]:
                         raw = model.classify_text(
                             "Reference: " + span["text"] + "\nPassage: " + text[:400],
@@ -2219,7 +2178,7 @@ def enrich_layout_references(tree, knowledge, request_model=None, embedding=None
     )
     marks = footnote_mark_spans(blocks)
     # A contract's clause headings are the targets of "Điều 8" / "Section 19": GLiNER2 reads references, not the heading
-    # that owns a number, so the number GLiNER relex already found for each clause (contract_clause_service) labels the
+    # that owns a number, so the number GLiNER2 already found for each clause (contract_clause_service) labels the
     # block the clause starts with, under both kinds a model may give the reference.
     from .contract_clause_service import _number_value
 

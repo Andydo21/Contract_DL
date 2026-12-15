@@ -365,10 +365,6 @@ services:
       RAG_TEXT_DEVICE: cuda
       RAG_STREAM_CHECKPOINTS: '1'
       RAG_IDLE_UNLOAD_SECONDS: '120'
-      GLINER_MODEL_PATH: /models/a3/gliner-relex-multi-v1.0
-      GLINER_ENCODER_CACHE: /models/a3/gliner-encoder-cache
-      GLINER2_MODEL_PATH: /models/a3/gliner2-base-v1
-      NLI_MODEL_PATH: /models/a3/nli-deberta-v3-xsmall
       BGE_MODEL_PATH: /models/a3/bge-m3
       TABLE_COLUMN_MODEL_PATH: /models/a3/table-transformer
       QWEN_TOKENIZER_PATH: /models/a3/qwen-tokenizer

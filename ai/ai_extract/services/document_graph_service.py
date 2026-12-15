@@ -450,23 +450,6 @@ def review_surya_relations(run, request_model=None):
     return tree["structure_review"]
 
 
-def infer_relations(tree, request_model=None):
-    """Use the single GLiNER extraction/validation path for semantic proposals."""
-    if not getattr(settings, "A3_KNOWLEDGE_ENABLED", False):
-        return dict(status="disabled", entities=[], relations=[])
-    if request_model is None and getattr(settings, "A3_ENTITY_PROVIDER", "disabled") != "gliner":
-        return dict(
-            status="disabled",
-            provider="source_layout",
-            entities=[],
-            relations=[],
-            reason="Structural and geometric graph only; no semantic model configured",
-        )
-    from .gliner_entity_service import extract_graph_entities
-
-    return extract_graph_entities(tree, request_model)
-
-
 def graph_scope(run, tree):
     contract = run.version.contract
     scope = dict(
@@ -644,7 +627,6 @@ def projection(run, tree, include_review=True):
             )
     knowledge = tree.get("knowledge_graph", {})
     entities = {e["key"]: e for e in knowledge.get("entities", [])}
-    entity_ids = entities.keys()
     from .contract_clause_service import party_index
 
     contract = tree.get("contract_clauses") or {}
@@ -729,46 +711,6 @@ def projection(run, tree, include_review=True):
                 review_status="candidate",
                 rerank_logit=row.get("rerank"),
                 identity_model_status=row.get("gliner2", ""),
-            )
-    for rel in knowledge.get("relations", []):
-        if (
-            rel["from_key"] in entity_ids
-            and rel["to_key"] in entity_ids
-            and rel["source_id"] in leaf_ids
-        ):
-            if (
-                rel["predicate"] == "references"
-                and rel.get("target_source_id", rel["source_id"]) != rel["source_id"]
-            ):
-                continue  # Store this once as a source-to-source REFERENCES edge below.
-            kind = (
-                SEMANTIC_RELATIONS.get(rel["predicate"], "RELATED")
-                if rel.get("origin") == "gliner_relex_source_span"
-                else "RELATED"
-            )
-            edge(
-                entity_nodes[rel["from_key"]],
-                entity_nodes[rel["to_key"]],
-                kind,
-                rel["predicate"],
-                rel["quote"],
-                rel["source_id"],
-                rel["origin"],
-                review_status="unreviewed",
-                confidence=rel.get("confidence"),
-                polarity=rel.get("polarity", "unspecified"),
-                modality=rel.get("modality", "unspecified"),
-                condition_quotes=rel.get("condition_quotes", []),
-                scope_quote=rel.get("scope_quote", rel["quote"]),
-                qualification_quote=rel.get("qualification_quote", ""),
-                relation_review_json=rel.get("relation_review_json", ""),
-                from_char_start=entities[rel["from_key"]].get("start"),
-                from_char_end=entities[rel["from_key"]].get("end"),
-                to_char_start=entities[rel["to_key"]].get("start"),
-                to_char_end=entities[rel["to_key"]].get("end"),
-                target_source_leaf_id=rel.get("target_source_id"),
-                target_quote=rel.get("target_quote", ""),
-                qualification_validation=rel.get("qualification_validation", "legacy_unqualified"),
             )
     from .gliner_entity_service import CHECKED_LINK_METHODS
 

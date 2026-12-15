@@ -7,6 +7,8 @@ from django.test import SimpleTestCase
 from ai.ai_extract.services.gliner_entity_service import (
     LAYOUT_REFERENCE_ORIGIN,
     LAYOUT_REFERENCE_SCHEMA,
+    CONTRACT_LAYOUT_REFERENCE_SCHEMA,
+    CONTRACT_REFERENCE_LABELS,
     cjk_aware_splitter,
     enrich_layout_references,
     footnote_mark_spans,
@@ -161,25 +163,36 @@ class JournalUpgradesTests(SimpleTestCase):
         self.assertEqual(document["status"], "not_applicable")
 
     def test_infer_reference_entities_uses_unified_mmae_identifier_flow(self):
-        text = "Theo Điều 5 và bảng dưới đây."
+        text = "Theo Điều 5.2 và bảng dưới đây."
         spans = [
-            dict(start=text.index("Điều 5"), end=text.index("Điều 5") + len("Điều 5"), text="Điều 5", confidence=0.8),
+            dict(start=text.index("Điều 5.2"), end=text.index("Điều 5.2") + len("Điều 5.2"), text="Điều 5.2", confidence=0.8),
             dict(start=text.index("bảng dưới đây"), end=text.index("bảng dưới đây") + len("bảng dưới đây"), text="bảng dưới đây", confidence=0.7),
         ]
         model = Mock()
-        model.extract_entities.return_value = {"entities": {"reference to an equation or section": [spans[0]], "reference to a table": [spans[1]]}}
+        term = dict(start=0, end=4, text="Theo", confidence=0.5)
+        # Below MMAE's 0.4 a span of the other labels is dropped (the contract label alone goes down to 0.25).
+        weak = dict(start=text.index("bảng"), end=text.index("bảng") + 4, text="bảng", confidence=0.3)
+        model.extract_entities.return_value = {"entities": {
+            "reference to a table": [spans[1]],
+            "reference to a figure": [weak],
+            # A numberless span of the contract cross-reference label is a defined term, not a reference: dropped.
+            CONTRACT_REFERENCE_LABELS[0]: [spans[0], term]}}
         model._parse_field_spec.return_value = ("number", "str", None, "")
         model.extract.side_effect = lambda t, schema, threshold: (
-            {"identifier": [dict(kind="clause", number="5")]} if t == "Điều 5" else {"identifier": [dict(kind="table", number="")]}
+            {"identifier": [dict(kind=None, number="5.2")]} if t == "Điều 5.2" else {"identifier": [dict(kind="table", number="")]}
         )
         model.classify_text.return_value = {"direction": [dict(label="later", confidence=0.9), dict(label="earlier", confidence=0.1)]}
 
         result = infer_reference_entities([dict(id="b", text=text)], predictor=model, contract=True)
 
-        self.assertEqual(result["schema"], LAYOUT_REFERENCE_SCHEMA)
+        self.assertEqual(result["schema"], CONTRACT_LAYOUT_REFERENCE_SCHEMA)
+        self.assertEqual(result["model"], "fastino/gliner2-multi-v1")
+        self.assertIn(CONTRACT_REFERENCE_LABELS[0], model.extract_entities.call_args[0][1])
         self.assertEqual(
             [(s["text"], s["kind"], s["number"], s["direction"]) for s in result["spans"]],
-            [("Điều 5", "clause", "5", None), ("bảng dưới đây", "table", None, "later")],
+            [("bảng dưới đây", "table", None, "later"), ("Điều 5.2", "clause", "5", None)],
+        )
+        self.assertEqual(result["spans"][1]["part"], "5.2"
         )
 
     def test_restore_vietocr_quotes_fixes_paired_marks_and_keeps_questions(self):

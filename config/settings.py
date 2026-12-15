@@ -200,7 +200,9 @@ CONTRACT_UPLOAD_MAX_MB = int(os.environ.get("CONTRACT_UPLOAD_MAX_MB", "50"))
 
 VLLM_BASE_URL = os.environ.get("VLLM_BASE_URL", "")
 VLLM_API_KEY = os.environ.get("VLLM_API_KEY", "")
-A3_RELATED_PASSAGES_ENABLED = os.environ.get('A3_RELATED_PASSAGES_ENABLED','False').lower()=='true'
+A3_RELATED_PASSAGES_ENABLED = os.environ.get('A3_RELATED_PASSAGES_ENABLED','True').lower()=='true'
+# LLM review of entities (entity_review_service): keep/drop, role, refers_to.
+A3_ENTITY_REVIEW_ENABLED = os.environ.get('A3_ENTITY_REVIEW_ENABLED','True').lower()=='true'
 A3_DOCUMENT_REFERENCES_ENABLED = os.environ.get('A3_DOCUMENT_REFERENCES_ENABLED','True').lower()=='true'
 # Described references ("điều khoản giao hàng") linked "điều kiện", "điều lệ" and "một phần" on two codes; off by default.
 A3_DESCRIBED_REFERENCES_ENABLED = os.environ.get('A3_DESCRIBED_REFERENCES_ENABLED','False').lower()=='true'
