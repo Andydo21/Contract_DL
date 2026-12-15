@@ -11,7 +11,7 @@ NOTICE = re.compile(r'báo trước[^.;\n]{0,20}?(\d+)\s*ngày|(\d+)\s*days?[^.;
 TITLE = re.compile(r'^\W*(hop\s*dong|contract|agreement|thoa\s*thuan|phu\s*luc)')
 PERIOD = re.compile(r'(?:từ|from)[^.;\n]{0,12}?(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}|\d{1,2}[ \t]+tháng[ \t]+\d{1,2}[ \t]+năm[ \t]+\d{4})'
                     r'[^.;\n]{0,20}?(?:đến|to|until)[^.;\n]{0,12}?(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{4}|\d{1,2}[ \t]+tháng[ \t]+\d{1,2}[ \t]+năm[ \t]+\d{4})', re.I)
-VALUE_SENTENCE = re.compile(r'(?:tổng )?giá trị|tổng (?:số )?tiền|total (?:contract )?value|mức lương', re.I)
+VALUE_SENTENCE = re.compile(r'(?:tổng )?giá trị|tổng (?:số )?tiền|total (?:contract )?value', re.I)
 MONTHS = {'tháng': 1, 'năm': 12}
 LABOR_ROLES = ((re.compile(r'^\W*nguoi\s*su\s*dung\s*lao\s*dong\W*[:：]'), 'Người sử dụng lao động'),
                (re.compile(r'^\W*nguoi\s*lao\s*dong\W*[:：]'), 'Người lao động'))
@@ -110,11 +110,30 @@ def suggest(text):
     title = next((line.strip() for line in source.splitlines()[:15] if TITLE.match(legal.fold(line)) and 5 < len(line.strip()) <= 120), '')
     period = PERIOD.search(source)
     start, end = (_first_date(period.group(1)), _first_date(period.group(2))) if period else (None, None)
-    value = next((amount_in(s[VALUE_SENTENCE.search(s).start():]) for s in sentences(source)
-                  if VALUE_SENTENCE.search(s) and amount_in(s[VALUE_SENTENCE.search(s).start():])), None)
+    # The sentence each value was read from, so the person can see at a glance whether the rule picked the right one.
+    sources = {}
+    if period:
+        sources['start_date'] = sources['end_date'] = _sentence_with(source, period.group(0))
+    # A labour contract has a salary, not a contract value: the summary has no value line for it either.
+    value = None
+    if not legal.is_labor_contract(title, source):
+        for s in sentences(source):
+            found = VALUE_SENTENCE.search(s)
+            value = amount_in(s[found.start():]) if found else None
+            if value:
+                sources['contract_value'] = s.strip()
+                break
     if not end and start is None:
         term = stated_term(source)
         start = _first_date(term)
+        if start:
+            sources['start_date'] = _sentence_with(source, term)
     return dict(contract_code=facts['contract_numbers'][0] if facts['contract_numbers'] else '', title=title,
                 contract_type=_contract_type(title),
-                contract_value=value, start_date=start.isoformat() if start else '', end_date=end.isoformat() if end else '')
+                contract_value=value, start_date=start.isoformat() if start else '', end_date=end.isoformat() if end else '',
+                sources={name: text[:300] for name, text in sources.items() if text})
+
+
+def _sentence_with(source, part):
+    """The sentence of source that contains part (a regex match or a copied phrase), or part itself."""
+    return next((s.strip() for s in sentences(source) if part.strip() and part.strip() in s), part.strip())

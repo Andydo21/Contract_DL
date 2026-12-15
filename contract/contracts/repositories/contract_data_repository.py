@@ -107,7 +107,7 @@ def first_contract_summary_for_get_contract_details(version):
 
 
 def create_contract_version_for_create_and_analyze_contract(contract):
-    return ContractVersion.objects.create(contract=contract, version_number=1, change_summary='Initial version')
+    return ContractVersion.objects.create(contract=contract, version_number=1, change_summary='Phiên bản đầu tiên')
 
 
 def create_contract_version_for_create_new_version(change_summary, contract, next_num):

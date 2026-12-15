@@ -15,7 +15,7 @@
     let busy = false;
     let rerun = null;  // last summary action, replayed from cache when display options change
 
-    const opts = () => ({perspective: $('opt-perspective').value, length: $('opt-length').value,
+    const opts = () => ({length: $('opt-length').value,
                          explain_terms: $('opt-explain').checked});
 
     function el(tag, attrs = {}, ...children) {
@@ -229,7 +229,7 @@
             pill($('summary-state'), 'ĐÃ LƯU', 'ok');
             $('saved-hint').textContent = `Vừa lưu: ${data.model_id}`;
         } else {
-            $('saved-hint').textContent = 'Đang xem góc nhìn khác; bản lưu vẫn là bản chung, chi tiết.';
+            $('saved-hint').textContent = 'Đang xem bản ngắn hoặc có giải thích thuật ngữ; bản lưu vẫn là bản chi tiết.';
         }
     }
 
@@ -255,7 +255,7 @@
     });
     $('lab-error-close').addEventListener('click', () => showError(''));
 
-    ['opt-perspective', 'opt-length', 'opt-explain'].forEach(id => $(id).addEventListener('change', () => {
+    ['opt-length', 'opt-explain'].forEach(id => $(id).addEventListener('change', () => {
         if (rerun) withBusy('Đang dựng lại bản tóm tắt', rerun);
     }));
 

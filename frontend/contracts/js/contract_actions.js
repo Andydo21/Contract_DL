@@ -171,6 +171,8 @@
         const valueHint = form.querySelector('.ca-field input[name="contract_value"] ~ .ca-hint');
         valueHint.replaceWith(amountEcho(form.elements.contract_value, 'Để trống nếu chưa xác định.'));
         const note = el('p', {class: 'ca-note', hidden: true});
+        // Value and term were read from the document at upload; here they are only completed or corrected.
+        form.prepend(el('p', {class: 'ca-note full'}, 'Giá trị và thời hạn được đọc tự động từ văn bản khi tải lên. Chỉ sửa khi văn bản không ghi hoặc đọc sai.'));
         const suggestButton = el('button', {type: 'button', class: 'ca-btn ghost', onclick: () => suggest()}, icon('fa-wand-magic-sparkles'), ' Gợi ý từ văn bản');
         const save = el('button', {type: 'submit', class: 'ca-btn primary'}, icon('fa-floppy-disk'), ' Lưu');
         const dialog = openDialog({title: 'Sửa thông tin hợp đồng', iconName: 'fa-pen', opener, initialFocus: form.elements.title,

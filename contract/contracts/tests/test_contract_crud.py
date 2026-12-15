@@ -257,6 +257,85 @@ class ContractCrudTests(TestCase):
         self.assertEqual((created.contract_value, created.end_date), (Decimal('1500.50'), date(2026, 12, 31)))
         self.assertTrue(AuditLog.objects.filter(contract=created, action='Created contract: C-9').exists())
 
+    TERM = ['Điều 2. Thời hạn', 'Hợp đồng có hiệu lực từ ngày 01/01/2026 đến hết ngày 30/06/2027.']
+    DOCUMENT = '\n'.join(['HỢP ĐỒNG DỊCH VỤ', 'Số: HD-2026-555', 'Điều 1. Giá trị hợp đồng',
+                          'Tổng giá trị hợp đồng là 180.000.000 đồng.'] + TERM)
+
+    def test_value_and_term_are_read_from_the_document_not_typed(self):
+        response = self.create(contract_code='C-20', raw_content=self.DOCUMENT)
+        self.assertEqual(response.status_code, 200, response.content)
+        created = Contract.objects.get(contract_code='C-20')
+        self.assertEqual((created.contract_value, created.start_date, created.end_date),
+                         (Decimal('180000000.00'), date(2026, 1, 1), date(2027, 6, 30)))
+        self.assertEqual(created.contract_type, 'Dịch vụ')  # left blank: the document's own type
+        typed = self.create(contract_code='C-21', raw_content=self.DOCUMENT, contract_type='Thuê ngoài')
+        self.assertEqual(typed.status_code, 200, typed.content)
+        self.assertEqual(Contract.objects.get(contract_code='C-21').contract_type, 'Thuê ngoài')  # the manager's class wins
+
+    def test_the_web_form_saves_what_the_person_confirmed_even_an_emptied_box(self):
+        # fields_checked: the form showed the values read from the document; the person kept, changed or emptied them.
+        response = self.create(contract_code='C-23', raw_content=self.DOCUMENT, fields_checked='1',
+                               contract_value='150000000', start_date='2026-01-01')
+        self.assertEqual(response.status_code, 200, response.content)
+        created = Contract.objects.get(contract_code='C-23')
+        self.assertEqual((created.contract_value, created.start_date, created.end_date),
+                         (Decimal('150000000.00'), date(2026, 1, 1), None))  # end emptied: not read back from the text
+        self.assertEqual(created.contract_type, '')
+
+    def test_the_web_form_refuses_an_end_before_the_start(self):
+        response = self.create(contract_code='C-24', raw_content=self.DOCUMENT, fields_checked='1',
+                               start_date='2026-06-30', end_date='2026-01-01')
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Contract.objects.filter(contract_code='C-24').exists())
+
+    def test_a_document_that_states_nothing_leaves_the_fields_unknown(self):
+        self.assertEqual(self.create(contract_code='C-22').status_code, 200)
+        created = Contract.objects.get(contract_code='C-22')
+        self.assertEqual((created.contract_value, created.start_date, created.end_date), (None, None, None))
+
+    def test_a_new_version_brings_its_own_value_and_keeps_what_it_does_not_state(self):
+        self.client.force_login(self.manager)
+        document = '\n'.join(['HỢP ĐỒNG DỊCH VỤ', 'Điều 1. Giá trị hợp đồng', 'Tổng giá trị hợp đồng là 250.000.000 đồng.'])
+        with patch('ai.ai_extract.services.bulk_service.extract_after_upload', return_value=None):
+            response = self.client.post(f'/api/contracts/{self.contract.pk}/versions/', dict(raw_content=document, summarize='false'))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.contract.refresh_from_db()
+        self.assertEqual((self.contract.contract_value, self.contract.start_date), (Decimal('250000000.00'), date(2026, 1, 1)))
+        self.assertEqual(self.contract.contract_type, '')  # the classification is never rewritten by a version
+        row = AuditLog.objects.get(contract=self.contract, action__startswith='Updated contract: đọc từ văn bản')
+        self.assertEqual(json.loads(row.payload), {'contract_value': ['100.00', '250000000.00']})
+
+    def post_version(self, **fields):
+        self.client.force_login(self.manager)
+        document = '\n'.join(['HỢP ĐỒNG DỊCH VỤ', 'Điều 1. Giá trị hợp đồng', 'Tổng giá trị hợp đồng là 250.000.000 đồng.'])
+        with patch('ai.ai_extract.services.bulk_service.extract_after_upload', return_value=None):
+            return self.client.post(f'/api/contracts/{self.contract.pk}/versions/',
+                                    dict(dict(raw_content=document, summarize='false', fields_checked='1'), **fields))
+
+    def test_a_new_version_saves_the_value_and_term_the_manager_confirmed(self):
+        # The form showed 250.000.000 from the new document; the manager kept 200.000.000 and emptied the start date.
+        response = self.post_version(contract_value='200000000', start_date='', end_date='2027-12-31')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.contract.refresh_from_db()
+        self.assertEqual((self.contract.contract_value, self.contract.start_date, self.contract.end_date),
+                         (Decimal('200000000.00'), None, date(2027, 12, 31)))
+        row = AuditLog.objects.get(contract=self.contract, action__startswith='Updated contract: xác nhận khi tải')
+        self.assertEqual(json.loads(row.payload)['contract_value'], ['100.00', '200000000.00'])
+        self.assertFalse(AuditLog.objects.filter(contract=self.contract, action__startswith='Updated contract: đọc từ văn bản').exists())
+
+    def test_a_new_version_with_unchanged_confirmed_values_logs_no_edit(self):
+        c = self.contract
+        response = self.post_version(contract_value=str(c.contract_value), start_date=c.start_date and c.start_date.isoformat() or '',
+                                     end_date=c.end_date and c.end_date.isoformat() or '')
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(AuditLog.objects.filter(contract=c, action__startswith='Updated contract').exists())
+
+    def test_a_new_version_with_an_end_before_the_start_is_refused_and_not_created(self):
+        before = ContractVersion.objects.filter(contract=self.contract).count()
+        response = self.post_version(start_date='2027-01-01', end_date='2026-01-01')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(ContractVersion.objects.filter(contract=self.contract).count(), before)
+
     def test_the_list_reports_the_newest_analysis_of_the_latest_version(self):
         from contract.contracts.models import AIAnalysis
         version = ContractVersion.objects.get(contract=self.contract)

@@ -197,7 +197,7 @@ class SummaryLimitTests(TestCase):
     def test_exporting_another_view_of_an_outdated_summary_does_not_run_the_model(self, post):
         ContractContext.objects.create(version=self.new_version, context_type='raw_text', content='Điều 1. Văn bản mới')
         ContractSummary.objects.create(version=self.new_version, summary='Bản cũ', source_fingerprint='older text')
-        response = self.client.get(f'/api/ai/contracts/{self.contract.pk}/summary/export/?perspective=employee')
+        response = self.client.get(f'/api/ai/contracts/{self.contract.pk}/summary/export/?length=short')
         self.assertEqual(response.status_code, 409)
         post.assert_not_called()
         self.assertEqual(self.client.get(f'/api/ai/contracts/{self.contract.pk}/summary/export/').status_code, 200,

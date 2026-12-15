@@ -21,12 +21,26 @@ REPRESENTATIVE = re.compile(r'(?:Người đại diện|Đại diện)(?:[ \t]+(
 # "Bà Trần Thị Hoa – Chức vụ: Giám đốc", "Ông A, Tổng Giám đốc": the representative is the name, the title follows it.
 TITLE_AFTER_NAME = re.compile(r'\s*(?:[–—-]|,|;|\()\s*(?:chức vụ|chức danh|position|title|tổng giám đốc|phó giám đốc|giám đốc|'
                               r'chủ tịch|trưởng|ceo|director|manager)\b.*$', re.I)
+# A form of address before a name. Comparing two names ignores it ("Ông Võ Thành Trung" is the source's
+# "Ông/Bà Võ Thành Trung"); reading a party's block drops only the template's unfilled "Ông/Bà".
+HONORIFIC = re.compile(r'^\s*(?:Ông\s*/\s*Bà|Bà\s*/\s*Ông|Ông|Bà|Mr\.?|Mrs\.?|Ms\.?)\s+', re.I)
+TEMPLATE_HONORIFIC = re.compile(r'^\s*(?:Ông\s*/\s*Bà|Bà\s*/\s*Ông)\s+', re.I)
 # "Ông/Bà: Đỗ Thị Hương\nChức vụ: Trưởng phòng\nĐại diện cho: " right before the company name; at most 3 lines between.
 REPRESENTING = re.compile(r'(?:Ông/Bà|Ông|Bà)[ \t]*[:：][ \t]*([^\n]{2,60})\n(?:[^\n]*\n){0,3}?[^\n]*\bĐại diện cho[ \t]*[:：]?[ \t]*$',
                           re.I)
 CONTRACT_NO = re.compile(r'(?:Hợp đồng số|HĐ số|Số)[ \t]*[:：][ \t]*([\w][\w/.\-]{2,40})', re.I)
 PARTY = re.compile(r'^[ \t]*((?:BÊN|Bên)[ \t]+(?:[A-ZĐ]\b|[^\n:：]{2,25}?))[ \t]*(?:\([^)\n]*\))?[ \t]*[:：][ \t]*(\S[^\n]{2,150})$', re.M)
 NUMBER = re.compile(r'\d+(?:[.,]\d+)*')
+# "Bên A", "BÊN B": the lettered names of the parties; the letter must be a capital, so "bên đó" is not one.
+PARTY_LETTER = re.compile(r'\b[Bb][Êê][Nn][ \t]+([A-ZĐ])\b')
+
+
+def party_slots(source, most):
+    """How many parties the contract names by letter (Bên A, Bên B, Bên C), between 2 and most; most when it uses
+    other names (Bên bán, Bên mua). The model filled every free slot: a two-party labour contract came back with its
+    two parties written twice (10/12), and those repeats were a sixth of the answer."""
+    letters = set(PARTY_LETTER.findall(source))
+    return len(letters) if 2 <= len(letters) <= most else most
 
 
 def sentences(text):
@@ -130,21 +144,24 @@ def signing_effective_date(source):
 def party_details(source, names):
     """Tax code and representative read from the source block of each party.
 
-    A party's block runs from the first mention of its name to the first mention of the next party
-    (or 800 characters). Values outside the block belong to someone else and are never attributed.
+    A party's block runs from a mention of its name to the next mention of another party (or 800 characters).
+    Values outside the block belong to someone else and are never attributed. The first mention whose block holds a
+    tax code or a representative is used: the name often appears earlier, in the recitals ("Căn cứ Nội quy lao
+    động của Công ty X"), far from the party's own details.
     """
-    positions = {}
-    for name in names:
+    def pattern(name):
         # Any whitespace between the words: OCR and PDF text break names across lines.
-        match = re.search(r'\s+'.join(map(re.escape, name.split())), source, re.I) if name.strip() else None
-        positions[name] = match.start() if match else None
+        return r'\s+'.join(map(re.escape, name.split()))
+
+    mentions = {name: [m.start() for m in re.finditer(pattern(name), source, re.I)] if name.strip() else [] for name in names}
     details = {}
-    for name, start in positions.items():
-        if start is None:
+    for name, starts in mentions.items():
+        if not starts:
             details[name] = None
             continue
-        end = min([p for p in positions.values() if p is not None and p > start] + [start + 800])
-        block = source[start:end]
+        others = [p for other, found in mentions.items() if other != name for p in found]
+        blocks = [(start, source[start:min([p for p in others if p > start] + [start + 800])]) for start in starts]
+        start, block = next(((s, b) for s, b in blocks if TAX_CODE.search(b) or REPRESENTATIVE.search(b)), blocks[0])
         tax = TAX_CODE.search(block)
         rep = REPRESENTATIVE.search(block)
         person = rep and (rep.group(1) or rep.group(2))
@@ -152,7 +169,7 @@ def party_details(source, names):
         if not person and (before := REPRESENTING.search(source[max(0, start - 400):start])):
             person = before.group(1)
         details[name] = dict(tax_code=tax.group(1) if tax else '',
-                             representative=TITLE_AFTER_NAME.sub('', person).strip(' .;,') if person else '')
+                             representative=TEMPLATE_HONORIFIC.sub('', TITLE_AFTER_NAME.sub('', person)).strip(' .;,') if person else '')
     return details
 
 

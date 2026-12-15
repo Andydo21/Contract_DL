@@ -5,7 +5,7 @@
 (() => {
     const AUTO = {
         queued: ['Đang chờ tóm tắt', 'busy'], running: ['Đang tóm tắt…', 'busy'],
-        done: ['Đã tóm tắt', 'ok'], failed: ['Tóm tắt lỗi', 'bad'],
+        done: ['Đã tóm tắt', 'ok'], failed: ['Tóm tắt lỗi', 'bad'], cancelled: ['Đã hủy tóm tắt', ''],
     };
     const KINDS = {pdf: 'PDF', docx: 'DOCX', txt: 'TXT'};
     const POLL_MS = 4000;
@@ -44,28 +44,23 @@
         const known = /summary model request failed|chat\/completions/i.test(message)
             ? 'Model tóm tắt trên Kaggle chưa kết nối được (notebook đang tắt hoặc mất tunnel ngrok). Bật lại rồi bấm thử lại.'
             : /Gemini request failed/i.test(message) ? 'Gemini chưa trả lời được (quá tải hoặc API key hết hạn mức). Hãy thử lại sau hoặc chuyển sang Qwen ở thanh bên.'
-            : /LLM_URL .*is not configured/i.test(message) ? 'Chưa cấu hình model tóm tắt (VLLM_BASE_URL hoặc SUMMARY_LLM_URL trong .env).' : '';
+            : /LLM_URL .*is not configured/i.test(message) ? 'Chưa cấu hình mô hình tóm tắt (VLLM_BASE_URL hoặc SUMMARY_LLM_URL trong .env).' : '';
         if (known) console.warn('ai_summary:', message);
         return known || message.replace(/^ai_summary: /, '');
     }
 
     function optionsBar(onChange) {
-        const perspective = el('select', {class: 'sp-select', title: 'Góc nhìn'},
-            el('option', {value: 'general'}, 'Góc nhìn chung'),
-            el('option', {value: 'employee'}, 'Người lao động'),
-            el('option', {value: 'hr'}, 'HR / quản lý'));
         const length = el('select', {class: 'sp-select', title: 'Độ dài'},
             el('option', {value: 'detailed'}, 'Chi tiết'),
             el('option', {value: 'short'}, 'Ngắn'),
             el('option', {value: 'one_sentence'}, '1 câu'));
         const explain = el('input', {type: 'checkbox'});
-        [perspective, length, explain].forEach(input => input.addEventListener('change', onChange));
+        [length, explain].forEach(input => input.addEventListener('change', onChange));
         return {
-            node: el('div', {class: 'sp-options'}, perspective, length,
+            node: el('div', {class: 'sp-options'}, length,
                      el('label', {class: 'sp-check'}, explain, 'Giải thích thuật ngữ')),
-            value: () => ({perspective: perspective.value, length: length.value, explain_terms: explain.checked}),
+            value: () => ({length: length.value, explain_terms: explain.checked}),
             set: view => {
-                perspective.value = view.perspective;
                 length.value = view.length;
                 explain.checked = view.explain_terms;
             },
@@ -74,7 +69,7 @@
 
     function sourceLine(source, origin) {
         if (!source) return '';
-        if (origin === 'database') return `Nguồn: text trong database · ${source.chars.toLocaleString('vi-VN')} ký tự`;
+        if (origin === 'database') return `Nguồn: văn bản trong cơ sở dữ liệu · ${source.chars.toLocaleString('vi-VN')} ký tự`;
         const parts = [KINDS[source.kind] || source.kind, `${source.chars.toLocaleString('vi-VN')} ký tự`];
         if (source.pages) parts.push(`${source.pages} trang`);
         if (source.ocr_pages && source.ocr_pages.length) parts.push(`OCR ${source.ocr_pages.length} trang scan`);
@@ -105,6 +100,15 @@
             .filter(c => c && c.level === 'low').length;
     }
 
+    // What the person reads instead of the schema's field names (parties.tax_code...).
+    const FIELD_LABELS = {
+        'parties.name': 'Tên bên ký', 'parties.representative': 'Người đại diện', 'parties.tax_code': 'Mã số thuế',
+        contract_type: 'Loại hợp đồng', purpose: 'Đối tượng hợp đồng', value: 'Giá trị hợp đồng', term: 'Thời hạn',
+        effective_date: 'Ngày hiệu lực', job: 'Công việc', salary: 'Lương', working_time: 'Thời giờ làm việc',
+        insurance: 'Bảo hiểm', payment: 'Thanh toán', benefits: 'Phụ cấp và quyền lợi', obligations: 'Nghĩa vụ',
+        penalties: 'Phạt vi phạm / bồi thường', termination: 'Chấm dứt hợp đồng', risks: 'Rủi ro',
+    };
+    const fieldLabel = field => FIELD_LABELS[field] || FIELD_LABELS[String(field).split('.')[0]] || 'Giá trị khác';
     const CHECK = {found: ['✓', 'có'], partial: ['◐', 'thiếu một phần'], missing: ['✗', 'không thấy']};
 
     // Which required contents the document has. Open when something is missing, so the list card's
@@ -139,15 +143,15 @@
         }
         if (data.unverified && data.unverified.length) {
             notes.push(el('details', {class: 'sp-more'},
-                el('summary', {}, `${data.unverified.length} giá trị model đưa ra nhưng không khớp văn bản gốc — đã loại`),
-                el('ul', {}, data.unverified.map(u => el('li', {}, `${u.field}: “${u.text}” — ${u.reason || 'số không có trong nguồn'}`)))));
+                el('summary', {}, `${data.unverified.length} giá trị mô hình đưa ra nhưng không khớp văn bản gốc — đã loại`),
+                el('ul', {}, data.unverified.map(u => el('li', {}, `${fieldLabel(u.field)}: “${u.text}” — ${u.reason || 'số không có trong nguồn'}`)))));
         }
         const low = lowConfidence(data.structured || {});
         if (low) notes.push(el('div', {class: 'sp-note warn'}, `⚠ ${low} giá trị có độ tin cậy thấp, nên đối chiếu lại với văn bản gốc.`));
         return [...keyDates(data.key_dates), ...checklist(data.checklist), ...notes];
     }
 
-    const DEFAULT_VIEW = {perspective: 'general', length: 'detailed', explain_terms: false};
+    const DEFAULT_VIEW = {length: 'detailed', explain_terms: false};
     const IN_PROGRESS = new Set(['queued', 'running']);
     // Lookarounds, not \b: JavaScript does not count Đ as a word character.
     const CITATION = /(?<=\()(Điều \d+[a-zđ]?|Article \d+|Phần mở đầu)(?=\))/g;
@@ -188,6 +192,7 @@
             this.sections = null;
             this.changesFor = null;
             this.against = null;
+            this.serverRun = false;
             this.stopTicker();
             this.options.set(DEFAULT_VIEW);
             this.state = {loading: true};
@@ -207,7 +212,9 @@
             try {
                 const saved = await api(`/api/ai/contracts/${this.contractId}/summary/${this.query()}`);
                 if (seq !== this.seq) return;
-                const same = JSON.stringify(saved) === JSON.stringify(this.state.saved);
+                // The seconds counter changes on every poll and is drawn by the ticker, not by a redraw.
+                const stable = value => JSON.stringify(value, (key, v) => key === 'elapsed' ? undefined : v);
+                const same = stable(saved) === stable(this.state.saved);
                 const previous = this.state.saved;
                 if (previous && previous.updated_at !== saved.updated_at && !this.ownRun) {
                     // Regenerated by the worker: what is on screen is the old text.
@@ -220,6 +227,7 @@
                 // Redrawing on every poll would close an open dropdown and reset scrolling.
                 if (!same || this.state.loading) this.update({saved, loading: false, error: ''});
                 this.loadChanges(saved);
+                this.followServerRun(saved.status);
                 const inProgress = !!(saved.status && IN_PROGRESS.has(saved.status.state));
                 // A stale summary is only worth watching when the worker will redo it on its own.
                 if (inProgress || (saved.stale && saved.auto_refresh)) {
@@ -312,6 +320,7 @@
         async request(view, force, working) {
             const seq = ++this.seq;
             clearTimeout(this.timer);
+            this.serverRun = false;
             this.startTicker();
             this.update({working, error: ''});
             try {
@@ -336,6 +345,26 @@
                 this.update({working: null, error: error.message});
                 if (error.status === 409) this.refresh();
             }
+        }
+
+        // Stops waiting: the server marks the run cancelled and throws the model's answer away when it arrives; a
+        // request of this page still on its way is ignored (seq). The text on screen, if any, stays.
+        async cancel() {
+            this.seq++;
+            this.serverRun = false;
+            clearTimeout(this.timer);
+            this.stopTicker();
+            const onScreen = this.state.result ? this.state.result.view : this.state.saved && this.state.saved.summary ? DEFAULT_VIEW : null;
+            if (onScreen) this.options.set(onScreen);
+            this.update({working: null, cancelling: true, confirming: false, error: ''});
+            try {
+                await api(`/api/ai/contracts/${this.contractId}/summary/cancel/`, {version_id: this.versionId});
+            } catch (error) {
+                this.update({error: `Không hủy được: ${friendly(error.message)}`});
+            }
+            this.polls = 0;
+            this.update({cancelling: false});
+            this.refresh();
         }
 
         // The Word file holds the view on screen (audience, length), not always the stored default.
@@ -365,8 +394,23 @@
             }
         }
 
-        startTicker() {
-            this.started = performance.now();
+        // A run this page did not start (the worker, or this page before a reload): the counter starts from the
+        // seconds the server says it has been running.
+        followServerRun(status) {
+            const running = !!(status && status.state === 'running' && status.elapsed != null);
+            if (this.state.working) return;
+            if (running && !this.serverRun) {
+                this.serverRun = true;
+                this.startTicker(performance.now() - status.elapsed * 1000);
+                this.render();
+            } else if (!running && this.serverRun) {
+                this.serverRun = false;
+                this.stopTicker();
+            }
+        }
+
+        startTicker(started) {
+            this.started = started === undefined ? performance.now() : started;
             clearInterval(this.ticker);
             this.ticker = setInterval(() => {
                 const pill = this.root.querySelector('.sp-pill');
@@ -394,43 +438,47 @@
         }
 
         render() {
-            const {loading, saved, result, working, error, changes, citation, confirming, exporting} = this.state;
+            const {loading, saved, result, working, error, changes, citation, confirming, exporting, cancelling} = this.state;
             const status = saved && saved.status;
             const running = !!(status && status.state === 'running');
             // Only waiting for the worker: the person may still start it now, with the model chosen in the sidebar.
             const queued = !!(status && status.state === 'queued') && !working;
             const text = result ? result.summary : saved && saved.summary;
             const failed = !!(status && status.state === 'failed') && !working;
-            const [label, tone] = working ? [this.progressLabel(), 'busy']
+            const cancelled = !!(status && status.state === 'cancelled') && !working;
+            const inFlight = !!(working || running || queued);
+            const [label, tone] = working || (running && this.serverRun) ? [this.progressLabel(), 'busy']
                 : running || queued ? AUTO[status.state]
                 : loading ? ['Đang tải…', 'busy']
-                : saved && saved.stale ? [saved.auto_refresh ? 'Text đã đổi, chờ cập nhật' : 'Text đã đổi', saved.auto_refresh ? 'busy' : '']
+                : saved && saved.stale ? [saved.auto_refresh ? 'Văn bản đã đổi, chờ cập nhật' : 'Văn bản đã đổi', saved.auto_refresh ? 'busy' : '']
+                : cancelling ? ['Đang hủy…', 'busy']
                 : failed && !text ? AUTO.failed
+                : cancelled && !text ? AUTO.cancelled
                 : text ? ['Đã có tóm tắt', 'ok'] : ['Chưa tóm tắt', ''];
-            const meta = result ? `${result.model_id} · ${result.cached ? 'từ cache' : `${(result.elapsed_ms / 1000).toFixed(1)}s`}`
+            const meta = result ? `${result.model_id} · ${result.cached ? 'từ bộ nhớ đệm' : `${(result.elapsed_ms / 1000).toFixed(1)}s`}`
                 : saved && saved.summary ? `${saved.model_id} · ${new Date(saved.updated_at).toLocaleString('vi-VN')}` : '';
 
             // What the text on screen was made from; before there is one, what a run would use.
             const origin = (text && ((result || saved.result) || {}).origin)
                 || (saved && saved.has_text ? 'database' : saved && saved.file_name ? 'file' : '');
-            const sourceText = origin === 'database' ? 'Tóm tắt từ text hợp đồng trong database. '
+            const sourceText = origin === 'database' ? 'Tóm tắt từ văn bản hợp đồng trong cơ sở dữ liệu. '
                 : origin !== 'file' ? ''
                 : text ? `Tóm tắt từ file ${(saved && saved.file_name) || 'gốc'}. `
-                : `Chưa có text trong database nên đọc trực tiếp từ ${saved.file_name}. `;
+                : `Chưa có văn bản trong cơ sở dữ liệu nên đọc trực tiếp từ ${saved.file_name}. `;
 
             const body = [];
             if (saved && saved.stale && !working) body.push(el('div', {class: 'sp-note warn'}, saved.auto_refresh
-                ? 'Bản dưới đây được tạo từ text cũ. Hệ thống tự tóm tắt lại khi text ổn định và model trên Kaggle đang hoạt động.'
-                : `Bản dưới đây được tạo từ text cũ. ${document.body.dataset.summaryRerun === '1'
-                    ? 'Bấm' : 'Hãy nhờ quản lí bấm'} “Tóm tắt lại” để cập nhật theo text hiện tại.`));
+                ? 'Bản dưới đây được tạo từ văn bản cũ. Hệ thống tự tóm tắt lại khi văn bản ổn định và máy chủ mô hình đang hoạt động.'
+                : `Bản dưới đây được tạo từ văn bản cũ. ${document.body.dataset.summaryRerun === '1'
+                    ? 'Bấm' : 'Hãy nhờ quản lí bấm'} “Tóm tắt lại” để cập nhật theo văn bản hiện tại.`));
             if (loading) body.push(el('p', {class: 'sp-empty'}, 'Đang tải bản tóm tắt…'));
             else if (text) body.push(this.textWithCitations(text));
             else if (running || working) body.push(el('p', {class: 'sp-empty'}, 'Hệ thống đang đọc file và tóm tắt. Trang sẽ tự cập nhật khi xong.'));
             else if (queued) body.push(el('p', {class: 'sp-empty'}, 'Đang chờ đến lượt, chưa bắt đầu tóm tắt. Nếu chờ lâu, có thể máy chủ Qwen chưa bật: chọn Gemini ở thanh bên trái rồi bấm “Tóm tắt ngay”.'));
             else if (saved && !saved.preliminary) body.push(el('p', {class: 'sp-empty'}, saved.has_text || saved.file_name
-                ? 'Chưa có bản tóm tắt cho phiên bản này.' : 'Phiên bản này chưa có text hay file để tóm tắt.'));
+                ? 'Chưa có bản tóm tắt cho phiên bản này.' : 'Phiên bản này chưa có văn bản hay file để tóm tắt.'));
             else if (saved && saved.preliminary && !running && !working) {
-                body.push(el('div', {class: 'sp-note warn'}, 'Bản sơ bộ: các giá trị chép nguyên từ văn bản, chưa qua AI. ' + (saved.auto_retry === false ? 'Hãy bấm thử lại để có bản đầy đủ.' : 'Bản đầy đủ sẽ tự chạy khi model hoạt động lại.')),
+                body.push(el('div', {class: 'sp-note warn'}, 'Bản sơ bộ: các giá trị chép nguyên từ văn bản, chưa qua AI. ' + (saved.auto_retry === false || cancelled ? 'Hãy bấm thử lại để có bản đầy đủ.' : 'Bản đầy đủ sẽ tự chạy khi mô hình hoạt động lại.')),
                           el('pre', {class: 'sp-text'}, saved.preliminary));
             }
             if (citation) {
@@ -440,6 +488,13 @@
                     el('pre', {}, citation.text)));
             }
             if (result || (saved && saved.result)) body.push(...details(result || saved.result));
+            // The contract's saved value or dates differ from what the document states: shown, never corrected.
+            const mismatches = text && saved && !working && !running ? saved.mismatches || [] : [];
+            if (mismatches.length) body.push(el('div', {class: 'sp-note warn sp-mismatch'},
+                el('strong', {}, 'Thông tin lưu trên hợp đồng khác với văn bản:'),
+                el('ul', {}, mismatches.map(m => el('li', {}, `${m.label}: đang lưu ${m.stored}, văn bản ghi ${m.document}`))),
+                el('span', {}, document.body.dataset.summaryRerun === '1'
+                    ? 'Nếu thông tin đang lưu sai, sửa bằng nút “Sửa” ở đầu trang.' : 'Nếu thông tin đang lưu sai, hãy báo quản lý sửa lại.')));
             if (saved && saved.summary && saved.versions && saved.versions.length > 1) body.push(this.changesSection(saved, changes));
             const previous = saved && saved.result && saved.result.previous;
             if (previous && previous.summary) {
@@ -447,10 +502,13 @@
                     el('summary', {}, `Bản tóm tắt trước${previous.updated_at ? ` · ${new Date(previous.updated_at).toLocaleString('vi-VN')}` : ''}`),
                     el('pre', {class: 'sp-text'}, previous.summary)));
             }
+            if (cancelled) body.push(el('div', {class: 'sp-note'}, text
+                ? 'Đã hủy lần tóm tắt lại. Bản đang hiển thị là bản trước đó.'
+                : 'Đã hủy tóm tắt. Bấm “Tóm tắt ngay” khi muốn chạy lại.'));
             const problem = error || (failed ? status.error : '');
             if (problem) body.push(el('div', {class: 'sp-error', role: 'alert'}, friendly(problem)));
 
-            const canRun = !loading && !working && !running && saved && (saved.has_text || saved.file_name);
+            const canRun = !loading && !working && !running && !cancelling && saved && (saved.has_text || saved.file_name);
             // Re-running replaces a summary everyone reads and calls the model again: managers only (the server checks too).
             const canForce = document.body.dataset.summaryRerun === '1';
             const actionLabel = text ? ' Tóm tắt lại' : failed ? ' Thử lại' : ' Tóm tắt ngay';
@@ -479,13 +537,18 @@
                         el('button', {class: 'sp-btn', type: 'button', onclick: () => this.update({confirming: false})}, 'Hủy'))) : null,
                 el('div', {class: 'sp-actions'},
                     el('div', {class: 'sp-buttons'},
+                        // The model call cannot be stopped mid-way, but its answer is discarded and the panel is free again.
+                        inFlight || cancelling ? el('button', {class: 'sp-btn danger sp-cancel', type: 'button', ...(cancelling ? {disabled: ''} : {}),
+                                                              title: 'Dừng chờ kết quả; bản tóm tắt đang có (nếu có) được giữ nguyên',
+                                                              onclick: () => this.cancel()},
+                            el('i', {class: cancelling ? 'fa-solid fa-circle-notch fa-spin' : 'fa-solid fa-xmark'}), cancelling ? ' Đang hủy…' : ' Hủy tóm tắt') : null,
                         (confirming && canRun) || (text && !canForce) ? null : el('button', {class: 'sp-btn primary sp-run', type: 'button', ...(canRun ? {} : {disabled: ''}),
                                       onclick: () => text ? this.update({confirming: true}) : this.request(this.options.value(), false, 'run')},
                             el('i', {class: text ? 'fa-solid fa-rotate' : 'fa-solid fa-play'}), actionLabel),
                         text ? el('button', {class: 'sp-btn', type: 'button', onclick: event => this.copy(text, event.currentTarget)},
                             el('i', {class: 'fa-regular fa-copy'}), ' Sao chép') : null,
                         saved && saved.summary ? el('button', {class: 'sp-btn', type: 'button', ...(exporting || working ? {disabled: ''} : {}),
-                                                              title: result ? 'Tải bản đang xem (đúng góc nhìn và độ dài đã chọn)' : 'Tải bản tóm tắt kèm ngày quan trọng và nội dung còn thiếu',
+                                                              title: result ? 'Tải bản đang xem (đúng độ dài đã chọn)' : 'Tải bản tóm tắt kèm ngày quan trọng và nội dung còn thiếu',
                                                               onclick: () => this.exportWord()},
                             el('i', {class: exporting ? 'fa-solid fa-circle-notch fa-spin' : 'fa-regular fa-file-word'}), exporting ? ' Đang tạo file…' : ' Tải Word') : null),
                     // Summary Lab is for admins (the page marks them on <body>).
@@ -499,7 +562,7 @@
             if (focused && this.root.contains(focused) && !focused.disabled) focused.focus();
             // The buttons are drawn anew each time: keep the keyboard on the step the person is in.
             else if (focused && confirming) this.root.querySelector('.sp-confirm-yes')?.focus();
-            else if (focused && focused.classList.contains('sp-btn')) this.root.querySelector('.sp-run:not(:disabled)')?.focus();
+            else if (focused && focused.classList.contains('sp-btn')) (this.root.querySelector('.sp-run:not(:disabled)') || this.root.querySelector('.sp-cancel:not(:disabled)'))?.focus();
         }
     }
 
@@ -548,9 +611,10 @@
     }
 
     // Values the document states about itself, for the person to check before saving. Never calls the model.
-    async function suggest(file) {
+    async function suggest(file, text) {
         const form = new FormData();
-        form.append('file', file);
+        if (file) form.append('file', file);
+        else form.append('text', text);
         return (await api('/api/ai/summary-lab/read/', form)).suggest;
     }
 
@@ -562,8 +626,8 @@
 
     // Chips on each contract card: summary state, missing clauses, approaching end date.
     function decorateCards(data) {
-        const STATES = {queued: ['Đang chờ tóm tắt', 'busy'], running: ['Đang tóm tắt', 'busy'], stale: ['Text đã đổi', 'busy'],
-                        failed: ['Tóm tắt lỗi', 'bad'], done: ['Đã tóm tắt', 'ok']};
+        const STATES = {queued: ['Đang chờ tóm tắt', 'busy'], running: ['Đang tóm tắt', 'busy'], stale: ['Văn bản đã đổi', 'busy'],
+                        failed: ['Tóm tắt lỗi', 'bad'], cancelled: ['Đã hủy tóm tắt', ''], done: ['Đã tóm tắt', 'ok']};
         document.querySelectorAll('.contract-card').forEach(card => {
             card.querySelector('.card-summary')?.remove();
             const item = data.contracts[card.dataset.id];

@@ -53,6 +53,11 @@ def api_summarize_contract(request, contract_id):
     return summary_service.summarize(request.user, contract_id, body(request))
 
 
+@extraction_api("POST")
+def api_cancel_summary(request, contract_id):
+    return summary_service.cancel(request.user, contract_id, body(request))
+
+
 @extraction_api("GET")
 def api_get_summary(request, contract_id):
     return summary_service.summary(request.user, contract_id, request.GET.get("version_id"))
@@ -146,7 +151,7 @@ def api_summary_export(request, contract_id):
 
 @extraction_api("POST")
 def api_summary_lab_read(request):
-    return summary_service.summary_lab_read(request.user, request.FILES.get("file"))
+    return summary_service.summary_lab_read(request.user, request.FILES.get("file"), request.POST.get("text"))
 
 
 @extraction_api("POST")

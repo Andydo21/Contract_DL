@@ -140,7 +140,8 @@ class SummaryLabTests(TestCase):
         self.assertTrue(post.call_args.args[0].endswith('/api/v1/summarize-file'))
         self.assertEqual(self.sent_file(post), ('hd.docx', b'PK docx bytes'))
         form = post.call_args.kwargs['data']
-        self.assertEqual((form['force'], form['perspective'], form['explain_terms']), ('true', 'general', 'false'))
+        self.assertEqual((form['force'], form['length'], form['explain_terms']), ('true', 'detailed', 'false'))
+        self.assertNotIn('perspective', form)
         self.assertEqual(json.loads(form['contract_metadata'])['contract_code'], 'HD-001')
         saved = ContractSummary.objects.get(version=self.new_version)
         self.assertEqual((saved.summary, saved.model_id), (SUMMARY['summary'], 'test-model'))
@@ -175,7 +176,8 @@ class SummaryLabTests(TestCase):
             response = self.client.post(f'/api/contracts/{self.contract.pk}/versions/',
                                         {'file': upload, 'change_summary': 'v3', 'summarize': 'false'})
         self.assertEqual(response.status_code, 200)
-        post.assert_not_called()
+        # Only the rule-based read of value and term (no model) happens at upload; no summary run starts.
+        self.assertEqual([c.args[0] for c in post.call_args_list if c.args], ['http://summary.test/api/v1/read'])
         self.assertIsNone(summary_service.get_status(response.json()['version_id']))
 
     @patch(POST)
@@ -187,13 +189,13 @@ class SummaryLabTests(TestCase):
         post.assert_not_called()
 
     @patch(POST)
-    def test_viewing_another_perspective_does_not_touch_the_run_status(self, post):
+    def test_viewing_another_length_does_not_touch_the_run_status(self, post):
         post.return_value = reply({'detail': 'summary model request failed'}, status=502)
         self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
         ContractSummary.objects.create(version=self.new_version, summary='Stored')
         summary_service.set_status(self.new_version.pk, 'done')
         response = self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/',
-                                    json.dumps({'perspective': 'hr'}), content_type='application/json')
+                                    json.dumps({'length': 'short'}), content_type='application/json')
         self.assertEqual(response.status_code, 502)
         self.assertEqual(summary_service.get_status(self.new_version.pk)['state'], 'done')
 
@@ -207,6 +209,62 @@ class SummaryLabTests(TestCase):
         response = self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', '{}', content_type='application/json')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(summary_service.get_status(self.new_version.pk)['state'], 'done')
+
+    def cancel(self):
+        return self.client.post(f'/api/ai/contracts/{self.contract.pk}/summary/cancel/',
+                                json.dumps({'version_id': self.new_version.pk}), content_type='application/json')
+
+    @patch(POST)
+    def test_a_run_cancelled_while_the_model_works_saves_nothing(self, post):
+        # The cancel arrives from another request while the model is still answering this one.
+        post.side_effect = lambda url, **kwargs: self.assertTrue(self.cancel().json()['cancelled']) or reply(SUMMARY)
+        self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
+        response = self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', '{}', content_type='application/json')
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(ContractSummary.objects.exclude(summary='').filter(version=self.new_version).exists())
+        status = self.client.get(f'/api/ai/contracts/{self.contract.pk}/summary/').json()['status']
+        self.assertEqual(status['state'], 'cancelled')
+        # Nothing holds the version any more: the next run goes ahead.
+        post.side_effect = None
+        post.return_value = reply(SUMMARY)
+        response = self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', '{}', content_type='application/json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(summary_service.get_status(self.new_version.pk)['state'], 'done')
+
+    @patch(POST)
+    def test_a_model_failure_after_the_cancel_stays_cancelled(self, post):
+        def fail(url, **kwargs):
+            self.cancel()
+            return reply({'detail': 'summary model request failed'}, status=502)
+        post.side_effect = fail
+        self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
+        self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', '{}', content_type='application/json')
+        self.assertEqual(summary_service.get_status(self.new_version.pk)['state'], 'cancelled')
+
+    @patch(POST)
+    def test_cancelling_with_nothing_in_progress_changes_nothing(self, post):
+        ContractSummary.objects.create(version=self.new_version, summary='Có', run_status='done')
+        data = self.cancel().json()
+        self.assertFalse(data['cancelled'])
+        self.assertEqual(data['status']['state'], 'done')
+
+    @patch(POST)
+    def test_the_worker_leaves_a_cancelled_queued_run_until_the_text_changes(self, post):
+        post.return_value = reply(SUMMARY)
+        self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
+        with override_settings(AI_SUMMARY_WORKER=True):
+            summary_service.schedule_auto_summary(self.new_version, True)
+        self.assertTrue(self.cancel().json()['cancelled'])
+        with patch('ai.ai_extract.services.summary_service.model_info', return_value=INFO), \
+                override_settings(AI_SUMMARY_AUTO=True):
+            self.assertEqual(summary_service.retry_failed_runs(), 0)
+            # Even a worker that listed it before the cancel leaves it be.
+            self.assertFalse(summary_service._worker_run(self.new_version.pk))
+        post.assert_not_called()
+
+    def test_another_companys_run_cannot_be_cancelled(self):
+        response = self.client.post(f'/api/ai/contracts/{self.foreign.pk}/summary/cancel/', '{}', content_type='application/json')
+        self.assertEqual(response.status_code, 404)
 
     def test_row_holding_only_a_run_state_is_not_presented_as_a_summary(self):
         summary_service.set_status(self.new_version.pk, 'queued')
@@ -516,22 +574,22 @@ class SummaryLabTests(TestCase):
 
     @patch(POST)
     def test_only_the_default_rendering_is_stored(self, post):
-        post.return_value = reply(dict(SUMMARY, summary='Góc nhìn người lao động'))
+        post.return_value = reply(dict(SUMMARY, summary='Bản ngắn'))
         self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
         ContractSummary.objects.create(version=self.new_version, summary='Bản chung')
         response = self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/',
-                                    json.dumps({'perspective': 'employee'}), content_type='application/json')
+                                    json.dumps({'length': 'short'}), content_type='application/json')
         self.assertFalse(response.json()['saved'])
         self.assertEqual(ContractSummary.objects.get(version=self.new_version).summary, 'Bản chung')
 
     @patch(POST)
     def test_forced_rerun_in_another_view_also_refreshes_the_stored_default(self, post):
-        post.side_effect = lambda url, files, data, **kw: reply(dict(SUMMARY, summary=f"view {data['perspective']}"))
+        post.side_effect = lambda url, files, data, **kw: reply(dict(SUMMARY, summary=f"view {data['length']}"))
         self.add_file(self.new_version, 'hd.txt', b'Dieu 1')
         response = self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/',
-                                    json.dumps({'perspective': 'hr', 'force': True}), content_type='application/json')
-        self.assertEqual(response.json()['summary'], 'view hr')
-        self.assertEqual(ContractSummary.objects.get(version=self.new_version).summary, 'view general')
+                                    json.dumps({'length': 'short', 'force': True}), content_type='application/json')
+        self.assertEqual(response.json()['summary'], 'view short')
+        self.assertEqual(ContractSummary.objects.get(version=self.new_version).summary, 'view detailed')
         self.assertEqual([c.kwargs['data']['force'] for c in post.call_args_list], ['true', 'false'])
 
     def test_summary_endpoint_reports_state_when_nothing_is_stored_yet(self):
@@ -584,7 +642,7 @@ class SummaryLabTests(TestCase):
         post.return_value = reply(SUMMARY)
         self.add_text(self.new_version, 'Lương 15.000.000')
         ContractSummary.objects.create(version=self.new_version, summary='Cũ', source_fingerprint='old', run_status='done')
-        self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', json.dumps({'perspective': 'hr'}),
+        self.client.post(f'/api/ai/contracts/{self.contract.pk}/summarize/', json.dumps({'length': 'short'}),
                          content_type='application/json')
         saved = ContractSummary.objects.get(version=self.new_version)
         self.assertEqual(saved.summary, SUMMARY['summary'])  # the stored default view was refreshed too
@@ -662,12 +720,12 @@ class SummaryLabTests(TestCase):
         self.assertIn('Tiền lương: không thấy', stored)
         self.assertNotIn('Công việc: không thấy', stored)
 
-        post.return_value = reply(dict(SUMMARY, summary='Bản cho người lao động', **details))
-        response = self.client.get(url + '?perspective=employee&length=short')
+        post.return_value = reply(dict(SUMMARY, summary='Bản ngắn gọn', **details))
+        response = self.client.get(url + '?length=short')
         shown = [p.text for p in docx.Document(io.BytesIO(response.content)).paragraphs]
-        self.assertEqual(post.call_args.kwargs['data']['perspective'], 'employee')
-        self.assertIn('Bản cho người lao động', shown)
-        self.assertTrue(any('góc nhìn người lao động, bản ngắn' in line for line in shown))
+        self.assertEqual(post.call_args.kwargs['data']['length'], 'short')
+        self.assertIn('Bản ngắn gọn', shown)
+        self.assertTrue(any('bản ngắn' in line for line in shown))
         self.assertEqual(ContractSummary.objects.get(version=self.new_version).summary, 'Bản chung')
 
     @patch(POST)
@@ -706,11 +764,12 @@ class SummaryLabTests(TestCase):
         self.client.post('/api/ai/summary-lab/text/', json.dumps({'text': 'x', 'perspective': 'employee', 'length': 'short',
                                                                    'explain_terms': True}), content_type='application/json')
         sent = post.call_args.kwargs['json']
-        self.assertEqual((sent['perspective'], sent['length'], sent['explain_terms']), ('employee', 'short', True))
+        self.assertEqual((sent['length'], sent['explain_terms']), ('short', True))
+        self.assertNotIn('perspective', sent)  # no longer an option: an old client's value is dropped
         self.client.post('/api/ai/summary-lab/text/', json.dumps({'text': 'x', 'perspective': 'boss', 'length': 'novel'}),
                          content_type='application/json')
         sent = post.call_args.kwargs['json']
-        self.assertEqual((sent['perspective'], sent['length'], sent['explain_terms']), ('general', 'detailed', False))
+        self.assertEqual((sent['length'], sent['explain_terms']), ('detailed', False))
 
     @patch(POST)
     def test_compare_sends_both_versions_files(self, post):
@@ -767,10 +826,10 @@ class InProcessSummaryTests(TestCase):
         with patch.object(pipeline, 'read_document', return_value=document) as read, \
                 patch.object(pipeline, 'summarize', return_value=dict(summary='S', when=timezone.now().date())) as summarize:
             data = summary_service.call_summary('/api/v1/summarize-file', files={'file': ('hd.txt', b'x')},
-                                                form={'perspective': 'hr', 'length': 'short', 'explain_terms': 'true',
+                                                form={'length': 'short', 'explain_terms': 'true',
                                                       'force': 'false', 'contract_metadata': '{"title": "HĐ"}'})
         read.assert_called_once_with(b'x', 'hd.txt')
-        summarize.assert_called_once_with(document['text'], {'title': 'HĐ'}, False, None, 'hr', 'short', True)
+        summarize.assert_called_once_with(document['text'], {'title': 'HĐ'}, False, None, 'short', True)
         self.assertEqual((data['summary'], data['source']), ('S', dict(kind='txt', pages=1)))
         self.assertIsInstance(data['when'], str)  # stored as JSON, as the HTTP answer was
 

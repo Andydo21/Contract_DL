@@ -3,6 +3,7 @@
 __all__ = [
     "api_summarize_contract",
     "api_get_summary",
+    "api_cancel_summary",
     "api_extract_entities",
     "api_extract_from_text",
     "api_get_entities",

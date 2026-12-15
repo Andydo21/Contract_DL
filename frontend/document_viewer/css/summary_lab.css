@@ -11,9 +11,9 @@
 label{display:block;color:var(--muted);font-size:13px;margin-bottom:8px}
 select,textarea{width:100%;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:11px 13px;font:14px Inter,sans-serif}
 textarea{resize:vertical;line-height:1.5}
-button{background:var(--panel-2);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:10px 16px;font:600 13px Inter,sans-serif;cursor:pointer}
+button{background:var(--panel-2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:0 14px;height:36px;font:600 13px Inter,sans-serif;cursor:pointer}
 button:hover:not(:disabled){border-color:var(--violet)}
-button.primary{background:linear-gradient(135deg,var(--violet),#6d4ae0);border-color:transparent;color:#ffffff}
+button.primary{background:#2563eb;border-color:#2563eb;color:#ffffff}
 button:disabled{opacity:.45;cursor:not-allowed}
 .picker{display:grid;grid-template-columns:1fr auto;gap:0 12px;align-items:end;margin-bottom:22px}
 .picker label{grid-column:1/-1}

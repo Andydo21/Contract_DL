@@ -33,6 +33,13 @@ class SummaryBusy(ExtractionError):
     """A run for this version is already in progress."""
 
 
+class SummaryCancelled(SummaryBusy):
+    """The person cancelled the run while the model was working: its answer is thrown away."""
+
+
+CANCELLED_MESSAGE = "Đã hủy tóm tắt theo yêu cầu."
+
+
 def _summary_answer(path, payload, files, form):
     """What ai_summary answers for one of its routes, computed in this process (ai.ai_summary is a Django app)."""
     from ai.ai_summary.schemas import CompareRequest, RenderOptions, SummarizeRequest
@@ -50,11 +57,10 @@ def _summary_answer(path, payload, files, form):
 
     def options():
         chosen = RenderOptions(
-            perspective=form.get("perspective", "general"),
             length=form.get("length", "detailed"),
             explain_terms=flag(form.get("explain_terms", False)),
         )
-        return chosen.perspective, chosen.length, chosen.explain_terms
+        return chosen.length, chosen.explain_terms
 
     if path == "/health":
         connected = llm.is_connected()
@@ -69,12 +75,12 @@ def _summary_answer(path, payload, files, form):
     if path == "/api/v1/summarize":
         p = SummarizeRequest(**payload)
         return pipeline.summarize(
-            p.text, p.contract_metadata, p.force, p.model, p.perspective, p.length, p.explain_terms
+            p.text, p.contract_metadata, p.force, p.model, p.length, p.explain_terms
         )
     if path == "/api/v1/compare":
         p = CompareRequest(**payload)
         return pipeline.compare(
-            p.old_text, p.new_text, p.force, p.model, p.perspective, p.length, p.explain_terms
+            p.old_text, p.new_text, p.force, p.model, p.length, p.explain_terms
         )
     if path == "/api/v1/prepare":
         return pipeline.prepare(SummarizeRequest(**payload).text)
@@ -147,16 +153,15 @@ def flag(value):
 
 
 def render_options(data):
-    """Audience, length and glossary options accepted by ai_summary; anything else falls back to defaults."""
-    perspective, length = data.get("perspective", "general"), data.get("length", "detailed")
+    """Length and glossary options accepted by ai_summary; anything else falls back to defaults."""
+    length = data.get("length", "detailed")
     return dict(
-        perspective=perspective if perspective in ("general", "employee", "hr") else "general",
         length=length if length in ("one_sentence", "short", "detailed") else "detailed",
         explain_terms=flag(data.get("explain_terms", False)),
     )
 
 
-DEFAULT_OPTIONS = dict(perspective="general", length="detailed", explain_terms=False)
+DEFAULT_OPTIONS = dict(length="detailed", explain_terms=False)
 
 
 def form_fields(options, force=False, metadata=None):
@@ -280,6 +285,10 @@ class SummarizeService:
             version.id, run_lease(), source["fingerprint"]
         ):
             raise SummaryBusy("Phiên bản này đang được tóm tắt, vui lòng đợi kết quả.", 409)
+        # The claim's time identifies this run: a cancel, or a later run, changes it.
+        self.started_at = (
+            (ContractSummaryRepository.run_status(version.id) or {}).get("run_status_at") if tracked else None
+        )
         # Another view of the stored summary comes from the analysis of the model that wrote it.
         provider = (
             ai_provider.current()
@@ -292,6 +301,9 @@ class SummarizeService:
             data, stored = self._run(
                 version, source, force, options, metadata, tracked, default_view
             )
+        if tracked and not self._live(version.id):
+            logger.info("[summarize] run for version %s was cancelled; its result is discarded", version.id)
+            raise SummaryCancelled("Đã hủy tóm tắt.", 409)
         saved = stored is not None
         if saved:
             obj = ContractSummaryRepository.create_or_update(
@@ -347,16 +359,20 @@ class SummarizeService:
         except (
             RuntimeError
         ) as error:  # the model or the service is down, not a problem with this file
-            if tracked:
+            if tracked and self._live(version.id):
                 ContractSummaryRepository.set_fallback(
                     version.id, self._preliminary(files), ai_provider.current()
                 )
                 set_status(version.id, "failed", str(error))
             raise
         except Exception as error:
-            if tracked:
+            if tracked and self._live(version.id):
                 set_status(version.id, "failed", str(error))
             raise
+
+    def _live(self, version_id):
+        started_at = getattr(self, "started_at", None)
+        return started_at is None or ContractSummaryRepository.still_running(version_id, started_at)
 
     @staticmethod
     def _preliminary(files):
@@ -409,7 +425,11 @@ def _status_of(row):
             "state": "failed",
             "error": "Lần tóm tắt trước bị gián đoạn (dịch vụ đã khởi động lại). Hãy bấm thử lại.",
         }
-    return {"state": state, "error": row["run_error"]}
+    status = {"state": state, "error": row["run_error"]}
+    if state == "running" and row["run_status_at"]:
+        # The panel counts on from here, also after a reload or for a run the worker started.
+        status["elapsed"] = max(0, int((timezone.now() - row["run_status_at"]).total_seconds()))
+    return status
 
 
 def schedule_auto_summary(version, requested=None):
@@ -456,9 +476,31 @@ def _auto_summary(version_id):
         _auto_summary_now(version_id)
 
 
+def _source_fingerprint(version_id):
+    """What a new run of the version would read: its text, or the file when there is no text yet."""
+    return (
+        ContractSummaryRepository.text_fingerprints([version_id]).get(version_id)
+        or ContractSummaryRepository.file_fingerprints([version_id]).get(version_id)
+        or ""
+    )
+
+
+def _cancelled(version_id):
+    """Cancelled for the source it would read now: a background run that listed it before the cancel leaves it be.
+    Once the text changes, the worker summarizes it again."""
+    row = ContractSummaryRepository.summary_row(version_id)
+    return bool(
+        row
+        and row.run_status == "cancelled"
+        and row.attempted_fingerprint in ("", _source_fingerprint(version_id))
+    )
+
+
 def _auto_summary_now(version_id):
     _recycle_connection()
     try:
+        if _cancelled(version_id):
+            return
         version = ContractSummaryRepository.version_by_id(version_id)
         with ai_provider.using(ContractSummaryRepository.stored_result(version_id).get("provider")):
             SummarizeService().summarize_version(version)
@@ -507,6 +549,8 @@ class SettleTracker:
 def _worker_run(version_id):
     _recycle_connection()
     try:
+        if _cancelled(version_id):
+            return False
         with ai_provider.using(ContractSummaryRepository.stored_result(version_id).get("provider")):
             SummarizeService().summarize_version(
                 ContractSummaryRepository.version_by_id(version_id), refresh=True
@@ -552,6 +596,15 @@ def summarize(user, contract_id, data):
     )
 
 
+def cancel(user, contract_id, data):
+    """Stop waiting for a queued or running summary of a version. The model call itself cannot be interrupted: it
+    finishes in the background and its answer is thrown away (summarize_version checks before saving)."""
+    _, version = select_version(user, contract_id, data.get("version_id"))
+    cancelled = ContractSummaryRepository.cancel_run(version.id, CANCELLED_MESSAGE, _source_fingerprint(version.id))
+    logger.info("[summarize] cancel of version %s by user %s: %s", version.id, user.pk, cancelled)
+    return {"version_id": version.id, "cancelled": cancelled, "status": get_status(version.id)}
+
+
 def summary(user, contract_id, version_id=None):
     """The stored summary of a version (None when there is none yet) and the state of its automatic run."""
     contract, version = select_version(user, contract_id, version_id)
@@ -565,6 +618,9 @@ def summary(user, contract_id, version_id=None):
         dict(id=v.id, number=v.version_number)
         for v in ContractSummaryRepository.versions_of(contract)
     ]
+    stale = bool(
+        obj and ContractSummaryRepository.is_stale(obj.source_fingerprint, fingerprint, file_fingerprint)
+    )
     return dict(
         id=obj.id if obj else None,
         contract_id=contract.id,
@@ -575,12 +631,7 @@ def summary(user, contract_id, version_id=None):
         preliminary=stored.get("preliminary", "") if not obj else "",
         has_previous=any(v["number"] < version.version_number for v in versions),
         versions=versions,
-        stale=bool(
-            obj
-            and ContractSummaryRepository.is_stale(
-                obj.source_fingerprint, fingerprint, file_fingerprint
-            )
-        ),
+        stale=stale,
         # Whether the worker finishes a failed run by itself (a Gemini one waits for the person).
         auto_retry=stored.get("retry", True),
         # Whether the worker brings a stale summary up to date by itself, or the person has to re-run it.
@@ -592,7 +643,35 @@ def summary(user, contract_id, version_id=None):
         file_name=ContractSummaryRepository.display_name(record),
         has_text=bool(fingerprint)
         and not ContractSummaryRepository.extraction_unfinished(version.id),
+        # What the contract stores and what its document says, side by side when they differ.
+        mismatches=stored_vs_document(contract, version, stored, versions) if obj and not stale else [],
     )
+
+
+def stored_vs_document(contract, version, result, versions):
+    """Value and dates saved on the contract that differ from what the summary read in the document.
+
+    Only for the latest version: the contract's fields describe that one. Neither side is wrong by itself (a
+    manager may know the price changed), so this is shown, never corrected. A side that is empty is not a
+    difference: the document may not state it, or nobody typed it.
+    """
+    from ai.ai_summary.services.text_service import amount_in
+
+    if versions and version.version_number != max(v["number"] for v in versions):
+        return []
+    out = []
+    stored_value = contract.contract_value
+    read_value = amount_in((result.get("structured") or {}).get("value") or "")
+    if stored_value is not None and read_value and int(stored_value) != int(read_value):
+        out.append(dict(field="contract_value", label="Giá trị (đ)",
+                        stored=f"{int(stored_value):,}".replace(",", "."), document=f"{int(read_value):,}".replace(",", ".")))
+    dates = {d.get("kind"): d for d in result.get("key_dates") or [] if d.get("date")}
+    for field, kind, label in (("start_date", "start", "Ngày bắt đầu"), ("end_date", "end", "Ngày kết thúc")):
+        saved, read = getattr(contract, field), dates.get(kind)
+        if saved and read and saved.isoformat() != read["date"]:
+            out.append(dict(field=field, label=label, stored=saved.strftime("%d/%m/%Y"),
+                            document=_display_date(read["date"]) + (" (tính từ thời hạn)" if read.get("computed") else "")))
+    return out
 
 
 def changes_from_previous(user, contract_id, version_id=None, against_id=None):
@@ -638,6 +717,8 @@ def summary_overview(user):
         result = row.get("result") or {}
         fingerprint = fingerprints.get(version_id)
         state = _row_state(row)
+        if state == "cancelled" and row.get("summary"):
+            state = "done"  # a cancelled re-run leaves the earlier summary in place
         if (
             state in (None, "done")
             and row.get("summary")
@@ -710,12 +791,12 @@ def metadata_suggestions(user, contract_id, version_id=None):
     are saved on the contract. Read by rules, never by the model."""
     _, version = select_version(user, contract_id, version_id)
     source = version_file(version)
-    return dict(
-        suggest=call_summary("/api/v1/read", files={"file": (source["name"], source["data"])}).get(
-            "suggest"
-        )
-        or {}
-    )
+    return dict(suggest=read_suggestions(source["name"], source["data"]))
+
+
+def read_suggestions(name, data):
+    """The metadata a document states about itself, read by rules from its bytes (no model call)."""
+    return call_summary("/api/v1/read", files={"file": (name, data)}).get("suggest") or {}
 
 
 def clause_sections(user, contract_id, version_id=None):
@@ -724,7 +805,6 @@ def clause_sections(user, contract_id, version_id=None):
     return call_summary("/api/v1/sections", files={"file": (source["name"], source["data"])})
 
 
-PERSPECTIVES = dict(general="", employee="góc nhìn người lao động", hr="góc nhìn HR / quản lý")
 LENGTHS = dict(detailed="", short="bản ngắn", one_sentence="bản một câu")
 CHECKLIST_STATUS = dict(partial="thiếu một phần", missing="không thấy")
 
@@ -749,7 +829,6 @@ def export_docx(user, contract_id, version_id=None, options=None):
         filter(
             None,
             (
-                PERSPECTIVES[options["perspective"]],
                 LENGTHS[options["length"]],
                 "có giải thích thuật ngữ" if options["explain_terms"] else "",
             ),
@@ -806,10 +885,15 @@ def summary_lab_page(user):
     )
 
 
-def summary_lab_read(user, upload):
-    """What the document says about itself, to prefill the upload form; nothing is saved and the model is not called."""
-    if upload is None:
+def summary_lab_read(user, upload, text=None):
+    """What the document (a file, or pasted text) says about itself, to prefill the upload form; nothing is saved
+    and the model is not called."""
+    if upload is None and not (text or "").strip():
         raise ExtractionError("Field 'file' is required.")
+    if upload is None:
+        guard(user, texts=[text], model_call=False)
+        data = call_summary("/api/v1/read", files={"file": ("contract.txt", text.encode("utf-8"))})
+        return dict(suggest=data["suggest"], source=data["source"])
     guard(user, uploads=[upload], model_call=False)
     data = call_summary("/api/v1/read", files={"file": (upload.name, upload.read())})
     return dict(suggest=data["suggest"], source=data["source"])

@@ -19,6 +19,10 @@ def setUpModule():
     patcher = patch('ai.ai_summary.services.llm_service.requests.get', side_effect=requests.ConnectionError)
     patcher.start()
     unittest.addModuleCleanup(patcher.stop)
+    # One call per chunk, as these tests count calls; FieldGroupTests covers the calls split by field group.
+    split = patch.dict('os.environ', SUMMARY_SPLIT='0')
+    split.start()
+    unittest.addModuleCleanup(split.stop)
 
 
 CONTRACT = """CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
@@ -76,6 +80,17 @@ class TextToolTests(unittest.TestCase):
         self.assertEqual(details['Trần Thị B'], dict(tax_code='', representative=''))
         self.assertIsNone(details['Không có trong nguồn'])
 
+    def test_party_details_skip_a_mention_in_the_recitals(self):
+        # The labour contract template names the employer in "Căn cứ ..." long before its own block, and leaves
+        # "Ông/Bà" unfilled before the representative's name.
+        source = ('Căn cứ Nội quy lao động của CÔNG TY CP ĐÔNG NAM LONG đang có hiệu lực;\n' + 'Căn cứ khác.\n' * 60 +
+                  'BÊN A – NGƯỜI SỬ DỤNG LAO ĐỘNG\nTên đơn vị: CÔNG TY CP ĐÔNG NAM LONG\n'
+                  'Mã số doanh nghiệp/mã số thuế: 0401789012\nNgười đại diện: Ông/Bà Võ Thành Trung; Chức vụ: Giám đốc\n'
+                  'BÊN B – NGƯỜI LAO ĐỘNG\nHọ và tên: Đặng Quốc Bảo\n')
+        details = party_details(source, ['CÔNG TY CP ĐÔNG NAM LONG', 'Đặng Quốc Bảo'])
+        self.assertEqual(details['CÔNG TY CP ĐÔNG NAM LONG'], dict(tax_code='0401789012', representative='Võ Thành Trung'))
+        self.assertEqual(details['Đặng Quốc Bảo'], dict(tax_code='', representative=''))
+
     @patch('ai.ai_summary.services.llm_service.chat_json')
     def test_signing_date_is_replaced_by_stated_effective_date(self, chat):
         text = CONTRACT.replace('Hợp đồng có hiệu lực từ ngày 15/03/2024 đến hết 12 tháng kể từ ngày ký.',
@@ -130,6 +145,14 @@ class TextToolTests(unittest.TestCase):
         self.assertIn('S6', kept)
         self.assertLessEqual(len(chunks), 2)
 
+
+    def test_two_contracts_sharing_a_clause_do_not_share_its_answer(self):
+        # The model sees the whole contract's values next to the clause and may copy one of them into its answer.
+        clause = [dict(id='S5', label='Điều 5', text='Điều 5. Quyền và nghĩa vụ của người lao động.')]
+        one = extract_facts('Mã số thuế: 0401789012. Lương 28.000.000 đồng.')
+        other = extract_facts('Mã số thuế: 0312457896. Lương 45.000.000 đồng.')
+        self.assertNotEqual(services._chunk_key(clause, one), services._chunk_key(clause, other))
+        self.assertEqual(services._chunk_key(clause, one), services._chunk_key(clause, dict(one)))
 
     def test_a_clause_longer_than_a_chunk_is_sent_whole_in_parts(self):
         body = ' '.join(f'Bên B thực hiện hạng mục số {n}.' for n in range(1, 60))
@@ -490,6 +513,37 @@ class ServerChoiceTests(unittest.TestCase):
                 with self.assertRaises(llm.LLMError):
                     llm.chat_json('s', 'u', {}, 10)
             self.assertEqual(sent.call_count, 1)
+
+    def test_an_answer_cut_off_at_max_tokens_is_not_retried(self):
+        """At temperature 0 the same request writes the same looping answer again."""
+        reply = unittest.mock.Mock(status_code=200)
+        reply.raise_for_status.return_value = None
+        reply.json.return_value = {'choices': [{'finish_reason': 'length', 'message': {'content': '{"term": "x x x'}}]}
+        with patch.dict(os.environ, self.ENV, clear=True):
+            with self.serving(own=['Qwen/Qwen3-8B-AWQ']), \
+                    patch('ai.ai_summary.services.llm_service.requests.post', return_value=reply) as sent:
+                with self.assertRaisesRegex(llm.LLMError, 'max_tokens'):
+                    llm.chat_json('s', 'u', {}, 10)
+            self.assertEqual(sent.call_count, 1)
+
+    def test_an_answer_that_ends_in_a_run_of_whitespace_is_closed_and_used(self):
+        """10/12: the model wrote only whitespace until max_tokens once its last value was done."""
+        content = '{\n  "term": "12 tháng",\n  "parties": [\n    {"name": "Công ty \\"Bình Minh\\""}' + '\n    ' * 60
+        reply = unittest.mock.Mock(status_code=200)
+        reply.raise_for_status.return_value = None
+        reply.json.return_value = {'choices': [{'finish_reason': 'length', 'message': {'content': content}}]}
+        with patch.dict(os.environ, self.ENV, clear=True):
+            with self.serving(own=['Qwen/Qwen3-8B-AWQ']), \
+                    patch('ai.ai_summary.services.llm_service.requests.post', return_value=reply) as sent, \
+                    self.assertLogs('ai.ai_summary.services.llm_service', 'WARNING'):
+                data = llm.chat_json('s', 'u', {}, 10)
+        self.assertEqual((data['term'], data['parties'], sent.call_count), ('12 tháng', [{'name': 'Công ty "Bình Minh"'}], 1))
+
+    def test_only_an_answer_cut_in_whitespace_between_values_is_closed(self):
+        self.assertIsNone(llm.close_json('{"term": "12 tháng, kể từ'))  # cut in the middle of a value
+        self.assertIsNone(llm.close_json('{"term": "12 tháng' + ' ' * 40))  # the spaces are inside the value
+        self.assertIsNone(llm.close_json('{"term":' + ' ' * 40))  # a key without its value
+        self.assertEqual(llm.close_json('{"term": "12 tháng",' + '\n' * 40), {'term': '12 tháng'})
 
     def test_a_failed_request_does_not_put_the_server_url_in_the_error(self):
         """The error is stored with the run and shown to every user; the ngrok address stays in the log."""

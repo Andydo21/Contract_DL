@@ -16,12 +16,12 @@ document.addEventListener('DOMContentLoaded', () => {
         listEl.innerHTML = `
             <div class="loading-placeholder">
                 <i class="fa-solid fa-circle-notch fa-spin"></i>
-                <p>Loading analysis history...</p>
+                <p>Đang tải lịch sử phân tích...</p>
             </div>
         `;
         try {
             const res = await fetch('/api/analyses/');
-            if (!res.ok) throw new Error('Failed to fetch analyses');
+            if (!res.ok) throw new Error('Không tải được danh sách phân tích');
             allAnalyses = await res.json();
             renderStats(allAnalyses);
             applyFilters();
@@ -30,8 +30,8 @@ document.addEventListener('DOMContentLoaded', () => {
             listEl.innerHTML = `
                 <div class="empty-state">
                     <i class="fa-solid fa-triangle-exclamation" style="color: var(--risk-high);"></i>
-                    <h3>Failed to load history</h3>
-                    <p style="font-size: 13px;">Could not connect to the API. Please try again.</p>
+                    <h3>Không tải được lịch sử</h3>
+                    <p style="font-size: 13px;">Không kết nối được máy chủ. Hãy thử lại.</p>
                 </div>
             `;
         }
@@ -68,7 +68,7 @@ document.addEventListener('DOMContentLoaded', () => {
         });
 
         renderList(filtered);
-        resultCountEl.textContent = `${filtered.length} result${filtered.length !== 1 ? 's' : ''}`;
+        resultCountEl.textContent = `${filtered.length} kết quả`;
     }
 
     function renderList(data) {
@@ -76,8 +76,8 @@ document.addEventListener('DOMContentLoaded', () => {
             listEl.innerHTML = `
                 <div class="empty-state">
                     <i class="fa-solid fa-magnifying-glass"></i>
-                    <h3>No analyses found</h3>
-                    <p style="font-size: 13px; max-width: 280px;">Try adjusting your search or filter criteria.</p>
+                    <h3>Không có kết quả phân tích</h3>
+                    <p style="font-size: 13px; max-width: 280px;">Hãy đổi từ khóa hoặc bộ lọc.</p>
                 </div>
             `;
             return;
@@ -104,10 +104,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 const extra = a.findings_count - a.findings_preview.length;
                 if (extra > 0) {
-                    findingsHTML += `<span class="finding-tag finding-more">+${extra} more</span>`;
+                    findingsHTML += `<span class="finding-tag finding-more">+${extra} khác</span>`;
                 }
             } else {
-                findingsHTML = `<span class="finding-tag finding-low" style="font-style: italic;">No findings detected</span>`;
+                findingsHTML = `<span class="finding-tag finding-low" style="font-style: italic;">Không phát hiện rủi ro</span>`;
             }
 
             return `
@@ -118,7 +118,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <div class="card-meta">
                             <span class="meta-pill"><i class="fa-solid fa-barcode"></i>${a.contract_code}</span>
                             <span class="meta-pill"><i class="fa-solid fa-microchip"></i>${escapeHtml(a.model_name)}</span>
-                            <span class="meta-pill"><i class="fa-solid fa-flag"></i>${a.findings_count} finding${a.findings_count !== 1 ? 's' : ''}</span>
+                            <span class="meta-pill"><i class="fa-solid fa-flag"></i>${a.findings_count} rủi ro</span>
                         </div>
                         <div class="findings-row">${findingsHTML}</div>
                     </div>
@@ -126,7 +126,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <span class="card-timestamp"><i class="fa-regular fa-clock"></i> ${a.created_at}</span>
                         <span class="status-badge ${statusClass}">${a.contract_status}</span>
                         <a href="/contracts/${a.contract_id}/" class="btn-view">
-                            <i class="fa-solid fa-arrow-up-right-from-square"></i> View Contract
+                            <i class="fa-solid fa-arrow-up-right-from-square"></i> Xem hợp đồng
                         </a>
                     </div>
                 </div>

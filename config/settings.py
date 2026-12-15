@@ -196,7 +196,8 @@ AI_SUMMARY_MAX_UPLOAD_MB = int(os.environ.get("AI_SUMMARY_MAX_UPLOAD_MB", "25"))
 AI_SUMMARY_MAX_TEXT_CHARS = int(os.environ.get("AI_SUMMARY_MAX_TEXT_CHARS", "500000"))
 
 # Largest single contract file accepted on upload (photos joined into a PDF have their own per-page limit).
-CONTRACT_UPLOAD_MAX_MB = int(os.environ.get("CONTRACT_UPLOAD_MAX_MB", "50"))
+# Capped at the summary reader's SUMMARY_MAX_FILE_MB (25) in page_images_service.max_document_bytes.
+CONTRACT_UPLOAD_MAX_MB = int(os.environ.get("CONTRACT_UPLOAD_MAX_MB", "25"))
 
 VLLM_BASE_URL = os.environ.get("VLLM_BASE_URL", "")
 VLLM_API_KEY = os.environ.get("VLLM_API_KEY", "")

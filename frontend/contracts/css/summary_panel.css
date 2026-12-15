@@ -62,8 +62,7 @@
     font-size: 14px;
     line-height: 1.7;
     color: var(--text-main, #1e232c);
-    max-height: 520px;
-    overflow-y: auto;
+    /* No scrollbar of its own: the page or panel around it scrolls, one scrollbar per screen. */
 }
 .summary-panel .sp-empty { margin: 0; font-size: 13.5px; color: var(--text-muted, #444e62); }
 .summary-panel .sp-note { font-size: 12.5px; color: var(--text-muted, #444e62); margin-top: 6px; }
@@ -97,7 +96,7 @@
 .summary-panel .sp-btn.primary { background: linear-gradient(135deg, #2563eb, #6d28d9); border: none; }
 .summary-panel .sp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .summary-panel .sp-link { font-size: 12.5px; color: #05359d; text-decoration: none; }
-.summary-panel.sp-quick { margin: 0 0 16px; max-height: 360px; overflow-y: auto; }
+.summary-panel.sp-quick { margin: 0 0 16px; }  /* inside the upload dialog, which scrolls */
 
 /* Upload modal: "summarize right away" choice next to the file input */
 .summary-choice {
@@ -151,8 +150,6 @@
     font-family: inherit;
     font-size: 13px;
     line-height: 1.6;
-    max-height: 260px;
-    overflow-y: auto;
 }
 .summary-panel .sp-changes { margin-top: 10px; font-size: 13px; }
 .summary-panel .sp-changes summary { cursor: pointer; color: #05359d; font-weight: 600; }
@@ -169,6 +166,20 @@
 }
 .summary-panel .sp-date.soon { background: rgba(251, 191, 36, 0.12); color: #a65602; }
 .summary-panel .sp-date-label, .summary-panel .sp-date small { color: var(--text-muted, #444e62); font-size: 11.5px; }
+/* Value and term read from an uploaded document, shown for the person to confirm (new contract, new version) */
+.upload-terms { border: 1px solid var(--border-color, #e2e8f0); border-radius: 10px; padding: 12px 14px 4px; margin: 0 0 16px; }
+.upload-terms legend { padding: 0 6px; margin: 0; }
+.upload-source { display: block; margin-top: 4px; font-size: 11.5px; line-height: 1.4; color: var(--text-muted, #64748b); }
+.upload-source.missing { color: #b45309; }
+.upload-terms .form-group { margin-bottom: 12px; }
+.upload-terms .form-row { display: flex; gap: 12px; }
+.upload-terms .form-row > .form-group { flex: 1; }
+.upload-terms input.form-control { width: 100%; box-sizing: border-box; }
+#upload-version-modal .upload-terms { margin: 16px 0 0; }
+#upload-version-modal .upload-auto-note { margin: 0 0 10px; font-size: 12px; line-height: 1.45; color: var(--text-muted, #64748b); }
+#upload-version-modal .upload-terms .form-label { display: block; margin-bottom: 6px; font-weight: 500; font-size: 13px; }
+#upload-version-modal .upload-terms input.form-control { padding: 8px 10px; border: 1px solid rgba(15, 23, 42, 0.14); border-radius: 8px; font-size: 13px; background: #fff; color: #171a21; }
+.summary-panel .sp-mismatch ul { margin: 4px 0; padding-left: 18px; }
 .summary-file-hint { margin: -8px 0 16px; font-size: 12.5px; color: #05359d; }
 
 .summary-panel .sp-changes-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: #05359d; }

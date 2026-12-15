@@ -133,11 +133,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     // The review section is drawn by the page, not by the data refresh: reload to show it.
                     reloadWithToast("Đã gửi nhận xét.", "success");
                 } else {
-                    alert("Error submitting review: " + (data.error || "Unknown error"));
+                    alert("Không gửi được yêu cầu duyệt: " + (data.error || "lỗi không rõ"));
                 }
             } catch (err) {
                 console.error(err);
-                alert("Failed to submit review request.");
+                alert("Không gửi được yêu cầu duyệt.");
             }
         });
     }
@@ -217,10 +217,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const panelTabBtns = document.querySelectorAll('.panel-tab-btn');
             panelTabBtns.forEach(b => {
                 b.classList.remove('active');
-                b.style.color = 'var(--text-muted)';
                 if (b.dataset.target === 'analysis-tab') {
                     b.classList.add('active');
-                    b.style.color = '#171a21';
                 }
             });
             const panes = document.querySelectorAll('.tab-content-wrapper > .tab-pane');
@@ -404,7 +402,7 @@ document.addEventListener('DOMContentLoaded', () => {
         btnPushWorkflow.addEventListener('click', async () => {
             const contractId = btnPushWorkflow.dataset.contractId;
             btnPushWorkflow.disabled = true;
-            btnPushWorkflow.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Pushing...';
+            btnPushWorkflow.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang gửi...';
 
             try {
                 const res = await fetch(`/api/contracts/${contractId}/workflow/`, {
@@ -421,13 +419,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     setTimeout(() => window.location.reload(), 1800);
                 } else {
                     btnPushWorkflow.disabled = false;
-                    btnPushWorkflow.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Push to Workflow';
+                    btnPushWorkflow.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Gửi vào quy trình';
                     const msg = data.error || 'Không thể đẩy lên workflow.';
                     showToast(msg.includes('already active') ? 'Workflow đã tồn tại cho contract này.' : msg, 'warning');
                 }
             } catch (err) {
                 btnPushWorkflow.disabled = false;
-                btnPushWorkflow.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Push to Workflow';
+                btnPushWorkflow.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Gửi vào quy trình';
                 console.error(err);
                 showToast('Lỗi kết nối: Không thể kết nối tới workflow service.', 'error');
             }
@@ -444,7 +442,7 @@ document.addEventListener('DOMContentLoaded', () => {
             
             const contractId = btnRepushWorkflow.dataset.contractId;
             btnRepushWorkflow.disabled = true;
-            btnRepushWorkflow.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Resetting...';
+            btnRepushWorkflow.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Đang đặt lại...';
 
             try {
                 const res = await fetch(`/api/contracts/${contractId}/workflow/`, {
@@ -461,12 +459,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     setTimeout(() => window.location.reload(), 1800);
                 } else {
                     btnRepushWorkflow.disabled = false;
-                    btnRepushWorkflow.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i> Re-push to Workflow';
+                    btnRepushWorkflow.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i> Gửi lại vào quy trình';
                     showToast(data.error || 'Không thể tạo lại workflow.', 'warning');
                 }
             } catch (err) {
                 btnRepushWorkflow.disabled = false;
-                btnRepushWorkflow.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i> Re-push to Workflow';
+                btnRepushWorkflow.innerHTML = '<i class="fa-solid fa-arrows-rotate"></i> Gửi lại vào quy trình';
                 console.error(err);
                 showToast('Lỗi kết nối: Không thể kết nối tới workflow service.', 'error');
             }
@@ -528,7 +526,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (!signed && wf.status === 'REJECTED') return '';
                     if (!signed && !st.can_sign)
                         return '<span style="margin-left:auto;font-size:11.5px;color:var(--text-muted);">Chờ các bước trước</span>';
-                    return `<a href="/contract-ledger/?version_id=${wf.version_id}&step_id=${st.id}" style="margin-left:auto;font-size:12.5px;font-weight:600;color:#fff;background:${signed ? '#047857' : '#1d4ed8'};padding:7px 14px;border-radius:8px;text-decoration:none;white-space:nowrap;"><i class="fa-solid ${signed ? 'fa-shield-halved' : 'fa-signature'}"></i> ${signed ? 'Kiểm chứng' : st.requires_signature ? 'Ký hợp đồng' : 'Ký duyệt'}</a>`;
+                    return `<a href="/contract-ledger/?version_id=${wf.version_id}&step_id=${st.id}" class="cg-btn cg-btn-sm ${signed ? 'cg-btn-success' : 'cg-btn-primary'}" style="margin-left:auto;"><i class="fa-solid ${signed ? 'fa-shield-halved' : 'fa-signature'}"></i> ${signed ? 'Kiểm chứng' : st.requires_signature ? 'Ký hợp đồng' : 'Ký duyệt'}</a>`;
                 };
                 workflowContainer.innerHTML = `
                     <div style="margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
@@ -536,9 +534,9 @@ document.addEventListener('DOMContentLoaded', () => {
                             <span style="font-size:12px;font-weight:600;background:${statusColor[wf.status]||'#2563eb'}22;color:${statusColor[wf.status]||'#2563eb'};padding:4px 10px;border-radius: 12px;">${wf.status}</span>
                             <span style="font-size:12px;color:var(--text-muted);">${escapeHtml(wf.workflow_name)}</span>
                         </div>
-                        <a href="/contract-ledger/?version_id=${wf.version_id}" style="margin-left:auto;font-size:11.5px;color:#047857;text-decoration:none;font-weight:600;background:rgba(16,185,129,0.12);padding:4px 10px;border-radius:6px;border:1px solid rgba(16,185,129,0.35);white-space:nowrap;"><i class="fa-solid fa-shield-halved"></i> Kiểm chứng</a>
-                        <a href="/board/${wf.workflow_id}/" target="_blank" style="font-size:11.5px;color:#05359d;text-decoration:none;font-weight:600;background:rgba(37, 99, 235, 0.12);padding:4px 10px;border-radius:6px;border:1px solid rgba(37, 99, 235, 0.25);display:inline-flex;align-items:center;gap:4px;" title="Open standalone Workflow Detail page">
-                            <i class="fa-solid fa-route"></i> Workflow Detail <i class="fa-solid fa-up-right-from-square" style="font-size:10px;"></i>
+                        <a href="/contract-ledger/?version_id=${wf.version_id}" class="cg-btn cg-btn-sm" style="margin-left:auto;"><i class="fa-solid fa-shield-halved"></i> Kiểm chứng</a>
+                        <a href="/board/${wf.workflow_id}/" target="_blank" class="cg-btn cg-btn-sm" title="Mở trang chi tiết quy trình">
+                            <i class="fa-solid fa-route"></i> Chi tiết quy trình <i class="fa-solid fa-up-right-from-square" style="font-size:10px;"></i>
                         </a>
                     </div>
                     <div style="display:flex;flex-direction:column;gap:8px;">
@@ -576,6 +574,67 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 5. Upload new version modal logic
+    // Value and term: the boxes start with what the contract stores; the new document's values replace them once read,
+    // each with the sentence it was read from, and the person confirms before saving (the server stores what is sent).
+    const versionTerms = (() => {
+        const form = document.getElementById('upload-version-form');
+        const meta = document.getElementById('contract-meta');
+        const FIELDS = ['contract_value', 'start_date', 'end_date'];
+        if (!form || !meta || !form.elements.contract_value) return {reset() {}, read() {}};
+        let saved = {};
+        const note = name => form.querySelector(`.upload-source[data-for="${name}"]`);
+        const shown = (name, value) => !value ? '' : name === 'contract_value'
+            ? Number(value).toLocaleString('vi-VN') : value.split('-').reverse().join('/');  // the label says (đ)
+        let token = 0, timer = null;
+        function reset() {
+            token++;
+            saved = {contract_value: meta.dataset.value ? String(Number(meta.dataset.value)) : '',
+                     start_date: meta.dataset.start || '', end_date: meta.dataset.end || ''};
+            FIELDS.forEach(name => {
+                const input = form.elements[name];
+                input.value = saved[name];
+                input.dataset.auto = saved[name];
+                note(name).hidden = true;
+                note(name).textContent = '';
+            });
+        }
+        async function read() {
+            const textTab = form.querySelector('.tab-pane.active')?.id === 'text-tab';
+            let files = [];
+            try { files = versionPages ? versionPages.files() : []; } catch (error) { return; }  // not set up yet
+            const file = !textTab && files.length === 1 ? files[0] : null;
+            const text = textTab ? (form.raw_content.value || '').trim() : '';
+            if (file ? SummaryPanel.fileProblem(file) : text.length < 40) return;
+            const mine = ++token;
+            try {
+                const found = await SummaryPanel.suggest(file, text);
+                if (mine !== token) return;
+                const sources = found.sources || {};
+                FIELDS.forEach(name => {
+                    const input = form.elements[name];
+                    const value = found[name] === null || found[name] === undefined ? '' : String(found[name]);
+                    const own = input.value && input.value !== input.dataset.auto;  // typed by the person: theirs
+                    const box = note(name);
+                    if (value) {
+                        if (!own) { input.value = value; input.dataset.auto = value; }
+                        box.textContent = Number(value) === Number(saved[name]) || value === saved[name] ? 'Khớp với văn bản mới.'
+                            : saved[name] ? `Văn bản mới ghi: ${shown(name, value)} (đang lưu: ${shown(name, saved[name])}). Đọc từ: “${sources[name] || ''}”`
+                            : `Văn bản mới ghi: ${shown(name, value)} (hợp đồng chưa có). Đọc từ: “${sources[name] || ''}”`;
+                    } else {
+                        if (!own) { input.value = saved[name]; input.dataset.auto = saved[name]; }
+                        box.textContent = 'Văn bản mới không ghi; đang giữ thông tin lưu trên hợp đồng.';
+                    }
+                    box.classList.toggle('missing', !value);
+                    box.hidden = false;
+                });
+            } catch (error) {
+                console.warn('version prefill:', error.message);  // the boxes keep the saved values
+            }
+        }
+        form.raw_content?.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(read, 800); });
+        return {reset, read};
+    })();
+
     const btnUploadNew = document.getElementById('btn-upload-new-version');
     const uploadModal = document.getElementById('upload-version-modal');
     const btnCloseModal = document.getElementById('modal-close-btn');
@@ -584,6 +643,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (btnUploadNew && uploadModal) {
         // Open Modal
         btnUploadNew.addEventListener('click', () => {
+            versionTerms.reset();
             uploadModal.classList.add('active');
         });
         
@@ -616,10 +676,8 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', () => {
             tabBtns.forEach(b => {
                 b.classList.remove('active');
-                b.style.color = 'var(--text-muted)';
             });
             btn.classList.add('active');
-            btn.style.color = '#171a21';
             
             const targetTab = btn.dataset.tab;
             const uploadModal = document.getElementById('upload-version-modal');
@@ -647,7 +705,8 @@ document.addEventListener('DOMContentLoaded', () => {
         selectedFileName.style.display = files.length ? 'block' : 'none';
         selectedFileName.innerHTML = !files.length ? '' : files.length > 1
             ? `<i class="fa-solid fa-images"></i> ${files.length} ảnh sẽ được ghép thành một văn bản theo thứ tự bên dưới`
-            : `<i class="fa-solid fa-file-circle-check"></i> Selected: ${files[0].name}`;
+            : `<i class="fa-solid fa-file-circle-check"></i> Đã chọn: ${files[0].name}`;
+        versionTerms.read();
     };
     const versionPages = fileInput && window.PageImages
         ? window.PageImages.attach(fileInput, document.getElementById('version-page-image-list'), showSelection) : null;
@@ -727,7 +786,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (scannerLoader) {
                 scannerLoader.classList.add('active');
                 const scannerText = scannerLoader.querySelector('.scanner-text');
-                if (scannerText) scannerText.innerHTML = "UPLOADING & SCANNING NEW VERSION...";
+                if (scannerText) scannerText.innerHTML = "ĐANG TẢI LÊN VÀ QUÉT PHIÊN BẢN MỚI...";
             }
             
             try {
@@ -745,7 +804,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             window.refreshContractDetailViaAjax(contractId, data.version_id);
                         }
                     } else {
-                        const errorMsg = data.error || "Unknown error";
+                        const errorMsg = data.error || "Lỗi không rõ";
                         const isModelError = errorMsg.includes("503") || errorMsg.includes("communication failed") || errorMsg.includes("not loaded");
                         if (isModelError) {
                             showToast("Phiên bản mới đã được tải lên, nhưng hệ thống chưa kết nối được với mô hình AI để phân tích ngay.", "warning");
@@ -771,10 +830,8 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', () => {
             panelTabBtns.forEach(b => {
                 b.classList.remove('active');
-                b.style.color = 'var(--text-muted)';
             });
             btn.classList.add('active');
-            btn.style.color = '#171a21';
             
             const targetTab = btn.dataset.target;
             const panes = document.querySelectorAll('.tab-content-wrapper > .tab-pane');
@@ -920,6 +977,56 @@ window.showToast = function(message, type = 'error') {
     setTimeout(dismiss, 8000);
 };
 
+// The page shows one view at a time: the original document or the analysis and actions. The choice is kept
+// in the address (#van-ban / #phan-tich) so a reload or a shared link opens the same view.
+const DetailMode = (function () {
+    const grid = document.querySelector('.detail-grid.single');
+    const buttons = [...document.querySelectorAll('.detail-mode')];
+    const hint = document.getElementById('mode-document-hint');
+    const HASH = {document: '#van-ban', analysis: '#phan-tich'};
+    let pendingClause = null;  // a clause opened in the analysis view, shown once the document view is opened
+
+    function set(mode, {focus = false} = {}) {
+        if (!grid) return;
+        grid.dataset.mode = mode;
+        const tools = document.getElementById('doc-tools');
+        if (tools) tools.hidden = mode !== 'document';
+        buttons.forEach(button => {
+            const on = button.dataset.mode === mode;
+            button.setAttribute('aria-selected', on);
+            button.tabIndex = on ? 0 : -1;
+            if (on && focus) button.focus();
+        });
+        if (location.hash !== HASH[mode]) history.replaceState(null, '', HASH[mode]);
+        if (mode === 'document' && pendingClause) {
+            const item = pendingClause;
+            pendingClause = null;
+            hint.hidden = true;
+            showClauseInDocument(item);
+        }
+    }
+
+    buttons.forEach(button => {
+        button.addEventListener('click', () => set(button.dataset.mode));
+        button.addEventListener('keydown', event => {  // arrow keys move between the two tabs
+            if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+            event.preventDefault();
+            set(button.dataset.mode === 'document' ? 'analysis' : 'document', {focus: true});
+        });
+    });
+    set(location.hash === HASH.document ? 'document' : 'analysis');
+
+    return {
+        isDocument: () => !grid || grid.dataset.mode === 'document',
+        remember(item) {
+            pendingClause = item;
+            const title = item.querySelector('.clause-item-header > span');
+            hint.textContent = title ? title.textContent.trim().slice(0, 30) : 'điều khoản đang mở';
+            hint.hidden = false;
+        },
+    };
+})();
+
 // The document pane goes to the part of the page a clause was extracted from.
 async function showClauseInDocument(item) {
     const found = await window.DocumentViewer.show(JSON.parse(item.dataset.regions || '[]'), item.querySelector('.clause-text').textContent);
@@ -939,7 +1046,9 @@ window.toggleClause = function(header) {
     if (!open) return;
     setOpen(item, true);
     header.scrollIntoView({block: 'nearest'});
-    showClauseInDocument(item);
+    // The document is its own view: the clause is marked there when the person opens it.
+    if (DetailMode.isDocument()) showClauseInDocument(item);
+    else DetailMode.remember(item);
 };
 
 // A link opens the clause it points to, as clicking that clause would.
@@ -983,7 +1092,9 @@ window.toggleFinding = function(header) {
     const item = header.parentElement, open = !item.classList.contains('active');
     setOpen(item, open);
     const clause = open && item.dataset.clauseId && document.querySelector(`.clause-item-container[data-clause-id="${item.dataset.clauseId}"]`);
-    if (clause) showClauseInDocument(clause);
+    if (!clause) return;
+    if (DetailMode.isDocument()) showClauseInDocument(clause);
+    else DetailMode.remember(clause);
 };
 
 function filterClauses() {
@@ -1013,7 +1124,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
         if (versionSelect && contract.versions) {
             versionSelect.innerHTML = contract.versions.map(v => `
                 <option value="${v.id}" ${v.id == contract.active_version_id ? 'selected' : ''}>
-                    v${v.version_number} - ${(v.change_summary || '').substring(0, 20)} (${v.overall_score ? Math.round(v.overall_score) + '%' : 'Pending'})
+                    v${v.version_number} · ${escapeHtml(v.created_label || '')} · ${v.overall_score ? 'rủi ro ' + Math.round(v.overall_score) + '%' : 'chưa phân tích'}
                 </option>
             `).join('');
         }
@@ -1022,7 +1133,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
         const statusBadges = document.querySelectorAll('.status-badge');
         statusBadges.forEach(badge => {
             badge.className = `status-badge status-${(contract.status || '').toLowerCase()}`;
-            badge.textContent = contract.status;
+            badge.textContent = statusLabel(contract.status);
         });
 
         // 3. Update Document raw content
@@ -1030,31 +1141,22 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
         if (docPre) docPre.textContent = contract.raw_content || '';
         window.DocumentViewer.load(contract.id, contract.active_version_id || '');
 
-        // 4. Update Active Version Info Card
-        const activeVersionInfo = document.querySelector('.active-version-info-card');
-        if (activeVersionInfo) {
-            activeVersionInfo.innerHTML = `
-                <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <span style="font-family: 'Inter', sans-serif; font-weight: 700; color: #171a21; font-size: 14px; display: flex; align-items: center; gap: 6px;">
-                        <i class="fa-solid fa-code-branch" style="color: var(--accent-primary);"></i> Viewing Version ${contract.active_version_number || 1}
-                    </span>
-                    <span style="font-size: 11.5px; color: var(--text-muted);">
-                        Status: ${contract.status}
-                    </span>
-                </div>
-                ${contract.active_version_change_summary ? `
-                <div style="font-size: 12.5px; color: var(--text-secondary); line-height: 1.4; border-top: 1px solid rgba(15, 23, 42, 0.09); margin-top: 8px; padding-top: 8px;">
-                    <strong style="color: var(--accent-primary);">Change Log:</strong> ${escapeHtml(contract.active_version_change_summary)}
-                </div>` : ''}
-            `;
-        }
-
         // 5. Update Metadata cards (Code, Type, Value)
         const metaVals = document.querySelectorAll('.meta-val');
         if (metaVals.length >= 3) {
             metaVals[0].textContent = contract.contract_code || 'N/A';
             metaVals[1].textContent = contract.contract_type || 'Chưa nhập';
             metaVals[2].textContent = ContractActions.money(contract.contract_value);
+        }
+        // A new version may have changed value and term: the Sửa dialog and the next version form read them from here.
+        const metaBox = document.getElementById('contract-meta');
+        if (metaBox && 'contract_value' in contract) {
+            metaBox.dataset.value = contract.contract_value === null || contract.contract_value === undefined ? '' : String(contract.contract_value);
+            metaBox.dataset.start = contract.start_date || '';
+            metaBox.dataset.end = contract.end_date || '';
+            metaBox.dataset.type = contract.contract_type || '';
+            const period = document.getElementById('meta-period');
+            if (period) period.textContent = ContractActions.period(contract.start_date, contract.end_date) || 'Chưa nhập';
         }
 
         // 6. Update Gauge & Risk Score
@@ -1101,17 +1203,17 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                                 <div class="block-text" style="font-weight: 500; color: #171a21;">${escapeHtml(f.clause_title || 'Toàn bộ hợp đồng')}</div>
                             </div>
                             <div class="finding-block">
-                                <div class="block-label">Risk Explanation</div>
+                                <div class="block-label">Giải thích rủi ro</div>
                                 <div class="block-text">${escapeHtml(f.explanation)}</div>
                             </div>
                             ${f.disadvantaged_party ? `
                             <div class="finding-block" style="margin-top: 8px;">
-                                <div class="block-label" style="color: #8d0c0c;"><i class="fa-solid fa-triangle-exclamation"></i> Bên gặp bất lợi / Disadvantaged Party</div>
+                                <div class="block-label" style="color: #8d0c0c;"><i class="fa-solid fa-triangle-exclamation"></i> Bên gặp bất lợi</div>
                                 <div class="block-text" style="font-weight: 600; color: #9f0808;">${escapeHtml(f.disadvantaged_party)}</div>
                             </div>` : ''}
                             ${f.recommendation ? `
                             <div class="rec-box">
-                                <div class="block-label" style="color: var(--risk-low);"><i class="fa-solid fa-lightbulb"></i> AI Recommendation</div>
+                                <div class="block-label" style="color: var(--risk-low);"><i class="fa-solid fa-lightbulb"></i> Khuyến nghị của AI</div>
                                 <div class="block-text">${escapeHtml(f.recommendation)}</div>
                             </div>` : ''}
                         </div>
@@ -1134,7 +1236,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                         <div class="clause-item-header" style="padding: 12px 16px; cursor: pointer; display: flex; justify-content: space-between; align-items: center;" onclick="toggleClause(this)">
                             <span style="font-family: 'Inter', sans-serif; font-weight: 600; font-size: 14px; color: #171a21;">${escapeHtml(cl.title)}</span>
                             <div style="display: flex; align-items: center; gap: 8px;">
-                                <span style="font-size: 11px; background: rgba(37, 99, 235, 0.15); color: #083492; padding: 2px 8px; border-radius: 12px;">${cl.entities ? cl.entities.length : 0} entities</span>
+                                <span style="font-size: 11px; background: rgba(37, 99, 235, 0.15); color: #083492; padding: 2px 8px; border-radius: 12px;">${cl.entities ? cl.entities.length : 0} thực thể</span>
                                 <i class="fa-solid fa-chevron-down" style="color: var(--text-muted); font-size: 12px; transition: transform 0.2s;"></i>
                             </div>
                         </div>
@@ -1151,7 +1253,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                                             <span class="entity-type-badge entity-type-${escapeHtml((ee.entity_type || '').toLowerCase())}">${escapeHtml(ENTITY_LABELS[ee.entity_type] || ee.entity_type)}</span>
                                             <span style="font-size: 12.5px; color: #171a21; font-weight: 500;">${ee.role ? `<span style="font-weight: 400; color: var(--text-muted);">${escapeHtml(ee.role)}:</span> ` : ''}${escapeHtml(ee.entity_value)}</span>
                                         </div>
-                                        <span style="font-size: 11px; color: var(--text-muted);">Conf: ${ee.confidence_score ? Number(ee.confidence_score).toFixed(2) : '1.00'}</span>
+                                        <span style="font-size: 11px; color: var(--text-muted);">Độ tin cậy: ${ee.confidence_score ? Number(ee.confidence_score).toFixed(2) : '1.00'}</span>
                                     </div>
                                     `).join('')}
                                 </div>
@@ -1161,7 +1263,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                     </div>
                 `).join('');
             } else {
-                clausesList.innerHTML = '<p style="color: var(--text-muted); font-style: italic; text-align: center; padding: 20px 0;">No clauses extracted yet.</p>';
+                clausesList.innerHTML = '<p style="color: var(--text-muted); font-style: italic; text-align: center; padding: 20px 0;">Chưa trích xuất được điều khoản nào.</p>';
             }
             filterClauses();
             const reopened = openId && clausesList.querySelector(`.clause-item-container[data-clause-id="${openId}"]`);
@@ -1207,7 +1309,7 @@ document.addEventListener('DOMContentLoaded', () => {
             '<input class="form-control" name="tax_code" placeholder="Mã số thuế" aria-label="Mã số thuế">' +
             '<input class="form-control" name="email" placeholder="Email" aria-label="Email">' +
             '<input class="form-control" name="phone" placeholder="Điện thoại" aria-label="Điện thoại">' +
-            '<button type="button" class="btn btn-secondary party-remove" aria-label="Xóa bên" style="padding: 0;">×</button>';
+            '<button type="button" class="btn btn-secondary party-remove" aria-label="Xóa bên">×</button>';
         const taken = [...rows.querySelectorAll('select[name=party_type]')].map(s => s.value);
         row.querySelector('select').value = !taken.includes('Bên A') ? 'Bên A' : !taken.includes('Bên B') ? 'Bên B' : 'Bên khác';
         rows.appendChild(row);
@@ -1240,11 +1342,13 @@ document.addEventListener('DOMContentLoaded', () => {
 document.addEventListener('DOMContentLoaded', () => {
     const meta = document.getElementById('contract-meta');
     if (!meta || !window.ContractActions) return;
-    const contract = {
+    // Read when a dialog opens: a new version uploaded on this page may have changed value and term since.
+    const current = () => ({
         id: Number(meta.dataset.id), contract_code: meta.dataset.code, title: meta.dataset.title, contract_type: meta.dataset.type,
         start_date: meta.dataset.start || null, end_date: meta.dataset.end || null,
         contract_value: meta.dataset.value === '' ? null : Number(meta.dataset.value),
-    };
+    });
+    const contract = current();
     // Dates and the amount the way people here write them.
     document.getElementById('meta-value').textContent = ContractActions.money(contract.contract_value);
     document.getElementById('meta-period').textContent = ContractActions.period(contract.start_date, contract.end_date) || 'Chưa nhập';
@@ -1253,7 +1357,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btn-history-contract')?.addEventListener('click', event =>
         ContractActions.history(contract, {opener: event.currentTarget}));
     document.getElementById('btn-edit-contract')?.addEventListener('click', event =>
-        ContractActions.edit(contract, {opener: event.currentTarget, versionId: meta.dataset.versionId, onSaved: () => {
+        ContractActions.edit(current(), {opener: event.currentTarget, versionId: meta.dataset.versionId, onSaved: () => {
             ContractActions.announce('Đã lưu thay đổi.');  // the reload takes the first message away with it
             window.location.reload();
         }}));
@@ -1358,3 +1462,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 })();
+
+// Contract status codes stay in English in the database; the page shows them in Vietnamese.
+function statusLabel(status) {
+    return {DRAFT: 'Bản nháp', ANALYZING: 'Đang phân tích', ANALYZED: 'Đã phân tích', APPROVED: 'Đã duyệt'}[status] || status || '';
+}

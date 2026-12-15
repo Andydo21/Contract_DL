@@ -24,7 +24,7 @@
         <div id="selected-content" class="selected-content" hidden></div>
         <div class="document-canvas">
             <div class="page-surface">
-                {% if page.preview_url %}<img src="{{ page.preview_url }}" alt="Document page {{ page.page_number }}">{% endif %}
+                {% if page.preview_url %}<img src="{{ page.preview_url }}" alt="Trang {{ page.page_number }} của tài liệu">{% endif %}
                 {% if page.preview_url %}{% for block in page.blocks.all %}<button class="bbox bbox-{{ block.layout_type }}" style="{{ block.box_style }}" data-block="block-{{ block.id }}" data-layer="surya" data-kind="{{ block.layout_type }}" title="{% if block.structure_metadata.text_source == 'pdf_text_layer' %}PDF{% elif block.structure_metadata.text_source == 'office_parser' %}Office{% else %}Surya{% endif %} · {{ block.layout_type }} · block {{ block.block_order }}" aria-label="{% if block.layout_type == 'table' %}Bảng trong nguồn tài liệu{% else %}Block {{ block.block_order }}{% endif %}"><span class="source-box-label">{% if block.structure_metadata.text_source == 'pdf_text_layer' %}PDF{% elif block.structure_metadata.text_source == 'office_parser' %}Office{% else %}Surya{% endif %} · {% if block.layout_type == 'table' %}Bảng{% elif block.layout_type == 'title' %}Tiêu đề{% elif block.layout_type == 'paragraph' %}Văn bản{% else %}{{ block.layout_type }}{% endif %}</span></button>{% endfor %}{% else %}<p>Không có ảnh render toàn trang; xem các block nguồn ở bên cạnh.</p>{% endif %}
             </div>
         </div>

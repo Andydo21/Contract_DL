@@ -88,6 +88,41 @@ def _parse(content):
     return data
 
 
+TRAILING_SPACE = re.compile(r'\s{20,}$')
+
+
+def close_json(content):
+    """The object an answer cut off in a run of whitespace was writing, or None. The grammar lets the model put any
+    whitespace between tokens, and it sometimes writes nothing else until max_tokens once a value is done (10/12:
+    after a value closed at its length limit). Everything before that run is complete: close the open lists and
+    objects. An answer cut off anywhere else is not repaired: a value would be missing or half written."""
+    if not TRAILING_SPACE.search(content):
+        return None
+    stack, in_string, escaped = [], False, False
+    for char in content:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == '\\':
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in '{[':
+            stack.append('}' if char == '{' else ']')
+        elif char in '}]' and stack:
+            stack.pop()
+    head = content.rstrip()
+    if in_string or not stack or head.endswith(':'):
+        return None
+    try:
+        data = json.loads(head.rstrip(',') + ''.join(reversed(stack)))
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def chat_json(system, user, schema, max_tokens, model=None):
     """One schema-constrained call; a malformed reply is retried once before failing.
 
@@ -109,7 +144,7 @@ def chat_json(system, user, schema, max_tokens, model=None):
         del body['chat_template_kwargs'], body['logprobs']
         body['reasoning_effort'] = 'none'
         body['response_format']['json_schema']['schema'] = simplify_json_schema(schema)
-    timeout = float(os.getenv('SUMMARY_LLM_TIMEOUT', '180'))
+    timeout = float(os.getenv('SUMMARY_LLM_TIMEOUT', '420'))
     error = None
     for attempt in range(2):
         try:
@@ -135,10 +170,19 @@ def chat_json(system, user, schema, max_tokens, model=None):
             raise LLMError(f"{'Gemini' if gemini else 'summary model'} request failed: {reason}") from exc
         try:
             choice = response.json()['choices'][0]
-            if choice.get('finish_reason') == 'length':
-                raise LLMError('summary model hit max_tokens before finishing the JSON')
-            content = choice['message']['content']
-            data = _parse(content)
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            error = exc
+            continue
+        # Not retried: at temperature 0 the same request writes the same answer again, which only doubled the wait
+        # (10/12: 491 s for a labour contract whose answer looped until max_tokens).
+        content = (choice.get('message') or {}).get('content') or ''
+        data = close_json(content) if choice.get('finish_reason') == 'length' else None
+        if choice.get('finish_reason') == 'length' and data is None:
+            raise LLMError('summary model returned unusable output: summary model hit max_tokens before finishing the JSON')
+        if data is not None:
+            logger.warning('summary model wrote only whitespace until max_tokens; the answer before it is used')
+        try:
+            data = data if data is not None else _parse(content)
             tokens = ((choice.get('logprobs') or {}).get('content')) or []
             data['_content'] = content
             # Byte pieces, not token strings: one Vietnamese character can span several tokens.
