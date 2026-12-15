@@ -644,6 +644,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Open Modal
         btnUploadNew.addEventListener('click', () => {
             versionTerms.reset();
+            versionTerms.read();  // a file or text still in the form is read again, so its notes and values come back
             uploadModal.classList.add('active');
         });
         
@@ -796,9 +797,18 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
                 const data = await res.json();
                 
+                // A version that was made leaves a clean form for the next one; a refused one (for example an end date
+                // before the start date) opens the form again as the person left it, so only the wrong box needs fixing.
+                const clearForm = () => {
+                    uploadForm.reset();
+                    if (versionPages) versionPages.clear();
+                    const chosen = document.getElementById('selected-file-name');
+                    if (chosen) { chosen.style.display = 'none'; chosen.innerHTML = ''; }
+                };
                 setTimeout(() => {
                     if (scannerLoader) scannerLoader.classList.remove('active');
                     if (data.success) {
+                        clearForm();
                         showToast("Phiên bản mới đã được tải lên thành công!", "success");
                         if (window.refreshContractDetailViaAjax) {
                             window.refreshContractDetailViaAjax(contractId, data.version_id);
@@ -807,17 +817,20 @@ document.addEventListener('DOMContentLoaded', () => {
                         const errorMsg = data.error || "Lỗi không rõ";
                         const isModelError = errorMsg.includes("503") || errorMsg.includes("communication failed") || errorMsg.includes("not loaded");
                         if (isModelError) {
+                            clearForm();
                             showToast("Phiên bản mới đã được tải lên, nhưng hệ thống chưa kết nối được với mô hình AI để phân tích ngay.", "warning");
                             if (window.refreshContractDetailViaAjax) {
                                 window.refreshContractDetailViaAjax(contractId, data.version_id);
                             }
                         } else {
                             showToast(errorMsg, "error");
+                            if (uploadModal) uploadModal.classList.add('active');
                         }
                     }
                 }, 3000);
             } catch (err) {
                 if (scannerLoader) scannerLoader.classList.remove('active');
+                if (uploadModal) uploadModal.classList.add('active');
                 console.error(err);
                 showToast("Lỗi kết nối: Không thể tải lên phiên bản mới.", "error");
             }

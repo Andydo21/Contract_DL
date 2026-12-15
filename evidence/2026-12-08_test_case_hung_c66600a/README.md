@@ -25,10 +25,10 @@ Theo quyết định của Hùng sau khi đo độ dài (evidence/2026-12-08_tom
 ## Khác với đợt 04/12
 
 - TC-TT-12a (mô hình tắt): Kaggle đang bật, nên mô hình tắt được mô phỏng bằng cách tạm trỏ SUMMARY_LLM_URL của web và worker sang một đường dẫn không tồn tại trên cùng máy chủ (trả 404), rồi trả lại địa chỉ đúng cho TC-TT-12b. Thông báo lỗi nay là "summary model request failed: HTTP 404", không còn lộ địa chỉ máy chủ.
-- Kịch bản giao diện chạy hai lần. Lần 1 (`lan1/`) chung công ty với các ca API nên các kiểm tra đếm "3 hợp đồng / 4 hợp đồng" của TC-HD-10 và TC-HD-15 trượt (công ty có thêm HD-TC-OFF…). Lần 2 chạy trong công ty thử mới chỉ có HD-2026-095 và HD-2026-081 như đợt 04/12: 84/85, chỉ còn kiểm tra của TC-TT-16 trượt.
+- Kịch bản giao diện chạy hai lần. Lần 1 (thư mục `lan1/`, đã xóa ngày 15/12/2026 vì không dùng cho số liệu nào) chung công ty với các ca API nên các kiểm tra đếm "3 hợp đồng / 4 hợp đồng" của TC-HD-10 và TC-HD-15 trượt (công ty có thêm HD-TC-OFF…). Lần 2 chạy trong công ty thử mới chỉ có HD-2026-095 và HD-2026-081 như đợt 04/12: 84/85, chỉ còn kiểm tra của TC-TT-16 trượt.
 - Fabric không bật (thiếu image chaincode); 39 ca không dùng Fabric.
 - Trước khi chạy đã sao lưu cơ sở dữ liệu và áp dụng hai migration mới của c66600a (ai_extract 0015, contracts 0024, chỉ thêm cột).
 
 ## File
 
-`TEST_CASES_HUNG.md`, `tc_summary.json` (bảng test case), `results_*.json`, `e2e.log` (lần 2), `extra.log`, `checks.log`, `lan1/` (lần 1), các script `tc_*.py`, `ui_*.py`, `extra_checks.py`, `build_tc.py`. Địa chỉ máy chủ mô hình đã che.
+`TEST_CASES_HUNG.md`, `tc_summary.json` (bảng test case), `results_*.json`, `e2e.log` (lần 2), `extra.log`, `checks.log`, các script `tc_*.py`, `ui_*.py`, `extra_checks.py`, `build_tc.py`. Địa chỉ máy chủ mô hình đã che.
