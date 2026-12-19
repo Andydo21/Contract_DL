@@ -1,12 +1,8 @@
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
 from django.test import SimpleTestCase
 from ai.ai_extract.services.document_structure_service import build_document_structure
 from ai.ai_extract.services.document_graph_service import projection
 from ai.ai_extract.services.gliner_entity_service import (
-    extract_graph_entities,
-    document_context_units,
-    enrich_document_relations,
     ENTITY_DETECTION_LABELS,
 )
 
@@ -54,6 +50,7 @@ def run_for(tree):
 
 
 class ReadingStreamsTests(SimpleTestCase):
+
     def test_surya_order_is_preserved_without_calling_gliner(self):
         from ai.ai_extract.services.document_structure_service import prepare_reading
 
@@ -62,15 +59,7 @@ class ReadingStreamsTests(SimpleTestCase):
         )
         tree["source_fingerprint"] = "source"
         original = {l["chunk_id"]: l["structure_metadata"]["reading_order"] for l in tree["leaves"]}
-        tree["structure_review"] = dict(
-            status="complete", relations={"old": dict(status="supported")}
-        )
-        with patch(
-            "ai.ai_extract.services.document_graph_service.review_surya_relations"
-        ) as review:
-            prepare_reading(run_for(tree))
-        review.assert_not_called()
-        self.assertNotIn("structure_review", tree)
+        prepare_reading(run_for(tree))
         self.assertEqual(tree["reading_analysis"]["provider"], "surya_source")
         self.assertEqual(tree["reading_analysis"]["semantic_review"], "disabled")
         first, second = tree["leaves"]
@@ -191,92 +180,6 @@ class ReadingStreamsTests(SimpleTestCase):
 
 
 class ContextRelationTests(SimpleTestCase):
-    def test_http_batches_never_split_a_competing_target_group(self):
-        from ai.ai_extract.services.gliner_entity_service import REFERENCE_SCHEMA
-
-        leaves = [dict(chunk_id="s" + str(i), text="Source " + str(i)) for i in range(19)]
-        leaves.extend(dict(chunk_id="t" + str(i), text="Target " + str(i)) for i in range(7))
-        selected = [
-            dict(
-                from_id="s" + str(i),
-                from_offset=0,
-                from_text="Source " + str(i),
-                to_id="t" + str(j),
-                to_offset=0,
-                to_text="Target " + str(j),
-            )
-            for i in range(19)
-            for j in range(7)
-        ]
-
-        def respond(pairs):
-            for pair in pairs:
-                ids = {c["pair_id"] for c in pair["context_group"]["candidates"]}
-                received = {
-                    p["id"]
-                    for p in pairs
-                    if p["context_group"]["id"] == pair["context_group"]["id"]
-                }
-                self.assertEqual(ids, received)
-            return dict(
-                schema=REFERENCE_SCHEMA,
-                decisions=[dict(id=p["id"], status="unresolved", references=[]) for p in pairs],
-            )
-
-        request = Mock(side_effect=respond)
-        with (
-            patch(
-                "ai.ai_extract.services.gliner_entity_service.document_context_units",
-                return_value=([], dict(selected_pairs=selected, candidate_pairs=len(selected))),
-            ),
-            patch.dict("os.environ", {"GLINER_REFERENCE_GROUP_CANDIDATES": "7"}),
-        ):
-            result = enrich_document_relations(
-                dict(leaves=leaves), dict(status="complete", source_relations=[]), request
-            )
-        self.assertEqual([len(c.args[0]) for c in request.call_args_list], [126, 7])
-        self.assertEqual(result["document_relations"]["metrics"]["completed"], 133)
-
-    def test_reference_request_keeps_known_source_order(self):
-        tree = dict(
-            leaves=[
-                dict(chunk_id="a", text="See earlier content.", reading_document_position=5),
-                dict(chunk_id="b", text="Earlier content.", reading_document_position=2),
-            ]
-        )
-        old = dict(status="complete", entities=[], relations=[], source_relations=[])
-        request = Mock(side_effect=self.reference_response)
-        enrich_document_relations(
-            tree, old, request, embedding=lambda texts: [[1.0, 0.0] for _ in texts]
-        )
-        pairs = request.call_args.args[0]
-        self.assertEqual(pairs[0]["left"], "See earlier content.")
-        self.assertTrue(pairs[0]["target_first"])
-        self.assertFalse(pairs[1]["target_first"])
-
-    def test_reference_proposal_rejects_unquoted_endpoint_even_at_high_score(self):
-        tree = dict(
-            leaves=[
-                dict(chunk_id="a", text="See earlier content."),
-                dict(chunk_id="b", text="Earlier content."),
-            ]
-        )
-        old = dict(status="complete", entities=[], relations=[], source_relations=[])
-
-        def invalid(pairs):
-            result = self.reference_response(pairs, True)
-            result["decisions"][0]["references"][0]["evidence"]["target_span"]["text"] = (
-                "Invented target"
-            )
-            return result
-
-        result = enrich_document_relations(
-            tree, old, invalid, embedding=lambda texts: [[1.0, 0.0] for _ in texts]
-        )
-        self.assertEqual(result["status"], "partial")
-        self.assertEqual(result["source_relations"], [])
-        self.assertEqual(result["document_relations"]["reference_proposals"], [])
-        self.assertIn("not grounded", result["document_relations"]["errors"][0]["reason"])
 
     def reference_response(self, pairs, accept_first=False):
         from ai.ai_extract.services.gliner_entity_service import REFERENCE_SCHEMA
@@ -315,167 +218,3 @@ class ContextRelationTests(SimpleTestCase):
                 for p in pairs
             ],
         )
-
-    def test_reference_proposal_preserves_sources_without_adding_entity_nodes(self):
-        a, b = "ABC supports XYZ.", "XYZ is a specification."
-        tree = dict(
-            nodes=[dict(id="root", kind="document", parent_id=None)],
-            leaves=[
-                dict(chunk_id="a", text=a, page_number=1, node_id="root", ancestor_ids=["root"]),
-                dict(chunk_id="b", text=b, page_number=8, node_id="root", ancestor_ids=["root"]),
-            ],
-        )
-        old = extract_graph_entities(
-            tree, lambda units: dict(entities=[], relations=[], metrics={})
-        )
-        output = enrich_document_relations(
-            tree,
-            old,
-            lambda pairs: self.reference_response(pairs, True),
-            embedding=lambda texts: [[1.0, 0.0] for _ in texts],
-        )
-        self.assertEqual(output["relations"], [])
-        self.assertEqual(output["entities"], [])
-        self.assertEqual(
-            output["document_relations"]["reference_publication"],
-            "published_unreviewed_after_validation",
-        )
-        self.assertEqual(output["document_relations"]["accepted_reference_relations"], 1)
-        proposals = output["document_relations"]["reference_proposals"]
-        self.assertEqual(len(proposals), 1)
-        self.assertEqual(proposals[0]["from_id"], "a")
-        self.assertEqual(proposals[0]["to_id"], "b")
-        self.assertEqual(output["source_relations"], proposals)
-        tree["knowledge_graph"] = output
-        references = [e for e in project(tree)[2] if e["type"] == "REFERENCES"]
-        self.assertEqual(len(references), 1)
-        self.assertEqual(references[0]["quote"], a)
-        self.assertEqual(references[0]["target_quote"], b)
-        self.assertEqual(references[0]["review_status"], "unreviewed")
-
-    def test_rerun_replaces_earlier_model_references(self):
-        tree = dict(
-            leaves=[
-                dict(chunk_id="a", text="See earlier content."),
-                dict(chunk_id="b", text="Earlier content."),
-            ]
-        )
-        stale = dict(from_id="a", to_id="gone", origin="gliner2_layout_reference")
-        clause = dict(from_id="a", to_id="c", origin="gliner2_described_relation")
-        kept = dict(from_id="a", to_id="b", origin="other")
-        output = enrich_document_relations(
-            tree,
-            dict(status="complete", source_relations=[stale, kept, clause]),
-            self.reference_response,
-            embedding=lambda texts: [[1.0, 0.0] for _ in texts],
-        )
-        # Clause references of passage_reference_service survive a layout-reference rerun.
-        self.assertEqual(output["source_relations"], [kept, clause])
-
-    def test_context_does_not_add_entities_without_an_accepted_reference(self):
-        a, b = "ABC supports XYZ.", "XYZ is a specification."
-        tree = dict(leaves=[dict(chunk_id="a", text=a), dict(chunk_id="b", text=b)])
-        old = dict(status="complete", entities=[], relations=[], source_relations=[])
-        output = enrich_document_relations(
-            tree, old, self.reference_response, embedding=lambda texts: [[1.0, 0.0] for _ in texts]
-        )
-        self.assertEqual(output["entities"], [])
-        self.assertEqual(output["source_relations"], [])
-        diagnostic = output["document_relations"]
-        self.assertEqual(diagnostic["quality_status"], "unresolved")
-        self.assertEqual(diagnostic["metrics"]["proposed_pairs"], 0)
-        self.assertEqual(
-            diagnostic["metrics"]["unresolved_pairs"], diagnostic["metrics"]["completed"]
-        )
-        self.assertEqual(diagnostic["metrics"]["missing_pairs"], 0)
-
-    def test_remote_previous_instruction_cannot_bypass_source_order_validation(self):
-        tree = dict(
-            leaves=[
-                dict(chunk_id="a", text="Use that method.", reading_document_position=1),
-                dict(chunk_id="b", text="Bend the strap.", reading_document_position=2),
-            ]
-        )
-
-        def response(pairs):
-            result = self.reference_response(pairs, True)
-            result["decisions"][0]["references"][0]["type"] = "references_previous_instruction"
-            return result
-
-        output = enrich_document_relations(
-            tree,
-            dict(status="complete", source_relations=[]),
-            response,
-            embedding=lambda texts: [[1.0, 0.0] for _ in texts],
-        )
-        self.assertEqual(output["document_relations"]["quality_status"], "unavailable")
-        self.assertEqual(output["document_relations"]["reference_proposals"], [])
-
-    def test_candidate_similarity_does_not_create_a_reference(self):
-        tree = build_document_structure(
-            [
-                region("a", "Payment is due later.", 0, page=1),
-                region("b", "Payment is due later.", 0, page=9),
-            ]
-        )
-        empty = dict(
-            status="complete", entities=[], relations=[], source_relations=[], source_coverage={}
-        )
-        request = Mock(side_effect=self.reference_response)
-        output = enrich_document_relations(
-            tree, empty, request, embedding=lambda texts: [[1.0, 0.0] for _ in texts]
-        )
-        self.assertTrue(request.called)
-        self.assertEqual(output["source_relations"], [])
-        self.assertEqual(output["document_relations"]["candidate_search"]["state"], "dense_model")
-        pairs = request.call_args.args[0]
-        self.assertTrue(pairs)
-        self.assertEqual(set(pairs[0]), {"id", "left", "right", "target_first", "context_group"})
-
-    def test_candidate_search_failure_is_explicit_and_no_qwen_is_used(self):
-        tree = build_document_structure([region("a", "Alpha.", 0), region("b", "Beta.", 1)])
-        with patch("ai.ai_extract.services.contract_pipeline_service.request_qwen") as qwen:
-            with self.assertRaises(RuntimeError):
-                document_context_units(tree, embedding=Mock(side_effect=RuntimeError("Offline")))
-        qwen.assert_not_called()
-
-    def test_dense_candidates_can_reach_a_distant_different_language_region(self):
-        tree = build_document_structure(
-            [
-                region("a", "Payment obligations", 0, page=1),
-                region("unrelated", "Operating temperature", 0, page=2),
-                region("b", "Nghĩa vụ thanh toán", 0, page=19),
-            ]
-        )
-        embed = lambda texts: [
-            [0.0, 1.0] if text == "Operating temperature" else [1.0, 0.0] for text in texts
-        ]
-        with patch.dict("os.environ", {"GLINER_DOCUMENT_CANDIDATES": "1"}):
-            units, state = document_context_units(tree, embedding=embed)
-        a = next(u for u in units if u["id"].startswith("a:"))
-        self.assertTrue(
-            any(c["id"].startswith("b:") for w in a["context_windows"] for c in w["contexts"])
-        )
-        self.assertEqual(state["state"], "dense_model")
-        self.assertEqual(state["candidate_pairs"], len(state["selected_pairs"]))
-        originals = {l["chunk_id"]: l["text"] for l in tree["leaves"]}
-        for pair in state["selected_pairs"]:
-            for prefix in ("from", "to"):
-                text = pair[prefix + "_text"]
-                offset = pair[prefix + "_offset"]
-                self.assertEqual(originals[pair[prefix + "_id"]][offset : offset + len(text)], text)
-
-    def test_reference_retrieval_retains_lower_ranked_sources_with_bounded_diverse_budget(self):
-        rows = [dict(chunk_id="query", text="query")] + [
-            dict(chunk_id=str(i), text=str(i)) for i in range(20)
-        ]
-        vectors = {"query": [1.0, 0.0], **{str(i): [1.0, (i + 1) / 10] for i in range(20)}}
-        with patch.dict("os.environ", {"GLINER_DOCUMENT_CANDIDATES": "16"}):
-            units, state = document_context_units(
-                dict(leaves=rows), embedding=lambda texts: [vectors[t] for t in texts]
-            )
-        query = next(u for u in units if u["id"] == "query")
-        contexts = query["context_windows"][0]["contexts"]
-        self.assertEqual(len(contexts), 16)
-        self.assertIn("13", {c["id"] for c in contexts})
-        self.assertEqual(len({c["id"] for c in contexts}), 16)

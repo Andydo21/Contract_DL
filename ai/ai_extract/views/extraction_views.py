@@ -63,31 +63,6 @@ def api_get_summary(request, contract_id):
     return summary_service.summary(request.user, contract_id, request.GET.get("version_id"))
 
 
-@extraction_api("POST")
-def api_extract_entities(request, contract_id):
-    return extraction_service.extract_entities(request.user, contract_id, body(request))
-
-
-@extraction_api("POST")
-def api_extract_from_text(request):
-    return extraction_service.extract_text(request.user, body(request))
-
-
-@extraction_api("GET")
-def api_get_entities(request, contract_id):
-    return extraction_service.entities(request.user, contract_id, request.GET.get("version_id"))
-
-
-@extraction_api("POST")
-def api_extract_clauses(request, contract_id):
-    return extraction_service.extract_clauses(request.user, contract_id, body(request))
-
-
-@extraction_api("GET")
-def api_get_clauses(request, contract_id):
-    return extraction_service.clauses(request.user, contract_id, request.GET.get("version_id"))
-
-
 @extraction_api("GET")
 def api_summary_lab_contract(request, contract_id):
     return summary_service.summary_lab_contract(request.user, contract_id)

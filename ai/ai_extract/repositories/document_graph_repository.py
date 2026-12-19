@@ -149,8 +149,6 @@ def replace_snapshot(scope, nodes, edges):
                 "HAS_ROW",
                 "HAS_CELL",
                 "HAS_CLAUSE",
-                "HAS_PARTY",
-                "NAMES_PARTY",
                 *SEMANTIC_EDGE_TYPES,
                 *RETRIEVAL_EDGE_TYPES,
                 *VISUAL_SOURCE_EDGE_TYPES,
@@ -165,8 +163,6 @@ def replace_snapshot(scope, nodes, edges):
                 "(b:A3Node {key:row.to_key, snapshot_key:$key}) "
                 f"CREATE (a)-[r:{kind}]->(b) SET r.predicate=row.predicate, "
                 "r.quote=row.quote, r.source_leaf_id=row.source_leaf_id, r.origin=row.origin, "
-                "r.structure_review_status=row.structure_review_status, r.source_review_status=row.source_review_status, "
-                "r.review_origin=row.review_origin, r.review_evidence_json=row.review_evidence_json, "
                 "r.target_quote=row.target_quote, r.threshold=row.threshold, r.review_status=row.review_status, "
                 "r.polarity=row.polarity, r.modality=row.modality, r.condition_quotes=row.condition_quotes, "
                 "r.scope_quote=row.scope_quote, r.qualification_quote=row.qualification_quote, r.confidence=row.confidence, "
@@ -405,76 +401,6 @@ def prune_old_runs(scope):
 
     with connection() as session:
         return session.execute_write(write)
-
-
-def entity_schema():
-    """Indexes are independent of extraction snapshots and source-node cleanup."""
-    with connection() as session:
-        for query in (
-            "CREATE CONSTRAINT a3_entity_queue_key IF NOT EXISTS FOR (q:A3EntityQueue) REQUIRE q.key IS UNIQUE",
-            "CREATE CONSTRAINT a3_entity_scope IF NOT EXISTS FOR (s:A3EntityScope) REQUIRE s.company_id IS UNIQUE",
-            "CREATE CONSTRAINT a3_entity_key IF NOT EXISTS FOR (e:A3Entity) REQUIRE e.key IS UNIQUE",
-            "CREATE INDEX a3_identity_jobs IF NOT EXISTS FOR (s:A3Snapshot) ON (s.completed,s.entity_resolution_state)",
-            "CREATE INDEX a3_entity_company IF NOT EXISTS FOR (e:A3Entity) ON (e.company_id, e.entity_type)",
-            "CREATE FULLTEXT INDEX a3_entity_names IF NOT EXISTS FOR (e:A3Entity) ON EACH [e.lookup_scope,e.name,e.aliases]",
-            "CREATE VECTOR INDEX a3_entity_vectors IF NOT EXISTS FOR (e:A3Entity) ON (e.embedding) OPTIONS {indexConfig: {`vector.dimensions`:1024, `vector.similarity_function`:'cosine'}}",
-        ):
-            session.run(query).consume()
-
-
-def claim_entity_job():
-    """Durable pending jobs; a lease permits recovery after a worker crash."""
-
-    def write(tx):
-        from uuid import uuid4
-
-        token = str(uuid4())
-        tx.run("MERGE (q:A3EntityQueue {key:'jobs'}) SET q.lock=coalesce(q.lock,0)+1").consume()
-        row = tx.run(
-            """MATCH (s:A3Snapshot) WHERE s.completed=true
-          AND s.entity_resolution_requested_at IS NOT NULL
-          AND (s.entity_resolution_state='pending' OR
-            (s.entity_resolution_state='running' AND s.entity_resolution_lease<timestamp()))
-          AND coalesce(s.entity_resolution_attempts,0)<3
-          AND NOT EXISTS { MATCH (other:A3Snapshot) WHERE other.company_id=s.company_id
-            AND other<>s AND other.entity_resolution_state='running' AND other.entity_resolution_lease>=timestamp() }
-          WITH s ORDER BY coalesce(s.entity_resolution_requested_at,0) DESC,s.run_id LIMIT 1
-          SET s.entity_resolution_lease=timestamp()+900000,
-              s.entity_resolution_attempts=coalesce(s.entity_resolution_attempts,0)+1,
-              s.entity_resolution_state='running',s.entity_resolution_claim=$token
-          RETURN properties(s) AS scope""",
-            token=token,
-        ).single()
-        return row["scope"] if row else None
-
-    with connection() as session:
-        # Idle polls should not acquire a write lock or grow the transaction log.
-        if not session.run("""MATCH (s:A3Snapshot) WHERE s.completed=true
-          AND s.entity_resolution_requested_at IS NOT NULL
-          AND coalesce(s.entity_resolution_attempts,0)<3
-          AND (s.entity_resolution_state='pending' OR
-              (s.entity_resolution_state='running' AND s.entity_resolution_lease<timestamp()))
-          RETURN s.key AS key LIMIT 1""").single():
-            return None
-        return session.execute_write(write)
-
-
-def finish_entity_job(scope, result):
-    with connection() as session:
-        session.run(
-            """MATCH (s:A3Snapshot {key:$key})
-          WHERE s.entity_resolution_claim=$token
-          SET s.entity_resolution_state=$state, s.entity_resolution_result=$result,
-              s.entity_resolution_lease=null""",
-            key=scope["key"],
-            state="complete"
-            if result["status"] == "complete"
-            else "failed"
-            if scope.get("entity_resolution_attempts", 0) >= 3
-            else "pending",
-            result=json.dumps(result, ensure_ascii=False),
-            token=scope.get("entity_resolution_claim"),
-        ).consume()
 
 
 def identity_status(scope):

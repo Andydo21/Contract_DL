@@ -1,6 +1,5 @@
-from decimal import Decimal
-
 """Read extraction runs, page blocks and contract files; persist A3 extraction results."""
+from decimal import Decimal
 from ai.ai_extract.models import LayoutExtractionRun, LayoutExtractionPage, LayoutExtractionBlock
 from ai.legal_ai.repositories.contract_repository import visible_contracts
 from django.db import transaction
@@ -94,11 +93,6 @@ def workflow_slot():
         _workflow_state.active = previous
         stop.set()
         thread.join(timeout=15)
-
-
-def extraction_in_progress():
-    with workflow_slot() as available:
-        return not available
 
 
 def contract_for(user, contract_id, *, include_layout=True):
@@ -392,12 +386,6 @@ def graph_reset_runs(contract):
     )
 
 
-def mark_graph_reset(contract):
-    from ai.ai_extract.models import RetrievalSnapshot
-
-    RetrievalSnapshot.objects.filter(version__contract=contract).update(dirty=True, graph_scope={})
-
-
 def contracts_by_ids(contract_ids):
     """The contracts of a bulk job, by id."""
     from contract.contracts.models import Contract
@@ -454,11 +442,6 @@ def mark_snapshots_dirty(**lookup):
 def run_with_contract(run_id):
     """The run with its version and contract; raises LayoutExtractionRun.DoesNotExist."""
     return LayoutExtractionRun.objects.select_related("version__contract").get(pk=run_id)
-
-
-def get_run(run_id):
-    """Raises LayoutExtractionRun.DoesNotExist."""
-    return LayoutExtractionRun.objects.get(pk=run_id)
 
 
 def first_completed_run(version_id):

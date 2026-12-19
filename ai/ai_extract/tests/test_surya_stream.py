@@ -12,7 +12,6 @@ from ai.ai_extract.services.surya_inference_service import (
     ManagedSuryaBackend,
     SuryaStreamManager,
     repeating_output,
-    surya_page,
     frame_text_crop,
 )
 
@@ -351,111 +350,6 @@ class SuryaStreamTests(ContextTestCase):
         options = self.client.chat.completions.create.call_args.kwargs
         self.assertEqual(options["temperature"], 0)
         self.assertEqual(options["top_p"], 0.1)
-
-    def test_fast_mode_reads_layout_then_blocks_without_full_page_attempt(self):
-        layout = [SimpleNamespace(error=False)]
-        layout_predictor = Mock(return_value=layout)
-        factory = Mock(return_value=layout_predictor)
-        predictor = Mock(manager=self.manager, return_value=[SimpleNamespace(blocks=[])])
-        with (
-            patch.dict("sys.modules", {"surya.layout": SimpleNamespace(LayoutPredictor=factory)}),
-            patch.dict("os.environ", SURYA_OCR_MODE="blocks"),
-        ):
-            result = surya_page(self.item.image, predictor)
-        factory.assert_called_once_with(self.manager)
-        predictor.assert_called_once_with([self.item.image], layout_results=layout, full_page=False)
-        self.assertEqual(result["metrics"]["ocr_mode"], "blocks")
-
-    def test_body_ocr_uses_sharp_pixels_and_restores_preview_coordinates(self):
-        class Block:
-            error = False
-            reading_order = 0
-            skipped = False
-            label = "ListGroup"
-            html = "<ul><li>One</li><li>Two</li></ul>"
-            polygon = [[20, 40], [160, 40], [160, 120], [20, 120]]
-
-            @property
-            def bbox(self):
-                return [
-                    self.polygon[0][0],
-                    self.polygon[0][1],
-                    self.polygon[2][0],
-                    self.polygon[2][1],
-                ]
-
-        box = SimpleNamespace(polygon=[[10, 20], [80, 20], [80, 60], [10, 60]])
-        layout = [SimpleNamespace(error=False, bboxes=[box], image_bbox=[0, 0, 100, 100])]
-        predictor = Mock(manager=self.manager, return_value=[SimpleNamespace(blocks=[Block()])])
-        sharp = Image.new("RGB", (200, 200))
-        with (
-            patch.dict(
-                "sys.modules",
-                {
-                    "surya.layout": SimpleNamespace(
-                        LayoutPredictor=Mock(return_value=Mock(return_value=layout))
-                    )
-                },
-            ),
-            patch.dict("os.environ", SURYA_OCR_MODE="blocks"),
-        ):
-            page = surya_page(Image.new("RGB", (100, 100)), predictor, sharp)
-        self.assertIs(predictor.call_args.args[0][0], sharp)
-        self.assertEqual(
-            predictor.call_args.kwargs["layout_results"][0].bboxes[0].polygon,
-            [[20, 40], [160, 40], [160, 120], [20, 120]],
-        )
-        self.assertEqual(box.polygon, [[10, 20], [80, 20], [80, 60], [10, 60]])
-        self.assertEqual(page["ocr_lines"][0]["bbox"], [10, 20, 80, 60])
-        self.assertEqual(page["ocr_lines"][0]["text"], "One\nTwo")
-
-    def test_failed_layout_cannot_look_like_successful_blank_page(self):
-        predictor = Mock(
-            manager=self.manager, return_value=[SimpleNamespace(blocks=[], error=True)]
-        )
-        factory = Mock(return_value=Mock(return_value=[SimpleNamespace(error=True)]))
-        with (
-            patch.dict("sys.modules", {"surya.layout": SimpleNamespace(LayoutPredictor=factory)}),
-            patch.dict("os.environ", SURYA_OCR_MODE="blocks"),
-        ):
-            with self.assertRaises(RuntimeError):
-                surya_page(self.item.image, predictor)
-        predictor.assert_called_once()
-        self.assertTrue(predictor.call_args.kwargs.get("full_page"))
-
-    def test_failed_page_reports_final_block_failure_not_recovered_attempt(self):
-        self.manager.calls = [
-            dict(prompt="block", block_index=0, status="APITimeoutError", retries=0),
-            dict(prompt="block", block_index=0, status="completed", retries=1),
-            dict(prompt="block", block_index=2, status="APITimeoutError", retries=1),
-        ]
-        layout = [SimpleNamespace(error=False)]
-        factory = Mock(return_value=Mock(return_value=layout))
-        predictor = Mock(
-            manager=self.manager,
-            return_value=[
-                SimpleNamespace(
-                    blocks=[
-                        SimpleNamespace(
-                            error=True,
-                            reading_order=2,
-                            bbox=[0, 0, 4, 4],
-                            label="Text",
-                            skipped=False,
-                        )
-                    ]
-                )
-            ],
-        )
-        with (
-            patch.object(self.manager, "begin_page"),
-            patch.dict("sys.modules", {"surya.layout": SimpleNamespace(LayoutPredictor=factory)}),
-            patch.dict("os.environ", SURYA_OCR_MODE="blocks"),
-        ):
-            result = surya_page(self.item.image, predictor)
-        self.assertEqual(result["metrics"]["failed_regions"], 1)
-        self.assertEqual(result["ocr_lines"], [])
-        self.assertFalse(result["cacheable"])
 
     def test_two_crops_keep_source_order_when_later_crop_finishes_first(self):
         later_done = Event()

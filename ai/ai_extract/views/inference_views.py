@@ -2,7 +2,6 @@
 
 import base64
 import io
-import math
 import os
 import threading
 from ai.ai_extract.services.inference_runtime_service import gpu_stage
@@ -40,35 +39,6 @@ def register_contract_rag(app):
     configure_idle_model_cleanup(
         release_idle_models, float(os.getenv("RAG_IDLE_UNLOAD_SECONDS", "120"))
     )
-
-    @app.get("/rag/structure_health")
-    def structure_health():
-        return dict(
-            provider="source",
-            model=None,
-            loaded=False,
-            task="model_source_structure_projection",
-            checkpoint_available=True,
-        )
-
-    @app.get("/rag/entities_health")
-    def entities_health():
-        import os
-        import importlib.util
-        from ai.ai_extract.services import gliner_entity_service as service
-
-        return dict(
-            provider="gliner",
-            model=service.MODEL_ID,
-            clause_model=service.MODEL_ID,
-            loaded=service._gliner25 is not None,
-            entity_schema=service.ENTITY_SCHEMA,
-            entity_threshold=float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5")),
-            contract_entity_threshold=service.CONTRACT_ENTITY_THRESHOLD,
-            semantic_relations_enabled=False,
-            dependency_available=importlib.util.find_spec("gliner2") is not None,
-            task="entity_extraction_only",
-        )
 
     @app.post("/rag/gliner_entities")
     def gliner_entities(data: dict):
@@ -169,25 +139,6 @@ def register_contract_rag(app):
                 503, "Contract clauses unavailable: " + type(error).__name__
             ) from error
 
-    @app.get("/rag/gliner2_identity_health")
-    def gliner2_identity_health():
-        import os
-        from pathlib import Path
-        from ai.ai_extract.services.gliner_identity_classifier import (
-            MODEL_ID,
-            MODEL_PATH,
-            REVISION,
-            SCHEMA,
-        )
-
-        path = Path(os.getenv("GLINER25_MODEL_PATH", MODEL_PATH))
-        return dict(
-            model=MODEL_ID,
-            revision=REVISION,
-            schema=SCHEMA,
-            checkpoint_available=(path / "model.safetensors").is_file(),
-        )
-
     @app.post("/rag/heading_roles")
     def heading_roles(data: dict):
         from ai.ai_extract.services.document_structure_service import infer_roles
@@ -239,33 +190,16 @@ def register_contract_rag(app):
 
     @app.post("/rag/gliner2_references")
     def gliner2_references(data: dict):
-        from ai.ai_extract.services.gliner_entity_service import (
-            infer_reference_entities,
-            infer_reference_pairs,
-        )
+        from ai.ai_extract.services.gliner_entity_service import infer_reference_entities
 
         try:
-            if "blocks" in data:
-                import torch
-
-                with gpu_stage(), torch.inference_mode():
-                    from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                    release_surya_backend()
-                    return infer_reference_entities(data.get("blocks"), contract=data.get("contract") is True)
-            pairs = data.get("pairs")
-            if not isinstance(pairs, list) or any(
-                not isinstance(p, dict) or not isinstance(p.get("context_group"), dict)
-                for p in pairs
-            ):
-                raise ValueError("Reference inference requires complete layout candidate groups")
             import torch
 
             with gpu_stage(), torch.inference_mode():
                 from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
                 release_surya_backend()
-                return infer_reference_pairs(pairs)
+                return infer_reference_entities(data.get("blocks"), contract=data.get("contract") is True)
         except ValueError as error:
             raise HTTPException(400, "Invalid described reference sources or output") from error
         except TimeoutError as error:
@@ -276,28 +210,6 @@ def register_contract_rag(app):
             logging.getLogger(__name__).exception("GLiNER2 described reference inference failed")
             raise HTTPException(
                 503, f"Described reference inference unavailable: {type(error).__name__}"
-            ) from error
-
-    @app.post("/rag/gliner_structure")
-    def gliner_structure(data: dict):
-        from ai.ai_extract.services import gliner_entity_service as service
-
-        try:
-            import torch
-
-            with gpu_stage(), torch.inference_mode():
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                release_surya_backend()
-                return service.infer_structure_pairs(data.get("pairs"))
-        except ValueError as error:
-            raise HTTPException(400, "Invalid structure sources") from error
-        except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("GLiNER structure pair classification failed")
-            raise HTTPException(
-                503, f"Structure review unavailable: {type(error).__name__}"
             ) from error
 
     @app.get("/rag/health")
@@ -541,67 +453,6 @@ def register_contract_rag(app):
             logging.getLogger(__name__).exception("Physical table OCR failed")
             raise HTTPException(503, f"Table OCR unavailable: {type(error).__name__}") from error
 
-    @app.post("/rag/table_cells_read")
-    def table_cells_read(data: dict):
-        """Read only the given cells of an already built grid (bbox in crop pixels); the grid is not inferred again."""
-        try:
-            from PIL import Image
-            from ai.ai_extract.services.table_lines_service import (
-                TABLE_CELL_POLICY,
-                read_physical_cells,
-                table_line_boxes,
-                table_rule_observations,
-            )
-
-            encoded = data.get("image_base64", "")
-            cells = data.get("cells", [])
-            x_cuts = data.get("x_cuts", [])
-            if (
-                not isinstance(encoded, str)
-                or len(encoded) > 16000000
-                or not isinstance(cells, list)
-                or not 0 < len(cells) <= 2048
-                or any(
-                    not isinstance(c, dict)
-                    or not isinstance(c.get("bbox"), list)
-                    or len(c["bbox"]) != 4
-                    or not all(isinstance(v, (int, float)) and math.isfinite(v) for v in c["bbox"])
-                    for c in cells
-                )
-                or not isinstance(x_cuts, list)
-                or not all(isinstance(v, (int, float)) for v in x_cuts)
-            ):
-                raise ValueError("Invalid cell read request")
-            image = Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))).convert("RGB")
-            if image.width * image.height > 16000000:
-                raise ValueError("Table image too large")
-            cells = [dict(bbox=c["bbox"]) for c in cells]
-            with gpu_stage(), ocr_lock:
-                from ai.ai_extract.services.gliner_entity_service import unload as unload_gliner
-
-                unload_gliner()
-                runtime.park()
-                if "surya" not in models:
-                    models["surya"] = create_surya_predictor()
-                models["surya"].manager.begin_page()
-                rules = table_rule_observations(image)
-                boxes = table_line_boxes(
-                    image, sorted(x_cuts), rules.get("horizontal", ()), rules.get("vertical", ())
-                )
-                read_physical_cells(image, models["surya"], cells, rules, boxes)
-            return dict(
-                cells=[dict(text=c["text"], ocr_status=c["ocr_status"]) for c in cells],
-                table_structure_policy=TABLE_CELL_POLICY,
-                line_detector=boxes is not None,
-            )
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from error
-        except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("Cell read failed")
-            raise HTTPException(503, f"Cell OCR unavailable: {type(error).__name__}") from error
-
     @app.post("/rag/extract_page")
     def extract_page(data: dict):
         encoded = data.get("image_base64", "")
@@ -658,45 +509,6 @@ def register_contract_rag(app):
             raise HTTPException(
                 503, f"Page orientation unavailable: {type(error).__name__}"
             ) from error
-
-    @app.post("/rag/ocr_visual_regions")
-    def ocr_visual_regions(data: dict):
-        """Upgrade an exact-image OCR cache by reading only its visual regions."""
-        try:
-            from PIL import Image
-
-            encoded, layout = data.get("image_base64", ""), data.get("layout")
-            if (
-                not isinstance(encoded, str)
-                or len(encoded) > 16000000
-                or not isinstance(layout, list)
-                or len(layout) > 300
-            ):
-                raise ValueError("Invalid visual OCR request")
-            image = Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))).convert("RGB")
-            sharp = decode_visual_source(data)
-            if image.width * image.height > 16000000:
-                raise ValueError("Image too large")
-            from ai.ai_extract.services.surya_inference_service import surya_visual_page
-
-            with gpu_stage(), ocr_lock:
-                from ai.ai_extract.services.gliner_entity_service import unload as unload_gliner
-
-                unload_gliner()
-                runtime.park()
-                if "surya" not in models:
-                    models["surya"] = create_surya_predictor()
-                return surya_visual_page(
-                    image, models["surya"], layout, high_resolution_image=sharp
-                )
-        except ValueError as error:
-            raise HTTPException(400, "Invalid visual OCR request") from error
-        except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("Surya visual OCR failed")
-            raise HTTPException(503, f"Visual OCR unavailable: {type(error).__name__}") from error
-
 
 def decode_visual_source(data):
     """Optional sharper rendering of the same page; never a PDF text layer."""

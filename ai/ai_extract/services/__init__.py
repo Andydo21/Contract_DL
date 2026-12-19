@@ -2,7 +2,7 @@
 
 from importlib import import_module
 
-_public_services = {"SummarizeService", "ExtractEntityService", "ClauseExtractService"}
+_public_services = {"SummarizeService", "ClauseExtractService"}
 
 
 def __getattr__(name):

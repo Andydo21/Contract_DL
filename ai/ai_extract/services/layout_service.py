@@ -67,23 +67,6 @@ def inspect_page(
     )
 
 
-def start_extraction(user, contract_id, *, force_ocr=False):
-    contract = layout_repository.contract_for(user, contract_id, include_layout=False)
-    version = contract.latest_version
-    if not version:
-        raise ValueError("Contract has no version.")
-    if type(force_ocr) is not bool:
-        raise ValueError("Extraction options must be booleans")
-    # Extraction runs as a background job (in the AI service when there is one); progress is read from
-    # get_extraction_status as for an upload.
-    from .bulk_service import start
-
-    job = start(user, [contract.pk], "extract", dict(force_ocr=force_ocr))
-    return dict(
-        success=True, queued=True, job_id=job["id"], job_status=job["status"], force_ocr=force_ocr
-    )
-
-
 def delete_contract_indexes(contract):
     """Before a contract is deleted: drop its knowledge graph (Neo4j) and its vectors (Qdrant), so nothing of it
     can still be retrieved. It does not wait for a background extraction: only this contract's nodes and points are
@@ -187,7 +170,7 @@ def rebuild_document_graph(run, deferred_contract_ids=()):
         raise ValueError("A completed source-grounded extraction is required")
     original = run.structure
     tree = deepcopy(original)
-    for key in ("pregraph_analysis", "reading_analysis", "identity_resolution", "structure_review"):
+    for key in ("pregraph_analysis", "reading_analysis", "identity_resolution"):
         tree.pop(key, None)
     tree = attach_reading_streams(tree)
     run.structure = tree
@@ -647,9 +630,7 @@ class PageExtractionSession:
             "neo4j_final", pages=run.total_pages, chunks=len(run.structure.get("leaves", []))
         ) as details:
             run.structure["graph_index"] = sync_graph(run)
-            details["structure_review"] = run.structure.get("structure_review", {}).get(
-                "counts", {}
-            )
+            details["structure_review"] = {}
             details.update(status=run.structure["graph_index"]["status"])
         self.finalize_graph()
 
@@ -701,10 +682,7 @@ class PageExtractionSession:
             k: v for k, v in related.items() if k != "links"
         }
         related_missing = related.get("status") in {"unavailable", "partial"}
-        review = run.structure.get("structure_review", {})
-        run.structure["processing"]["global_relations"]["structure_review"] = {
-            k: review[k] for k in ("status", "counts", "relations_total", "errors") if k in review
-        }
+        run.structure["processing"]["global_relations"]["structure_review"] = {}
         run.status = "FAILED" if self.failed_pages else "COMPLETED"
         if self.failed_pages:
             run.error_message = (
@@ -745,12 +723,6 @@ class PageExtractionSession:
                 getattr(run, "error_message", "")
                 + "\nDocument relation analysis incomplete; source structure and local relation proposals retained."
             ).strip()
-        review_missing = review.get("status") == "partial"
-        if review_missing:
-            run.error_message = (
-                getattr(run, "error_message", "")
-                + "\nStructure review incomplete; source proposals and pending review status retained."
-            ).strip()
         table_missing = run.structure["processing"].get("table_structure_incomplete_pages", [])
         if table_missing:
             run.error_message = (
@@ -790,7 +762,6 @@ class PageExtractionSession:
             or body_missing
             or entity_missing
             or document_missing
-            or review_missing
             or related_missing
             or table_missing
             else "completed"
@@ -1018,7 +989,7 @@ def _finalize_graph_stage(run, session, sync_graph):
         "neo4j_final",
         pages=run.total_pages,
         chunks=len(run.structure.get("leaves", [])),
-        structure_review=run.structure.get("structure_review", {}).get("counts", {}),
+        structure_review={},
     ) as details:
         run.structure["graph_index"] = sync_graph(run)
         details.update(status=run.structure["graph_index"]["status"])
@@ -1042,7 +1013,6 @@ def analyze_document(
     tree.pop("pregraph_analysis", None)
     tree.pop("identity_resolution", None)
     tree.pop("knowledge_graph", None)
-    tree.pop("structure_review", None)
     tree.pop("related_passages", None)
     with progress.stage("pregraph_source_reading", pages=run.total_pages) as details:
         prepare_reading(run)

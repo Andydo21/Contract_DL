@@ -1,9 +1,7 @@
 """Link a contract passage to the passage it mentions.
 
 GLiNER2 reads each passage for phrases mentioning another provision and for law names.
-A numbered phrase goes to the clause with that number; a described one, such as
-"điều khoản giao hàng", goes to the clause whose title the BGE reranker scores above
-zero. Sharing an entity such as "Bên A" or "thanh toán" does not make a reference.
+A numbered phrase goes to the clause with that number. Sharing an entity such as "Bên A" or "thanh toán" does not make a reference.
 Links are model proposals, published unreviewed with both passages as evidence.
 """
 
@@ -25,7 +23,6 @@ FIELD_LABEL = "a field of law in general rather than one document, such as pháp
 # with no wrong link; the extra low-confidence spans fail the number and clause checks below.
 MENTION_CONFIDENCE = 0.3
 LAW_CONFIDENCE = 0.5
-MIN_RERANK_LOGIT = 0.0
 # "Điều 3 Luật Thương mại": a law name attached to the number makes it an outside reference.
 LAW_GAP_CHARS = 3
 CLAUSE_WORDS = {
@@ -51,33 +48,6 @@ CLAUSE_WORDS = {
     "第条",
     "제조",
 }
-# A described mention must name a provision: "điều khoản giao hàng", not "Bên A" or "hợp đồng".
-PROVISION_WORDS = CLAUSE_WORDS | {
-    "khoản",
-    "điểm",
-    "mục",
-    "chương",
-    "phần",
-    "bảng",
-    "provision",
-    "provisions",
-    "part",
-    "subsection",
-    "subsections",
-    "chapter",
-    "chapters",
-    "exhibit",
-    "exhibits",
-    "schedule",
-    "schedules",
-    "annex",
-    "annexes",
-    "appendix",
-    "appendices",
-    "recital",
-    "recitals",
-}
-PROVISION_PHRASES = ("phụ lục", "điều khoản", "biểu mẫu")
 # "Section 5.15 of the China JV Operating Agreement" cites another document.
 OTHER_DOCUMENT = re.compile(
     r"\s*(?:of the|của)\s+(?!(?:agreement|hợp đồng)\b(?!\s+số))", re.IGNORECASE
@@ -347,14 +317,7 @@ def _names_this_document(law, text):
     )
 
 
-def _names_provision(mention):
-    low = mention.casefold()
-    return any(phrase in low for phrase in PROVISION_PHRASES) or any(
-        word.strip('.,;:()[]"“”').casefold() in PROVISION_WORDS for word in mention.split()
-    )
-
-
-def link_references(tree, requester=None, reranker=None):
+def link_references(tree, requester=None):
     """Return validated passage links and what happened to the mentions that were not linked."""
     from .contract_clause_service import _number_value
 
@@ -381,7 +344,7 @@ def link_references(tree, requester=None, reranker=None):
     ]
     links, outside = {}, []
 
-    def add(source, mention, target, kind, score=None, title=None):
+    def add(source, mention, target, kind):
         key = (source, target)
         if key not in links:
             links[key] = dict(
@@ -394,9 +357,9 @@ def link_references(tree, requester=None, reranker=None):
                 from_char_start=mention["start"],
                 from_char_end=mention["end"],
                 mention=mention["text"],
-                matched_title=title,
+                matched_title=None,
                 relation_confidence=None,
-                rerank_logit=score,
+                rerank_logit=None,
                 endpoint_confidences=dict(head=mention["confidence"]),
                 score_semantics="mention_span_only",
                 origin=ORIGIN,
@@ -423,7 +386,6 @@ def link_references(tree, requester=None, reranker=None):
             )
         )
 
-    described = []
     for row in (requester or request_mentions)(units):
         source = row["id"]
         text = leaves[source]["text"]
@@ -465,8 +427,6 @@ def link_references(tree, requester=None, reranker=None):
                 )
                 continue
             if not values:
-                if _names_provision(mention["text"]):
-                    described.append((source, mention))
                 continue
             for value in values:
                 if value not in numbered:
@@ -489,31 +449,6 @@ def link_references(tree, requester=None, reranker=None):
                 for target in [t for t in named if t] or [article]:
                     if target:
                         add(source, mention, target, "references_clause_number")
-    pairs, bindings = [], []
-    # Described mentions ("điều khoản giao hàng") linked almost nothing real: on the Civil Code and the Commercial
-    # Law the 31 links came from "điều kiện", "điều lệ", "điều ước quốc tế" and "một phần". Off unless enabled.
-    from django.conf import settings
-
-    if not getattr(settings, "A3_DESCRIBED_REFERENCES_ENABLED", False):
-        described = []
-    for source, mention in described:
-        for index, clause in enumerate(clauses):
-            if (
-                index not in owners[source]
-                and body[index]
-                and _number_value(clause["title"]) is not None
-            ):
-                pairs.append([mention["text"], clause["title"]])
-                bindings.append((source, mention, body[index][0], clause["title"]))
-    best = {}
-    for score, (source, mention, candidate, name) in zip(
-        (reranker or request_rerank)(pairs) if pairs else [], bindings
-    ):
-        key = (source, mention["start"])
-        if score >= MIN_RERANK_LOGIT and (key not in best or best[key][0] < score):
-            best[key] = (score, source, mention, candidate, name)
-    for score, source, mention, candidate, name in best.values():
-        add(source, mention, candidate, "references_described_passage", float(score), name)
     return list(links.values()), dict(
         status="complete",
         schema=SCHEMA,
@@ -525,7 +460,7 @@ def link_references(tree, requester=None, reranker=None):
     )
 
 
-def attach_document_references(tree, requester=None, reranker=None, legal=True):
+def attach_document_references(tree, requester=None, legal=True):
     """Replace earlier references; a failure here must not undo extraction or change entity status.
     A contract's references are linked by label in layout_references (as in MultiModelAndExtract): a number is linked
     only to the passage labelled with that same kind and number, so "Paragraph 3(c)" no longer lands on Section 3."""
@@ -539,7 +474,7 @@ def attach_document_references(tree, requester=None, reranker=None, legal=True):
         document = dict(status="disabled", accepted_reference_relations=0)
     else:
         try:
-            links, document = link_references(tree, requester, reranker)
+            links, document = link_references(tree, requester)
             kept += links
         except Exception as error:
             document = dict(

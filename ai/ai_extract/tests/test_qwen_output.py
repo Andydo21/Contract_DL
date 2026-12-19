@@ -44,10 +44,10 @@ class QwenOutputTests(SimpleTestCase):
                 return_value=response,
             ),
         ):
-            request_qwen("verify_answer", dict(evidence=[dict(evidence_id="E1", text="PC")]))
+            request_qwen("verify_claim", dict(claim="PC", passages=[dict(label="E1", text="PC")]))
         event = json.loads(stream.getvalue())
         self.assertEqual(event["event"], "qwen_output")
-        self.assertEqual(event["task"], "verify_answer")
+        self.assertEqual(event["task"], "verify_claim")
         self.assertEqual(event["outputs"][0]["content"], content)
         self.assertEqual(event["usage"], original["usage"])
         self.assertEqual(event["outputs"][0]["finish_reason"], "stop")
@@ -64,7 +64,7 @@ class QwenOutputTests(SimpleTestCase):
             ) as post,
         ):
             with self.assertRaises(QwenGatewayError):
-                request_qwen("verify_answer", dict(evidence=[]))
+                request_qwen("verify_claim", dict(claim="PC", passages=[]))
         events = [json.loads(line) for line in stream.getvalue().splitlines()]
         # Every rejected attempt is logged, however many the output budget allows.
         self.assertGreater(post.call_count, 1)
@@ -73,30 +73,15 @@ class QwenOutputTests(SimpleTestCase):
             self.assertEqual(event["outputs"][0]["content"], '{"claims":[')
             self.assertEqual(event["outputs"][0]["finish_reason"], "length")
 
-    @override_settings(KAGGLE_QWEN_SERVICE_URL="http://unused")
-    def test_legacy_output_does_not_create_a_circular_json_reference(self, base):
-        base.return_value = ""
-        response = Mock(status_code=200)
-        original = dict(summary="Source summary")
-        response.json.return_value = original
-        with patch(
-            "ai.ai_extract.services.contract_pipeline_service.requests.post", return_value=response
-        ):
-            result = request_qwen("summarize", dict(clauses=[]))
-        self.assertEqual(result["qwen_outputs"], [dict(task="summarize", response=original)])
-        self.assertNotIn("qwen_outputs", original)
-        self.assertTrue(json.dumps(result))
-
     def test_exact_api_envelope_and_token_usage_are_preserved(self, base):
         response, original = api_response('{"supported":true,"reason":"source supports it"}')
         with patch(
             "ai.ai_extract.services.contract_pipeline_service.requests.post", return_value=response
         ):
             result = request_qwen(
-                "verify_answer",
-                dict(query="PC?", evidence=[dict(evidence_id="E1", text="PC")], answer="PC [E1]."),
+                "verify_claim", dict(claim="PC", passages=[dict(label="E1", text="PC")])
             )
-        self.assertEqual(result["qwen_outputs"], [dict(task="verify_answer", response=original)])
+        self.assertEqual(result["qwen_outputs"], [dict(task="verify_claim", response=original)])
         self.assertTrue(result["supported"])
         self.assertNotIn("messages", result["qwen_outputs"][0])
 
@@ -107,7 +92,7 @@ class QwenOutputTests(SimpleTestCase):
         ):
             with self.assertRaises(QwenGatewayError) as raised:
                 request_qwen(
-                    "verify_answer", dict(evidence=[dict(evidence_id="E1", text="source")])
+                    "verify_claim", dict(claim="PC", passages=[dict(label="E1", text="source")])
                 )
         self.assertEqual(raised.exception.qwen_outputs[0]["response"], original)
 
@@ -137,7 +122,7 @@ class QwenOutputTests(SimpleTestCase):
         def post(url, **kwargs):
             key = "one" if "[one]" in kwargs["json"]["messages"][-1]["content"] else "two"
             barrier.wait(timeout=5)
-            return api_response(key, identity=key)[0]
+            return api_response(json.dumps(dict(supported=True, reason=key)), identity=key)[0]
 
         with patch(
             "ai.ai_extract.services.contract_pipeline_service.requests.post", side_effect=post
@@ -146,11 +131,11 @@ class QwenOutputTests(SimpleTestCase):
                 results = list(
                     pool.map(
                         lambda key: request_qwen(
-                            "summarize", dict(clauses=[dict(title=key, content="Source")])
+                            "verify_claim", dict(claim="PC", passages=[dict(label=key, text="Source")])
                         ),
                         ("one", "two"),
                     )
                 )
         for key, result in zip(("one", "two"), results):
-            self.assertEqual(result["summary"], key)
+            self.assertEqual(result["reason"], key)
             self.assertEqual([r["response"]["id"] for r in result["qwen_outputs"]], [key])

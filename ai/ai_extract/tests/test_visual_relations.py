@@ -1,15 +1,11 @@
 import tempfile
-import hashlib
 from pathlib import Path
-from unittest.mock import patch
 from PIL import Image
 from django.test import SimpleTestCase, override_settings
 from ai.ai_extract.services.document_graph_service import (
     valid_bbox,
     spatial_relations,
-    visual_sources_fresh,
 )
-from ai.ai_extract.services.document_graph_service import projection, expand_graph
 from ai.ai_extract.tests.test_document_graph import fixture
 
 
@@ -25,59 +21,6 @@ class VisualRelationsTests(SimpleTestCase):
         self.run, self.tree = fixture()
         for leaf in self.tree["leaves"]:
             leaf["image_path"] = "page.png"
-        # Historical visual observations remain readable after retiring their
-        # inference adapter. These fixtures exercise projection and freshness.
-        objects = [
-            dict(
-                key=key,
-                name=name,
-                bbox=box,
-                image_key="image",
-                source_ids=["u1"],
-                origin="vision_model_proposal",
-                review_status="unreviewed",
-            )
-            for key, name, box in [
-                ("a", "Pump A", [10, 10, 100, 100]),
-                ("b", "Motor B", [120, 10, 220, 100]),
-            ]
-        ]
-        self.tree["visual_graph"] = dict(
-            images=[
-                dict(
-                    key="image",
-                    image_path="page.png",
-                    width=200,
-                    height=100,
-                    sha256=hashlib.sha256(
-                        (Path(self.directory.name) / "page.png").read_bytes()
-                    ).hexdigest(),
-                    source_ids=["u1"],
-                )
-            ],
-            objects=objects,
-            relations=spatial_relations(objects),
-            text_links=[
-                dict(
-                    source_id="u1",
-                    object_key="a",
-                    kind="describes",
-                    quote="Pump A contains Motor B.",
-                    origin="multimodal_model_proposal_source_aligned",
-                )
-            ],
-        )
-
-    def test_stored_visual_observations_preserve_projection_and_spatial_provenance(self):
-        result = self.tree["visual_graph"]
-        self.assertEqual({r["kind"] for r in result["relations"]}, {"LEFT_OF"})
-        self.assertTrue(all(o["review_status"] == "unreviewed" for o in result["objects"]))
-        self.tree["visual_graph"] = result
-        _, nodes, edges = projection(self.run, self.tree)
-        self.assertEqual(len([n for n in nodes if n["category"] == "visual_object"]), 2)
-        self.assertTrue(
-            {"APPEARS_IN", "HAS_VISUAL", "EXPLAINS", "LEFT_OF"} <= {e["type"] for e in edges}
-        )
 
     def test_invalid_spatial_boxes_are_rejected(self):
         for box in (
@@ -131,19 +74,6 @@ class VisualRelationsTests(SimpleTestCase):
         self.assertLessEqual(max(degree.values()), 2)
         self.assertEqual(relations, spatial_relations(list(reversed(rows))))
 
-    def test_changed_image_blocks_graph_expansion(self):
-        self.assertTrue(visual_sources_fresh(self.tree))
-        Image.new("RGB", (200, 100), "black").save(Path(self.directory.name) / "page.png")
-        self.assertFalse(visual_sources_fresh(self.tree))
-        self.tree["graph_index"] = dict(status="ready", fingerprint="abc")
-        with (
-            override_settings(A3_GRAPH_ENABLED=True),
-            patch("ai.ai_extract.repositories.document_graph_repository.neighbors") as read,
-        ):
-            _, diagnostic = expand_graph(self.run, self.tree, [self.tree["leaves"][0]])
-        self.assertEqual(diagnostic["state"], "stale_visual_source")
-        read.assert_not_called()
-
     def test_page_furniture_keeps_layout_blocks_and_neighbor_edges(self):
         from ai.ai_extract.services.document_graph_service import append_layout_edges
 
@@ -178,14 +108,3 @@ class VisualRelationsTests(SimpleTestCase):
         self.assertIn("layout-block:1:page_header", nodes)
         self.assertIn("layout-block:1:page_footer", nodes)
         self.assertIn(("layout-block:1:title", "layout-block:1:paragraph", "NEXT"), edges)
-
-    def test_embedded_image_objects_are_not_drawn_in_page_coordinate_frame(self):
-        from ai.ai_extract.services.document_graph_service import page_payload
-        from types import SimpleNamespace
-
-        page = SimpleNamespace(
-            page_number=1, image_path="different-page.png", blocks=SimpleNamespace(all=lambda: [])
-        )
-        result = page_payload(self.run, page)
-        self.assertTrue(result["visual"]["objects"])
-        self.assertTrue(all(not o["overlay_on_page"] for o in result["visual"]["objects"]))

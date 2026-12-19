@@ -26,16 +26,6 @@ def version_for(contract, version_id=None):
     return contract.versions.get(pk=version_id) if version_id else contract.latest_version
 
 
-def clause_for(user, clause_id):
-    return Clause.objects.select_related("version__contract").get(
-        pk=clause_id, version__contract__in=visible_contracts(user)
-    )
-
-
-def clauses_for_version(version):
-    return list(Clause.objects.filter(version=version))
-
-
 def lock_version(version):
     return ContractVersion.objects.select_for_update().get(pk=version.pk)
 
@@ -44,11 +34,10 @@ def delete_version_clauses(version):
     return version.ai_extract_clauses.all().delete()
 
 
-def replace_contract_clauses(version, clauses, parties, party_types):
-    """Replace one version's clauses; the parties the clause step read are stored on the opening clause.
+def replace_contract_clauses(version, clauses):
+    """Replace one version's clauses.
     The clauses' GLiNER entities follow once the headings are settled (replace_clause_entities)."""
     from django.db import transaction
-    from ai.ai_extract.models import ExtractedEntity
 
     with transaction.atomic():
         lock_version(version)
@@ -62,14 +51,6 @@ def replace_contract_clauses(version, clauses, parties, party_types):
             )
             for item in clauses
         ]
-        for party in parties:
-            ExtractedEntity.objects.create(
-                clause=saved[0],
-                entity_type=party_types[party["role"]],
-                entity_value=party["name"],
-                normalized_value=party["name"],
-                confidence_score=round(party["confidence"], 2),
-            )
     return saved
 
 

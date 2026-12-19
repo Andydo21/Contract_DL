@@ -1,4 +1,4 @@
-"""GLiNER reads clause numbers and parties, GLiNER2 links roles; only clauses and parties reach the database."""
+"""GLiNER2 reads clause numbers; the clauses between them reach the database."""
 
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -35,11 +35,6 @@ def number(digit, occurrence=0):
     return dict(label=CLAUSE_LABEL, text=digit, start=start, end=start + 1, confidence=0.99)
 
 
-def party(role, name, confidence=0.99):
-    start = TEXT.index(name)
-    return dict(role=role, name=name, start=start, end=start + len(name), confidence=confidence)
-
-
 def heading_lines(*lines):
     """Each line opens with a span; an inline "theo X" line puts X mid-line, as a citation."""
     text = "\n".join(lines)
@@ -54,7 +49,6 @@ def heading_lines(*lines):
 SPANS = dict(
     schema=SCHEMA,
     starts=[number("1"), number("3"), number("2"), number("3", 1)],
-    parties=[party("A", "CÔNG TY MINH ANH"), party("B", "CÔNG TY HÒA BÌNH")],
 )
 
 
@@ -123,34 +117,9 @@ class ClauseBoundaryTests(SimpleTestCase):
     def test_document_without_clauses_is_not_split(self):
         for starts in ([], [number("1")]):
             with self.subTest(starts=len(starts)):
-                result = build_clauses(TEXT, [], dict(starts=starts, parties=SPANS["parties"]))
+                result = build_clauses(TEXT, [], dict(starts=starts))
                 self.assertEqual(result["status"], "no_clauses")
                 self.assertEqual(result["clauses"], [])
-
-    def test_a_contract_is_split_even_when_its_parties_are_misread(self):
-        for parties in ([], [party("B", "CÔNG TY HÒA BÌNH")]):
-            with self.subTest(parties=len(parties)):
-                result = build_clauses(TEXT, [], dict(SPANS, parties=parties))
-                self.assertEqual(
-                    (result["status"], len(result["parties"])), ("complete", len(parties))
-                )
-                self.assertTrue(result["clauses"])
-
-    def test_a_law_keeps_its_articles_and_no_parties(self):
-        result = build_clauses(TEXT, [], SPANS, is_contract=False)
-        self.assertEqual((result["status"], result["parties"]), ("complete", []))
-
-    def test_unresolved_role_keeps_the_party_name(self):
-        result = build_clauses(
-            TEXT,
-            [],
-            dict(SPANS, parties=[party(None, "CÔNG TY MINH ANH"), party("B", "CÔNG TY HÒA BÌNH")]),
-        )
-        self.assertEqual(result["status"], "complete")
-        self.assertEqual(
-            [(p["role"], p["name"]) for p in result["parties"]],
-            [(None, "CÔNG TY MINH ANH"), ("B", "CÔNG TY HÒA BÌNH")],
-        )
 
     def test_each_source_block_is_read_separately_with_document_offsets(self):
         seen = []
@@ -229,8 +198,7 @@ class ClauseBoundaryTests(SimpleTestCase):
         def fake_requester(doc_text, units):
             seen_units.extend(units)
             return dict(starts=[], parties=[])
-        with patch("ai.ai_extract.repositories.extraction_repository.is_legal_document", return_value=False):
-            prepare_contract_clauses(tree, SimpleNamespace(pk=1), requester=fake_requester)
+        prepare_contract_clauses(tree, SimpleNamespace(pk=1), requester=fake_requester)
         self.assertEqual(len(seen_units), 2)
         self.assertNotIn("Đợt 1", "\n".join(text_part for a, b in seen_units for text_part in [source_text(tree)[0][a:b]]))
 
@@ -278,11 +246,7 @@ class ClausePersistenceTests(TestCase):
 
         self.prepare()
         self.assertEqual(Clause.objects.filter(version=self.version).count(), 4)
-        # The party names the clause step read are kept; a GLiNER rerun replaces only the other entities.
-        parties = [("PARTY_A", "CÔNG TY MINH ANH"), ("PARTY_B", "CÔNG TY HÒA BÌNH")]
-        self.assertEqual(
-            sorted(ExtractedEntity.objects.values_list("entity_type", "entity_value")), parties
-        )
+        self.assertEqual(ExtractedEntity.objects.count(), 0)
         clauses = self.tree["contract_clauses"]["clauses"]
         # All clauses here come from one block, so the name decides which of them it belongs to.
         entities = [
@@ -296,14 +260,6 @@ class ClausePersistenceTests(TestCase):
         ]
         self.assertEqual(replace_clause_entities(self.version, clauses, entities), 1)
         self.assertEqual(replace_clause_entities(self.version, clauses, entities), 1)
-        self.assertEqual(
-            sorted(
-                ExtractedEntity.objects.filter(entity_type__startswith="PARTY").values_list(
-                    "entity_type", "entity_value"
-                )
-            ),
-            parties,
-        )
         [row] = ExtractedEntity.objects.filter(entity_type="ENTITY")
         self.assertEqual(
             (row.clause.clause_title, row.entity_type, row.entity_value),
@@ -394,7 +350,7 @@ class ClausePersistenceTests(TestCase):
         self.prepare()
         self.prepare()
         self.assertEqual(Clause.objects.filter(version=self.version).count(), 4)
-        self.assertEqual(ExtractedEntity.objects.count(), 2)
+        self.assertEqual(ExtractedEntity.objects.count(), 0)
 
     def test_no_clause_result_keeps_existing_rows(self):
         self.prepare()
@@ -405,70 +361,21 @@ class ClausePersistenceTests(TestCase):
         self.assertEqual(result["status"], "no_clauses")
         self.assertEqual(Clause.objects.filter(version=self.version).count(), 4)
 
-    def test_clauses_and_parties_are_projected_to_neo4j_with_evidence(self):
+    def test_clauses_are_projected_to_neo4j_with_evidence(self):
         self.prepare()
         run = SimpleNamespace(pk=9, version_id=self.version.pk, version=self.version)
-        _, nodes, edges = projection(run, self.tree, include_review=False)
+        _, nodes, edges = projection(run, self.tree)
         self.assertEqual(sum(n.get("category") == "contract_clause" for n in nodes), 4)
-        self.assertEqual(
-            {n["name"] for n in nodes if n.get("is_party")},
-            {"CÔNG TY MINH ANH", "CÔNG TY HÒA BÌNH"},
-        )
         kinds = [e["type"] for e in edges]
         self.assertEqual(kinds.count("HAS_CLAUSE"), 4)
-        self.assertEqual(kinds.count("NAMES_PARTY"), 2)
         self.assertEqual(kinds.count("HAS_EVIDENCE"), 4)
-
-    def projected_entities(self, *names, refers=None):
-        self.prepare()
-        self.tree["knowledge_graph"] = dict(
-            entities=[
-                dict(
-                    key=f"k{i}",
-                    name=name,
-                    source_ids=[],
-                    entity_type="ENTITY",
-                    canonical_key=f"c{i}",
-                    **({"refers_to": refers[name]} if name in (refers or {}) else {}),
-                )
-                for i, name in enumerate(names)
-            ]
-        )
-        run = SimpleNamespace(pk=9, version_id=self.version.pk, version=self.version)
-        return [
-            n
-            for n in projection(run, self.tree, include_review=False)[1]
-            if n.get("category") == "entity"
-        ]
-
-    def test_party_name_and_the_stand_ins_the_review_points_at_it_share_one_node(self):
-        role = next(p for p in self.prepare_parties() if p["name"] == "CÔNG TY MINH ANH")["role"]
-        stand_ins = {f"Bên {role}": "Công ty Minh Anh", "BÊN " + role: "CÔNG TY MINH ANH"}
-        nodes = self.projected_entities("công ty minh anh", *stand_ins, "Tòa án", refers=stand_ins)
-        party = next(n for n in nodes if n["name"] == "CÔNG TY MINH ANH")
-        self.assertEqual(
-            (party["is_party"], party["occurrence_count"], party["role"]), (True, 3, role)
-        )
-        self.assertEqual(
-            sorted(n["name"] for n in nodes),
-            sorted(["CÔNG TY MINH ANH", "CÔNG TY HÒA BÌNH", "Tòa án"]),
-        )
-
-    def test_party_the_entity_step_missed_still_gets_a_node(self):
-        self.assertEqual(
-            sum(n.get("is_party", False) for n in self.projected_entities("Tòa án")), 2
-        )
-
-    def prepare_parties(self):
-        self.prepare()
-        return self.tree["contract_clauses"]["parties"]
 
     def projected_with_blocks(self, leaves, spans):
         self.tree["leaves"] = leaves
         with patch("ai.ai_extract.repositories.layout_repository.ensure_write_connection"):
             prepare_contract_clauses(self.tree, self.version, requester=lambda text, units: spans)
         run = SimpleNamespace(pk=9, version_id=self.version.pk, version=self.version)
-        return projection(run, self.tree, include_review=False)
+        return projection(run, self.tree)
 
     def test_block_contains_every_clause_it_holds_and_order_stays_on_the_clause_nodes(self):
         box = dict(bbox=[10, 10, 500, 500], page_number=1, source_chunk_id="block:7")
@@ -493,7 +400,7 @@ class ClausePersistenceTests(TestCase):
         self.prepare()
         self.tree["contract_clauses"]["source_fingerprint"] = "old"
         run = SimpleNamespace(pk=9, version_id=self.version.pk, version=self.version)
-        _, nodes, _ = projection(run, self.tree, include_review=False)
+        _, nodes, _ = projection(run, self.tree)
         self.assertFalse(any(n.get("category") == "contract_clause" for n in nodes))
 
 

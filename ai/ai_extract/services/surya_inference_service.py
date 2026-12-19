@@ -5,7 +5,6 @@ import io
 import json
 import math
 import os
-import re
 import time
 import subprocess
 import atexit
@@ -49,7 +48,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
     if isinstance(manager, SuryaStreamManager):
         manager.begin_page()
     started = time.perf_counter()
-    mode = os.getenv("SURYA_OCR_MODE", "full_page")
+    mode = "full_page"
     used_layout = False
     if text_engine in {"vietocr", "auto"}:
         try:
@@ -64,42 +63,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
                 raise
             # Dark divider slides can trap LayoutPredictor in a token-budget loop; fall back to full_page.
             mode = "full_page_layout_fallback"
-    elif isinstance(manager, SuryaStreamManager) and mode == "blocks":
-        from surya.layout import LayoutPredictor
-
-        layout = LayoutPredictor(manager)([image])
-        if len(layout) == 1 and not layout[0].error:
-            used_layout = True
-            if high_resolution_image is not None:
-                from copy import deepcopy
-
-                sx, sy = (
-                    high_resolution_image.width / image.width,
-                    high_resolution_image.height / image.height,
-                )
-                if abs(sx / sy - 1) > 0.01:
-                    raise ValueError("OCR images must have matching aspect ratios")
-                sharp_layout = deepcopy(layout)
-                for box in sharp_layout[0].bboxes:
-                    box.polygon = [[x * sx, y * sy] for x, y in box.polygon]
-                sharp_layout[0].image_bbox = [
-                    0,
-                    0,
-                    high_resolution_image.width,
-                    high_resolution_image.height,
-                ]
-                result = predictor(
-                    [high_resolution_image], layout_results=sharp_layout, full_page=False
-                )[0]
-                for block in result.blocks:
-                    block.polygon = [[x / sx, y / sy] for x, y in block.polygon]
-            else:
-                result = predictor([image], layout_results=layout, full_page=False)[0]
-        else:
-            mode = "full_page_layout_fallback"
     if not used_layout:
-        if mode not in {"blocks", "full_page", "full_page_layout_fallback"}:
-            raise ValueError("SURYA_OCR_MODE must be blocks or full_page")
         source_image = (
             (high_resolution_image or image) if isinstance(manager, SuryaStreamManager) else image
         )
@@ -1064,7 +1028,6 @@ class SuryaStreamManager:
                 # One final, deterministic rescue; never repeat successful siblings
                 # or recurse through pictures. Failed output remains unavailable.
                 replacement = copy(item)
-                replacement.temperature, replacement.top_p = 0, 0.1
                 return self.generate([replacement], retry=True, retry_reason=status, rescue=True)[0]
             return BatchOutputItem(
                 raw=raw if status == "completed" else "",

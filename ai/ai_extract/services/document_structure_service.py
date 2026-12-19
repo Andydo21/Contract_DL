@@ -943,7 +943,6 @@ def prepare_reading(run):
     """Keep supplied Surya streams and order without a semantic model review."""
     tree = run.structure
     tree.pop("reading_analysis", None)
-    tree.pop("structure_review", None)
     attach_reading_streams(tree)
     tree["reading_analysis"] = dict(
         schema=READING_ANALYSIS_SCHEMA,

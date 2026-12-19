@@ -44,18 +44,6 @@ class Command(BaseCommand):
             layout_repository.save_run(run, ["structure"])
         result = run.structure["graph_index"]
         self.stdout.write(str(dict(graph=result)))
-        review = run.structure.get("structure_review", {})
-        self.stdout.write(
-            str(
-                dict(
-                    structure_review={
-                        k: review[k]
-                        for k in ("status", "counts", "relations_total", "errors")
-                        if k in review
-                    }
-                )
-            )
-        )
         if result["status"] != "ready":
             raise CommandError(
                 "Graph sync did not complete; inspect configuration and service availability."

@@ -408,7 +408,7 @@ class ContractIntelligenceTests(TestCase):
 
     def test_newidea_preserves_a3_image_only_block(self):
         from ai.legal_ai.repositories.contract_repository import version_sources
-        from ai.ai_extract.services.contract_pipeline_service import build_structure
+        from ai.ai_extract.services.document_structure_service import build_document_structure as build_structure
 
         run = LayoutExtractionRun.objects.create(version=self.version, status="COMPLETED")
         page = LayoutExtractionPage.objects.create(run=run, page_number=1)

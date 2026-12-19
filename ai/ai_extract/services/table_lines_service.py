@@ -412,14 +412,6 @@ def inside(cell, band, slack):
     return band[0] - slack <= cell["bbox"][1] and cell["bbox"][3] <= band[1] + slack
 
 
-def straddles(cell, chosen, slack):
-    """A grid cell reaching across the edge of a band about to be rebuilt: the two cannot be combined."""
-    top, bottom = cell["bbox"][1], cell["bbox"][3]
-    return any(
-        min(bottom, b) - max(top, a) > slack and not inside(cell, (a, b), slack) for a, b in chosen
-    )
-
-
 def assemble(grid_cells, chosen, aligned, columns):
     """Grid cells outside the rebuilt bands plus the rebuilt rows, renumbered top to bottom.
     grid_cells: cells of the given grid lying outside every chosen band. aligned: align_band output per band."""
@@ -456,11 +448,8 @@ from .surya_inference_service import (
     source_html_metadata,
 )
 
-TABLE_ROW_SOURCE = os.getenv("TABLE_ROW_SOURCE", "text_lines")
 TABLE_IMAGE_CELL = "[image]"
-TABLE_CELL_POLICY = "physical-cell-surya-ocr-v22-model-spans" + (
-    "+text-line-rows" if TABLE_ROW_SOURCE == "text_lines" else ""
-)
+TABLE_CELL_POLICY = "physical-cell-surya-ocr-v22-model-spans+text-line-rows"
 
 
 def physical_table_grid(
@@ -1334,7 +1323,7 @@ def vietocr_table_cells(image, cell_boxes, scale=1.0):
     Returns {} when the table is not Vietnamese, so Surya reads it cell by cell as before."""
     from . import ocr_service
 
-    if os.getenv("TABLE_CELL_ENGINE", "auto") != "auto" or not cell_boxes:
+    if not cell_boxes:
         return {}
     source = (
         image
@@ -1364,7 +1353,7 @@ def vietocr_table_lines(image, x_cuts, horizontal=(), scale=1.0, vertical=()):
     has none under it."""
     from . import ocr_service
 
-    if os.getenv("TABLE_CELL_ENGINE", "auto") != "auto" or len(x_cuts) < 2:
+    if len(x_cuts) < 2:
         return None
     source = (
         image
@@ -1490,7 +1479,7 @@ def _table_line_detector():
 
 def table_line_boxes(image, x_cuts, horizontal=(), vertical=(), detector=None):
     """Every text line of a table as a box in table pixels, from Surya's line detector; None when unavailable."""
-    if TABLE_ROW_SOURCE != "text_lines" or len(x_cuts) < 2:
+    if len(x_cuts) < 2:
         return None
     try:
         detector = detector or _table_line_detector()

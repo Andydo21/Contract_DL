@@ -1,7 +1,6 @@
 import hashlib
 import urllib.parse
 from datetime import timedelta
-from decimal import Decimal
 from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from django.conf import settings
@@ -9,7 +8,7 @@ from django.db.models import Max
 from django.db.models.functions import MD5
 from django.utils import timezone
 from contract.contracts.models import ContractContext, ContractFile, ContractVersion
-from ai.ai_extract.models import ContractSummary, Clause, ExtractedEntity, LayoutExtractionRun
+from ai.ai_extract.models import ContractSummary, LayoutExtractionRun
 
 
 class ContractSummaryRepository:
@@ -420,7 +419,3 @@ class ContractSummaryRepository:
             "origin": "file",
             "fingerprint": f"file:{record.id}",
         }
-
-    @staticmethod
-    def get_all():
-        return ContractSummary.objects.select_related("version__contract").order_by("-created_at")

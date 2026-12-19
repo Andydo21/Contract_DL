@@ -1,6 +1,6 @@
 from django.test import SimpleTestCase
+from ai.ai_extract.services.document_structure_service import build_document_structure as build_structure
 from ai.ai_extract.services.contract_pipeline_service import (
-    build_structure,
     structural_retrieve,
     review_batches,
 )

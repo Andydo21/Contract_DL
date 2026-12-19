@@ -205,8 +205,6 @@ A3_RELATED_PASSAGES_ENABLED = os.environ.get('A3_RELATED_PASSAGES_ENABLED','True
 # LLM review of entities (entity_review_service): keep/drop, role, refers_to.
 A3_ENTITY_REVIEW_ENABLED = os.environ.get('A3_ENTITY_REVIEW_ENABLED','True').lower()=='true'
 A3_DOCUMENT_REFERENCES_ENABLED = os.environ.get('A3_DOCUMENT_REFERENCES_ENABLED','True').lower()=='true'
-# Described references ("điều khoản giao hàng") linked "điều kiện", "điều lệ" and "một phần" on two codes; off by default.
-A3_DESCRIBED_REFERENCES_ENABLED = os.environ.get('A3_DESCRIBED_REFERENCES_ENABLED','False').lower()=='true'
 # Citation edges between documents of one company, rebuilt both ways whenever a document is extracted.
 A3_CROSS_DOCUMENT_LINKS_ENABLED = os.environ.get('A3_CROSS_DOCUMENT_LINKS_ENABLED','True').lower()=='true'
 # An uploaded document starts extracting in the background job queue; never under the test runner, where an upload

@@ -2,9 +2,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from unittest import SkipTest
 from django.test import SimpleTestCase, override_settings
-from ai.ai_extract.services.contract_pipeline_service import build_structure
+from ai.ai_extract.services.document_structure_service import build_document_structure as build_structure
 from ai.ai_extract.services.contract_pipeline_service import HybridBackend, hydrate, retrieve_hybrid
-from ai.ai_extract.services.contract_pipeline_service import validate_answer, retrieval_gate
+from ai.ai_extract.services.contract_pipeline_service import validate_answer
 from ai.retrieval.retrieval import query_policy, LexicalOnlyReranker
 
 
@@ -88,38 +88,6 @@ class HybridTests(SimpleTestCase):
         self.assertEqual({row["chunk_id"] for row in selected}, {"a", "b", "c"})
         self.assertEqual(coverage["context_reranker_omitted"], 0)
         self.assertEqual([row["chunk_id"] for row in selected], ["a", "c", "b"])
-
-    def test_cross_language_neural_relevance_can_pass_without_lexical_overlap(self):
-        query = "C\u1ea7n nh\u1eefng thi\u1ebft b\u1ecb g\u00ec khi v\u1eadn h\u00e0nh?"
-        evidence = [dict(text="Runtime requires a controller and camera.", neural_logit=3.0)]
-        gate = retrieval_gate(query, evidence, dict(reranker_state="ready"))
-        self.assertTrue(gate["accepted"])
-        self.assertTrue(gate["neural_relevance"])
-        self.assertFalse(retrieval_gate(query, evidence, {})["accepted"])
-        for changes in (
-            dict(neural_logit=-1),
-            dict(neural_logit=float("nan")),
-            dict(is_demo=True),
-            dict(evidence_kind="expert_question"),
-        ):
-            self.assertFalse(
-                retrieval_gate(query, [dict(evidence[0], **changes)], dict(reranker_state="ready"))[
-                    "accepted"
-                ]
-            )
-
-    def test_neural_relevance_does_not_bypass_missing_numbers_or_references(self):
-        evidence = [dict(text="The voltage is 24 V.", neural_logit=3.0)]
-        self.assertFalse(
-            retrieval_gate("Is it 240 V?", evidence, dict(reranker_state="ready"))["accepted"]
-        )
-        self.assertFalse(
-            retrieval_gate(
-                "voltage",
-                evidence,
-                dict(reranker_state="ready", unresolved_article_references=["6.2"]),
-            )["accepted"]
-        )
 
     @override_settings(RAG_INFERENCE_URL="", RAG_LOCAL_MODELS=True)
     def test_local_reranking_uses_shared_runtime_and_keeps_source_identity(self):
@@ -455,10 +423,6 @@ class HybridTests(SimpleTestCase):
         self.assertTrue(result)
         self.assertEqual(coverage["retrieval_mode"], "lexical_structural")
         self.assertEqual(coverage["retrieval_streams"]["dense"]["state"], "unavailable")
-
-    def test_unknown_question_does_not_open_generation_gate(self):
-        selected = self.tree()["leaves"]
-        self.assertFalse(retrieval_gate("Which arbitration institution?", selected, {})["accepted"])
 
     def test_numeric_meaning_is_deferred_to_model_verification(self):
         sources = [dict(evidence_id="E1", text="Payment within 30 days.")]

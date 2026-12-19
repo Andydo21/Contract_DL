@@ -1,7 +1,7 @@
 """Tests for journal-ported extraction, GLiNER2 v7 reference links, and compact QA pods."""
 
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 from django.test import SimpleTestCase
 
 from ai.ai_extract.services.gliner_entity_service import (
@@ -19,7 +19,6 @@ from ai.ai_extract.services.contract_pipeline_service import (
     simplify_json_schema,
     confirm_described_references,
 )
-from ai.ai_extract.services.surya_inference_service import surya_page
 from ai.ai_extract.services.table_lines_service import box_iou
 from ai.ai_extract.services import document_graph_service as graph
 from ai.legal_ai.services.knowledge_answer_service import (
@@ -383,36 +382,3 @@ class JournalUpgradesTests(SimpleTestCase):
                 )
             )
         )
-
-    def test_surya_page_falls_back_to_full_page_when_layout_fails(self):
-        import os
-        from PIL import Image
-        from ai.ai_extract.services.surya_inference_service import SuryaStreamManager
-
-        manager = SuryaStreamManager(Mock())
-        block = SimpleNamespace(
-            bbox=[10, 10, 90, 40],
-            label="Title",
-            confidence=0.95,
-            reading_order=0,
-            skipped=False,
-            error=False,
-            html="<h1>Slide</h1>",
-        )
-        predictor = Mock(
-            side_effect=lambda imgs, **kw: [SimpleNamespace(blocks=[block], error=False)]
-        )
-        predictor.manager = manager
-        fake_layout_cls = Mock(
-            return_value=Mock(return_value=[SimpleNamespace(bboxes=[], error=True)])
-        )
-        with (
-            patch.dict(os.environ, {"SURYA_OCR_MODE": "blocks"}),
-            patch.dict(
-                "sys.modules", {"surya.layout": SimpleNamespace(LayoutPredictor=fake_layout_cls)}
-            ),
-        ):
-            page = surya_page(Image.new("RGB", (100, 100), "black"), predictor)
-        self.assertEqual(page["metrics"]["ocr_mode"], "full_page_layout_fallback")
-        self.assertEqual(len(page["ocr_lines"]), 1)
-        self.assertEqual(page["ocr_lines"][0]["text"], "Slide")

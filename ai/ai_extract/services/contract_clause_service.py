@@ -9,7 +9,6 @@ import re
 
 SCHEMA = "contract-clauses-v8-gliner2-multi"
 CLAUSE_LABEL = "clause number"
-PARTY_ENTITY_TYPES = {"A": "PARTY_A", "B": "PARTY_B", None: "PARTY"}
 # gliner2-multi on 2 laws + 6 contracts: .4 missed "ĐIỀU V." / "ĐIỀU X" alone on a block (scored .32/.29), .25 kept
 # them and added nothing (scratch/entity-eval/clause_label_probe.py). shortcut: tuned on those 8; measure on more.
 CLAUSE_CONFIDENCE = 0.25
@@ -66,16 +65,6 @@ def find_clause_numbers(text, units, network):
                         confidence=float(span["score"]),
                     )
     return sorted(found.values(), key=lambda item: item["start"])
-
-
-def party_index(name, parties):
-    """The party a name stands for: the same name as one of them, else None."""
-    from .gliner_identity_classifier import identity_name_key
-
-    wanted = identity_name_key(name or "")
-    return next(
-        (i for i, party in enumerate(parties) if identity_name_key(party["name"]) == wanted), None
-    )
 
 
 def infer_contract_clauses(text, units=None, network=None):
@@ -263,27 +252,15 @@ def clause_segments(text, sources, starts):
     return clauses
 
 
-def build_clauses(text, sources, result, is_contract=True, title_ranges=()):
-    """Turn raw spans into clause segments and the best-supported party per role. Whether a document is a contract
-    comes from where it is stored (a law has a LegalDocument row), so the parties read do not decide the split:
-    a scan whose parties are misread still gets its clauses. A law keeps no parties."""
+def build_clauses(text, sources, result, title_ranges=()):
+    """Turn raw spans into clause segments. Parties are not read here, so `parties` stays empty."""
     starts = clause_starts(result.get("starts", []), text, title_ranges=title_ranges)
     if len(starts) < MIN_CLAUSES:
         return dict(status="no_clauses", clauses=[], parties=[])
-    parties = result.get("parties", []) if is_contract else []
-    return dict(
-        status="complete",
-        clauses=clause_segments(text, sources, starts),
-        parties=[
-            dict(role=party.get("role"), name=party["name"], confidence=party["confidence"])
-            for party in parties
-        ],
-    )
+    return dict(status="complete", clauses=clause_segments(text, sources, starts), parties=[])
 
 
-def extract_from_text(
-    text, sources=(), requester=None, is_contract=True, heading_units=None, title_ranges=()
-):
+def extract_from_text(text, sources=(), requester=None, heading_units=None, title_ranges=()):
     if not text.strip():
         return dict(status="empty", clauses=[], parties=[])
     units = heading_units if heading_units is not None else ([[a, b] for a, b, _ in sources] or None)
@@ -291,7 +268,6 @@ def extract_from_text(
         text,
         sources,
         (requester or request_contract_clauses)(text, units),
-        is_contract,
         title_ranges=title_ranges,
     )
 
@@ -351,14 +327,12 @@ def prepare_contract_clauses(tree, version, requester=None):
     layouts = {leaf["chunk_id"]: leaf.get("layout_type") for leaf in tree.get("leaves", [])}
     heading_units = [[a, b] for a, b, cid in sources if layouts.get(cid) != "table"] or None
     title_ranges = tuple(
-        (a, b) for a, b, cid in sources if layouts.get(cid) in ("title", "section_header")
+        (a, b) for a, b, cid in sources if layouts.get(cid) == "title"
     )
-    # A law has numbered articles but no contracting parties; the LegalDocument row says which one this is.
     result = extract_from_text(
         text,
         sources,
         requester,
-        not extraction_repository.is_legal_document(version),
         heading_units=heading_units,
         title_ranges=title_ranges,
     )
@@ -371,9 +345,7 @@ def prepare_contract_clauses(tree, version, requester=None):
         from ai.ai_extract.repositories import layout_repository
 
         layout_repository.ensure_write_connection()
-        extraction_repository.replace_contract_clauses(
-            version, result["clauses"], result["parties"], PARTY_ENTITY_TYPES
-        )
+        extraction_repository.replace_contract_clauses(version, result["clauses"])
     tree["contract_clauses"] = result
     if result["status"] == "complete":
         attach_clause_headings(tree, result["clauses"])

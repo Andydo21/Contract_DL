@@ -7,7 +7,6 @@ from django.test import SimpleTestCase, override_settings
 from PIL import Image
 
 from ai.ai_extract.services.contract_pipeline_service import A3ContractPipeline
-from ai.ai_extract.services.contract_pipeline_service import build_structure, clauses_from_structure
 from ai.ai_extract.services.contract_pipeline_service import (
     IndexResult,
     LayoutExtractionService,
@@ -114,30 +113,3 @@ class A3BridgeTests(SimpleTestCase):
             result = A3ContractPipeline().extract(Path("contract.docx"), document_key="run")
         self.assertEqual(result.pages[0].image_path, "")
         self.assertEqual(result.pages[0].blocks[0].bbox, [])
-
-    def test_a3_clause_materialization_spans_pages(self):
-        tree = build_structure(
-            [
-                dict(
-                    chunk_id="h1",
-                    page_number=1,
-                    text="Article 1. Payment",
-                    layout_type="title",
-                    structure_metadata=dict(heading_level=1, structure_kind="article"),
-                ),
-                dict(chunk_id="p1", page_number=1, text="Pay within"),
-                dict(chunk_id="p2", page_number=2, text="30 days."),
-                dict(
-                    chunk_id="h2",
-                    page_number=2,
-                    text="Article 2. Term",
-                    layout_type="title",
-                    structure_metadata=dict(heading_level=1, structure_kind="article"),
-                ),
-                dict(chunk_id="p3", page_number=2, text="One year."),
-            ]
-        )
-        clauses = clauses_from_structure(tree)
-        self.assertEqual(len(clauses), 2)
-        self.assertIn("30 days", clauses[0]["content"])
-        self.assertEqual(clauses[0]["end_page"], 2)

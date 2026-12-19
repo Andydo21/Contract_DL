@@ -177,31 +177,6 @@ class TableLinesTests(SimpleTestCase):
             (800, BOTTOM + 5),
         )
 
-    def test_whole_table_from_lines_when_grid_crosses_band_rules(self):
-        from ai.ai_extract.services.layout_service import validate_table_cells
-
-        lines = page_15_body()
-        chosen, aligned = self.rebuild(lines)
-        crossing = dict(row=1, column=1, rowspan=1, colspan=1, text="", bbox=[0, 40, 100, 300])
-        self.assertTrue(lines_service.straddles(crossing, chosen, 5))
-        everything = lines_service.text_bands(lines, X, RULES, 0, BOTTOM + 5)
-        results = [
-            aligned[0] if band in chosen else lines_service.band_row(lines, X, band)
-            for band in everything
-        ]
-        rows, cells = lines_service.assemble([], everything, results, 6)
-        self.assertEqual(rows[0][:4], ["Mã dịch vụ", "", "Thành phần hao phí", ""])
-        self.assertEqual(rows[0][4], "Hao phí Hao phí kiểm định")
-        validate_table_cells(
-            dict(
-                table_rows=rows,
-                table_cells=cells,
-                table_structure_status="cell_aware",
-                table_structure_review=dict(rows=len(rows), columns=6),
-            ),
-            (800, BOTTOM + 5),
-        )
-
     def test_line_over_a_column_boundary_is_cut_there(self):
         self.assertEqual(
             lines_service.split_at_columns([[150, 0, 260, 10], [210, 0, 300, 10]], X),

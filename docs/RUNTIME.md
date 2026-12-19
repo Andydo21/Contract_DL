@@ -64,11 +64,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\show-logs.ps1 -Service Web
 
 ### Surya ưu tiên tốc độ — 2026-10-13
 
-Mặc định `SURYA_OCR_MODE=blocks`: nhận diện layout rồi OCR các crop, không
-thử đọc toàn trang trước. Hai crop chạy đồng thời (`SURYA_CROP_CONCURRENCY=2`)
-trên hai slot Surya GPU. Launcher giữ 16384 context mỗi slot, tổng 32768;
-không tăng số trang chạy đồng thời. Kết quả crop vẫn trả theo thứ tự nguồn.
-`SURYA_OCR_MODE=full_page` còn dùng được khi cần so sánh chất lượng hai chế độ.
+Với `text_engine=surya`, Surya đọc cả trang một lần (`full_page`); không còn
+biến `SURYA_OCR_MODE` và chế độ `blocks`. `text_engine=vietocr|auto` nhận diện
+layout rồi OCR từng vùng. Launcher giữ 16384 context mỗi slot, tổng 32768;
+không tăng số trang chạy đồng thời.
 
 Client nhận SSE, hủy sớm khi gặp nội dung lặp hoặc chuỗi dấu cách bất thường,
 không đợi hết 12288 token rồi gửi lại cả trang tối đa 3 lần. Mỗi crop lỗi
@@ -392,9 +391,7 @@ No second text detector, PDF text layer,
 pixel-component proposal or Qwen is used. Every child retains its region ID,
 parent ID and bbox mapped into original page coordinates.
 
-Cache policy `surya-image-text-only-v12` promotes an exact-image legacy
-body cache through `/rag/ocr_visual_regions`. It reads only the visual
-crops and preserves cached body text. Each completed OCR region is retained
+Cache policy `surya-image-text-only-v12`: each completed OCR region is retained
 independently; failed siblings do not erase it. Font-height, character-capacity
 and confidence thresholds no longer discard a region labelled text by Surya.
 Repetition, transport failure and image descriptions are still rejected as

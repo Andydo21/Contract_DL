@@ -140,41 +140,6 @@ class StructureReviewTests(SimpleTestCase):
                 )
             connect.assert_not_called()
 
-    def test_oversized_source_is_explicitly_unreviewed_instead_of_silently_clipped(self):
-        from unittest.mock import Mock
-
-        run, tree = self.tree_with_order()
-        tree["leaves"][0]["text"] = "Source paragraph. " * 120
-        model = Mock(side_effect=self.model)
-        result = graph.review_surya_relations(run, model)
-        self.assertTrue(
-            any(
-                v.get("reason") == "source_exceeds_review_budget"
-                for v in result["relations"].values()
-            )
-        )
-        for call in model.call_args_list:
-            self.assertTrue(
-                all(len(p[side]) <= 1800 for p in call.args[0] for side in ("left", "right"))
-            )
-
-    def test_review_policy_change_invalidates_cached_verdicts(self):
-        from unittest.mock import Mock
-        from ai.ai_extract.services.gliner_entity_service import structure_review_policy
-
-        run, tree = self.tree_with_order()
-        model = Mock(side_effect=self.model)
-        graph.review_surya_relations(run, model)
-        calls = model.call_count
-        policy = structure_review_policy()
-        policy["acceptance_threshold"] = 0.95
-        with patch(
-            "ai.ai_extract.services.gliner_entity_service.structure_review_policy",
-            return_value=policy,
-        ):
-            graph.review_surya_relations(run, model)
-        self.assertGreater(model.call_count, calls)
-
     @override_settings(
         A3_GRAPH_ENABLED=True,
         A3_KNOWLEDGE_ENABLED=True,
@@ -187,115 +152,6 @@ class StructureReviewTests(SimpleTestCase):
             result = graph.sync_graph(run)
         publish.assert_not_called()
         self.assertEqual(result["status"], "unavailable")
-
-    def tree_with_order(self):
-        run, tree = fixture()
-        for i, leaf in enumerate(tree["leaves"]):
-            leaf.update(
-                page_number=1,
-                structure_metadata=dict(
-                    reading_order=i,
-                    reading_order_source="surya_layout_model",
-                    reading_order_scope="page",
-                ),
-            )
-        return run, tree
-
-    def model(self, pairs):
-        return dict(
-            decisions=[
-                dict(id=p["id"], status="unresolved", supported=0.0, reverse=0.0, evidence=[])
-                for p in pairs
-            ]
-        )
-
-    def test_every_source_relation_gets_a_review_and_cached_results_are_reused(self):
-        from unittest.mock import Mock
-
-        run, tree = self.tree_with_order()
-        model = Mock(side_effect=self.model)
-        result = graph.review_surya_relations(run, model)
-        _, _, edges = graph.projection(run, tree, include_review=False)
-        self.assertEqual(
-            result["relations_total"], sum(e["type"] in graph.SOURCE_RELATIONS for e in edges)
-        )
-        self.assertEqual(sum(result["counts"].values()), result["relations_total"])
-        self.assertGreater(result["counts"]["unresolved"], 0)
-        calls = model.call_count
-        graph.review_surya_relations(run, model)
-        self.assertEqual(model.call_count, calls)
-        tree["source_fingerprint"] = "changed"
-        graph.review_surya_relations(run, model)
-        self.assertGreater(model.call_count, calls)
-
-    def test_runtime_failure_keeps_pending_review_instead_of_claiming_confirmation(self):
-        from unittest.mock import Mock
-
-        run, tree = self.tree_with_order()
-        result = graph.review_surya_relations(run, Mock(side_effect=RuntimeError("offline")))
-        self.assertEqual(result["status"], "partial")
-        self.assertGreater(result["counts"]["pending"], 0)
-        _, _, edges = graph.projection(run, tree)
-        self.assertTrue(
-            any(e["type"] == "NEXT" and e.get("review_status") == "model_pending" for e in edges)
-        )
-
-    def test_invalid_source_endpoint_is_audited_as_invalid(self):
-        run, tree = self.tree_with_order()
-        _, nodes, edges = graph.projection(run, tree, include_review=False)
-        broken = dict(
-            from_key="missing-source",
-            to_key=nodes[0]["key"],
-            type="NEXT",
-            origin="surya_layout_model",
-        )
-        original = graph.projection
-
-        def project(*args, **kwargs):
-            if kwargs.get("include_review") is False:
-                return {}, nodes, [*edges, broken]
-            return original(*args, **kwargs)
-
-        with patch.object(graph, "projection", side_effect=project):
-            result = graph.review_surya_relations(run, self.model)
-        self.assertEqual(
-            result["relations"][graph.relation_review_key(broken)]["status"], "invalid"
-        )
-        self.assertEqual(result["counts"]["invalid"], 1)
-
-    def test_model_dispute_is_exposed_without_overwriting_source_order(self):
-        run, tree = self.tree_with_order()
-
-        def model(pairs):
-            return dict(
-                decisions=[
-                    dict(
-                        id=p["id"],
-                        status="disputed",
-                        supported=0.0,
-                        reverse=0.98,
-                        evidence=[
-                            dict(
-                                predicate="reading follows",
-                                head=p["left"],
-                                tail=p["right"],
-                                confidence=0.98,
-                            )
-                        ],
-                    )
-                    for p in pairs
-                ]
-            )
-
-        original = [l["structure_metadata"]["reading_order"] for l in tree["leaves"]]
-        graph.review_surya_relations(run, model)
-        _, _, edges = graph.projection(run, tree)
-        self.assertTrue(
-            any(e["type"] == "NEXT" and e.get("review_status") == "model_disputed" for e in edges)
-        )
-        self.assertEqual(
-            [l["structure_metadata"]["reading_order"] for l in tree["leaves"]], original
-        )
 
 
 class SharedIdentityTests(SimpleTestCase):
@@ -315,14 +171,6 @@ class SharedIdentityTests(SimpleTestCase):
             factory.return_value.close.assert_not_called()
             repository.close_driver()
             factory.return_value.close.assert_called_once()
-
-    def test_idle_entity_worker_does_not_write_transaction(self):
-        with patch.object(repository, "connection") as connect:
-            session = connect.return_value.__enter__.return_value
-            session.run.return_value.single.return_value = None
-            self.assertIsNone(repository.claim_entity_job())
-            session.execute_write.assert_not_called()
-
 
 def fixture():
     leaves = [
@@ -489,21 +337,6 @@ class DocumentGraphTests(SimpleTestCase):
             result, [specific, other_source, other_condition, other_predicate, above, left]
         )
         self.assertEqual(len(edges), 8)
-
-    def test_compaction_removes_only_provenance_equivalent_direct_cells(self):
-        row = dict(from_key="table", to_key="row", type="HAS_ROW")
-        cell = dict(
-            from_key="row",
-            to_key="cell",
-            type="HAS_CELL",
-            origin="source",
-            review_status="unreviewed",
-        )
-        direct = dict(cell, from_key="table")
-        separate = dict(direct, review_status="reviewed")
-        self.assertEqual(
-            graph.compact_relations([row, cell, direct, separate]), [row, cell, separate]
-        )
 
     def test_projection_omits_near_but_preserves_bounding_boxes(self):
         run, tree = fixture()
@@ -823,45 +656,6 @@ class DocumentGraphTests(SimpleTestCase):
         )
         self.assertTrue(all(scope["key"] not in c.args[0] for c in tx.run.call_args_list))
 
-    def test_ingestion_enriches_then_saves_graph_state(self):
-        run, tree = fixture()
-        order = []
-
-        def prepare(run, progress):
-            order.append("analyze")
-            run.structure.update(
-                knowledge_graph=dict(status="complete", entities=[], relations=[]),
-                pregraph_analysis=dict(
-                    schema=graph.PREGRAPH_PIPELINE_SCHEMA,
-                    status="complete",
-                    source_fingerprint="abc",
-                ),
-                reading_analysis=dict(status="complete", source_fingerprint="abc"),
-                identity_resolution=dict(
-                    schema="test",
-                    status="complete",
-                    source_fingerprint="abc",
-                    model="test",
-                    revision="test",
-                    mentions=0,
-                    linked=0,
-                    unresolved=0,
-                    canonical_entities=0,
-                ),
-            )
-
-        with (
-            patch("ai.ai_extract.services.layout_service.analyze_document", side_effect=prepare),
-            patch.object(repository, "replace_snapshot") as write,
-        ):
-            write.side_effect = lambda *args: order.append("publish")
-            graph.enrich_and_sync(run)
-        write.assert_called_once()
-        self.assertEqual(order, ["analyze", "publish"])
-        self.assertEqual(run.structure["graph_index"]["status"], "ready")
-        self.assertEqual(run.structure["knowledge_graph"]["status"], "complete")
-
-
 @skipUnless(
     os.getenv("NEO4J_LIVE_SMOKE") == "1", "Opt-in isolated synthetic data + live Neo4j smoke test"
 )
@@ -969,7 +763,6 @@ class LiveGraphTests(SimpleTestCase):
                 structure_metadata={},
             )
         )
-        tree["relations"] = [dict(from_id="u1", to_id="u2", kind="reference")]
         tree["knowledge_graph"] = dict(
             entities=[
                 dict(key="a", name="Pump A", source_ids=["u1"]),
@@ -986,51 +779,6 @@ class LiveGraphTests(SimpleTestCase):
                 )
             ],
         )
-        tree["visual_graph"] = dict(
-            images=[
-                dict(
-                    key="image",
-                    image_path="synthetic-live.png",
-                    sha256="synthetic",
-                    width=200,
-                    height=100,
-                    source_ids=["u1"],
-                )
-            ],
-            objects=[
-                dict(
-                    key="object",
-                    name="Pump A",
-                    image_key="image",
-                    bbox=[0, 0, 100, 100],
-                    origin="synthetic_live_test",
-                    source_ids=["u1"],
-                )
-            ],
-            relations=[],
-            text_links=[
-                dict(
-                    source_id="u2",
-                    object_key="object",
-                    kind="describes",
-                    quote=tree["leaves"][1]["text"],
-                    origin="synthetic_live_test",
-                )
-            ],
-        )
-        tree["visual_graph"]["objects"].append(
-            dict(
-                key="second-object",
-                name="Motor B",
-                image_key="image",
-                bbox=[120, 0, 220, 100],
-                origin="synthetic_live_test",
-                source_ids=["u1"],
-            )
-        )
-        from ai.ai_extract.services.document_graph_service import spatial_relations
-
-        tree["visual_graph"]["relations"] = spatial_relations(tree["visual_graph"]["objects"])
         with override_settings(
             A3_GRAPH_ENABLED=True,
             NEO4J_URI=os.getenv("NEO4J_URI", ""),
@@ -1047,12 +795,6 @@ class LiveGraphTests(SimpleTestCase):
                 self.assertTrue(
                     any(
                         r["leaf_id"] == "u2" and r["reason"] == "semantic_relation"
-                        for r in neighbors
-                    )
-                )
-                self.assertTrue(
-                    any(
-                        r["leaf_id"] == "u2" and r["reason"] == "visual_explanation"
                         for r in neighbors
                     )
                 )
@@ -1087,18 +829,18 @@ class LiveGraphTests(SimpleTestCase):
                 self.assertEqual(preview["page_counts"]["HAS_CELL"], 4)
                 mixed = repository.visualization(
                     scope,
-                    ["APPEARS_IN", "CONTAINS", "HAS_EVIDENCE", "HAS_ROW", "HAS_CELL"],
-                    limit=5,
+                    ["CONTAINS", "HAS_EVIDENCE", "HAS_ROW", "HAS_CELL"],
+                    limit=4,
                 )
                 self.assertEqual(
                     [e["type"] for e in mixed["edges"]],
-                    ["APPEARS_IN", "CONTAINS", "HAS_EVIDENCE", "HAS_ROW", "HAS_CELL"],
+                    ["CONTAINS", "HAS_EVIDENCE", "HAS_ROW", "HAS_CELL"],
                 )
                 second = repository.visualization(
                     scope,
-                    ["APPEARS_IN", "CONTAINS", "HAS_EVIDENCE", "HAS_ROW", "HAS_CELL"],
-                    offset=5,
-                    limit=5,
+                    ["CONTAINS", "HAS_EVIDENCE", "HAS_ROW", "HAS_CELL"],
+                    offset=4,
+                    limit=4,
                 )
                 edge_identity = lambda e: (e["from_key"], e["to_key"], e["type"])
                 self.assertFalse(

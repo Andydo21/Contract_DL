@@ -175,19 +175,6 @@ class ContractSearchTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
-    def test_pipeline_rejects_extraction_of_other_company_contract(self):
-        from ai.ai_extract.views.layout_views import api_run_layout_extraction
-        from django.test import RequestFactory
-
-        request = RequestFactory().post("/extract/")
-        request.user = self.user
-        from django.http import Http404
-
-        with patch("ai.ai_extract.services.layout_service.LayoutExtractionService") as extraction:
-            with self.assertRaises(Http404):
-                api_run_layout_extraction(request, self.foreign.pk)
-        extraction.assert_not_called()
-
     def test_semantic_concern_is_visible_without_hiding_generated_answer(self):
         self.persist_source(text="Article 1. Payment\nThe contract price is 120000000 VND.")
 

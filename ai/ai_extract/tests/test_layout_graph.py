@@ -236,7 +236,7 @@ class LayoutGraphTests(SimpleTestCase):
                         structure_metadata=dict(
                             table_id="t",
                             table_rows=[["24 V"]],
-                            table_header_origin="granite_first_row_unverified",
+                            table_header_origin="surya_cell_source_headers_unreviewed",
                         ),
                     )
                 ]

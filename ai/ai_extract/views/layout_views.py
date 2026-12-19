@@ -57,41 +57,6 @@ def page_inspector(request, contract_id, page_number):
     )
 
 
-@require_POST
-@login_required
-@page_errors
-def api_run_layout_extraction(request, contract_id):
-    try:
-        import json
-
-        options = {}
-        if request.content_type == "application/json" and request.body:
-            try:
-                body = json.loads(request.body)
-            except (ValueError, UnicodeDecodeError):
-                raise ValueError("Invalid JSON request")
-            if not isinstance(body, dict):
-                raise ValueError("Expected a JSON object")
-            for key in ("force_ocr",):
-                if key in body:
-                    if type(body[key]) is not bool:
-                        raise ValueError(key + " must be a boolean")
-                    options[key] = body[key]
-        return JsonResponse(layout_service.start_extraction(request.user, contract_id, **options))
-    except (ObjectDoesNotExist, ValueError):
-        raise
-    except Exception as error:
-        from ai.ai_extract.services.contract_pipeline_service import WorkflowBusyError
-
-        if isinstance(error, WorkflowBusyError):
-            response = JsonResponse(
-                dict(success=False, error=str(error), code="workflow_busy"), status=409
-            )
-            response["Retry-After"] = "5"
-            return response
-        return JsonResponse({"success": False, "error": str(error)}, status=500)
-
-
 @require_GET
 @login_required
 @page_errors

@@ -14,7 +14,6 @@ from ai.ai_extract.services.office_parser import extract_docx, extract_pptx, ext
 from ai.ai_extract.services.contract_pipeline_service import (
     structural_retrieve,
     review_batches,
-    retrieval_gate,
 )
 
 
@@ -105,7 +104,6 @@ class GenericDocumentTests(SimpleTestCase):
         selected, coverage = structural_retrieve("Wiring", tree)
         self.assertNotIn("document_relation_status", coverage)
         self.assertEqual(coverage["unresolved_document_references"], [])
-        self.assertTrue(retrieval_gate("Wiring", selected, coverage)["accepted"])
 
     def png(self):
         buffer = io.BytesIO()

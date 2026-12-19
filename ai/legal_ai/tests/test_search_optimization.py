@@ -403,33 +403,6 @@ class DurableCorpusTests(TestCase):
         self.assertFalse(self.corpus().keyword_search("payment"))
 
 
-class InferenceCacheTests(SimpleTestCase):
-    @override_settings(A2_INFERENCE_CACHE_ENABLED=True, A2_INFERENCE_CACHE_VERSION="cache-test")
-    def test_successful_embeddings_reused_across_backend_instances(self):
-        from django.core.cache import cache
-
-        cache.clear()
-        with patch.object(HybridBackend, "_embedding_uncached", return_value=[[1.0]]) as infer:
-            self.assertEqual(HybridBackend().embedding(["same"]), [[1.0]])
-            self.assertEqual(HybridBackend().embedding(["same", "same"]), [[1.0], [1.0]])
-            infer.assert_called_once_with(["same"], None)
-        cache.clear()
-
-    @override_settings(A2_INFERENCE_CACHE_ENABLED=True, A2_INFERENCE_CACHE_VERSION="cache-test")
-    def test_failed_embeddings_are_not_cached_across_requests(self):
-        from django.core.cache import cache
-
-        cache.clear()
-        with patch.object(
-            HybridBackend, "_embedding_uncached", side_effect=[RuntimeError("offline"), [[1.0]]]
-        ) as infer:
-            with self.assertRaises(RuntimeError):
-                HybridBackend().embedding(["same"])
-            self.assertEqual(HybridBackend().embedding(["same"]), [[1.0]])
-            self.assertEqual(infer.call_count, 2)
-        cache.clear()
-
-
 class BatchRerankTests(SimpleTestCase):
     @override_settings(A2_BATCH_RERANK=True, RAG_INFERENCE_URL="http://inference")
     def test_duplicate_pairs_share_inference_without_merging_source_ids(self):
@@ -444,95 +417,6 @@ class BatchRerankTests(SimpleTestCase):
         self.assertEqual([r["chunk_id"] for r in results[0]], ["a", "b"])
         self.assertEqual(results[1][0]["neural_logit"], 3.0)
         self.assertEqual(results[2], [])
-
-
-class ReviewReuseTests(SimpleTestCase):
-    def review(self, memo, claims, sources, complete=False):
-        from ai.ai_extract.services.contract_pipeline_service import _verify_cited_claims
-
-        return _verify_cited_claims(
-            "http://model/v1",
-            dict(
-                query="Explain both",
-                citation_claims=claims,
-                check_completeness=complete,
-                _verified_claims=memo,
-            ),
-            sources,
-            {},
-            {},
-            [],
-            [],
-        )
-
-    def test_only_new_claims_send_sources_but_final_review_sees_whole_answer(self):
-        import json
-
-        a = dict(text="One robot.", evidence_ids=["E1"])
-        b = dict(text="Two controllers.", evidence_ids=["E2"])
-        sources = [
-            dict(evidence_id="E1", text="one robot source", version_id=1),
-            dict(evidence_id="E2", text="two controllers source", version_id=1),
-        ]
-        memo = {}
-        with patch(
-            "ai.ai_extract.services.contract_pipeline_service._chat",
-            side_effect=[
-                json.dumps(dict(supported=[True], missing_parts=[])),
-                json.dumps(
-                    dict(
-                        supported=[True],
-                        missing_parts=["Explanation missing"],
-                        conflicting_check_ids=[],
-                    )
-                ),
-            ],
-        ) as chat:
-            self.review(memo, [a], sources)
-            result = self.review(memo, [a, b], sources, True)
-        prompt = chat.call_args.args[1][1]["content"]
-        self.assertNotIn("one robot source", prompt)
-        self.assertIn("two controllers source", prompt)
-        self.assertIn("One robot.", prompt)
-        self.assertEqual(result["verification_input"]["reused_claims"], 1)
-        self.assertEqual(len(result["claim_checks"]), 2)
-        self.assertFalse(result["completeness"]["complete"])
-
-    def test_changed_source_version_and_claim_are_rechecked(self):
-        import json
-
-        claim = dict(text="One robot.", evidence_ids=["E1"])
-        source = dict(evidence_id="E1", text="one robot source", version_id=1)
-        memo = {}
-        with patch(
-            "ai.ai_extract.services.contract_pipeline_service._chat",
-            return_value=json.dumps(dict(supported=[True], missing_parts=[])),
-        ) as chat:
-            self.review(memo, [claim], [source])
-            self.review(memo, [claim], [source])
-            self.assertEqual(chat.call_count, 1)
-            self.review(memo, [claim], [dict(source, version_id=2)])
-            self.review(memo, [dict(claim, text="Two robots.")], [source])
-            self.assertEqual(chat.call_count, 3)
-
-    def test_conflicting_retained_claim_is_invalidated(self):
-        import json
-
-        claim = dict(text="One robot.", evidence_ids=["E1"])
-        source = dict(evidence_id="E1", text="one robot source")
-        memo = {}
-        with patch(
-            "ai.ai_extract.services.contract_pipeline_service._chat",
-            side_effect=[
-                json.dumps(dict(supported=[True], missing_parts=[])),
-                json.dumps(dict(supported=[], missing_parts=[], conflicting_check_ids=["0"])),
-            ],
-        ):
-            self.review(memo, [claim], [source])
-            result = self.review(memo, [claim], [source], True)
-        self.assertFalse(result["supported"])
-        self.assertFalse(result["claim_checks"][0]["supported"])
-        self.assertEqual(memo, {})
 
 
 class ParallelQuestionTests(SimpleTestCase):
@@ -616,20 +500,6 @@ class PromptDeduplicationTests(SimpleTestCase):
         self.assertEqual(original, snapshot)
         self.assertLess(len(json.dumps(packed)), len(json.dumps(original)))
 
-    def test_contained_text_has_one_copy_with_separate_document_provenance(self):
-        from ai.ai_extract.services.contract_pipeline_service import _prompt_sources
-
-        text = "A source statement with its conditions. " * 10
-        sources = [
-            dict(evidence_id="E1", text="Header " + text + " End", version_id=1),
-            dict(evidence_id="E2", text=text, version_id=2),
-        ]
-        prompt = _prompt_sources(sources)
-        self.assertEqual(prompt.count(text), 1)
-        self.assertIn("span [7,", prompt)
-        self.assertIn('"version_id":1', prompt)
-        self.assertIn('"version_id":2', prompt)
-
     def test_repair_sources_preserve_direct_dependency_without_reading_unrelated_text(self):
         from ai.legal_ai.services.knowledge_answer_service import focus_answer_sources
 
@@ -650,43 +520,6 @@ class PromptDeduplicationTests(SimpleTestCase):
         result = focus_answer_sources(payload, [dict(id="P2", source_ids=["E2"])])
         self.assertEqual([s["evidence_id"] for s in result["evidence"]], ["E2", "E3"])
         self.assertEqual(payload["evidence"], sources)
-
-    def test_all_verified_claims_are_visible_when_no_support_checks_remain(self):
-        import json
-        from ai.ai_extract.services.contract_pipeline_service import _verify_cited_claims
-
-        memo = {}
-        source = dict(evidence_id="E1", text="The source gives the explanation.")
-        payload = dict(
-            query="Explain",
-            citation_claims=[dict(text="The explanation.", evidence_ids=["E1"], part_ids=["P1"])],
-            _verified_claims=memo,
-            answer_parts=[dict(id="P1", question="Explain")],
-        )
-        with patch(
-            "ai.ai_extract.services.contract_pipeline_service._chat",
-            side_effect=[
-                json.dumps(dict(supported=[True], missing_parts=[], missing_part_ids=[])),
-                json.dumps(
-                    dict(
-                        supported=[],
-                        missing_parts=[],
-                        missing_part_ids=[],
-                        conflicting_check_ids=[],
-                    )
-                ),
-            ],
-        ) as chat:
-            _verify_cited_claims("http://model", payload, [source], {}, {}, [], [])
-            result = _verify_cited_claims(
-                "http://model", dict(payload, check_completeness=True), [source], {}, {}, [], []
-            )
-        sent = json.loads(chat.call_args.args[1][1]["content"].split("CONTEXT:\n", 1)[1])
-        self.assertEqual(sent["checks"], [])
-        self.assertEqual(sent["answer_claims"][0]["text"], "The explanation.")
-        self.assertEqual(sent["answer_claims"][0]["support"], "verified")
-        self.assertTrue(result["completeness"]["complete"])
-
 
 class RetrievalGroupingIntegrityTests(SimpleTestCase):
     def test_intent_comes_from_the_same_model_plan_without_an_extra_call(self):

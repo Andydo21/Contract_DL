@@ -1,13 +1,12 @@
 """Project source-grounded structure and model-proposed knowledge into Neo4j."""
 
 import math
-from pathlib import Path
 import hashlib
 import json
 import logging
 import time
 from django.conf import settings
-from ai.ai_extract import SEMANTIC_RELATIONS, SEMANTIC_EDGE_TYPES, STRUCTURE_REVIEW_SCHEMA
+from ai.ai_extract import SEMANTIC_RELATIONS, SEMANTIC_EDGE_TYPES
 from ai.ai_extract.repositories import document_graph_repository as repository
 
 SOURCE_RELATIONS = {
@@ -254,202 +253,6 @@ def infer_related_passages(
     )
 
 
-def relation_review_key(edge):
-    return hashlib.sha256(
-        json.dumps(
-            [edge.get(k, "") for k in ("from_key", "to_key", "type", "origin", "source_leaf_id")],
-            ensure_ascii=False,
-        ).encode()
-    ).hexdigest()
-
-
-def structure_review_fingerprint(tree, edges):
-    from .gliner_entity_service import structure_review_policy
-
-    return hashlib.sha256(
-        json.dumps(
-            [
-                STRUCTURE_REVIEW_SCHEMA,
-                structure_review_policy(),
-                tree.get("source_fingerprint"),
-                sorted(
-                    (n["id"], n.get("parent_id"), n.get("kind"), n.get("title"))
-                    for n in tree.get("nodes", [])
-                ),
-                sorted(relation_review_key(e) for e in edges if e["type"] in SOURCE_RELATIONS),
-            ],
-            sort_keys=True,
-        ).encode()
-    ).hexdigest()
-
-
-def review_surya_relations(run, request_model=None):
-    """Account for every structural edge; semantic model abstention is explicit.
-
-    Text-only GLiNER cannot certify geometry or source ownership. Those receive
-    integrity checks. Reading/section proposals with source text on both sides
-    receive a separate model review, never an invented fallback verdict.
-    """
-    from .gliner_entity_service import request_structure_pairs
-    from .gliner_entity_service import source_text_eligible, structure_review_policy
-
-    tree = run.structure
-    _, nodes, all_edges = projection(run, tree, include_review=False)
-    edges = [e for e in all_edges if e["type"] in SOURCE_RELATIONS]
-    fingerprint = structure_review_fingerprint(tree, edges)
-    previous = tree.get("structure_review", {})
-    if previous.get("fingerprint") == fingerprint and previous.get("status") == "complete":
-        return previous
-    node_map = {n["key"]: n for n in nodes}
-    sources = {l["chunk_id"]: l for l in tree["leaves"]}
-    eligible = {i for i, l in sources.items() if source_text_eligible(l)}
-    texts = {
-        n["key"]: n["text"]
-        for n in nodes
-        if n.get("category") == "evidence" and n.get("leaf_id") in eligible
-    }
-    own_quotes = {}
-    for edge in all_edges:
-        if edge["type"] == "HAS_EVIDENCE" and edge["to_key"] in texts:
-            own_quotes.setdefault(edge["from_key"], {})[edge["to_key"]] = texts[edge["to_key"]]
-    for key, quotes in own_quotes.items():
-        if node_map[key].get("category") != "structure":
-            texts[key] = "\n".join(quotes.values())
-    for node in nodes:
-        if node.get("category") == "structure" and node.get("title"):
-            title = node["title"]
-            if any(title in quote for quote in own_quotes.get(node["key"], {}).values()):
-                texts[node["key"]] = title
-    reviews = {}
-    pairs = {}
-    pair_edges = {}
-    cached = previous.get("relations", {}) if previous.get("fingerprint") == fingerprint else {}
-    for edge in edges:
-        key = relation_review_key(edge)
-        valid = (
-            edge["from_key"] in node_map
-            and edge["to_key"] in node_map
-            and (not edge.get("source_leaf_id") or edge["source_leaf_id"] in sources)
-        )
-        if valid and edge["type"] == "HAS_EVIDENCE":
-            valid = node_map[edge["to_key"]].get("leaf_id") in sources
-        if valid and edge["type"] in {"LEFT_OF", "ABOVE"}:
-            try:
-                boxes = [
-                    json.loads(node_map[edge[k]].get("bbox_json", "null"))
-                    for k in ("from_key", "to_key")
-                ]
-                valid = all(
-                    isinstance(b, list)
-                    and len(b) == 4
-                    and all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in b)
-                    and b[0] < b[2]
-                    and b[1] < b[3]
-                    for b in boxes
-                )
-                if valid:
-                    a, b = boxes
-                    valid = a[2] <= b[0] if edge["type"] == "LEFT_OF" else a[3] <= b[1]
-            except (ValueError, TypeError):
-                valid = False
-        review = dict(
-            type=edge["type"],
-            from_key=edge["from_key"],
-            to_key=edge["to_key"],
-            integrity="valid" if valid else "invalid",
-            status="integrity_checked",
-            origin="source_integrity",
-        )
-        if not valid:
-            review["status"] = "invalid"
-        elif edge["type"] in {"NEXT", "CONTAINS"}:
-            left, right = texts.get(edge["from_key"], ""), texts.get(edge["to_key"], "")
-            if left.strip() and right.strip():
-                review.update(status="pending", origin="gliner_structure_review")
-                limit = structure_review_policy()["source_character_limit"]
-                if max(len(left), len(right)) > limit:
-                    review.update(
-                        status="unresolved",
-                        origin="review_input_validation",
-                        reason="source_exceeds_review_budget",
-                        left_characters=len(left),
-                        right_characters=len(right),
-                    )
-                    reviews[key] = review
-                    continue
-                if cached.get(key, {}).get("status") in {"supported", "disputed", "unresolved"}:
-                    review = cached[key]
-                else:
-                    signature = (edge["type"], left, right)
-                    identity = hashlib.sha256(
-                        json.dumps(signature, ensure_ascii=False).encode()
-                    ).hexdigest()
-                    pairs.setdefault(
-                        identity,
-                        dict(id=identity, kind=edge["type"], left=signature[1], right=signature[2]),
-                    )
-                    pair_edges.setdefault(identity, []).append(key)
-                    review["review_input_id"] = identity
-            else:
-                review.update(
-                    status="not_applicable",
-                    origin="source_integrity",
-                    reason="text_model_has_no_two_sided_source",
-                )
-        reviews[key] = review
-    pending = list(pairs.values())
-    errors = []
-    enabled = request_model is not None or (
-        getattr(settings, "A3_KNOWLEDGE_ENABLED", False)
-        and getattr(settings, "A3_ENTITY_PROVIDER", "disabled") == "gliner"
-    )
-    if pending and not enabled:
-        errors.append("gliner_disabled")
-    for offset in range(0, len(pending) if enabled else 0, 16):
-        batch = pending[offset : offset + 16]
-        try:
-            result = (request_model or request_structure_pairs)(batch)
-            if len(result["decisions"]) != len(batch) or {r["id"] for r in result["decisions"]} != {
-                p["id"] for p in batch
-            }:
-                raise ValueError("Structure review pair coverage mismatch")
-            for verdict in result["decisions"]:
-                if verdict.get("status") not in {"supported", "disputed", "unresolved"}:
-                    raise ValueError("Invalid structure verdict")
-                for key in pair_edges[verdict["id"]]:
-                    reviews[key].update({k: v for k, v in verdict.items() if k != "id"})
-        except Exception as error:
-            errors.append(type(error).__name__)
-            break
-    counts = {
-        status: sum(r["status"] == status for r in reviews.values())
-        for status in (
-            "integrity_checked",
-            "not_applicable",
-            "supported",
-            "disputed",
-            "unresolved",
-            "pending",
-            "invalid",
-        )
-    }
-    tree["structure_review"] = dict(
-        schema=STRUCTURE_REVIEW_SCHEMA,
-        fingerprint=fingerprint,
-        status="partial" if errors else "complete",
-        relations=reviews,
-        counts=counts,
-        errors=errors,
-        relations_total=len(edges),
-        model_pairs=len(pairs),
-        provider="gliner",
-        inference_policy=structure_review_policy(),
-        model_inputs=list(pairs.values()),
-        policy="review_is_not_verified_structure; preserve_source_and_expose_uncertainty",
-    )
-    return tree["structure_review"]
-
-
 def graph_scope(run, tree):
     contract = run.version.contract
     scope = dict(
@@ -465,7 +268,7 @@ def graph_scope(run, tree):
     return scope
 
 
-def projection(run, tree, include_review=True):
+def projection(run, tree):
     from .gliner_entity_service import source_layout_excluded
 
     scope = graph_scope(run, tree)
@@ -614,57 +417,25 @@ def projection(run, tree, include_review=True):
             relation_semantics="layout_proximity_only_not_verified_ownership",
         )
     originals = {l["chunk_id"]: l for l in tree["leaves"]}
-    for rel in tree.get("relations", []):
-        if rel.get("from_id") in leaf_ids and rel.get("to_id") in leaf_ids:
-            edge(
-                "leaf:" + rel["from_id"],
-                "leaf:" + rel["to_id"],
-                "RELATED",
-                str(rel.get("kind", "reference")),
-                originals[rel["from_id"]]["text"],
-                rel["from_id"],
-                "structure_model_relation_not_semantic_verification",
-            )
     knowledge = tree.get("knowledge_graph", {})
     entities = {e["key"]: e for e in knowledge.get("entities", [])}
-    from .contract_clause_service import party_index
-
     contract = tree.get("contract_clauses") or {}
     contract_current = contract.get("status") == "complete" and contract.get(
         "source_fingerprint"
     ) == tree.get("source_fingerprint")
-    parties = contract["parties"] if contract_current else []
     entity_nodes = {}
     entity_groups = {}
-    party_nodes = {}
     for entity in entities.values():
-        # A party keeps one node: its name, every repeat of it, and a stand-in the LLM review points at it.
-        index = party_index(entity["name"], parties)
-        if index is None and entity.get("refers_to"):
-            index = party_index(entity["refers_to"], parties)
-        logical = (
-            f"party:{index}"
-            if index is not None
-            else "entity:" + str(entity.get("canonical_key") or entity["key"])
-        )
-        if index is not None:
-            party_nodes[logical] = parties[index]
+        logical = "entity:" + str(entity.get("canonical_key") or entity["key"])
         entity_nodes[entity["key"]] = logical
         entity_groups.setdefault(logical, []).append(entity)
     for logical, occurrences in entity_groups.items():
         first = occurrences[0]
-        party = party_nodes.get(logical)
-        extra = (
-            dict(is_party=True, role=party["role"] or "", confidence=party["confidence"])
-            if party
-            else {}
-        )
         node(
             logical,
             category="entity",
             kind="entity",
-            name=party["name"] if party else first["name"],
-            **extra,
+            name=first["name"],
             occurrence_count=len(occurrences),
             occurrences_json=json.dumps(
                 [
@@ -789,81 +560,8 @@ def projection(run, tree, include_review=True):
             relation_semantics="content_similarity_navigation_only",
             score_semantics="reranker_logit_not_reference_or_truth_probability",
         )
-    visual = tree.get("visual_graph", {})
-    image_ids = {i["key"] for i in visual.get("images", [])}
-    object_ids = {o["key"] for o in visual.get("objects", [])}
-    for image in visual.get("images", []):
-        node(
-            "image:" + image["key"],
-            category="image",
-            image_path=image["image_path"],
-            sha256=image["sha256"],
-            width=image["width"],
-            height=image["height"],
-            coordinate_frame="image_normalized_0_1000",
-        )
-        for source in image["source_ids"]:
-            if source in leaf_ids:
-                edge("leaf:" + source, "image:" + image["key"], "HAS_VISUAL", source=source)
-    for obj in visual.get("objects", []):
-        node(
-            "object:" + obj["key"],
-            category="visual_object",
-            name=obj["name"],
-            bbox_json=json.dumps(obj["bbox"]),
-            image_key=obj["image_key"],
-            origin=obj["origin"],
-            review_status="unreviewed",
-        )
-        if obj["image_key"] in image_ids:
-            edge(
-                "object:" + obj["key"],
-                "image:" + obj["image_key"],
-                "APPEARS_IN",
-                origin=obj["origin"],
-                review_status="unreviewed",
-            )
-    for rel in visual.get("relations", []):
-        if rel["from_key"] in object_ids and rel["to_key"] in object_ids:
-            edge(
-                "object:" + rel["from_key"],
-                "object:" + rel["to_key"],
-                rel["kind"],
-                origin=rel["origin"],
-                threshold=rel.get("threshold"),
-                review_status="unreviewed",
-            )
-    for link in visual.get("text_links", []):
-        if link["source_id"] in leaf_ids and link["object_key"] in object_ids:
-            edge(
-                "leaf:" + link["source_id"],
-                "object:" + link["object_key"],
-                "EXPLAINS",
-                link["kind"],
-                link["quote"],
-                link["source_id"],
-                link["origin"],
-                review_status="unreviewed",
-            )
     append_layout_edges(tree, node, edge)
     edges = compact_relations(edges)
-    review = tree.get("structure_review", {})
-    if include_review and review.get("fingerprint") == structure_review_fingerprint(tree, edges):
-        for edge in edges:
-            judgment = review.get("relations", {}).get(relation_review_key(edge))
-            if judgment:
-                if judgment["origin"] == "gliner_structure_review":
-                    edge.update(
-                        source_review_status=edge.get("review_status", "unreviewed"),
-                        review_status="model_" + judgment["status"],
-                    )
-                edge.update(
-                    structure_review_status=judgment["status"],
-                    review_origin=judgment["origin"],
-                    review_evidence_json=json.dumps(
-                        judgment.get("evidence", []), ensure_ascii=False
-                    ),
-                )
     if contract_current:
 
         def link(a, b, kind, **metadata):
@@ -902,25 +600,7 @@ def projection(run, tree, include_review=True):
                         blocks.append(block)
                         # A clause running over several Surya blocks is contained by each of them.
                         link(block, f"clause:{ordinal}", "CONTAINS")
-        for index, party in enumerate(contract["parties"]):
-            if f"party:{index}" not in entity_groups:
-                node(
-                    f"party:{index}",
-                    category="entity",
-                    kind="entity",
-                    is_party=True,
-                    role=party["role"] or "",
-                    name=party["name"],
-                    confidence=party["confidence"],
-                    occurrence_count=0,
-                    occurrences_json="[]",
-                    origin="gliner_contract_clause",
-                    review_status="unreviewed",
-                )
-            if "root" in node_ids:
-                link("node:root", f"party:{index}", "HAS_PARTY")
-            link("clause:0", f"party:{index}", "NAMES_PARTY")
-    return scope, nodes, [e for e in edges if e.get("structure_review_status") != "invalid"]
+    return scope, nodes, edges
 
 
 def compact_relations(edges):
@@ -937,30 +617,11 @@ def compact_relations(edges):
         )
 
     specific = {assertion(e) for e in edges if e["type"] in SEMANTIC_EDGE_TYPES}
-    rows = {}
-    cells = {}
-    for edge in edges:
-        if edge["type"] == "HAS_ROW":
-            rows.setdefault(edge["from_key"], set()).add(edge["to_key"])
-        elif edge["type"] == "HAS_CELL":
-            cells.setdefault(edge["from_key"], []).append(edge)
-
-    def redundant_cell(edge):
-        # Keep a direct binding if the row path has different provenance.
-        for row in rows.get(edge["from_key"], ()):
-            for child in cells.get(row, ()):
-                if child["to_key"] == edge["to_key"] and all(
-                    child.get(k) == v for k, v in edge.items() if k != "from_key"
-                ):
-                    return True
-        return False
-
     return [
         e
         for e in edges
         if e["type"] != "NEAR"
         and not (e["type"] == "RELATED" and assertion(e) in specific)
-        and not (e["type"] == "HAS_CELL" and redundant_cell(e))
     ]
 
 
@@ -973,8 +634,6 @@ def sync_graph(run):
     try:
         if getattr(settings, "A3_KNOWLEDGE_ENABLED", False):
             validate_prepared(tree)
-        if not visual_sources_fresh(tree):
-            return dict(status="stale_visual_source")
         scope, nodes, edges = projection(run, tree)
         identity = tree.get("identity_resolution")
         if tree.get("pregraph_analysis") and identity:
@@ -1020,7 +679,7 @@ def sync_graph(run):
             edges=len(edges),
             entity_nodes=sum(n.get("category") == "entity" for n in nodes),
             entity_occurrences=len(tree.get("knowledge_graph", {}).get("entities", [])),
-            structure_review=tree.get("structure_review", {}).get("status", "not_requested"),
+            structure_review="not_requested",
         )
     except Exception as exc:
         logger.exception("Neo4j graph publication failed for run %s", getattr(run, "id", None))
@@ -1042,14 +701,6 @@ def cleanup_old_run_graphs(run):
         return dict(status="failed", error_type=type(error).__name__)
 
 
-def enrich_and_sync(run):
-    from .layout_service import analyze_document
-    from .inference_runtime_service import PipelineProgress
-
-    analyze_document(run, PipelineProgress(run.pk))
-    run.structure["graph_index"] = sync_graph(run)
-
-
 def read_context_graph(run, tree, selected, seed_ids=None):
     """Hydrate stored edge identities from current A3 data, never Neo4j text."""
     empty = dict(state="not_indexed", nodes=[], edges=[], partial=False)
@@ -1060,9 +711,7 @@ def read_context_graph(run, tree, selected, seed_ids=None):
         return empty
     try:
         scope = graph_scope(run, tree)
-        if tree["graph_index"].get("fingerprint") != scope[
-            "fingerprint"
-        ] or not visual_sources_fresh(tree):
+        if tree["graph_index"].get("fingerprint") != scope["fingerprint"]:
             return dict(empty, state="stale")
         selected_ids = {leaf["chunk_id"] for leaf in selected}
         if not selected_ids:
@@ -1206,10 +855,6 @@ def read_context_graph(run, tree, selected, seed_ids=None):
                 "modality",
                 "condition_quotes",
                 "scope_quote",
-                "structure_review_status",
-                "source_review_status",
-                "review_origin",
-                "review_evidence_json",
                 "qualification_quote",
                 "relation_review_json",
                 "reading_stream_id",
@@ -1280,8 +925,6 @@ def expand_graph(run, tree, seeds):
     if not getattr(settings, "A3_GRAPH_ENABLED", False) or status != "ready" or not seeds:
         return tree, dict(state=status, candidates=0)
     try:
-        if not visual_sources_fresh(tree):
-            return tree, dict(state="stale_visual_source", candidates=0)
         scope = graph_scope(run, tree)
         if tree["graph_index"].get("fingerprint") != scope["fingerprint"]:
             return tree, dict(state="stale", candidates=0)
@@ -1487,24 +1130,6 @@ def figure_caption_candidates(leaves):
     return result
 
 
-def visual_sources_fresh(tree):
-    root = Path(settings.MEDIA_ROOT).resolve()
-    for image in tree.get("visual_graph", {}).get("images", []):
-        try:
-            path = (root / image["image_path"]).resolve()
-            if (
-                not path.is_relative_to(root)
-                or not path.is_file()
-                or path.stat().st_size > 20 * 1024 * 1024
-            ):
-                return False
-            if hashlib.sha256(path.read_bytes()).hexdigest() != image["sha256"]:
-                return False
-        except (ValueError, OSError):
-            return False
-    return True
-
-
 def append_layout_edges(tree, node, edge):
     pages, spatial_pages, blocks, tables, created, contained = {}, {}, {}, {}, set(), set()
     row_sources = []
@@ -1609,7 +1234,6 @@ def append_layout_edges(tree, node, edge):
             else f"layout-table:{page}:" + str(metadata.get("table_id") or source)
         )
         model_cells = metadata.get("table_header_origin") in {
-            "granite_first_row_unverified",
             "surya_html_unreviewed",
             "surya_cell_source_headers_unreviewed",
         }
@@ -1684,7 +1308,7 @@ def append_layout_edges(tree, node, edge):
             edge(row_id, "leaf:" + source_id, "HAS_EVIDENCE")
     for group in pages.values():
         native = any(
-            b["order_source"] in {"surya_layout_model", "surya_full_page_model", "gliner_reading"}
+            b["order_source"] in {"surya_layout_model", "surya_full_page_model"}
             for b in group
         )
         if native:
@@ -1738,7 +1362,6 @@ def validate_prepared(tree):
         stage = tree.get(key, {})
         if stage.get("status") != "complete" or stage.get("source_fingerprint") != fingerprint:
             raise ValueError("Missing or stale pregraph stage: " + key)
-    from collections import defaultdict
     from .gliner_identity_classifier import identity_name_key
 
     grouped_names = {}
@@ -2032,9 +1655,6 @@ def page_payload(run, page):
     tree = run.structure or {}
     nodes = {n["id"]: n for n in tree.get("nodes", [])}
     blocks = []
-    source_aligned_docling = (
-        tree.get("structure_method") == "granite_observations_with_source_layout"
-    )
     page_blocks = layout_repository.page_blocks(page)
     region_blocks = {
         (b.structure_metadata or {}).get("surya_region_id"): f"block-{b.pk}"
@@ -2067,9 +1687,7 @@ def page_payload(run, page):
                 ocr_status=metadata.get("ocr_status", ""),
                 classified=bool(leaves)
                 and all(
-                    bool(l.get("structure_metadata", {}).get("granite_observation"))
-                    if source_aligned_docling
-                    else nodes.get(l["node_id"], {}).get("structure_source")
+                    nodes.get(l["node_id"], {}).get("structure_source")
                     not in {None, "", "unclassified_source"}
                     for l in leaves
                 ),
@@ -2078,61 +1696,23 @@ def page_payload(run, page):
                         id=l["chunk_id"],
                         headings=l.get("heading_path", []),
                         origin=nodes.get(l["node_id"], {}).get("structure_source", "unavailable"),
-                        granite=l.get("structure_metadata", {}).get("granite_observation")
-                        if source_aligned_docling
-                        else nodes.get(l["node_id"], {}).get("model_evidence"),
+                        granite=nodes.get(l["node_id"], {}).get("model_evidence"),
                     )
                     for l in leaves
                 ],
             )
         )
-    observations = [
-        p
-        for p in tree.get("analysis", {}).get("visual_pages", [])
-        if p.get("page_number") == page.page_number
-    ]
     visual = tree.get("visual_graph", {})
-    page_leaves = {
-        l["chunk_id"]: l for l in tree.get("leaves", []) if l.get("page_number") == page.page_number
-    }
-    images = [i for i in visual.get("images", []) if any(s in page_leaves for s in i["source_ids"])]
-    image_ids = {i["key"] for i in images}
-    objects = [
-        dict(
-            o,
-            overlay_on_page=next(i["image_path"] for i in images if i["key"] == o["image_key"])
-            == page.image_path,
-            block_ids=list(
-                dict.fromkeys(
-                    "block-" + page_leaves[s]["source_chunk_id"].split(":", 1)[1]
-                    for s in o["source_ids"]
-                    if s in page_leaves
-                    and str(page_leaves[s].get("source_chunk_id", "")).startswith("block:")
-                )
-            ),
-        )
-        for o in visual.get("objects", [])
-        if o["image_key"] in image_ids
-    ]
-    object_ids = {o["key"] for o in objects}
-    visual_fresh = visual_sources_fresh(tree)
-    if not visual_fresh:
-        for obj in objects:
-            obj["overlay_on_page"] = False
     return dict(
         blocks=blocks,
-        observations=observations,
+        observations=[],
         has_page_image=bool(page.image_path),
         structure_provider=tree.get("analysis", {}).get("provider", "source"),
         visual=dict(
-            status=visual.get("status", "not_analyzed") if visual_fresh else "stale_visual_source",
-            objects=objects,
-            relations=[
-                r
-                for r in visual.get("relations", [])
-                if r["from_key"] in object_ids and r["to_key"] in object_ids
-            ],
-            text_links=[l for l in visual.get("text_links", []) if l["object_key"] in object_ids],
+            status=visual.get("status", "not_analyzed"),
+            objects=[],
+            relations=[],
+            text_links=[],
         ),
         status=tree.get("structure_status", "unavailable"),
     )

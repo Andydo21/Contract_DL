@@ -53,18 +53,11 @@ class VisualizationTests(TestCase):
             bbox=[20, 20, 800, 100],
         )
         self.run.structure["nodes"][1]["model_evidence"] = observation
-        self.run.structure["leaves"][0]["structure_metadata"]["granite_observation"] = observation
-        self.run.structure.update(
-            structure_method="granite_observations_with_source_layout",
-            analysis=dict(visual_pages=[dict(page_number=1, items=[observation])]),
-        )
         self.run.save(update_fields=["structure"])
 
     def test_observed_boxes_and_source_matches_are_persisted(self):
         payload = page_payload(self.run, self.page)
-        self.assertEqual(payload["observations"][0]["items"][0]["bbox"], [20, 20, 800, 100])
         self.assertTrue(payload["blocks"][0]["classified"])
-        self.assertFalse(payload["blocks"][1]["classified"])
         self.assertEqual(payload["blocks"][0]["units"][0]["granite"]["id"], "model-heading")
 
     def test_partial_page_preview_pins_run_and_cannot_cross_version(self):
