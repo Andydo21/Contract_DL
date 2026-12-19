@@ -37,14 +37,47 @@ def clause_places_for_get_contract_details(version):
         stored_graph=KeyTransform('knowledge_graph', 'structure')).values_list(
         'pk', 'stored_clauses', 'stored_graph').first() or (None, None, None)
     clauses = (stored or {}).get('clauses', [])
-    blocks = {f'block:{pk}': [page, *bbox] for pk, page, bbox in LayoutExtractionBlock.objects.filter(
-        page__run_id=run_id).values_list('pk', 'page__page_number', 'bbox') if len(bbox) == 4} if clauses else {}
+    blocks, block_meta = {}, {}
+    if clauses:
+        for pk, page, bbox, layout_type, text, sm in LayoutExtractionBlock.objects.filter(
+            page__run_id=run_id
+        ).values_list('pk', 'page__page_number', 'bbox', 'layout_type', 'text', 'structure_metadata'):
+            if len(bbox) != 4:
+                continue
+            key = f'block:{pk}'
+            blocks[key] = [page, *bbox]
+            meta = sm or {}
+            block_meta[key] = {
+                'id': key,
+                'page': page,
+                'bbox': bbox,
+                'layout_type': layout_type or 'text',
+                'text_source': meta.get('text_source') or '',
+                'text': (text or '')[:400],
+                'table_rows': meta.get('table_rows') or [],
+                'table_cells': [
+                    {
+                        'row': c.get('row'),
+                        'column': c.get('column'),
+                        'header': bool(c.get('header')),
+                        'bbox': c.get('bbox'),
+                        'text': (c.get('text') or '')[:160],
+                    }
+                    for c in (meta.get('table_cells') or [])
+                    if isinstance(c, dict) and isinstance(c.get('bbox'), list) and len(c['bbox']) == 4
+                ],
+            }
     links = clause_links(clauses, graph or {})
     places = {}
     for index, clause in enumerate(clauses):
         sources = dict.fromkeys(':'.join(source.split(':')[:2]) for source in clause.get('source_ids', []))
-        places.setdefault(clause['title'], []).append(
-            (clause.get('source_pages', []), [blocks[s] for s in sources if s in blocks], links[index]))
+        places.setdefault(clause['title'], []).append((
+            clause.get('source_pages', []),
+            [blocks[s] for s in sources if s in blocks],
+            links[index],
+            [block_meta[s] for s in sources if s in block_meta],
+            (clause.get('number') or '').strip(),
+        ))
     return places
 
 

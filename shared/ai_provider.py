@@ -60,8 +60,9 @@ def current():
 
 @contextmanager
 def using(name):
-    """Answer with this provider inside the block; an unknown one, or Gemini without keys, is Qwen."""
-    token = _provider.set("gemini" if name == "gemini" and keys() else "qwen")
+    """Answer with this provider inside the block; 'off' disables LLM, unknown or Gemini without keys falls back to Qwen."""
+    resolved = "off" if name == "off" else ("gemini" if name == "gemini" and keys() else "qwen")
+    token = _provider.set(resolved)
     try:
         yield
     finally:

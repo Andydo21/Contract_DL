@@ -358,3 +358,52 @@ def admin_delete_legal(document_id, user):
     if not _may_switch_legal(user, document):
         return ServiceResult({'error': 'Bạn không có quyền xoá văn bản pháp luật này.'}, status=403)
     return delete_contract(document.contract_id, user)
+
+
+def _tag_row(tag):
+    count = getattr(tag, 'contract_count', None)
+    return {'id': tag.pk, 'name': tag.tag_name,
+            'contract_count': count if count is not None else tag.contracts.count()}
+
+
+def _clean_tag_name(data, *, exclude_id=None):
+    raw = data.get('name') if isinstance(data, dict) else ''
+    name = ' '.join(str(raw or '').split())
+    if not name:
+        return None, ServiceResult({'error': 'Cần nhập tên tag.'}, status=400)
+    if len(name) > 100:
+        return None, ServiceResult({'error': 'Tên tag tối đa 100 ký tự.'}, status=400)
+    if data_repository.tag_name_exists(name, exclude_id=exclude_id):
+        return None, ServiceResult({'error': f'Tag "{name}" đã tồn tại.'}, status=400)
+    return name, None
+
+
+def admin_tags():
+    return ServiceResult({'tags': [_tag_row(t) for t in data_repository.list_tags()]})
+
+
+def admin_create_tag(data):
+    name, error = _clean_tag_name(data)
+    if error:
+        return error
+    tag = data_repository.create_tag(name)
+    return ServiceResult({'status': 'success', 'tag': _tag_row(tag)}, status=201)
+
+
+def admin_update_tag(tag_id, data):
+    tag = data_repository.get_tag(tag_id)
+    if tag is None:
+        return ServiceResult({'error': 'Không tìm thấy tag.'}, status=404)
+    name, error = _clean_tag_name(data, exclude_id=tag.pk)
+    if error:
+        return error
+    tag = data_repository.update_tag(tag, name)
+    return ServiceResult({'status': 'success', 'tag': _tag_row(tag)})
+
+
+def admin_delete_tag(tag_id):
+    tag = data_repository.get_tag(tag_id)
+    if tag is None:
+        return ServiceResult({'error': 'Không tìm thấy tag.'}, status=404)
+    data_repository.delete_tag(tag)
+    return ServiceResult({'status': 'success'})

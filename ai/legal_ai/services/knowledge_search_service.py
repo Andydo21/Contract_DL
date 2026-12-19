@@ -3,6 +3,7 @@
 from collections import defaultdict
 from threading import Lock
 import time
+from ai.ai_extract.services.inference_runtime_service import logger
 from django.conf import settings
 from ai.ai_extract.services.contract_pipeline_service import (
     HybridBackend,
@@ -277,6 +278,26 @@ def collect_questions(queries, collect):
 
     with ContextPool(max_workers=workers, thread_name_prefix="a2-questions") as pool:
         return list(pool.map(run, queries))
+
+
+def _log_retrieval(query, citations, latency_ms, search_id):
+    lines = [
+        f"[RETRIEVAL #{search_id}] {len(citations)} sources ({latency_ms:.0f} ms) | query={str(query or '')[:160]!r}"
+    ]
+    for idx, c in enumerate(citations, 1):
+        doc = c.get("document") or c.get("contract_title") or f"v{c.get('version_id', '?')}"
+        page = c.get("page_number")
+        reason = c.get("expansion_reason") or "query_match"
+        eid = c.get("evidence_id") or c.get("chunk_id") or "?"
+        score = c.get("score")
+        score_str = f" score={score:.3f}" if isinstance(score, (int, float)) else ""
+        head = c.get("clause_title") or " > ".join(c.get("heading_path") or [])[:80]
+        snippet = " ".join((c.get("text") or "").split())[:220]
+        lines.append(
+            f"  [{idx}] {eid} | {doc}" + (f" p.{page}" if page else "") + f" | {reason}{score_str}"
+            + (f" | {head}" if head else "") + f"\n      {snippet}"
+        )
+    logger.info("\n".join(lines))
 
 
 def search_knowledge(
@@ -710,6 +731,8 @@ def search_knowledge(
         )
         mark("source_and_graph_expansion")
         result["retrieval_latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
+        if generate:
+            _log_retrieval(query, citations, result["retrieval_latency_ms"], receipt.pk)
         if generate and reranker_state == "unavailable" and not citations:
             result.update(
                 answer="Dịch vụ tìm kiếm nguồn tạm không sẵn sàng. Chưa thể kết luận tài liệu thiếu thông tin; vui lòng thử lại khi dịch vụ hoạt động.",
@@ -731,6 +754,14 @@ def search_knowledge(
         mark("answer_generation")
         result["stage_timings_ms"] = timings
         result["latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
+        if generate and result.get("answer"):
+            logger.info(
+                "[AI ANSWER #%s] status=%s (%.0f ms)\n%s",
+                receipt.pk,
+                result.get("generation_status"),
+                result["latency_ms"],
+                str(result["answer"])[:3000],
+            )
         finish_search(receipt, result)
         return result
     finally:

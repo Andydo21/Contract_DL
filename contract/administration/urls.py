@@ -15,4 +15,8 @@ urlpatterns = [
     path('api/admin/legal/<int:document_id>/update/', admin_views.api_admin_update_legal, name='api_admin_update_legal'),
     path('api/admin/legal/<int:document_id>/delete/', admin_views.api_admin_delete_legal, name='api_admin_delete_legal'),
     path('api/admin/legal/<int:document_id>/switch/', admin_views.api_admin_switch_legal, name='api_admin_switch_legal'),
+    path('api/admin/tags/', admin_views.api_admin_tags, name='api_admin_tags'),
+    path('api/admin/tags/create/', admin_views.api_admin_create_tag, name='api_admin_create_tag'),
+    path('api/admin/tags/<int:tag_id>/update/', admin_views.api_admin_update_tag, name='api_admin_update_tag'),
+    path('api/admin/tags/<int:tag_id>/delete/', admin_views.api_admin_delete_tag, name='api_admin_delete_tag'),
 ]

@@ -157,13 +157,9 @@ def _opens_line(text, span):
     return not text[text.rfind("\n", 0, start) + 1 : start].strip()
 
 
-def clause_starts(spans, text):
+def clause_starts(spans, text, title_ranges=()):
     """Keep the best sequence of nearly consecutive numbers; a tax code or amount is too far away.
-    "theo Điều 5" inside Điều 4 has the same number as the heading of Điều 5, so a number counts
-    for more when it opens a line and is not a sub-number such as 5.1; it only follows a number with the same word.
-    A line opened by a numbering word ("Điều 2", "Article 2", "第二条") outweighs a bare "2." there: an
-    amending law quotes the numbered items of the law it changes, and nine quoted "2. … 9." items
-    outscored its own six articles."""
+    Prefer spans that open a line, are not sub-numbers (5.1), and sit inside a Surya title/section_header block."""
     numbered = [
         (value, span)
         for span in spans
@@ -172,28 +168,25 @@ def clause_starts(spans, text):
     ]
     if not numbered:
         return list(spans)
-    words = [
-        numbering_word(text[_heading_start(text, span) : span["start"] + len(span["text"])])
+    opens = [_opens_line(text, span) for _, span in numbered]
+    in_title = [
+        any(a <= span["start"] < b for a, b in title_ranges)
         for _, span in numbered
     ]
-    opens = [_opens_line(text, span) for _, span in numbered]
     weight = [
-        1 + opens[i] + (not SUB_NUMBER.search(span["text"])) + 3 * (opens[i] and bool(words[i]))
+        1 + opens[i] + (not SUB_NUMBER.search(span["text"])) + in_title[i]
         for i, (_, span) in enumerate(numbered)
     ]
-    titled = [opens[i] and bool(words[i]) for i in range(len(numbered))]
-    # (titled headings, weight, members): eighteen bare defined-term items outweighed Điều 1-3 by length alone.
-    best = [(titled[index], weight[index], [index]) for index in range(len(numbered))]
+    best = [(weight[index], [index]) for index in range(len(numbered))]
     for index, (value, _) in enumerate(numbered):
         for previous in range(index):
-            if words[previous] == words[index] and 0 < value - numbered[previous][0] <= MAX_NUMBER_STEP:
+            if 0 < value - numbered[previous][0] <= MAX_NUMBER_STEP:
                 row = best[previous]
-                candidate = (row[0] + titled[index], row[1] + weight[index], row[2] + [index])
-                if candidate[:2] > best[index][:2]:
+                candidate = (row[0] + weight[index], row[1] + [index])
+                if candidate[0] > best[index][0]:
                     best[index] = candidate
-    # One titled line alone ("Section 5" wrapped to a line start) must not beat eighteen bare "1." headings.
-    chain = max(best, key=lambda row: (row[0] * (row[0] >= MIN_CLAUSES), row[1], len(row[2])))
-    return [numbered[index][1] for index in chain[2]]
+    chain = max(best, key=lambda row: (row[0], len(row[1])))
+    return [numbered[index][1] for index in chain[1]]
 
 
 def _heading_start(text, span):
@@ -270,11 +263,11 @@ def clause_segments(text, sources, starts):
     return clauses
 
 
-def build_clauses(text, sources, result, is_contract=True):
+def build_clauses(text, sources, result, is_contract=True, title_ranges=()):
     """Turn raw spans into clause segments and the best-supported party per role. Whether a document is a contract
     comes from where it is stored (a law has a LegalDocument row), so the parties read do not decide the split:
     a scan whose parties are misread still gets its clauses. A law keeps no parties."""
-    starts = clause_starts(result.get("starts", []), text)
+    starts = clause_starts(result.get("starts", []), text, title_ranges=title_ranges)
     if len(starts) < MIN_CLAUSES:
         return dict(status="no_clauses", clauses=[], parties=[])
     parties = result.get("parties", []) if is_contract else []
@@ -288,12 +281,18 @@ def build_clauses(text, sources, result, is_contract=True):
     )
 
 
-def extract_from_text(text, sources=(), requester=None, is_contract=True):
+def extract_from_text(
+    text, sources=(), requester=None, is_contract=True, heading_units=None, title_ranges=()
+):
     if not text.strip():
         return dict(status="empty", clauses=[], parties=[])
-    units = [[a, b] for a, b, _ in sources] or None
+    units = heading_units if heading_units is not None else ([[a, b] for a, b, _ in sources] or None)
     return build_clauses(
-        text, sources, (requester or request_contract_clauses)(text, units), is_contract
+        text,
+        sources,
+        (requester or request_contract_clauses)(text, units),
+        is_contract,
+        title_ranges=title_ranges,
     )
 
 
@@ -349,9 +348,19 @@ def prepare_contract_clauses(tree, version, requester=None):
     from ai.ai_extract.repositories import extraction_repository
 
     text, sources = source_text(tree)
+    layouts = {leaf["chunk_id"]: leaf.get("layout_type") for leaf in tree.get("leaves", [])}
+    heading_units = [[a, b] for a, b, cid in sources if layouts.get(cid) != "table"] or None
+    title_ranges = tuple(
+        (a, b) for a, b, cid in sources if layouts.get(cid) in ("title", "section_header")
+    )
     # A law has numbered articles but no contracting parties; the LegalDocument row says which one this is.
     result = extract_from_text(
-        text, sources, requester, not extraction_repository.is_legal_document(version)
+        text,
+        sources,
+        requester,
+        not extraction_repository.is_legal_document(version),
+        heading_units=heading_units,
+        title_ranges=title_ranges,
     )
     result.update(schema=SCHEMA, source_fingerprint=tree.get("source_fingerprint", ""))
     pages = {leaf["chunk_id"]: leaf.get("page_number") for leaf in tree.get("leaves", [])}

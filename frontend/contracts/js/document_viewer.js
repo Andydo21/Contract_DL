@@ -172,22 +172,49 @@ window.DocumentViewer = (function () {
 
     toggle.addEventListener('click', () => showText(text.hidden));
 
+    const LAYOUT_LABELS = {
+        title: 'Tiêu đề', section_header: 'Tiêu đề mục', paragraph: 'Đoạn văn',
+        text: 'Đoạn văn', table: 'Bảng', list_item: 'Danh sách', footnote: 'Chú thích', figure: 'Hình ảnh',
+    };
+
     return {
         load(contractId, versionId) { return loading = fetchPages(contractId, versionId); },
-        /* Goes to a clause: regions are [page, x0, y0, x1, y1] in thousandths of the page. */
-        async show(regions, content) {
+        /* Goes to a clause: regions are [page, x0, y0, x1, y1] in thousandths; blocks adds layout_type/text_source labels. */
+        async show(regions, content, blocks = []) {
             await loading;
-            pages.querySelectorAll('.doc-mark').forEach(mark => mark.remove());
+            pages.querySelectorAll('.doc-mark, .doc-mark-cell').forEach(mark => mark.remove());
             if (!pages.childElementCount) return markText(content);
             let first = null;
-            for (const [number, x0, y0, x1, y1] of regions) {
-                const page = pages.querySelector(`[data-page="${number}"]`);
+            const items = (blocks && blocks.length)
+                ? blocks.map(b => ({ page: b.page, bbox: b.bbox, layout: b.layout_type || 'text', id: b.id || '', cells: b.table_cells || [] }))
+                : (regions || []).map(([page, x0, y0, x1, y1]) => ({ page, bbox: [x0, y0, x1, y1], layout: '', id: '', cells: [] }));
+            for (const item of items) {
+                if (!item.bbox || item.bbox.length !== 4) continue;
+                const [x0, y0, x1, y1] = item.bbox;
+                const page = pages.querySelector(`[data-page="${item.page}"]`);
                 if (!page) continue;
                 const mark = document.createElement('div');
                 mark.className = 'doc-mark';
+                if (item.layout) mark.dataset.layout = item.layout;
                 Object.assign(mark.style, { left: x0 / 10 + '%', top: y0 / 10 + '%', width: (x1 - x0) / 10 + '%', height: (y1 - y0) / 10 + '%' });
+                if (item.layout) {
+                    const tag = document.createElement('span');
+                    tag.className = 'doc-mark-label';
+                    const suffix = item.layout === 'table' && item.cells.length ? ` (${item.cells.length} ô)` : '';
+                    tag.textContent = (LAYOUT_LABELS[item.layout] || item.layout) + suffix;
+                    mark.append(tag);
+                }
                 page.append(mark);
                 first = first || mark;
+                for (const cell of item.cells) {
+                    if (!cell.bbox || cell.bbox.length !== 4) continue;
+                    const [cx0, cy0, cx1, cy1] = cell.bbox;
+                    const cEl = document.createElement('div');
+                    cEl.className = 'doc-mark-cell' + (cell.header ? ' is-header' : '');
+                    cEl.title = `r${cell.row}c${cell.column}${cell.header ? ' [Tiêu đề cột]' : ''}: ${cell.text || ''}`;
+                    Object.assign(cEl.style, { left: cx0 / 10 + '%', top: cy0 / 10 + '%', width: (cx1 - cx0) / 10 + '%', height: (cy1 - cy0) / 10 + '%' });
+                    page.append(cEl);
+                }
             }
             if (!first) return false;
             showText(false);

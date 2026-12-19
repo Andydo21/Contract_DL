@@ -88,6 +88,9 @@ def review_entities(tree):
     entities = graph.get("entities") or []
     if not entities or (graph.get("llm_review") or {}).get("status") == "done":
         return
+    if current() == "off":
+        graph["llm_review"] = dict(status="disabled")
+        return
     leaves = [leaf for leaf in tree.get("leaves") or [] if leaf.get("text") and leaf.get("chunk_id")]
     dropped, providers = set(), set()
     try:

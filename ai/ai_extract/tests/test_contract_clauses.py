@@ -209,6 +209,48 @@ class ClauseBoundaryTests(SimpleTestCase):
         self.assertEqual([s["start"] for s in starts], [long_text.index("Điều 9")])
         self.assertGreater(len(windows), 2)
 
+    def test_ocr_diacritic_drop_keeps_clause_sequence_and_skips_table_units(self):
+        text = "Điều 1. A\nNội dung 1\nDiều 2. B\nNội dung 2"
+        spans = [
+            dict(label="clause number", text="Điều 1", start=0, end=6, confidence=0.9),
+            dict(label="clause number", text="Diều 2", start=text.index("Diều 2"), end=text.index("Diều 2") + 6, confidence=0.8),
+        ]
+        self.assertEqual([s["text"] for s in clause_starts(spans, text)], ["Điều 1", "Diều 2"])
+
+        seen_units = []
+        tree = dict(
+            source_fingerprint="fp",
+            leaves=[
+                dict(chunk_id="a", layout_type="title", text="Điều 1. A"),
+                dict(chunk_id="t", layout_type="table", text="Đợt 1\t25%\nĐợt 2\t45%"),
+                dict(chunk_id="b", layout_type="title", text="Diều 2. B"),
+            ],
+        )
+        def fake_requester(doc_text, units):
+            seen_units.extend(units)
+            return dict(starts=[], parties=[])
+        with patch("ai.ai_extract.repositories.extraction_repository.is_legal_document", return_value=False):
+            prepare_contract_clauses(tree, SimpleNamespace(pk=1), requester=fake_requester)
+        self.assertEqual(len(seen_units), 2)
+        self.assertNotIn("Đợt 1", "\n".join(text_part for a, b in seen_units for text_part in [source_text(tree)[0][a:b]]))
+
+    def test_surya_title_and_worded_heading_beat_bare_list_and_wrapped_mention(self):
+        text = "Điều 4. Nghĩa vụ\n5. Hoàn trả thiết bị.\nĐiều 5 của Hợp đồng này.\nĐiều 5. Phạt vi phạm\nĐiều 6. Tranh chấp"
+        d4 = text.index("Điều 4")
+        bare5 = text.index("5. Hoàn trả")
+        wrap5 = text.index("Điều 5 của")
+        real5 = text.index("Điều 5. Phạt")
+        d6 = text.index("Điều 6")
+        spans = [
+            dict(label="clause number", text="Điều 4", start=d4, end=d4 + 6, confidence=0.8),
+            dict(label="clause number", text="5", start=bare5, end=bare5 + 1, confidence=1.0),
+            dict(label="clause number", text="Điều 5", start=wrap5, end=wrap5 + 6, confidence=0.8),
+            dict(label="clause number", text="Điều 5", start=real5, end=real5 + 6, confidence=0.6),
+            dict(label="clause number", text="Điều 6", start=d6, end=d6 + 6, confidence=0.8),
+        ]
+        chosen = clause_starts(spans, text, title_ranges=((d4, d4 + 16), (real5, real5 + 20), (d6, d6 + 18)))
+        self.assertEqual([s["start"] for s in chosen], [d4, real5, d6])
+
 
 class ClausePersistenceTests(TestCase):
     def setUp(self):

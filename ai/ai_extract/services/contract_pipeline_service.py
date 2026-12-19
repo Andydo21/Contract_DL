@@ -47,6 +47,476 @@ GENERAL = re.compile(
 )
 
 
+class WorkflowBusyError(RuntimeError):
+    """Another project workflow owns the shared extraction resource."""
+
+
+class LayoutExtractionService:
+    pipeline_name = "plan-a-surya-dense"
+
+    def extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
+        with layout_repository.workflow_slot() as available:
+            if not available:
+                raise WorkflowBusyError(
+                    "AI Extract is processing extraction or entity identity; retry after the current document."
+                )
+            return self._extract_version(version, force_ocr=force_ocr, ocr_only=ocr_only)
+
+    def _extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
+        contract_file = layout_repository.latest_file(version)
+        if not contract_file or not contract_file.file_path:
+            raise ValueError("No file is available for this contract version.")
+        physical_path = self._physical_path(contract_file.file_path)
+        if not physical_path.exists():
+            raise ValueError(f"Contract file does not exist on disk: {physical_path}")
+        previous = layout_repository.latest_run(version)
+        if previous and previous.status == "FAILED":
+            tree = previous.structure or {}
+            processing = tree.get("processing", {})
+            if (
+                processing.get("phase") == "graph_publication_failed"
+                and processing.get("force_ocr") is force_ocr
+                and not processing.get("failed_pages")
+                and previous.dense_index_status == "COMPLETED"
+                and len(processing.get("pages", [])) == previous.total_pages
+                and tree.get("source_fingerprint")
+            ):
+                from ai.ai_extract.services.document_structure_service import source_fingerprint
+
+                if (
+                    source_fingerprint(layout_repository.structure_records(previous))
+                    == tree["source_fingerprint"]
+                ):
+                    from ai.ai_extract.services.document_graph_service import sync_graph
+                    from ai.ai_extract.services.layout_service import PageExtractionSession
+
+                    session = PageExtractionSession(previous, force_ocr=force_ocr)
+                    session.page_states = processing["pages"]
+                    session.expected_pages = processing.get("pages_total")
+                    session.progress.emit("neo4j_resume", "started", pages=previous.total_pages)
+                    previous.structure["graph_index"] = sync_graph(previous)
+                    if previous.structure["graph_index"].get("status") == "ready":
+                        previous.error_message = ""
+                    session.finalize_graph()
+                    return previous
+        run = layout_repository.create_run(version, self.pipeline_name)
+        from ai.ai_extract.services.inference_runtime_service import PipelineProgress
+
+        progress = PipelineProgress(run.pk)
+        progress.emit("pipeline", "started", version_id=version.pk, contract_id=version.contract_id)
+        temporary_path = None
+        try:
+            decrypted_bytes = decrypt_pdf(physical_path.read_bytes())
+            suffix = Path(contract_file.file_name or physical_path.name).suffix or ".pdf"
+            handle = tempfile.NamedTemporaryFile(
+                prefix=f"contract_{version.id}_", suffix=suffix, delete=False
+            )
+            temporary_path = Path(handle.name)
+            with handle:
+                handle.write(decrypted_bytes)
+            pipeline = A3ContractPipeline()
+            from ai.ai_extract.services.layout_service import PageExtractionSession
+
+            with PageExtractionSession(run, force_ocr=force_ocr) as session:
+                result = pipeline.extract(
+                    temporary_path,
+                    document_key=f"contract_run_{run.id}",
+                    on_page=session.process_page,
+                    on_page_image=session.start_page_image,
+                    on_page_error=session.fail_page,
+                    force_ocr=force_ocr,
+                    retain_pages=False,
+                )
+                if (
+                    not getattr(result, "page_count", len(result.pages))
+                    and not session.failed_pages
+                ):
+                    raise ValueError("PlanA pipeline returned no document pages.")
+                if ocr_only and not session.failed_pages:
+                    session._save_progress("ocr_complete")
+                else:
+                    session.finish()
+            return run
+        except Exception as exc:
+            progress.emit("pipeline", "failed", error_type=type(exc).__name__)
+            run.status = "FAILED"
+            run.error_message = str(exc)
+            run.completed_at = timezone.now()
+            layout_repository.save_run(run, ["status", "error_message", "completed_at"])
+            raise
+        finally:
+            if temporary_path and temporary_path.exists():
+                try:
+                    os.remove(temporary_path)
+                except OSError:
+                    pass
+
+    def _index_plan_a_collections(self, run: LayoutExtractionRun, *, dense_only=False) -> None:
+        """Index the dense text branch."""
+        run.dense_index_status = "RUNNING"
+        run.dense_index_error = ""
+        layout_repository.save_run(run, ["dense_index_status", "dense_index_error"])
+        indexed_run = layout_repository.indexed_run(run)
+        dense_result = IndexResult.capture(
+            lambda: PlanACollectionIndexer().index_dense(indexed_run, replace_existing=False)
+        )
+        fields = dense_result.apply_to(run, "dense")
+        if not dense_only:
+            from .document_graph_service import sync_graph
+
+            run.structure["graph_index"] = sync_graph(run)
+            fields = [*fields, "structure"]
+        layout_repository.save_run(run, fields)
+        from .layout_service import cleanup_old_run_data
+
+        cleanup_old_run_data(run)
+
+    @staticmethod
+    def _physical_path(file_path: str) -> Path:
+        relative = urllib.parse.unquote(file_path).lstrip("/\\")
+        media_prefix = settings.MEDIA_URL.strip("/\\")
+        if media_prefix and relative.startswith(f"{media_prefix}/"):
+            relative = relative[len(media_prefix) + 1 :]
+        return Path(settings.MEDIA_ROOT) / relative
+
+
+class A3ContractPipeline:
+    def extract(
+        self,
+        path,
+        *,
+        document_key,
+        on_page=None,
+        on_page_image=None,
+        on_page_error=None,
+        force_ocr=False,
+        retain_pages=True,
+    ):
+        from .layout_extractor import SuryaExtractor
+
+        path = Path(path)
+        suffix = path.suffix.lower()
+        category = {
+            ".pdf": "pdf",
+            ".docx": "docx",
+            ".xlsx": "xlsx",
+            ".pptx": "pptx",
+            ".png": "image",
+            ".jpg": "image",
+            ".jpeg": "image",
+            ".webp": "image",
+            ".bmp": "image",
+            ".tif": "image",
+            ".tiff": "image",
+            ".csv": "xlsx",
+            ".tsv": "xlsx",
+            ".txt": "text",
+            ".md": "text",
+        }.get(suffix)
+        if category is None:
+            raise ValueError(f"Unsupported AI Extract file type: {suffix}")
+        if not retain_pages and on_page is None:
+            raise ValueError("Non-retained extraction requires a page consumer")
+        extractor = SuryaExtractor(load_models=category in ("pdf", "image"))
+        extractor.retain_page_results = retain_pages
+        extractor.force_ocr = force_ocr
+        extractor.strict = True
+        if on_page_image and category in ("pdf", "image"):
+            extractor.on_page_image = on_page_image
+        if on_page_error and category == "pdf":
+            extractor.on_page_error = on_page_error
+        streamed_pages = []
+        page_count = 0
+
+        def deliver(page_number, records):
+            nonlocal page_count
+            from ai.ai_extract.services.document_structure_service import HierarchicalChunker
+            from ai.ai_extract.services.inference_runtime_service import PipelineProgress
+
+            with PipelineProgress(document_key).stage("chunking", page=page_number) as details:
+                records = HierarchicalChunker.process_hierarchical_chunks(
+                    records, doc_title=path.name
+                )
+                details["blocks"] = len(records)
+            page = self._page(path, document_key, category, page_number, records)
+            on_page(page)
+            page_count += 1
+            if retain_pages:
+                streamed_pages.append(page)
+
+        if on_page and category == "pdf":
+            extractor.on_page_records = deliver
+        if category in ("pdf", "image") and extractor.surya_layout_model is None:
+            raise RuntimeError(
+                "AI Extract Surya layout model is unavailable; extraction was not completed."
+            )
+        doc = SimpleNamespace(
+            id=document_key,
+            category=category,
+            original_name=path.name,
+            file=SimpleNamespace(path=str(path), url=""),
+        )
+        chunks = extractor.extract_document(doc)
+        if page_count or (on_page_error and category == "pdf"):
+            return SimpleNamespace(pages=streamed_pages, page_count=page_count)
+        if not chunks:
+            raise ValueError("AI Extract returned no extracted evidence.")
+        grouped = {}
+        for chunk in chunks:
+            chunk.setdefault(
+                "text_source", "surya_ocr" if category in ("pdf", "image") else "office_parser"
+            )
+            grouped.setdefault(int(chunk.get("page_number") or 1), []).append(chunk)
+        pages = []
+        for page_number, records in sorted(grouped.items()):
+            page = self._page(path, document_key, category, page_number, records)
+            if on_page:
+                on_page(page)
+            page_count += 1
+            if retain_pages:
+                pages.append(page)
+        return SimpleNamespace(pages=pages, page_count=page_count)
+
+    @staticmethod
+    def _page(path, document_key, category, page_number, records):
+        from .layout_extractor import extraction_metadata
+
+        image_name = (
+            f"pdf_page_{document_key}_p{page_number}.png"
+            if category == "pdf"
+            else f"img_doc_{document_key}.png"
+        )
+        image_path = Path(settings.MEDIA_ROOT) / "extracted_images" / image_name
+        width = height = 0
+        relative_image = ""
+        if category in ("pdf", "image") and image_path.exists():
+            with Image.open(image_path) as image:
+                width, height = image.size
+            relative_image = image_path.relative_to(settings.MEDIA_ROOT).as_posix()
+        for record in records:
+            record.setdefault(
+                "text_source", "surya_ocr" if category in ("pdf", "image") else "office_parser"
+            )
+        blocks = [
+            SimpleNamespace(
+                order=index,
+                text=r.get("text", ""),
+                layout_type=r.get("layout_type", "paragraph"),
+                bbox=r.get("bbox") or [],
+                structure_metadata=extraction_metadata(r, settings.MEDIA_ROOT),
+                confidence=float(r.get("confidence") or 0),
+            )
+            for index, r in enumerate(records, 1)
+        ]
+        return SimpleNamespace(
+            page_number=page_number,
+            width=width,
+            height=height,
+            image_path=relative_image,
+            blocks=blocks,
+            text="\n\n".join(b.text for b in blocks),
+        )
+
+
+def review_contract(query, tree, request_qwen, max_batches=32):
+    batches = review_batches(tree, budget_chars=2200)
+    evidence = [dict(leaf, evidence_id=f"E{i}") for i, leaf in enumerate(tree["leaves"], 1)]
+    by_id = {leaf["chunk_id"]: leaf for leaf in evidence}
+    findings = []
+    successful = 0
+    errors = 0
+    generation_calls = []
+    qwen_outputs = []
+    for batch in batches[:max_batches]:
+        sources = [by_id[leaf["chunk_id"]] for leaf in batch]
+        try:
+            response = request_qwen(
+                "contract_qa",
+                dict(
+                    query=query,
+                    evidence=sources,
+                    review_stage="section",
+                    use_images=any(s.get("image_path") for s in sources),
+                    instruction="Review only this source section; retain citations.",
+                ),
+            )
+            qwen_outputs.extend(
+                dict(item, stage="section_review") for item in response.get("qwen_outputs", [])
+            )
+            generation_calls.append(
+                response.get(
+                    "generation_input",
+                    dict(
+                        evidence_ids=[e["evidence_id"] for e in sources],
+                        delivery="response_without_input_metadata",
+                        stage="section",
+                    ),
+                )
+            )
+            answer = response["answer"]
+            if not validate_answer(answer, sources)["valid"]:
+                raise ValueError("Unverified section citations")
+            findings.append(answer)
+            successful += 1
+        except (RuntimeError, ValueError, KeyError, TypeError) as error:
+            qwen_outputs.extend(
+                dict(item, stage="failed") for item in getattr(error, "qwen_outputs", [])
+            )
+            errors += 1
+    coverage = dict(
+        mode="whole_contract",
+        generation_calls=generation_calls,
+        qwen_outputs=qwen_outputs,
+        structure_status=tree.get("structure_status"),
+        structure_analysis={
+            k: v for k, v in tree.get("analysis", {}).items() if k != "visual_pages"
+        },
+        batches_total=len(batches),
+        batches_reviewed=successful,
+        batches_failed=errors,
+        batches_not_attempted=max(0, len(batches) - max_batches),
+        whole_contract_review=bool(batches) and successful == len(batches),
+        source_leaf_count=len(evidence),
+        extracted_sources_only=True,
+    )
+    for _ in range(6):
+        if len(findings) <= 1:
+            break
+        groups, group, size = ([], [], 0)
+        for finding in findings:
+            if group and size + len(finding) > 5000:
+                groups.append(group)
+                group, size = ([], 0)
+            group.append(finding)
+            size += len(finding)
+        if group:
+            groups.append(group)
+        if len(groups) >= len(findings):
+            break
+        reduced = []
+        for group in groups:
+            try:
+                import re
+
+                ids = set(re.findall("\\[(E\\d+)\\]", "\n".join(group)))
+                sources = [e for e in evidence if e["evidence_id"] in ids]
+                response = request_qwen(
+                    "contract_qa",
+                    dict(
+                        query=query,
+                        evidence=[],
+                        review_stage="combine",
+                        findings="\n\n".join(group),
+                        allowed_ids=sorted(ids),
+                        instruction="Combine derived section findings, preserve source citations.",
+                    ),
+                )
+                qwen_outputs.extend(
+                    dict(item, stage="review_combine") for item in response.get("qwen_outputs", [])
+                )
+                generation_calls.append(
+                    response.get(
+                        "generation_input",
+                        dict(
+                            evidence_ids=[],
+                            derived_ids=sorted(ids),
+                            delivery="response_without_input_metadata",
+                            stage="combine",
+                        ),
+                    )
+                )
+                answer = response["answer"]
+                if not validate_answer(answer, sources)["valid"]:
+                    raise ValueError("Unverified combined citations")
+                reduced.append(answer)
+            except (RuntimeError, ValueError, KeyError, TypeError) as error:
+                qwen_outputs.extend(
+                    dict(item, stage="failed") for item in getattr(error, "qwen_outputs", [])
+                )
+                reduced.extend(group)
+        findings = reduced
+    answer = "\n\n".join(findings)
+    check = check_citation_ids(answer, evidence)
+    status = (
+        "reviewed_all_extracted_sources" if coverage["whole_contract_review"] else "partial_review"
+    )
+    if not answer:
+        status = "review_failed"
+    return (answer, status, check, evidence, coverage)
+
+
+def retrieve_hybrid(query, tree, version, backend=None, queries=None):
+    """Single-document retrieval retains its own rerank and context expansion."""
+    backend = backend or HybridBackend()
+    started = time.perf_counter()
+    merged, plans = {}, []
+    translated = query_in_document_language(query, tree)
+    # Finish embedding searches before reranking so a small GPU does not reload
+    # BGE-M3 and the reranker alternately for every subquestion.
+    searches = [
+        (q, *retrieve_hybrid_candidates(q, tree, version, backend))
+        for q in dict.fromkeys([q for q in [query, translated, *(queries or [])] if q])
+    ]
+    for search_query, candidates, current in searches:
+        try:
+            if not getattr(settings, "A3_HYBRID_ENABLED", True):
+                raise RuntimeError("Neural inference disabled")
+            candidates = backend.rerank(search_query, candidates) if candidates else []
+            state = "ready" if candidates else "empty"
+            relevant = [c for c in candidates if c.get("neural_logit", -math.inf) >= 0]
+            current["reranker_relevant_candidates"] = len(relevant)
+            if relevant:
+                candidates = relevant
+        except Exception:
+            state = "unavailable"
+        if search_query != query:
+            # Select a few ranked seeds per intent, then retain all their graph
+            # context. Do not let one broad facet admit dozens of weak matches.
+            candidates = candidates[: max(1, int(getattr(settings, "A2_SEEDS_PER_QUESTION", 3)))]
+        plans.append(dict(query=search_query, reranker_state=state, candidates=len(candidates)))
+        if search_query == query:
+            coverage = current
+        for candidate in candidates:
+            previous = merged.get(candidate["chunk_id"])
+            if previous is None or candidate.get("neural_logit", -math.inf) > previous.get(
+                "neural_logit", -math.inf
+            ):
+                merged[candidate["chunk_id"]] = candidate
+    candidates = list(merged.values())
+    rerank_state = (
+        "ready"
+        if any(p["reranker_state"] == "ready" for p in plans)
+        else plans[0]["reranker_state"]
+    )
+    if queries:
+        coverage["retrieval_questions"] = plans
+    coverage["reranker_state"] = rerank_state
+    selected, coverage = expand_retrieval_context(
+        query, tree, version, candidates, coverage, backend=backend
+    )
+    if rerank_state == "ready" and any(
+        item.get("expansion_reason") != "query_match" for item in selected
+    ):
+        # Expanded passages carry structural/source context. A low query score
+        # is not proof that a qualification or referenced passage is dispensable.
+        # Rerank for presentation, preserving the bounded expansion unchanged.
+        try:
+            selected = backend.rerank(query, selected)
+            coverage.update(
+                context_reranker_state="ready",
+                context_reranker_omitted=0,
+                selected_leaf_count=len(selected),
+                context_chars=sum(
+                    len(item["text"]) + len(" > ".join(item.get("heading_path", []))) + 180
+                    for item in selected
+                ),
+            )
+        except (RuntimeError, ValueError, KeyError, TypeError, requests.RequestException):
+            coverage["context_reranker_state"] = "unavailable"
+    coverage["retrieval_latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
+    return (selected, coverage)
+
+
 def build_structure(records, title="Document", child_chars=900):
     from .document_structure_service import build_document_structure
 
@@ -3123,6 +3593,8 @@ def _chat(
     json_schema=None,
     model=None,
 ) -> str:
+    if current() == "off":
+        raise QwenServerError("Đang tắt LLM — hãy chọn Qwen hoặc Gemini ở thanh bên trái.")
     # A model named by the caller is one the Qwen server serves (the risk LoRA); Gemini has only its own.
     model = current_model_id() if current() == "gemini" else model or current_model_id()
     messages, json_schema = (
@@ -3449,144 +3921,6 @@ class RemoteLayoutPredictor:
             )
             for image in images
         ]
-
-
-class A3ContractPipeline:
-    def extract(
-        self,
-        path,
-        *,
-        document_key,
-        on_page=None,
-        on_page_image=None,
-        on_page_error=None,
-        force_ocr=False,
-        retain_pages=True,
-    ):
-        from .layout_extractor import SuryaExtractor
-
-        path = Path(path)
-        suffix = path.suffix.lower()
-        category = {
-            ".pdf": "pdf",
-            ".docx": "docx",
-            ".xlsx": "xlsx",
-            ".pptx": "pptx",
-            ".png": "image",
-            ".jpg": "image",
-            ".jpeg": "image",
-            ".webp": "image",
-            ".bmp": "image",
-            ".tif": "image",
-            ".tiff": "image",
-            ".csv": "xlsx",
-            ".tsv": "xlsx",
-            ".txt": "text",
-            ".md": "text",
-        }.get(suffix)
-        if category is None:
-            raise ValueError(f"Unsupported AI Extract file type: {suffix}")
-        if not retain_pages and on_page is None:
-            raise ValueError("Non-retained extraction requires a page consumer")
-        extractor = SuryaExtractor(load_models=category in ("pdf", "image"))
-        extractor.retain_page_results = retain_pages
-        extractor.force_ocr = force_ocr
-        extractor.strict = True
-        if on_page_image and category in ("pdf", "image"):
-            extractor.on_page_image = on_page_image
-        if on_page_error and category == "pdf":
-            extractor.on_page_error = on_page_error
-        streamed_pages = []
-        page_count = 0
-
-        def deliver(page_number, records):
-            nonlocal page_count
-            from ai.ai_extract.services.document_structure_service import HierarchicalChunker
-            from ai.ai_extract.services.inference_runtime_service import PipelineProgress
-
-            with PipelineProgress(document_key).stage("chunking", page=page_number) as details:
-                records = HierarchicalChunker.process_hierarchical_chunks(
-                    records, doc_title=path.name
-                )
-                details["blocks"] = len(records)
-            page = self._page(path, document_key, category, page_number, records)
-            on_page(page)
-            page_count += 1
-            if retain_pages:
-                streamed_pages.append(page)
-
-        if on_page and category == "pdf":
-            extractor.on_page_records = deliver
-        if category in ("pdf", "image") and extractor.surya_layout_model is None:
-            raise RuntimeError(
-                "AI Extract Surya layout model is unavailable; extraction was not completed."
-            )
-        doc = SimpleNamespace(
-            id=document_key,
-            category=category,
-            original_name=path.name,
-            file=SimpleNamespace(path=str(path), url=""),
-        )
-        chunks = extractor.extract_document(doc)
-        if page_count or (on_page_error and category == "pdf"):
-            return SimpleNamespace(pages=streamed_pages, page_count=page_count)
-        if not chunks:
-            raise ValueError("AI Extract returned no extracted evidence.")
-        grouped = {}
-        for chunk in chunks:
-            chunk.setdefault(
-                "text_source", "surya_ocr" if category in ("pdf", "image") else "office_parser"
-            )
-            grouped.setdefault(int(chunk.get("page_number") or 1), []).append(chunk)
-        pages = []
-        for page_number, records in sorted(grouped.items()):
-            page = self._page(path, document_key, category, page_number, records)
-            if on_page:
-                on_page(page)
-            page_count += 1
-            if retain_pages:
-                pages.append(page)
-        return SimpleNamespace(pages=pages, page_count=page_count)
-
-    @staticmethod
-    def _page(path, document_key, category, page_number, records):
-        from .layout_extractor import extraction_metadata
-
-        image_name = (
-            f"pdf_page_{document_key}_p{page_number}.png"
-            if category == "pdf"
-            else f"img_doc_{document_key}.png"
-        )
-        image_path = Path(settings.MEDIA_ROOT) / "extracted_images" / image_name
-        width = height = 0
-        relative_image = ""
-        if category in ("pdf", "image") and image_path.exists():
-            with Image.open(image_path) as image:
-                width, height = image.size
-            relative_image = image_path.relative_to(settings.MEDIA_ROOT).as_posix()
-        for record in records:
-            record.setdefault(
-                "text_source", "surya_ocr" if category in ("pdf", "image") else "office_parser"
-            )
-        blocks = [
-            SimpleNamespace(
-                order=index,
-                text=r.get("text", ""),
-                layout_type=r.get("layout_type", "paragraph"),
-                bbox=r.get("bbox") or [],
-                structure_metadata=extraction_metadata(r, settings.MEDIA_ROOT),
-                confidence=float(r.get("confidence") or 0),
-            )
-            for index, r in enumerate(records, 1)
-        ]
-        return SimpleNamespace(
-            page_number=page_number,
-            width=width,
-            height=height,
-            image_path=relative_image,
-            blocks=blocks,
-            text="\n\n".join(b.text for b in blocks),
-        )
 
 
 DENSE_COLLECTION = "denso_document_vectors"
@@ -4650,335 +4984,3 @@ def query_in_document_language(query, tree):
     if enabled:
         cache_inference("query-translation", identity, text)
     return text
-
-
-def retrieve_hybrid(query, tree, version, backend=None, queries=None):
-    """Single-document retrieval retains its own rerank and context expansion."""
-    backend = backend or HybridBackend()
-    started = time.perf_counter()
-    merged, plans = {}, []
-    translated = query_in_document_language(query, tree)
-    # Finish embedding searches before reranking so a small GPU does not reload
-    # BGE-M3 and the reranker alternately for every subquestion.
-    searches = [
-        (q, *retrieve_hybrid_candidates(q, tree, version, backend))
-        for q in dict.fromkeys([q for q in [query, translated, *(queries or [])] if q])
-    ]
-    for search_query, candidates, current in searches:
-        try:
-            if not getattr(settings, "A3_HYBRID_ENABLED", True):
-                raise RuntimeError("Neural inference disabled")
-            candidates = backend.rerank(search_query, candidates) if candidates else []
-            state = "ready" if candidates else "empty"
-            relevant = [c for c in candidates if c.get("neural_logit", -math.inf) >= 0]
-            current["reranker_relevant_candidates"] = len(relevant)
-            if relevant:
-                candidates = relevant
-        except Exception:
-            state = "unavailable"
-        if search_query != query:
-            # Select a few ranked seeds per intent, then retain all their graph
-            # context. Do not let one broad facet admit dozens of weak matches.
-            candidates = candidates[: max(1, int(getattr(settings, "A2_SEEDS_PER_QUESTION", 3)))]
-        plans.append(dict(query=search_query, reranker_state=state, candidates=len(candidates)))
-        if search_query == query:
-            coverage = current
-        for candidate in candidates:
-            previous = merged.get(candidate["chunk_id"])
-            if previous is None or candidate.get("neural_logit", -math.inf) > previous.get(
-                "neural_logit", -math.inf
-            ):
-                merged[candidate["chunk_id"]] = candidate
-    candidates = list(merged.values())
-    rerank_state = (
-        "ready"
-        if any(p["reranker_state"] == "ready" for p in plans)
-        else plans[0]["reranker_state"]
-    )
-    if queries:
-        coverage["retrieval_questions"] = plans
-    coverage["reranker_state"] = rerank_state
-    selected, coverage = expand_retrieval_context(
-        query, tree, version, candidates, coverage, backend=backend
-    )
-    if rerank_state == "ready" and any(
-        item.get("expansion_reason") != "query_match" for item in selected
-    ):
-        # Expanded passages carry structural/source context. A low query score
-        # is not proof that a qualification or referenced passage is dispensable.
-        # Rerank for presentation, preserving the bounded expansion unchanged.
-        try:
-            selected = backend.rerank(query, selected)
-            coverage.update(
-                context_reranker_state="ready",
-                context_reranker_omitted=0,
-                selected_leaf_count=len(selected),
-                context_chars=sum(
-                    len(item["text"]) + len(" > ".join(item.get("heading_path", []))) + 180
-                    for item in selected
-                ),
-            )
-        except (RuntimeError, ValueError, KeyError, TypeError, requests.RequestException):
-            coverage["context_reranker_state"] = "unavailable"
-    coverage["retrieval_latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
-    return (selected, coverage)
-
-
-def review_contract(query, tree, request_qwen, max_batches=32):
-    batches = review_batches(tree, budget_chars=2200)
-    evidence = [dict(leaf, evidence_id=f"E{i}") for i, leaf in enumerate(tree["leaves"], 1)]
-    by_id = {leaf["chunk_id"]: leaf for leaf in evidence}
-    findings = []
-    successful = 0
-    errors = 0
-    generation_calls = []
-    qwen_outputs = []
-    for batch in batches[:max_batches]:
-        sources = [by_id[leaf["chunk_id"]] for leaf in batch]
-        try:
-            response = request_qwen(
-                "contract_qa",
-                dict(
-                    query=query,
-                    evidence=sources,
-                    review_stage="section",
-                    use_images=any(s.get("image_path") for s in sources),
-                    instruction="Review only this source section; retain citations.",
-                ),
-            )
-            qwen_outputs.extend(
-                dict(item, stage="section_review") for item in response.get("qwen_outputs", [])
-            )
-            generation_calls.append(
-                response.get(
-                    "generation_input",
-                    dict(
-                        evidence_ids=[e["evidence_id"] for e in sources],
-                        delivery="response_without_input_metadata",
-                        stage="section",
-                    ),
-                )
-            )
-            answer = response["answer"]
-            if not validate_answer(answer, sources)["valid"]:
-                raise ValueError("Unverified section citations")
-            findings.append(answer)
-            successful += 1
-        except (RuntimeError, ValueError, KeyError, TypeError) as error:
-            qwen_outputs.extend(
-                dict(item, stage="failed") for item in getattr(error, "qwen_outputs", [])
-            )
-            errors += 1
-    coverage = dict(
-        mode="whole_contract",
-        generation_calls=generation_calls,
-        qwen_outputs=qwen_outputs,
-        structure_status=tree.get("structure_status"),
-        structure_analysis={
-            k: v for k, v in tree.get("analysis", {}).items() if k != "visual_pages"
-        },
-        batches_total=len(batches),
-        batches_reviewed=successful,
-        batches_failed=errors,
-        batches_not_attempted=max(0, len(batches) - max_batches),
-        whole_contract_review=bool(batches) and successful == len(batches),
-        source_leaf_count=len(evidence),
-        extracted_sources_only=True,
-    )
-    for _ in range(6):
-        if len(findings) <= 1:
-            break
-        groups, group, size = ([], [], 0)
-        for finding in findings:
-            if group and size + len(finding) > 5000:
-                groups.append(group)
-                group, size = ([], 0)
-            group.append(finding)
-            size += len(finding)
-        if group:
-            groups.append(group)
-        if len(groups) >= len(findings):
-            break
-        reduced = []
-        for group in groups:
-            try:
-                import re
-
-                ids = set(re.findall("\\[(E\\d+)\\]", "\n".join(group)))
-                sources = [e for e in evidence if e["evidence_id"] in ids]
-                response = request_qwen(
-                    "contract_qa",
-                    dict(
-                        query=query,
-                        evidence=[],
-                        review_stage="combine",
-                        findings="\n\n".join(group),
-                        allowed_ids=sorted(ids),
-                        instruction="Combine derived section findings, preserve source citations.",
-                    ),
-                )
-                qwen_outputs.extend(
-                    dict(item, stage="review_combine") for item in response.get("qwen_outputs", [])
-                )
-                generation_calls.append(
-                    response.get(
-                        "generation_input",
-                        dict(
-                            evidence_ids=[],
-                            derived_ids=sorted(ids),
-                            delivery="response_without_input_metadata",
-                            stage="combine",
-                        ),
-                    )
-                )
-                answer = response["answer"]
-                if not validate_answer(answer, sources)["valid"]:
-                    raise ValueError("Unverified combined citations")
-                reduced.append(answer)
-            except (RuntimeError, ValueError, KeyError, TypeError) as error:
-                qwen_outputs.extend(
-                    dict(item, stage="failed") for item in getattr(error, "qwen_outputs", [])
-                )
-                reduced.extend(group)
-        findings = reduced
-    answer = "\n\n".join(findings)
-    check = check_citation_ids(answer, evidence)
-    status = (
-        "reviewed_all_extracted_sources" if coverage["whole_contract_review"] else "partial_review"
-    )
-    if not answer:
-        status = "review_failed"
-    return (answer, status, check, evidence, coverage)
-
-
-class WorkflowBusyError(RuntimeError):
-    """Another project workflow owns the shared extraction resource."""
-
-
-class LayoutExtractionService:
-    pipeline_name = "plan-a-surya-dense"
-
-    def extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
-        with layout_repository.workflow_slot() as available:
-            if not available:
-                raise WorkflowBusyError(
-                    "AI Extract is processing extraction or entity identity; retry after the current document."
-                )
-            return self._extract_version(version, force_ocr=force_ocr, ocr_only=ocr_only)
-
-    def _extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
-        contract_file = layout_repository.latest_file(version)
-        if not contract_file or not contract_file.file_path:
-            raise ValueError("No file is available for this contract version.")
-        physical_path = self._physical_path(contract_file.file_path)
-        if not physical_path.exists():
-            raise ValueError(f"Contract file does not exist on disk: {physical_path}")
-        previous = layout_repository.latest_run(version)
-        if previous and previous.status == "FAILED":
-            tree = previous.structure or {}
-            processing = tree.get("processing", {})
-            if (
-                processing.get("phase") == "graph_publication_failed"
-                and processing.get("force_ocr") is force_ocr
-                and not processing.get("failed_pages")
-                and previous.dense_index_status == "COMPLETED"
-                and len(processing.get("pages", [])) == previous.total_pages
-                and tree.get("source_fingerprint")
-            ):
-                from ai.ai_extract.services.document_structure_service import source_fingerprint
-
-                if (
-                    source_fingerprint(layout_repository.structure_records(previous))
-                    == tree["source_fingerprint"]
-                ):
-                    from ai.ai_extract.services.document_graph_service import sync_graph
-                    from ai.ai_extract.services.layout_service import PageExtractionSession
-
-                    session = PageExtractionSession(previous, force_ocr=force_ocr)
-                    session.page_states = processing["pages"]
-                    session.expected_pages = processing.get("pages_total")
-                    session.progress.emit("neo4j_resume", "started", pages=previous.total_pages)
-                    previous.structure["graph_index"] = sync_graph(previous)
-                    if previous.structure["graph_index"].get("status") == "ready":
-                        previous.error_message = ""
-                    session.finalize_graph()
-                    return previous
-        run = layout_repository.create_run(version, self.pipeline_name)
-        from ai.ai_extract.services.inference_runtime_service import PipelineProgress
-
-        progress = PipelineProgress(run.pk)
-        progress.emit("pipeline", "started", version_id=version.pk, contract_id=version.contract_id)
-        temporary_path = None
-        try:
-            decrypted_bytes = decrypt_pdf(physical_path.read_bytes())
-            suffix = Path(contract_file.file_name or physical_path.name).suffix or ".pdf"
-            handle = tempfile.NamedTemporaryFile(
-                prefix=f"contract_{version.id}_", suffix=suffix, delete=False
-            )
-            temporary_path = Path(handle.name)
-            with handle:
-                handle.write(decrypted_bytes)
-            pipeline = A3ContractPipeline()
-            from ai.ai_extract.services.layout_service import PageExtractionSession
-
-            with PageExtractionSession(run, force_ocr=force_ocr) as session:
-                result = pipeline.extract(
-                    temporary_path,
-                    document_key=f"contract_run_{run.id}",
-                    on_page=session.process_page,
-                    on_page_image=session.start_page_image,
-                    on_page_error=session.fail_page,
-                    force_ocr=force_ocr,
-                    retain_pages=False,
-                )
-                if (
-                    not getattr(result, "page_count", len(result.pages))
-                    and not session.failed_pages
-                ):
-                    raise ValueError("PlanA pipeline returned no document pages.")
-                if ocr_only and not session.failed_pages:
-                    session._save_progress("ocr_complete")
-                else:
-                    session.finish()
-            return run
-        except Exception as exc:
-            progress.emit("pipeline", "failed", error_type=type(exc).__name__)
-            run.status = "FAILED"
-            run.error_message = str(exc)
-            run.completed_at = timezone.now()
-            layout_repository.save_run(run, ["status", "error_message", "completed_at"])
-            raise
-        finally:
-            if temporary_path and temporary_path.exists():
-                try:
-                    os.remove(temporary_path)
-                except OSError:
-                    pass
-
-    def _index_plan_a_collections(self, run: LayoutExtractionRun, *, dense_only=False) -> None:
-        """Index the dense text branch."""
-        run.dense_index_status = "RUNNING"
-        run.dense_index_error = ""
-        layout_repository.save_run(run, ["dense_index_status", "dense_index_error"])
-        indexed_run = layout_repository.indexed_run(run)
-        dense_result = IndexResult.capture(
-            lambda: PlanACollectionIndexer().index_dense(indexed_run, replace_existing=False)
-        )
-        fields = dense_result.apply_to(run, "dense")
-        if not dense_only:
-            from .document_graph_service import sync_graph
-
-            run.structure["graph_index"] = sync_graph(run)
-            fields = [*fields, "structure"]
-        layout_repository.save_run(run, fields)
-        from .layout_service import cleanup_old_run_data
-
-        cleanup_old_run_data(run)
-
-    @staticmethod
-    def _physical_path(file_path: str) -> Path:
-        relative = urllib.parse.unquote(file_path).lstrip("/\\")
-        media_prefix = settings.MEDIA_URL.strip("/\\")
-        if media_prefix and relative.startswith(f"{media_prefix}/"):
-            relative = relative[len(media_prefix) + 1 :]
-        return Path(settings.MEDIA_ROOT) / relative

@@ -27,11 +27,12 @@
     <div class="cg-ai">
         <label class="cg-nav-label" for="aiProvider">Mô hình AI</label>
         <select id="aiProvider" aria-label="Mô hình AI" title="Mô hình trả lời mọi tính năng AI: tóm tắt, phân tích rủi ro, hỏi đáp"
-                onchange="document.cookie = 'ai_provider=' + this.value + '; path=/; max-age=31536000; samesite=lax'; document.getElementById('aiProviderNote').hidden = this.value !== 'gemini'">
-            <option value="qwen">Qwen (có sẵn)</option>
+                onchange="document.cookie = 'ai_provider=' + this.value + '; path=/; max-age=31536000; samesite=lax'; var n = document.getElementById('aiProviderNote'); n.textContent = this.value === 'gemini' ? 'Nội dung hợp đồng sẽ được gửi tới Google.' : (this.value === 'off' ? 'Đã tắt LLM: chỉ chạy trích xuất cục bộ (OCR, bảng, GLiNER2).' : ''); n.hidden = this.value === 'qwen'">
+            <option value="qwen" {% if request.ai_provider == 'qwen' %}selected{% endif %}>Qwen (có sẵn)</option>
             <option value="gemini" {% if request.ai_provider == 'gemini' %}selected{% endif %} {% if not request.gemini_ready %}disabled{% endif %}>Gemini{% if not request.gemini_ready %} (chưa có API key){% endif %}</option>
+            <option value="off" {% if request.ai_provider == 'off' %}selected{% endif %}>Tắt LLM (chỉ trích xuất)</option>
         </select>
-        <small id="aiProviderNote" {% if request.ai_provider != 'gemini' %}hidden{% endif %}>Nội dung hợp đồng sẽ được gửi tới Google.</small>
+        <small id="aiProviderNote" {% if request.ai_provider != 'gemini' and request.ai_provider != 'off' %}hidden{% endif %}>{% if request.ai_provider == 'gemini' %}Nội dung hợp đồng sẽ được gửi tới Google.{% elif request.ai_provider == 'off' %}Đã tắt LLM: chỉ chạy trích xuất cục bộ (OCR, bảng, GLiNER2).{% endif %}</small>
     </div>
     <div class="cg-user">
         <div class="cg-avatar">{{ u.username|slice:":1"|default:"?" }}</div>

@@ -906,24 +906,31 @@ header,
 .detail-mode:focus-visible { outline: 2px solid #05359d; outline-offset: 2px; }
 .detail-mode-hint { padding: 2px 8px; border-radius: 999px; background: rgba(37, 99, 235, 0.12); color: #1d4ed8; font-size: 11.5px; font-weight: 600; }
 .detail-grid.single { grid-template-columns: minmax(0, 1fr); }
+.detail-grid.single[data-mode="split"] { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.detail-grid.single[data-mode="split"] > .doc-panel .doc-reader-body { padding: 16px 16px 76px !important; }
 .detail-grid.single[data-mode="analysis"] > .doc-panel,
 .detail-grid.single[data-mode="document"] > .analysis-panel { display: none; }
+.detail-grid.single > .doc-panel .doc-reader-body,
+.detail-grid.single > .analysis-panel > .panel-body { overscroll-behavior: contain; scrollbar-gutter: stable; }
 /* Full width would blow the pages up: keep a readable page width */
 .detail-grid.single > .doc-panel .doc-pages,
 .detail-grid.single > .doc-panel .doc-content-pre { max-width: 900px; margin-left: auto; margin-right: auto; }
 
-/* Analysis view: the tabs take the main column; the AI action, extraction state and key facts sit in a narrow
-   column beside them, so neither stretches across a wide screen */
+/* Analysis view: adapt inner sidebar to the analysis panel width via container query so split mode stays roomy */
+.analysis-panel { container-type: inline-size; }
 .analysis-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
 .analysis-main { min-width: 0; }
 .analysis-side { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 0; }
 .analysis-side #btn-detail-reanalyze { width: 100%; justify-content: center; }
 .analysis-side .meta-section { grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 0; }
 .analysis-side .meta-card { padding: 10px 12px; }
-@media (max-width: 1100px) {
+@container (inline-size < 900px) {
     .analysis-layout { grid-template-columns: minmax(0, 1fr); }
     .analysis-side { position: static; order: -1; }
-    .analysis-side .meta-section { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+    .analysis-side .meta-section { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+}
+@media (max-width: 960px) {
+    .detail-grid.single[data-mode="split"] { grid-template-columns: minmax(0, 1fr); }
 }
 /* The mode tab already names the view: the document panel keeps only its buttons */
 .detail-grid.single > .doc-panel .panel-title { display: none; }
@@ -998,3 +1005,31 @@ header,
 .doc-panel:fullscreen { display: flex !important; flex-direction: column; background: #e9ecf1; border-radius: 0; }
 .doc-panel:fullscreen .doc-reader-body { flex: 1; }
 .doc-pages[hidden] { display: none !important; }  /* the flex rule above must not bring back hidden pages */
+
+/* PDF highlight labels per extracted layout block + extracted block/table cards inside clauses */
+.doc-mark[data-layout="title"], .doc-mark[data-layout="section_header"] { background: rgba(37, 99, 235, 0.16); border-color: rgba(37, 99, 235, 0.72); }
+.doc-mark[data-layout="table"] { background: rgba(16, 185, 129, 0.05); border: 1.5px dashed rgba(5, 150, 105, 0.75); }
+.doc-mark-cell { position: absolute; box-sizing: border-box; border: 1px solid rgba(5, 150, 105, 0.72); background: rgba(16, 185, 129, 0.10); z-index: 2; cursor: help; }
+.doc-mark-cell.is-header { background: rgba(5, 150, 105, 0.22); border-color: rgba(4, 120, 87, 0.9); }
+.doc-mark-cell:hover { background: rgba(16, 185, 129, 0.30); border-color: #065f46; z-index: 3; }
+.doc-mark-label { position: absolute; top: 0; left: auto; right: calc(100% + 4px); z-index: 4; padding: 1px 6px; border-radius: 4px;
+                  background: #b45309; color: #fff; font: 600 10px/1.4 'Inter', sans-serif; white-space: nowrap; pointer-events: none; }
+.doc-mark[data-layout="title"] > .doc-mark-label, .doc-mark[data-layout="section_header"] > .doc-mark-label { background: #1d4ed8; }
+.doc-mark[data-layout="table"] > .doc-mark-label { background: #047857; }
+.extracted-blocks { border-top: 1px dashed rgba(15, 23, 42, 0.12); padding-top: 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+.extracted-blocks-title { margin: 0 0 4px; font: 600 11px 'Inter', sans-serif; text-transform: uppercase; letter-spacing: 0.5px; color: #047857; }
+.extracted-block { background: #fff; border: 1px solid rgba(15, 23, 42, 0.10); border-radius: 8px; padding: 8px 10px; }
+.extracted-block-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 11px; }
+.extracted-badge { padding: 2px 7px; border-radius: 999px; background: rgba(180, 83, 9, 0.12); color: #92400e; font-weight: 600; }
+.extracted-block-title .extracted-badge, .extracted-block-section_header .extracted-badge { background: rgba(37, 99, 235, 0.12); color: #1d4ed8; }
+.extracted-block-table .extracted-badge { background: rgba(16, 185, 129, 0.14); color: #047857; }
+.extracted-src { padding: 2px 6px; border-radius: 4px; background: rgba(15, 23, 42, 0.06); color: #334155; font-weight: 500; }
+.extracted-id { color: var(--text-muted); margin-inline-start: auto; font-family: ui-monospace, monospace; font-size: 10.5px; }
+.extracted-block-text { font-size: 12px; line-height: 1.5; color: #1e293b; white-space: pre-wrap; word-break: break-word; }
+.extracted-table-wrap { overflow-x: auto; }
+.extracted-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.extracted-table th, .extracted-table td { border: 1px solid rgba(15, 23, 42, 0.15); padding: 5px 8px; text-align: left; }
+.extracted-table th { background: rgba(15, 23, 42, 0.05); font-weight: 600; color: #0f172a; }
+.stage-badge { padding: 2px 7px; border-radius: 999px; font: 600 10.5px/1.3 'Inter', sans-serif; white-space: nowrap; }
+.stage-clause { background: rgba(37, 99, 235, 0.10); color: #1d4ed8; }
+.stage-overall { background: rgba(124, 58, 237, 0.12); color: #6d28d9; }

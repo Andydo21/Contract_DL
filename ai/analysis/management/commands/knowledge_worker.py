@@ -13,7 +13,8 @@ logger = logging.getLogger(__name__)
 
 
 def process_one():
-    close_old_connections()
+    if not connection.in_atomic_block:
+        close_old_connections()
     return search_job_service.process_next_job(search_contract)
 
 

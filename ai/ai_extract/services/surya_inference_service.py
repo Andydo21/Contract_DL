@@ -41,6 +41,545 @@ BLOCK_PIXELS_PER_TOKEN = 150
 BLOCK_MIN_TOKENS = 128
 
 
+def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"):
+    """Normalize source OCR, including text inside previously skipped figures."""
+    if text_engine not in {"surya", "vietocr", "auto"}:
+        raise ValueError("Unsupported text_engine")
+    manager = getattr(predictor, "manager", None)
+    if isinstance(manager, SuryaStreamManager):
+        manager.begin_page()
+    started = time.perf_counter()
+    mode = os.getenv("SURYA_OCR_MODE", "full_page")
+    used_layout = False
+    if text_engine in {"vietocr", "auto"}:
+        try:
+            result = _layout_ocr_page(image, predictor, high_resolution_image, text_engine)
+            text_engine = result.text_engine
+            mode = "surya_layout_" + text_engine
+            used_layout = True
+        except RuntimeError as error:
+            if "detect source layout" not in str(error) or not isinstance(
+                manager, SuryaStreamManager
+            ):
+                raise
+            # Dark divider slides can trap LayoutPredictor in a token-budget loop; fall back to full_page.
+            mode = "full_page_layout_fallback"
+    elif isinstance(manager, SuryaStreamManager) and mode == "blocks":
+        from surya.layout import LayoutPredictor
+
+        layout = LayoutPredictor(manager)([image])
+        if len(layout) == 1 and not layout[0].error:
+            used_layout = True
+            if high_resolution_image is not None:
+                from copy import deepcopy
+
+                sx, sy = (
+                    high_resolution_image.width / image.width,
+                    high_resolution_image.height / image.height,
+                )
+                if abs(sx / sy - 1) > 0.01:
+                    raise ValueError("OCR images must have matching aspect ratios")
+                sharp_layout = deepcopy(layout)
+                for box in sharp_layout[0].bboxes:
+                    box.polygon = [[x * sx, y * sy] for x, y in box.polygon]
+                sharp_layout[0].image_bbox = [
+                    0,
+                    0,
+                    high_resolution_image.width,
+                    high_resolution_image.height,
+                ]
+                result = predictor(
+                    [high_resolution_image], layout_results=sharp_layout, full_page=False
+                )[0]
+                for block in result.blocks:
+                    block.polygon = [[x / sx, y / sy] for x, y in block.polygon]
+            else:
+                result = predictor([image], layout_results=layout, full_page=False)[0]
+        else:
+            mode = "full_page_layout_fallback"
+    if not used_layout:
+        if mode not in {"blocks", "full_page", "full_page_layout_fallback"}:
+            raise ValueError("SURYA_OCR_MODE must be blocks or full_page")
+        source_image = (
+            (high_resolution_image or image) if isinstance(manager, SuryaStreamManager) else image
+        )
+        result = predictor([source_image], full_page=True)[0]
+        # No blocks after a failed generation is an OCR failure, not a blank page.
+        calls = manager.calls if isinstance(manager, SuryaStreamManager) else []
+        if not result.blocks and (
+            getattr(result, "error", False) or any(call["status"] != "completed" for call in calls)
+        ):
+            raise RuntimeError(
+                "Surya could not read the page: "
+                + ",".join(sorted({call["status"] for call in calls}))
+            )
+        if source_image is not image:
+            sx, sy = source_image.width / image.width, source_image.height / image.height
+            for block in result.blocks:
+                block.polygon = [[x / sx, y / sy] for x, y in block.polygon]
+    regions, lines = ([], [])
+    source = "surya_layout_model" if used_layout else "surya_full_page_model"
+    for block, order in native_reading_order(result.blocks, source=source):
+        bbox = [float(value) for value in block.bbox]
+        score = float(getattr(block, "confidence", None) or 0)
+        region_id = f"surya:{len(regions)}"
+        regions.append(
+            dict(
+                bbox=bbox,
+                label=block.label,
+                confidence=score,
+                region_id=region_id,
+                chunk_policy="surya_layout_region",
+                ocr_status="failed" if block.error else "skipped" if block.skipped else "completed",
+                source_region_order=len(regions),
+                **order,
+            )
+        )
+        if block.skipped or block.error:
+            continue
+        regions[-1].update(source_html_metadata(block.html))
+        text = _html_text(block.html)
+        if text:
+            lines.append(dict(text=text, score=score, bbox=bbox, region_id=region_id))
+    metrics = dict(
+        elapsed_s=round(time.perf_counter() - started, 3),
+        body_ocr_policy=BODY_OCR_POLICY,
+        text_engine=text_engine,
+        failed_regions=sum(r["ocr_status"] == "failed" for r in regions),
+        reading_order=dict(
+            source=source,
+            scope="page",
+            status="unresolved"
+            if any(r["reading_order_unresolved"] for r in regions)
+            else "model_predicted",
+            regions=len(regions),
+        ),
+    )
+    if isinstance(manager, SuryaStreamManager):
+        metrics["generation_calls"] = list(manager.calls)
+        metrics["ocr_mode"] = mode
+    page = dict(layout=regions, ocr_lines=lines, model="surya-ocr-v2", metrics=metrics)
+    from .document_structure_service import normalize_layout
+
+    if any(normalize_layout(r["label"]) == "figure" for r in regions):
+        page = merge_visual_ocr(
+            page,
+            surya_visual_page(
+                image,
+                predictor,
+                regions,
+                reset_budget=False,
+                high_resolution_image=high_resolution_image,
+            ),
+        )
+        page["metrics"]["elapsed_s"] = round(time.perf_counter() - started, 3)
+        page["metrics"]["ocr_mode"] = mode
+        if isinstance(manager, SuryaStreamManager):
+            page["metrics"]["generation_calls"] = list(manager.calls)
+    else:
+        page.update(visual_ocr_policy=VISUAL_OCR_POLICY, cacheable=True)
+    page["cacheable"] = page.get("cacheable", True) and not metrics["failed_regions"]
+    return page
+
+
+def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
+    """Surya keeps layout, tables and figures; VietOCR reads Vietnamese body text.
+
+    With text_engine 'auto', Surya reads a sample of text blocks and fastText names the page's language:
+    a Vietnamese page goes to VietOCR, any other to Surya. Measured in the main flow, Surya read Japanese,
+    Korean and scanned pages better than Tesseract, which lost 21 of 22 numbers on a Japanese page.
+    """
+    from copy import deepcopy
+    from html import escape
+    from types import SimpleNamespace
+    from surya.layout import LayoutPredictor
+    from . import ocr_service
+    from .document_structure_service import normalize_layout
+
+    layout = LayoutPredictor(predictor.manager)([image])
+    if len(layout) != 1 or layout[0].error:
+        raise RuntimeError("Surya could not detect source layout")
+    sharp = high_resolution_image or image
+    sx, sy = sharp.width / image.width, sharp.height / image.height
+    text_boxes = [
+        box for box in layout[0].bboxes if normalize_layout(box.label) in VIETOCR_TEXT_LABELS
+    ]
+    other_boxes = [
+        box for box in layout[0].bboxes if normalize_layout(box.label) not in VIETOCR_TEXT_LABELS
+    ]
+
+    def read_with_surya(boxes):
+        if not boxes:
+            return []
+        subset = deepcopy(layout[0])
+        subset.bboxes = deepcopy(boxes)
+        for box in subset.bboxes:
+            box.polygon = [[x * sx, y * sy] for x, y in box.polygon]
+        subset.image_bbox = [0, 0, sharp.width, sharp.height]
+        read = predictor([sharp], layout_results=[subset], full_page=False)[0]
+        if len(read.blocks) != len(boxes):
+            raise RuntimeError("Surya block result count mismatch")
+        # Surya computes bbox from its sharp-image polygon; report layout coordinates.
+        return [
+            SimpleNamespace(
+                bbox=list(box.bbox),
+                label=block.label,
+                confidence=getattr(block, "confidence", None),
+                reading_order=box.position,
+                skipped=block.skipped,
+                error=block.error,
+                html=block.html,
+            )
+            for block, box in zip(read.blocks, boxes)
+        ]
+
+    def text_block(box, text):
+        return SimpleNamespace(
+            bbox=list(box.bbox),
+            label=box.label,
+            confidence=None,
+            reading_order=box.position,
+            skipped=False,
+            error=not text.strip(),
+            html="<p>" + escape(text).replace("\n", "<br>") + "</p>",
+        )
+
+    if text_engine == "auto":
+        sample = language_sample(text_boxes, image.width * image.height)
+        sampled = read_with_surya(sample)
+        if (
+            ocr_service.language(" ".join(_html_text(block.html or "") for block in sampled))
+            != "vi"
+        ):
+            chosen = {id(box) for box in sample}
+            rest = [box for box in layout[0].bboxes if id(box) not in chosen]
+            boxes, blocks = sample + rest, sampled + read_with_surya(rest)
+            # A Vietnamese passage on a page in another language goes back to VietOCR, which reads Vietnamese better.
+            readable = {id(box) for box in text_boxes}
+            vietnamese = [
+                i
+                for i, (box, block) in enumerate(zip(boxes, blocks))
+                if id(box) in readable
+                and not block.error
+                and ocr_service.language(_html_text(block.html or "")) == "vi"
+            ]
+            if vietnamese:
+                for i, text in zip(
+                    vietnamese,
+                    ocr_service.read_blocks(image, [list(boxes[i].bbox) for i in vietnamese]),
+                ):
+                    blocks[i] = text_block(boxes[i], text)
+            return SimpleNamespace(
+                blocks=blocks, text_engine="surya+vietocr" if vietnamese else "surya"
+            )
+    blocks = read_with_surya(other_boxes)
+    # VietOCR invents words at the end of long lines on sharper pages. Measured on 10 law pages against
+    # their source: 300 dpi 19 invented numbers and 98.30% of characters, 150 dpi none and 99.71%.
+    read = ocr_service.read_blocks(
+        image, [list(box.bbox) for box in text_boxes], confidence=text_engine == "auto"
+    )
+    if text_engine != "auto":
+        return SimpleNamespace(
+            blocks=blocks + [text_block(box, text) for box, text in zip(text_boxes, read)],
+            text_engine=text_engine,
+        )
+    first = len(blocks)
+    blocks += [text_block(box, text) for box, (text, _) in zip(text_boxes, read)]
+    # VietOCR writes a Chinese or Korean line as Latin noise ('E15(E4)') or bare digits ('038150012428').
+    # A block is in doubt when fastText calls its text foreign or VietOCR itself is unsure of a line;
+    # Surya then reads it, and its reading stands only when fastText calls that reading foreign.
+    # On 4 bilingual pages and 20 law pages: doubt below .8 held 28 of 29 foreign lines and 15 of 814 Vietnamese ones.
+    doubtful = [
+        i
+        for i, (text, probability) in enumerate(read)
+        if probability < VIETOCR_DOUBT or ocr_service.language(text) not in (None, "vi")
+    ]
+    foreign = []
+    for i, block in zip(doubtful, read_with_surya([text_boxes[i] for i in doubtful])):
+        if not block.error and ocr_service.language(_html_text(block.html or "")) not in (
+            None,
+            "vi",
+        ):
+            blocks[first + i] = block
+            foreign.append(i)
+    return SimpleNamespace(blocks=blocks, text_engine="vietocr+surya" if foreign else "vietocr")
+
+
+def create_surya_predictor():
+    """One Surya backend, with bounded streaming over layout and OCR crops."""
+    from surya.inference import SuryaInferenceManager
+    from surya.recognition import RecognitionPredictor
+
+    global _managed_backend
+    manager = SuryaInferenceManager()
+    if os.getenv("SURYA_MANAGED_BACKEND") == "1":
+        if _managed_backend is None:
+            _managed_backend = ManagedSuryaBackend(manager.backend)
+        manager.backend = _managed_backend
+    return RecognitionPredictor(SuryaStreamManager(manager))
+
+
+# OCR các ô chữ con nằm bên trong hình vẽ/sơ đồ kỹ thuật (không liên quan ColPali).
+def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resolution_image=None):
+    """Run one extra layout -> block OCR pass inside each page image region.
+
+    Each detected child is independent. Parent images never aggregate child
+    text; IDs and bboxes retain the exact source containment and chunk boundary.
+    """
+    from .document_structure_service import normalize_layout
+
+    manager = predictor.manager
+    if reset_budget and isinstance(manager, SuryaStreamManager):
+        manager.begin_page()
+    started = time.perf_counter()
+    calls_before = len(manager.calls) if isinstance(manager, SuryaStreamManager) else 0
+    sharp = high_resolution_image or image
+    if abs(sharp.width / sharp.height - image.width / image.height) > 0.01:
+        raise ValueError("Visual source images must have the same page aspect ratio")
+    sx, sy = sharp.width / image.width, sharp.height / image.height
+    roots, children, pending = [], [], []
+
+    def crop_for(box):
+        from PIL import ImageDraw
+
+        x0, y0 = int(box[0] * sx), int(box[1] * sy)
+        crop = sharp.crop((x0, y0, math.ceil(box[2] * sx), math.ceil(box[3] * sy)))
+        draw = ImageDraw.Draw(crop)
+        for text_box in text_boxes:
+            left, top = max(box[0], text_box[0]), max(box[1], text_box[1])
+            right, bottom = min(box[2], text_box[2]), min(box[3], text_box[3])
+            if left < right and top < bottom:
+                draw.rectangle(
+                    (
+                        int(left * sx) - x0,
+                        int(top * sy) - y0,
+                        math.ceil(right * sx) - x0 - 1,
+                        math.ceil(bottom * sy) - y0 - 1,
+                    ),
+                    fill="white",
+                )
+        return crop
+
+    def valid_box(box, width, height):
+        return (
+            len(box) == 4
+            and all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                for v in box
+            )
+            and 0 <= box[0] < box[2] <= width
+            and 0 <= box[1] < box[3] <= height
+        )
+
+    # A picture bbox can overlap page text. Preserve ownership of that text
+    # instead of reading clipped fragments into the picture's child chunks.
+    text_boxes = [
+        r["bbox"]
+        for r in layout
+        if normalize_layout(r.get("label"))
+        in {
+            "title",
+            "paragraph",
+            "list_item",
+            "list_group",
+            "figure_caption",
+            "table_caption",
+            "table",
+            "code",
+            "formula",
+            "page_header",
+            "page_footer",
+        }
+        and r.get("ocr_status", "completed") == "completed"
+        and valid_box(r.get("bbox", []), image.width, image.height)
+    ]
+
+    def belongs_to_page_text(box):
+        area = (box[2] - box[0]) * (box[3] - box[1])
+        return area > 0 and any(
+            max(0, min(box[2], b[2]) - max(box[0], b[0]))
+            * max(0, min(box[3], b[3]) - max(box[1], b[1]))
+            / area
+            >= 0.9
+            for b in text_boxes
+        )
+
+    for index, region in enumerate(layout):
+        if normalize_layout(region.get("label")) != "figure":
+            continue
+        box = region.get("bbox", [])
+        if not valid_box(box, image.width, image.height):
+            raise ValueError("Visual OCR requires a valid page-pixel bbox")
+        root = dict(
+            index=index,
+            bbox=box,
+            label=region["label"],
+            status="completed",
+            text="",
+            ocr_lines=[],
+            error_type="",
+            confidence=0,
+            children=[],
+            candidate_failures=0,
+            candidate_rejections=0,
+            unreadable_lines=0,
+            excluded_page_text=0,
+            ignored_tiny_text=0,
+        )
+        roots.append(root)
+        pending.append((region.get("region_id", f"surya:{index}"), box, 1, root))
+    if isinstance(manager, SuryaStreamManager):
+        manager.visual_phase = True
+    try:
+        # Exactly one batch of page-level image regions. Inner images are never queued.
+        for wave in [pending] if pending else []:
+            crops = [crop_for(box) for _, box, _, _ in wave]
+            print(
+                json.dumps(dict(event="surya_visual_layout", depth=wave[0][2], regions=len(wave))),
+                flush=True,
+            )
+            try:
+                layouts = _visual_layout(crops, manager)
+                if len(layouts) != len(wave):
+                    raise RuntimeError("Visual layout result count mismatch")
+            except Exception as error:
+                for _, _, _, root in wave:
+                    root["candidate_failures"] += 1
+                    root["error_type"] = type(error).__name__
+                continue
+            # OCR only regions labelled as text/table/etc by this layout pass.
+            # The same RecognitionPredictor skips inner images; they are saved as-is.
+            usable = [(i, result) for i, result in enumerate(layouts) if not result.error]
+            try:
+                recognized = (
+                    predictor(
+                        [crops[i] for i, _ in usable],
+                        layout_results=[result for _, result in usable],
+                        full_page=False,
+                    )
+                    if usable
+                    else []
+                )
+                if len(recognized) != len(usable):
+                    raise RuntimeError("Visual OCR result count mismatch")
+                by_index = {i: r for (i, _), r in zip(usable, recognized)}
+            except Exception as error:
+                by_index = {}
+                for i, _ in usable:
+                    wave[i][3]["candidate_failures"] += 1
+                    wave[i][3]["error_type"] = type(error).__name__
+            for i, (parent_id, parent_box, depth, root) in enumerate(wave):
+                if layouts[i].error:
+                    root["candidate_failures"] += 1
+                    root["error_type"] = "LayoutError"
+                    continue
+                result = by_index.get(i)
+                if result is None:
+                    continue
+                origin_x, origin_y = int(parent_box[0] * sx), int(parent_box[1] * sy)
+                for child_index, (block, order) in enumerate(
+                    native_reading_order(result.blocks, scope=parent_id)
+                ):
+                    # The extra pass extracts text only. Inner pictures are not
+                    # source chunks, graph nodes, or inputs to Granite.
+                    if normalize_layout(block.label) == "figure":
+                        continue
+                    local = list(block.bbox)
+                    if not valid_box(local, crops[i].width, crops[i].height):
+                        root["candidate_failures"] += 1
+                        continue
+                    box = [
+                        (origin_x + local[0]) / sx,
+                        (origin_y + local[1]) / sy,
+                        min(image.width, (origin_x + local[2]) / sx),
+                        min(image.height, (origin_y + local[3]) / sy),
+                    ]
+                    if belongs_to_page_text(box):
+                        root["excluded_page_text"] += 1
+                        continue
+                    region_id = parent_id + "/" + str(child_index)
+                    child = dict(
+                        region_id=region_id,
+                        parent_region_id=parent_id,
+                        bbox=box,
+                        label=block.label,
+                        confidence=float(getattr(block, "confidence", None) or 0),
+                        visual_depth=depth,
+                        chunk_policy="surya_layout_region",
+                        ocr_status="failed" if block.error else "completed",
+                        **order,
+                    )
+                    children.append(child)
+                    root["children"].append(child)
+                    if block.error:
+                        root["candidate_failures"] += 1
+                        continue
+                    raw = block.html or ""
+                    text = _html_text(raw)
+                    if not text:
+                        child["ocr_status"] = "empty"
+                        continue
+                    child["ocr_validation"] = "surya_single_pass_unverified"
+                    child.update(source_html_metadata(raw))
+                    root["ocr_lines"].append(
+                        dict(
+                            text=text,
+                            bbox=box,
+                            score=child["confidence"],
+                            region_id=region_id,
+                            parent_region_id=parent_id,
+                            text_source="surya_image_layout_ocr",
+                            text_bbox_scope="surya_layout_region",
+                        )
+                    )
+    finally:
+        if isinstance(manager, SuryaStreamManager):
+            manager.visual_phase = False
+    for root in roots:
+        incomplete = root["candidate_failures"] or root["candidate_rejections"]
+        root["status"] = (
+            (
+                "partial"
+                if root["ocr_lines"]
+                else "failed"
+                if root["candidate_failures"]
+                else "unresolved"
+            )
+            if incomplete
+            else "completed"
+            if root["ocr_lines"]
+            else "no_text"
+        )
+    metrics = dict(
+        policy=VISUAL_OCR_POLICY,
+        regions=len(roots),
+        child_regions=len(children),
+        excluded_page_text_regions=sum(r["excluded_page_text"] for r in roots),
+        ignored_tiny_text_regions=sum(r["ignored_tiny_text"] for r in roots),
+        failed=sum(bool(r["candidate_failures"]) for r in roots),
+        unreadable_regions=sum(r["status"] in {"partial", "unresolved"} for r in roots),
+        candidate_failures=sum(r["candidate_failures"] for r in roots),
+        candidate_rejections=sum(r["candidate_rejections"] for r in roots),
+        text_regions=sum(len(r["ocr_lines"]) for r in roots),
+        elapsed_s=round(time.perf_counter() - started, 3),
+    )
+    if isinstance(manager, SuryaStreamManager):
+        metrics["generation_calls"] = manager.calls[calls_before:]
+    print(
+        json.dumps(
+            dict(
+                event="surya_visual_ocr",
+                status="partial"
+                if metrics["failed"] or metrics["unreadable_regions"]
+                else "completed",
+                **{k: v for k, v in metrics.items() if k != "generation_calls"},
+            )
+        ),
+        flush=True,
+    )
+    return dict(regions=roots, metrics=metrics, cacheable=not metrics["failed"])
+
+
 def block_token_cap(image):
     return max(BLOCK_MIN_TOKENS, int(image.width * image.height / BLOCK_PIXELS_PER_TOKEN))
 
@@ -548,20 +1087,6 @@ class SuryaStreamManager:
             return list(pool.map(read, batch))
 
 
-def create_surya_predictor():
-    """One Surya backend, with bounded streaming over layout and OCR crops."""
-    from surya.inference import SuryaInferenceManager
-    from surya.recognition import RecognitionPredictor
-
-    global _managed_backend
-    manager = SuryaInferenceManager()
-    if os.getenv("SURYA_MANAGED_BACKEND") == "1":
-        if _managed_backend is None:
-            _managed_backend = ManagedSuryaBackend(manager.backend)
-        manager.backend = _managed_backend
-    return RecognitionPredictor(SuryaStreamManager(manager))
-
-
 def _html_text(html):
     from html.parser import HTMLParser
 
@@ -791,267 +1316,6 @@ def _visual_layout(crops, manager):
     return results
 
 
-# OCR các ô chữ con nằm bên trong hình vẽ/sơ đồ kỹ thuật (không liên quan ColPali).
-def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resolution_image=None):
-    """Run one extra layout -> block OCR pass inside each page image region.
-
-    Each detected child is independent. Parent images never aggregate child
-    text; IDs and bboxes retain the exact source containment and chunk boundary.
-    """
-    from .document_structure_service import normalize_layout
-
-    manager = predictor.manager
-    if reset_budget and isinstance(manager, SuryaStreamManager):
-        manager.begin_page()
-    started = time.perf_counter()
-    calls_before = len(manager.calls) if isinstance(manager, SuryaStreamManager) else 0
-    sharp = high_resolution_image or image
-    if abs(sharp.width / sharp.height - image.width / image.height) > 0.01:
-        raise ValueError("Visual source images must have the same page aspect ratio")
-    sx, sy = sharp.width / image.width, sharp.height / image.height
-    roots, children, pending = [], [], []
-
-    def crop_for(box):
-        from PIL import ImageDraw
-
-        x0, y0 = int(box[0] * sx), int(box[1] * sy)
-        crop = sharp.crop((x0, y0, math.ceil(box[2] * sx), math.ceil(box[3] * sy)))
-        draw = ImageDraw.Draw(crop)
-        for text_box in text_boxes:
-            left, top = max(box[0], text_box[0]), max(box[1], text_box[1])
-            right, bottom = min(box[2], text_box[2]), min(box[3], text_box[3])
-            if left < right and top < bottom:
-                draw.rectangle(
-                    (
-                        int(left * sx) - x0,
-                        int(top * sy) - y0,
-                        math.ceil(right * sx) - x0 - 1,
-                        math.ceil(bottom * sy) - y0 - 1,
-                    ),
-                    fill="white",
-                )
-        return crop
-
-    def valid_box(box, width, height):
-        return (
-            len(box) == 4
-            and all(
-                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-                for v in box
-            )
-            and 0 <= box[0] < box[2] <= width
-            and 0 <= box[1] < box[3] <= height
-        )
-
-    # A picture bbox can overlap page text. Preserve ownership of that text
-    # instead of reading clipped fragments into the picture's child chunks.
-    text_boxes = [
-        r["bbox"]
-        for r in layout
-        if normalize_layout(r.get("label"))
-        in {
-            "title",
-            "paragraph",
-            "list_item",
-            "list_group",
-            "figure_caption",
-            "table_caption",
-            "table",
-            "code",
-            "formula",
-            "page_header",
-            "page_footer",
-        }
-        and r.get("ocr_status", "completed") == "completed"
-        and valid_box(r.get("bbox", []), image.width, image.height)
-    ]
-
-    def belongs_to_page_text(box):
-        area = (box[2] - box[0]) * (box[3] - box[1])
-        return area > 0 and any(
-            max(0, min(box[2], b[2]) - max(box[0], b[0]))
-            * max(0, min(box[3], b[3]) - max(box[1], b[1]))
-            / area
-            >= 0.9
-            for b in text_boxes
-        )
-
-    for index, region in enumerate(layout):
-        if normalize_layout(region.get("label")) != "figure":
-            continue
-        box = region.get("bbox", [])
-        if not valid_box(box, image.width, image.height):
-            raise ValueError("Visual OCR requires a valid page-pixel bbox")
-        root = dict(
-            index=index,
-            bbox=box,
-            label=region["label"],
-            status="completed",
-            text="",
-            ocr_lines=[],
-            error_type="",
-            confidence=0,
-            children=[],
-            candidate_failures=0,
-            candidate_rejections=0,
-            unreadable_lines=0,
-            excluded_page_text=0,
-            ignored_tiny_text=0,
-        )
-        roots.append(root)
-        pending.append((region.get("region_id", f"surya:{index}"), box, 1, root))
-    if isinstance(manager, SuryaStreamManager):
-        manager.visual_phase = True
-    try:
-        # Exactly one batch of page-level image regions. Inner images are never queued.
-        for wave in [pending] if pending else []:
-            crops = [crop_for(box) for _, box, _, _ in wave]
-            print(
-                json.dumps(dict(event="surya_visual_layout", depth=wave[0][2], regions=len(wave))),
-                flush=True,
-            )
-            try:
-                layouts = _visual_layout(crops, manager)
-                if len(layouts) != len(wave):
-                    raise RuntimeError("Visual layout result count mismatch")
-            except Exception as error:
-                for _, _, _, root in wave:
-                    root["candidate_failures"] += 1
-                    root["error_type"] = type(error).__name__
-                continue
-            # OCR only regions labelled as text/table/etc by this layout pass.
-            # The same RecognitionPredictor skips inner images; they are saved as-is.
-            usable = [(i, result) for i, result in enumerate(layouts) if not result.error]
-            try:
-                recognized = (
-                    predictor(
-                        [crops[i] for i, _ in usable],
-                        layout_results=[result for _, result in usable],
-                        full_page=False,
-                    )
-                    if usable
-                    else []
-                )
-                if len(recognized) != len(usable):
-                    raise RuntimeError("Visual OCR result count mismatch")
-                by_index = {i: r for (i, _), r in zip(usable, recognized)}
-            except Exception as error:
-                by_index = {}
-                for i, _ in usable:
-                    wave[i][3]["candidate_failures"] += 1
-                    wave[i][3]["error_type"] = type(error).__name__
-            for i, (parent_id, parent_box, depth, root) in enumerate(wave):
-                if layouts[i].error:
-                    root["candidate_failures"] += 1
-                    root["error_type"] = "LayoutError"
-                    continue
-                result = by_index.get(i)
-                if result is None:
-                    continue
-                origin_x, origin_y = int(parent_box[0] * sx), int(parent_box[1] * sy)
-                for child_index, (block, order) in enumerate(
-                    native_reading_order(result.blocks, scope=parent_id)
-                ):
-                    # The extra pass extracts text only. Inner pictures are not
-                    # source chunks, graph nodes, or inputs to Granite.
-                    if normalize_layout(block.label) == "figure":
-                        continue
-                    local = list(block.bbox)
-                    if not valid_box(local, crops[i].width, crops[i].height):
-                        root["candidate_failures"] += 1
-                        continue
-                    box = [
-                        (origin_x + local[0]) / sx,
-                        (origin_y + local[1]) / sy,
-                        min(image.width, (origin_x + local[2]) / sx),
-                        min(image.height, (origin_y + local[3]) / sy),
-                    ]
-                    if belongs_to_page_text(box):
-                        root["excluded_page_text"] += 1
-                        continue
-                    region_id = parent_id + "/" + str(child_index)
-                    child = dict(
-                        region_id=region_id,
-                        parent_region_id=parent_id,
-                        bbox=box,
-                        label=block.label,
-                        confidence=float(getattr(block, "confidence", None) or 0),
-                        visual_depth=depth,
-                        chunk_policy="surya_layout_region",
-                        ocr_status="failed" if block.error else "completed",
-                        **order,
-                    )
-                    children.append(child)
-                    root["children"].append(child)
-                    if block.error:
-                        root["candidate_failures"] += 1
-                        continue
-                    raw = block.html or ""
-                    text = _html_text(raw)
-                    if not text:
-                        child["ocr_status"] = "empty"
-                        continue
-                    child["ocr_validation"] = "surya_single_pass_unverified"
-                    child.update(source_html_metadata(raw))
-                    root["ocr_lines"].append(
-                        dict(
-                            text=text,
-                            bbox=box,
-                            score=child["confidence"],
-                            region_id=region_id,
-                            parent_region_id=parent_id,
-                            text_source="surya_image_layout_ocr",
-                            text_bbox_scope="surya_layout_region",
-                        )
-                    )
-    finally:
-        if isinstance(manager, SuryaStreamManager):
-            manager.visual_phase = False
-    for root in roots:
-        incomplete = root["candidate_failures"] or root["candidate_rejections"]
-        root["status"] = (
-            (
-                "partial"
-                if root["ocr_lines"]
-                else "failed"
-                if root["candidate_failures"]
-                else "unresolved"
-            )
-            if incomplete
-            else "completed"
-            if root["ocr_lines"]
-            else "no_text"
-        )
-    metrics = dict(
-        policy=VISUAL_OCR_POLICY,
-        regions=len(roots),
-        child_regions=len(children),
-        excluded_page_text_regions=sum(r["excluded_page_text"] for r in roots),
-        ignored_tiny_text_regions=sum(r["ignored_tiny_text"] for r in roots),
-        failed=sum(bool(r["candidate_failures"]) for r in roots),
-        unreadable_regions=sum(r["status"] in {"partial", "unresolved"} for r in roots),
-        candidate_failures=sum(r["candidate_failures"] for r in roots),
-        candidate_rejections=sum(r["candidate_rejections"] for r in roots),
-        text_regions=sum(len(r["ocr_lines"]) for r in roots),
-        elapsed_s=round(time.perf_counter() - started, 3),
-    )
-    if isinstance(manager, SuryaStreamManager):
-        metrics["generation_calls"] = manager.calls[calls_before:]
-    print(
-        json.dumps(
-            dict(
-                event="surya_visual_ocr",
-                status="partial"
-                if metrics["failed"] or metrics["unreadable_regions"]
-                else "completed",
-                **{k: v for k, v in metrics.items() if k != "generation_calls"},
-            )
-        ),
-        flush=True,
-    )
-    return dict(regions=roots, metrics=metrics, cacheable=not metrics["failed"])
-
-
 # Gộp chữ vừa đọc trong hình vẽ vào layout trang chung, giữ parent_region_id trỏ về hình cha.
 def merge_visual_ocr(page, supplemental):
     """Flatten the region tree in source order, retaining each child as a chunk."""
@@ -1146,267 +1410,3 @@ def language_sample(text_boxes, page_area):
     ordered = sorted(text_boxes, key=area)
     wordy = [box for box in ordered if area(box) >= LANGUAGE_SAMPLE_MIN_AREA * page_area]
     return (wordy or ordered[::-1])[:LANGUAGE_SAMPLE_BOXES]
-
-
-def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
-    """Surya keeps layout, tables and figures; VietOCR reads Vietnamese body text.
-
-    With text_engine 'auto', Surya reads a sample of text blocks and fastText names the page's language:
-    a Vietnamese page goes to VietOCR, any other to Surya. Measured in the main flow, Surya read Japanese,
-    Korean and scanned pages better than Tesseract, which lost 21 of 22 numbers on a Japanese page.
-    """
-    from copy import deepcopy
-    from html import escape
-    from types import SimpleNamespace
-    from surya.layout import LayoutPredictor
-    from . import ocr_service
-    from .document_structure_service import normalize_layout
-
-    layout = LayoutPredictor(predictor.manager)([image])
-    if len(layout) != 1 or layout[0].error:
-        raise RuntimeError("Surya could not detect source layout")
-    sharp = high_resolution_image or image
-    sx, sy = sharp.width / image.width, sharp.height / image.height
-    text_boxes = [
-        box for box in layout[0].bboxes if normalize_layout(box.label) in VIETOCR_TEXT_LABELS
-    ]
-    other_boxes = [
-        box for box in layout[0].bboxes if normalize_layout(box.label) not in VIETOCR_TEXT_LABELS
-    ]
-
-    def read_with_surya(boxes):
-        if not boxes:
-            return []
-        subset = deepcopy(layout[0])
-        subset.bboxes = deepcopy(boxes)
-        for box in subset.bboxes:
-            box.polygon = [[x * sx, y * sy] for x, y in box.polygon]
-        subset.image_bbox = [0, 0, sharp.width, sharp.height]
-        read = predictor([sharp], layout_results=[subset], full_page=False)[0]
-        if len(read.blocks) != len(boxes):
-            raise RuntimeError("Surya block result count mismatch")
-        # Surya computes bbox from its sharp-image polygon; report layout coordinates.
-        return [
-            SimpleNamespace(
-                bbox=list(box.bbox),
-                label=block.label,
-                confidence=getattr(block, "confidence", None),
-                reading_order=box.position,
-                skipped=block.skipped,
-                error=block.error,
-                html=block.html,
-            )
-            for block, box in zip(read.blocks, boxes)
-        ]
-
-    def text_block(box, text):
-        return SimpleNamespace(
-            bbox=list(box.bbox),
-            label=box.label,
-            confidence=None,
-            reading_order=box.position,
-            skipped=False,
-            error=not text.strip(),
-            html="<p>" + escape(text).replace("\n", "<br>") + "</p>",
-        )
-
-    if text_engine == "auto":
-        sample = language_sample(text_boxes, image.width * image.height)
-        sampled = read_with_surya(sample)
-        if (
-            ocr_service.language(" ".join(_html_text(block.html or "") for block in sampled))
-            != "vi"
-        ):
-            chosen = {id(box) for box in sample}
-            rest = [box for box in layout[0].bboxes if id(box) not in chosen]
-            boxes, blocks = sample + rest, sampled + read_with_surya(rest)
-            # A Vietnamese passage on a page in another language goes back to VietOCR, which reads Vietnamese better.
-            readable = {id(box) for box in text_boxes}
-            vietnamese = [
-                i
-                for i, (box, block) in enumerate(zip(boxes, blocks))
-                if id(box) in readable
-                and not block.error
-                and ocr_service.language(_html_text(block.html or "")) == "vi"
-            ]
-            if vietnamese:
-                for i, text in zip(
-                    vietnamese,
-                    ocr_service.read_blocks(image, [list(boxes[i].bbox) for i in vietnamese]),
-                ):
-                    blocks[i] = text_block(boxes[i], text)
-            return SimpleNamespace(
-                blocks=blocks, text_engine="surya+vietocr" if vietnamese else "surya"
-            )
-    blocks = read_with_surya(other_boxes)
-    # VietOCR invents words at the end of long lines on sharper pages. Measured on 10 law pages against
-    # their source: 300 dpi 19 invented numbers and 98.30% of characters, 150 dpi none and 99.71%.
-    read = ocr_service.read_blocks(
-        image, [list(box.bbox) for box in text_boxes], confidence=text_engine == "auto"
-    )
-    if text_engine != "auto":
-        return SimpleNamespace(
-            blocks=blocks + [text_block(box, text) for box, text in zip(text_boxes, read)],
-            text_engine=text_engine,
-        )
-    first = len(blocks)
-    blocks += [text_block(box, text) for box, (text, _) in zip(text_boxes, read)]
-    # VietOCR writes a Chinese or Korean line as Latin noise ('E15(E4)') or bare digits ('038150012428').
-    # A block is in doubt when fastText calls its text foreign or VietOCR itself is unsure of a line;
-    # Surya then reads it, and its reading stands only when fastText calls that reading foreign.
-    # On 4 bilingual pages and 20 law pages: doubt below .8 held 28 of 29 foreign lines and 15 of 814 Vietnamese ones.
-    doubtful = [
-        i
-        for i, (text, probability) in enumerate(read)
-        if probability < VIETOCR_DOUBT or ocr_service.language(text) not in (None, "vi")
-    ]
-    foreign = []
-    for i, block in zip(doubtful, read_with_surya([text_boxes[i] for i in doubtful])):
-        if not block.error and ocr_service.language(_html_text(block.html or "")) not in (
-            None,
-            "vi",
-        ):
-            blocks[first + i] = block
-            foreign.append(i)
-    return SimpleNamespace(blocks=blocks, text_engine="vietocr+surya" if foreign else "vietocr")
-
-
-def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"):
-    """Normalize source OCR, including text inside previously skipped figures."""
-    if text_engine not in {"surya", "vietocr", "auto"}:
-        raise ValueError("Unsupported text_engine")
-    manager = getattr(predictor, "manager", None)
-    if isinstance(manager, SuryaStreamManager):
-        manager.begin_page()
-    started = time.perf_counter()
-    mode = os.getenv("SURYA_OCR_MODE", "full_page")
-    used_layout = False
-    if text_engine in {"vietocr", "auto"}:
-        try:
-            result = _layout_ocr_page(image, predictor, high_resolution_image, text_engine)
-            text_engine = result.text_engine
-            mode = "surya_layout_" + text_engine
-            used_layout = True
-        except RuntimeError as error:
-            if "detect source layout" not in str(error) or not isinstance(
-                manager, SuryaStreamManager
-            ):
-                raise
-            # Dark divider slides can trap LayoutPredictor in a token-budget loop; fall back to full_page.
-            mode = "full_page_layout_fallback"
-    elif isinstance(manager, SuryaStreamManager) and mode == "blocks":
-        from surya.layout import LayoutPredictor
-
-        layout = LayoutPredictor(manager)([image])
-        if len(layout) == 1 and not layout[0].error:
-            used_layout = True
-            if high_resolution_image is not None:
-                from copy import deepcopy
-
-                sx, sy = (
-                    high_resolution_image.width / image.width,
-                    high_resolution_image.height / image.height,
-                )
-                if abs(sx / sy - 1) > 0.01:
-                    raise ValueError("OCR images must have matching aspect ratios")
-                sharp_layout = deepcopy(layout)
-                for box in sharp_layout[0].bboxes:
-                    box.polygon = [[x * sx, y * sy] for x, y in box.polygon]
-                sharp_layout[0].image_bbox = [
-                    0,
-                    0,
-                    high_resolution_image.width,
-                    high_resolution_image.height,
-                ]
-                result = predictor(
-                    [high_resolution_image], layout_results=sharp_layout, full_page=False
-                )[0]
-                for block in result.blocks:
-                    block.polygon = [[x / sx, y / sy] for x, y in block.polygon]
-            else:
-                result = predictor([image], layout_results=layout, full_page=False)[0]
-        else:
-            mode = "full_page_layout_fallback"
-    if not used_layout:
-        if mode not in {"blocks", "full_page", "full_page_layout_fallback"}:
-            raise ValueError("SURYA_OCR_MODE must be blocks or full_page")
-        source_image = (
-            (high_resolution_image or image) if isinstance(manager, SuryaStreamManager) else image
-        )
-        result = predictor([source_image], full_page=True)[0]
-        # No blocks after a failed generation is an OCR failure, not a blank page.
-        calls = manager.calls if isinstance(manager, SuryaStreamManager) else []
-        if not result.blocks and (
-            getattr(result, "error", False) or any(call["status"] != "completed" for call in calls)
-        ):
-            raise RuntimeError(
-                "Surya could not read the page: "
-                + ",".join(sorted({call["status"] for call in calls}))
-            )
-        if source_image is not image:
-            sx, sy = source_image.width / image.width, source_image.height / image.height
-            for block in result.blocks:
-                block.polygon = [[x / sx, y / sy] for x, y in block.polygon]
-    regions, lines = ([], [])
-    source = "surya_layout_model" if used_layout else "surya_full_page_model"
-    for block, order in native_reading_order(result.blocks, source=source):
-        bbox = [float(value) for value in block.bbox]
-        score = float(getattr(block, "confidence", None) or 0)
-        region_id = f"surya:{len(regions)}"
-        regions.append(
-            dict(
-                bbox=bbox,
-                label=block.label,
-                confidence=score,
-                region_id=region_id,
-                chunk_policy="surya_layout_region",
-                ocr_status="failed" if block.error else "skipped" if block.skipped else "completed",
-                source_region_order=len(regions),
-                **order,
-            )
-        )
-        if block.skipped or block.error:
-            continue
-        regions[-1].update(source_html_metadata(block.html))
-        text = _html_text(block.html)
-        if text:
-            lines.append(dict(text=text, score=score, bbox=bbox, region_id=region_id))
-    metrics = dict(
-        elapsed_s=round(time.perf_counter() - started, 3),
-        body_ocr_policy=BODY_OCR_POLICY,
-        text_engine=text_engine,
-        failed_regions=sum(r["ocr_status"] == "failed" for r in regions),
-        reading_order=dict(
-            source=source,
-            scope="page",
-            status="unresolved"
-            if any(r["reading_order_unresolved"] for r in regions)
-            else "model_predicted",
-            regions=len(regions),
-        ),
-    )
-    if isinstance(manager, SuryaStreamManager):
-        metrics["generation_calls"] = list(manager.calls)
-        metrics["ocr_mode"] = mode
-    page = dict(layout=regions, ocr_lines=lines, model="surya-ocr-v2", metrics=metrics)
-    from .document_structure_service import normalize_layout
-
-    if any(normalize_layout(r["label"]) == "figure" for r in regions):
-        page = merge_visual_ocr(
-            page,
-            surya_visual_page(
-                image,
-                predictor,
-                regions,
-                reset_budget=False,
-                high_resolution_image=high_resolution_image,
-            ),
-        )
-        page["metrics"]["elapsed_s"] = round(time.perf_counter() - started, 3)
-        page["metrics"]["ocr_mode"] = mode
-        if isinstance(manager, SuryaStreamManager):
-            page["metrics"]["generation_calls"] = list(manager.calls)
-    else:
-        page.update(visual_ocr_policy=VISUAL_OCR_POLICY, cacheable=True)
-    page["cacheable"] = page.get("cacheable", True) and not metrics["failed_regions"]
-    return page

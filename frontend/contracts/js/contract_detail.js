@@ -2,7 +2,7 @@ function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 }
 
-const ENTITY_LABELS = {PARTY_A: 'Bên A', PARTY_B: 'Bên B', PARTY: 'Bên ký kết', ENTITY: 'Thực thể'};
+const ENTITY_LABELS = {PARTY_A: 'Bên A', PARTY_B: 'Bên B', PARTY: 'Bên ký kết', CLAUSE_HEADING: 'Điều khoản', ENTITY: 'Thực thể'};
 
 // OCR can misread a digit silently, so numbers stay visibly tied to the original page.
 function ocrNumbersHTML(text) {
@@ -977,20 +977,21 @@ window.showToast = function(message, type = 'error') {
     setTimeout(dismiss, 8000);
 };
 
-// The page shows one view at a time: the original document or the analysis and actions. The choice is kept
-// in the address (#van-ban / #phan-tich) so a reload or a shared link opens the same view.
+// Side-by-side split view is the default so clicking any clause or finding highlights the contract beside it.
 const DetailMode = (function () {
     const grid = document.querySelector('.detail-grid.single');
     const buttons = [...document.querySelectorAll('.detail-mode')];
     const hint = document.getElementById('mode-document-hint');
-    const HASH = {document: '#van-ban', analysis: '#phan-tich'};
-    let pendingClause = null;  // a clause opened in the analysis view, shown once the document view is opened
+    const MODES = ['split', 'analysis', 'document'];
+    const HASH = {split: '#song-song', document: '#van-ban', analysis: '#phan-tich'};
+    let pendingClause = null;  // a clause opened in analysis-only mode, shown once document becomes visible
 
     function set(mode, {focus = false} = {}) {
         if (!grid) return;
         grid.dataset.mode = mode;
+        const hasDoc = mode === 'document' || mode === 'split';
         const tools = document.getElementById('doc-tools');
-        if (tools) tools.hidden = mode !== 'document';
+        if (tools) tools.hidden = !hasDoc;
         buttons.forEach(button => {
             const on = button.dataset.mode === mode;
             button.setAttribute('aria-selected', on);
@@ -998,7 +999,7 @@ const DetailMode = (function () {
             if (on && focus) button.focus();
         });
         if (location.hash !== HASH[mode]) history.replaceState(null, '', HASH[mode]);
-        if (mode === 'document' && pendingClause) {
+        if (hasDoc && pendingClause) {
             const item = pendingClause;
             pendingClause = null;
             hint.hidden = true;
@@ -1008,16 +1009,19 @@ const DetailMode = (function () {
 
     buttons.forEach(button => {
         button.addEventListener('click', () => set(button.dataset.mode));
-        button.addEventListener('keydown', event => {  // arrow keys move between the two tabs
+        button.addEventListener('keydown', event => {
             if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
             event.preventDefault();
-            set(button.dataset.mode === 'document' ? 'analysis' : 'document', {focus: true});
+            const i = MODES.indexOf(button.dataset.mode);
+            const next = MODES[(i + (event.key === 'ArrowRight' ? 1 : -1) + MODES.length) % MODES.length];
+            set(next, {focus: true});
         });
     });
-    set(location.hash === HASH.document ? 'document' : 'analysis');
+    const initial = location.hash === HASH.document ? 'document' : (location.hash === HASH.analysis ? 'analysis' : 'split');
+    set(initial);
 
     return {
-        isDocument: () => !grid || grid.dataset.mode === 'document',
+        isDocument: () => !grid || grid.dataset.mode === 'document' || grid.dataset.mode === 'split',
         remember(item) {
             pendingClause = item;
             const title = item.querySelector('.clause-item-header > span');
@@ -1029,8 +1033,47 @@ const DetailMode = (function () {
 
 // The document pane goes to the part of the page a clause was extracted from.
 async function showClauseInDocument(item) {
-    const found = await window.DocumentViewer.show(JSON.parse(item.dataset.regions || '[]'), item.querySelector('.clause-text').textContent);
+    const regions = JSON.parse(item.dataset.regions || '[]');
+    const blocks = JSON.parse(item.dataset.blocks || '[]');
+    const found = await window.DocumentViewer.show(regions, item.querySelector('.clause-text').textContent, blocks);
     if (!found) window.showToast('Không có vị trí của điều khoản này trong tài liệu.');
+}
+
+const BLOCK_LAYOUT_LABELS = {
+    title: 'Tiêu đề', section_header: 'Tiêu đề mục', paragraph: 'Đoạn văn',
+    text: 'Đoạn văn', table: 'Bảng', list_item: 'Danh sách', footnote: 'Chú thích', figure: 'Hình ảnh',
+};
+const TEXT_SOURCE_LABELS = {
+    surya_ocr: 'Surya OCR', surya_table_cell_ocr: 'Table Cell OCR', pdf_text_layer: 'PDF Text', vietocr: 'VietOCR',
+};
+
+function clauseBlocksHTML(blocks) {
+    if (!blocks || !blocks.length) return '';
+    const cards = blocks.map(b => {
+        const layout = BLOCK_LAYOUT_LABELS[b.layout_type] || b.layout_type || 'Khối';
+        const src = TEXT_SOURCE_LABELS[b.text_source] || b.text_source || '';
+        const rows = Array.isArray(b.table_rows) ? b.table_rows : [];
+        let body = '';
+        if (b.layout_type === 'table' && rows.length) {
+            const head = rows[0].map(cell => `<th>${escapeHtml(String(cell ?? ''))}</th>`).join('');
+            const trs = rows.slice(1).map(r => `<tr>${r.map(cell => `<td>${escapeHtml(String(cell ?? ''))}</td>`).join('')}</tr>`).join('');
+            body = `<div class="extracted-table-wrap"><table class="extracted-table"><thead><tr>${head}</tr></thead><tbody>${trs}</tbody></table></div>`;
+        } else {
+            body = `<div class="extracted-block-text">${escapeHtml(b.text || '')}</div>`;
+        }
+        return `<div class="extracted-block extracted-block-${escapeHtml(b.layout_type || 'text')}">
+            <div class="extracted-block-meta">
+                <span class="extracted-badge">${escapeHtml(layout)}</span>
+                ${src ? `<span class="extracted-src">${escapeHtml(src)}</span>` : ''}
+                <span class="extracted-id">${escapeHtml(b.id || '')}${b.page ? ` · Trang ${Number(b.page)}` : ''}</span>
+            </div>
+            ${body}
+        </div>`;
+    }).join('');
+    return `<div class="extracted-blocks">
+        <h5 class="extracted-blocks-title">Cấu trúc đã trích xuất (${blocks.length} khối)</h5>
+        ${cards}
+    </div>`;
 }
 
 function setOpen(item, open) {
@@ -1194,6 +1237,9 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                             <div class="finding-left">
                                 ${f.is_suggestion ? '<span class="risk-badge badge-low">GỢI Ý</span>' : `<span class="risk-badge badge-${escapeHtml((f.risk_level || '').toLowerCase())}">${escapeHtml(f.risk_level)}</span>`}
                                 <span>${escapeHtml(f.risk_name)}</span>
+                                ${f.clause_id
+                                    ? `<span class="stage-badge stage-clause" title="Giai đoạn 1: phân tích từng điều khoản đối chiếu với luật">GĐ1 · ${escapeHtml((f.clause_title || 'Theo điều khoản').slice(0, 26))}${(f.clause_title || '').length > 26 ? '…' : ''}</span>`
+                                    : '<span class="stage-badge stage-overall" title="Giai đoạn 2: tổng hợp liên điều khoản toàn hợp đồng và đã qua kiểm chứng vòng 2">GĐ2 · Liên điều khoản</span>'}
                             </div>
                             <i class="fa-solid fa-chevron-down" style="color: var(--text-muted); font-size: 12px; transition: transform 0.2s;"></i>
                         </div>
@@ -1202,6 +1248,11 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                                 <div class="block-label">Điều khoản liên quan</div>
                                 <div class="block-text" style="font-weight: 500; color: #171a21;">${escapeHtml(f.clause_title || 'Toàn bộ hợp đồng')}</div>
                             </div>
+                            ${f.rule_name ? `
+                            <div class="finding-block">
+                                <div class="block-label">Nhóm rủi ro phân loại</div>
+                                <div class="block-text">${escapeHtml(f.rule_name)}${f.rule_code ? ` (<code>${escapeHtml(f.rule_code)}</code>)` : ''}</div>
+                            </div>` : ''}
                             <div class="finding-block">
                                 <div class="block-label">Giải thích rủi ro</div>
                                 <div class="block-text">${escapeHtml(f.explanation)}</div>
@@ -1232,10 +1283,11 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
             const openId = clausesList.querySelector('.clause-item-container.active')?.dataset.clauseId, scrolled = clausesList.scrollTop;
             if (contract.clauses && contract.clauses.length > 0) {
                 clausesList.innerHTML = contract.clauses.map(cl => `
-                    <div class="clause-item-container" data-clause-id="${cl.id}" data-regions="${JSON.stringify(cl.regions || [])}" style="background: rgba(15, 23, 42, 0.025); border: 1px solid rgba(15, 23, 42, 0.09); border-radius: 10px; overflow: hidden; transition: all 0.2s;">
+                    <div class="clause-item-container" data-clause-id="${cl.id}" data-regions="${escapeHtml(JSON.stringify(cl.regions || []))}" data-blocks="${escapeHtml(JSON.stringify(cl.blocks || []))}" style="background: rgba(15, 23, 42, 0.025); border: 1px solid rgba(15, 23, 42, 0.09); border-radius: 10px; overflow: hidden; transition: all 0.2s;">
                         <div class="clause-item-header" style="padding: 12px 16px; cursor: pointer; display: flex; justify-content: space-between; align-items: center;" onclick="toggleClause(this)">
                             <span style="font-family: 'Inter', sans-serif; font-weight: 600; font-size: 14px; color: #171a21;">${escapeHtml(cl.title)}</span>
                             <div style="display: flex; align-items: center; gap: 8px;">
+                                ${(cl.blocks && cl.blocks.length) ? `<span style="font-size: 11px; background: rgba(16, 185, 129, 0.14); color: #065f46; padding: 2px 8px; border-radius: 12px;">${cl.blocks.length} khối</span>` : ''}
                                 <span style="font-size: 11px; background: rgba(37, 99, 235, 0.15); color: #083492; padding: 2px 8px; border-radius: 12px;">${cl.entities ? cl.entities.length : 0} thực thể</span>
                                 <i class="fa-solid fa-chevron-down" style="color: var(--text-muted); font-size: 12px; transition: transform 0.2s;"></i>
                             </div>
@@ -1243,6 +1295,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                         <div class="clause-item-body" style="display: none; padding: 16px; border-top: 1px solid rgba(15, 23, 42, 0.09); background: rgba(15, 23, 42, 0.045);">
                             <p class="clause-text" style="font-size: 13px; line-height: 1.6; color: var(--text-secondary); white-space: pre-wrap; margin-top: 0; margin-bottom: 16px;">${clauseTextHTML(cl.content, cl.entities, cl.links)}</p>
                             ${sourcePagesHTML(contract.id, contract.active_version_id, cl.source_pages)}
+                            ${clauseBlocksHTML(cl.blocks)}
                             ${cl.entities && cl.entities.length > 0 ? `
                             <div style="border-top: 1px dashed rgba(15, 23, 42, 0.112); padding-top: 12px;">
                                 <h5 style="margin: 0 0 10px 0; font-family: 'Inter', sans-serif; font-size: 11px; text-transform: uppercase; color: var(--accent-primary); letter-spacing: 0.5px;">Extracted Entities</h5>

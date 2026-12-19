@@ -159,7 +159,20 @@ class ContractService:
                          }
                         for cl in data_repository.clauses_with_entities(version)]
         for clause in clauses_data:
-            clause['source_pages'], clause['regions'], clause['links'] = places[clause['title']].pop(0) if places.get(clause['title']) else ([], [], [])
+            clause['source_pages'], clause['regions'], clause['links'], clause['blocks'], clause_number = (
+                places[clause['title']].pop(0) if places.get(clause['title']) else ([], [], [], [], '')
+            )
+            if clause_number and not any(
+                (e.get('entity_value') or '').strip().lower() == clause_number.lower()
+                for e in clause['entities']
+            ):
+                clause['entities'].insert(0, {
+                    'id': None,
+                    'entity_type': 'CLAUSE_HEADING',
+                    'entity_value': clause_number,
+                    'role': 'Nhãn điều khoản (GLiNER2)',
+                    'confidence_score': 1.0,
+                })
         ids = {}
         for clause in clauses_data:
             ids.setdefault(clause['title'], clause['id'])
@@ -175,7 +188,7 @@ class ContractService:
         findings_data = []
         if latest_analysis:
             analysis_data = {'id': latest_analysis.id, 'model_name': latest_analysis.model_name, 'overall_score': float(latest_analysis.overall_score), 'risk_level': latest_analysis.risk_level, 'summary': latest_analysis.summary, 'created_at': latest_analysis.created_at.isoformat()}
-            findings_data = [{'id': f.id, 'clause_id': f.clause.id if f.clause else None, 'clause_title': f.clause.clause_title if f.clause else '', 'risk_name': f.proposed_name or f.rule.rule_name, 'risk_level': f.risk_level, 'explanation': f.explanation, 'recommendation': f.recommendation, 'disadvantaged_party': f.disadvantaged_party, 'is_suggestion': f.is_suggestion} for f in data_repository.findings_of_analysis(latest_analysis)]
+            findings_data = [{'id': f.id, 'clause_id': f.clause.id if f.clause else None, 'clause_title': f.clause.clause_title if f.clause else '', 'risk_name': f.proposed_name or f.rule.rule_name, 'rule_code': f.rule.rule_code if f.rule else '', 'rule_name': f.rule.rule_name if f.rule else '', 'risk_level': f.risk_level, 'explanation': f.explanation, 'recommendation': f.recommendation, 'disadvantaged_party': f.disadvantaged_party, 'is_suggestion': f.is_suggestion} for f in data_repository.findings_of_analysis(latest_analysis)]
             # Legal risks first, then the drafting suggestions under their own heading.
             findings_data.sort(key=lambda f: f['is_suggestion'])
         from contract.core.services.stored_file_service import document_text

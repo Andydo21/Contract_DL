@@ -601,10 +601,6 @@ class PagePipelineTests(SimpleTestCase):
                 side_effect=structure,
             ),
             patch(
-                "ai.ai_extract.services.document_graph_service.infer_relations",
-                return_value={"status": "disabled"},
-            ),
-            patch(
                 "ai.ai_extract.services.document_graph_service.sync_graph",
                 return_value={"status": "ready"},
             ),
@@ -639,10 +635,6 @@ class PagePipelineTests(SimpleTestCase):
             patch(
                 "ai.ai_extract.services.document_structure_service.analyze_document_structure",
                 return_value=dict(leaves=[], structure_status="native_structure"),
-            ),
-            patch(
-                "ai.ai_extract.services.document_graph_service.infer_relations",
-                return_value={"status": "disabled"},
             ),
             patch(
                 "ai.ai_extract.services.document_graph_service.sync_graph",
@@ -685,10 +677,6 @@ class PagePipelineTests(SimpleTestCase):
             patch(
                 "ai.ai_extract.services.document_structure_service.analyze_document_structure",
                 return_value=dict(leaves=[], structure_status="native_structure"),
-            ),
-            patch(
-                "ai.ai_extract.services.document_graph_service.infer_relations",
-                return_value={"status": "disabled"},
             ),
             patch(
                 "ai.ai_extract.services.document_graph_service.sync_graph",

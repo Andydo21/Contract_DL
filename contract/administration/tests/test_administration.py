@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from contract.administration.services import administration_service as service
-from contract.contracts.models import AuditLog, Company, Contract, Role, User
+from contract.contracts.models import AuditLog, Company, Contract, Role, Tag, User
 
 
 def fake_response(status=200):
@@ -340,3 +340,50 @@ class ToggleOcrTests(AdminBase):
         response = self.client.post(self.url, '[1,2]', content_type='application/json')
         self.assertEqual(response.status_code, 400)
         self.assertFalse(AuditLog.objects.exists())
+
+
+class TagAdminTests(AdminBase):
+    def post_json(self, url, payload):
+        return self.client.post(url, json.dumps(payload), content_type='application/json')
+
+    def test_tag_endpoints_require_administrator(self):
+        tag = Tag.objects.create(tag_name='Gấp')
+        for user, expected in ((None, 401), (self.staff, 403), (self.manager, 403)):
+            self.client.logout()
+            if user:
+                self.client.force_login(user)
+            self.assertEqual(self.client.get(reverse('api_admin_tags')).status_code, expected)
+            self.assertEqual(self.post_json(reverse('api_admin_create_tag'), {'name': 'X'}).status_code, expected)
+            self.assertEqual(self.post_json(reverse('api_admin_update_tag', args=[tag.pk]), {'name': 'Y'}).status_code, expected)
+            self.assertEqual(self.client.delete(reverse('api_admin_delete_tag', args=[tag.pk])).status_code, expected)
+
+    def test_admin_can_list_create_update_and_delete_tags(self):
+        self.client.force_login(self.admin)
+        created = self.post_json(reverse('api_admin_create_tag'), {'name': '  Mua   bán  '})
+        self.assertEqual(created.status_code, 201)
+        tag_id = created.json()['tag']['id']
+        self.assertEqual(created.json()['tag']['name'], 'Mua bán')
+
+        # Duplicate (case-insensitive) and empty names are rejected
+        self.assertEqual(self.post_json(reverse('api_admin_create_tag'), {'name': 'mua bán'}).status_code, 400)
+        self.assertEqual(self.post_json(reverse('api_admin_create_tag'), {'name': '   '}).status_code, 400)
+
+        # Contract count is reported in list
+        contract = Contract.objects.create(contract_code='HD-TAG-1', title='HĐ test', company=self.company)
+        contract.tags.add(tag_id)
+        listed = self.client.get(reverse('api_admin_tags')).json()['tags']
+        self.assertEqual(listed, [{'id': tag_id, 'name': 'Mua bán', 'contract_count': 1}])
+
+        # Update succeeds and keeps uniqueness check
+        Tag.objects.create(tag_name='NDA')
+        self.assertEqual(self.post_json(reverse('api_admin_update_tag', args=[tag_id]), {'name': 'nda'}).status_code, 400)
+        updated = self.post_json(reverse('api_admin_update_tag', args=[tag_id]), {'name': 'Hợp đồng mua bán'})
+        self.assertEqual(updated.status_code, 200)
+        self.assertEqual(updated.json()['tag']['name'], 'Hợp đồng mua bán')
+
+        # Delete removes tag and unlinks contract
+        deleted = self.client.delete(reverse('api_admin_delete_tag', args=[tag_id]))
+        self.assertEqual(deleted.status_code, 200)
+        self.assertFalse(Tag.objects.filter(pk=tag_id).exists())
+        self.assertEqual(contract.tags.count(), 0)
+        self.assertEqual(self.client.delete(reverse('api_admin_delete_tag', args=[tag_id])).status_code, 404)

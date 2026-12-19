@@ -565,12 +565,17 @@ class LawAttributionTests(SimpleTestCase):
         )
 
 
+    def test_a_compliant_verdict_is_filtered_out_without_rejection(self):
+        _, confirmed, rejected = self.review(self.laws(), kind="compliant", law_ids=["L4"])
+        self.assertEqual((confirmed, rejected), ([], 0))
+
+
 class GraphContextTests(SimpleTestCase):
     """As in MultiModelAndExtract, the search's graph context reaches the clause whose provision it was expanded from."""
 
     def test_context_goes_to_the_clause_whose_provision_it_was_expanded_from(self):
         clauses = [dict(id=1, title="Điều 1", content="Phạt vi phạm 20%."), dict(id=2, title="Điều 2", content="Giao hàng.")]
-        questions = [risk.plain(f"{c['title']}. {c['content']}")[:600] for c in clauses]
+        questions = [risk.plain(f"{c['title']}. {c['content']}") for c in clauses]
 
         def source(evidence, chunk, query=None, **extra):
             ranks = [dict(query=1 + questions.index(query), rank=1)] if query else []

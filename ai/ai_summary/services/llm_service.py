@@ -15,7 +15,7 @@ import requests
 
 from shared.ai_provider import GEMINI_BASE, GeminiKeysExhausted, current, gemini_model, post_gemini, simplify_json_schema
 
-logger = logging.getLogger(__name__)
+from ai.ai_extract.services.inference_runtime_service import logger
 HEADERS = {'ngrok-skip-browser-warning': 'true'}
 DEFAULT_MODEL = 'Qwen/Qwen3-8B-AWQ'
 # How long a server's model list is trusted; a server started or stopped is noticed within this time.
@@ -72,6 +72,8 @@ def is_dedicated():
 
 
 def is_connected(model=None):
+    if current() == 'off':
+        return False
     if current() == 'gemini':
         return True
     url = endpoint(model)[0]
@@ -139,6 +141,8 @@ def chat_json(system, user, schema, max_tokens, model=None):
                 # Hybrid Qwen3 checkpoints would otherwise spend tokens on <think>; other templates ignore it.
                 chat_template_kwargs=dict(enable_thinking=False),
                 logprobs=os.getenv('SUMMARY_LOGPROBS', '1') == '1')
+    if current() == 'off':
+        raise LLMError('Đang tắt LLM — hãy chọn Qwen hoặc Gemini ở thanh bên trái.')
     gemini = current() == 'gemini'
     if gemini:
         del body['chat_template_kwargs'], body['logprobs']
@@ -188,6 +192,8 @@ def chat_json(system, user, schema, max_tokens, model=None):
             # Byte pieces, not token strings: one Vietnamese character can span several tokens.
             data['_tokens'] = [(bytes(t['bytes']) if t.get('bytes') is not None else t['token'].encode('utf-8'), t['logprob'])
                                for t in tokens if 'logprob' in t]
+            pretty = json.dumps({k: v for k, v in data.items() if not k.startswith('_')}, ensure_ascii=False, indent=2)
+            logger.info('[LLM OUTPUT via %s (%s)] %d chars\n%s', current(), model, len(content), pretty[:3500])
             return data
         # A body that is not JSON (requests' JSONDecodeError is a ValueError) is retried like a malformed reply.
         except (LLMError, ValueError, KeyError, IndexError, TypeError) as exc:

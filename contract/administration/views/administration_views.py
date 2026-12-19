@@ -106,3 +106,36 @@ def api_admin_switch_legal(request, document_id):
         return JsonResponse({'error': 'Method not allowed'}, status=405)
     return respond(request, administration_service.admin_switch_legal(document_id, user=request.user, data=_body(request),
                                                                       metadata=request.META))
+
+
+@api_admin_required
+@service_errors
+def api_admin_tags(request):
+    return respond(request, administration_service.admin_tags())
+
+
+@api_admin_required
+@service_errors
+def api_admin_create_tag(request):
+    if request.method != 'POST':
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    return respond(request, administration_service.admin_create_tag(data=_body(request)))
+
+
+@api_admin_required
+@service_errors
+def api_admin_update_tag(request, tag_id):
+    if request.method != 'POST':
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    return respond(request, administration_service.admin_update_tag(tag_id, data=_body(request)))
+
+
+@api_admin_required
+@service_errors
+def api_admin_delete_tag(request, tag_id):
+    if request.method not in ('DELETE', 'POST'):
+        from django.http import JsonResponse
+        return JsonResponse({'error': 'Method not allowed'}, status=405)
+    return respond(request, administration_service.admin_delete_tag(tag_id))

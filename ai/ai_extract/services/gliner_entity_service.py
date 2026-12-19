@@ -60,11 +60,14 @@ CONTRACT_GLINER25_LABELS = {
     "tên công ty": "tên riêng của một doanh nghiệp, kể cả tên nước ngoài viết liền, ví dụ Công ty TNHH Minh Phát, Tập đoàn Vingroup, Grab, Samsung Electronics",
     "tên ngân hàng": "tên riêng của một ngân hàng, ví dụ Ngân hàng TMCP Á Châu, Vietcombank, HSBC",
     "tên cơ quan hoặc tổ chức": "tên riêng của một cơ quan nhà nước hay tổ chức cụ thể, ví dụ Bộ Tài chính, Sở Tài nguyên và Môi trường tỉnh Bình Dương, Trung tâm Trọng tài Thương mại Hà Nội",
+    "tên văn bản pháp luật": "tên riêng của một bộ luật, luật, nghị định hoặc thông tư cụ thể, ví dụ Bộ luật Dân sự, Luật Thương mại, Nghị định 123/2015/NĐ-CP",
     "họ tên người": "họ và tên của một người, ví dụ Nguyễn Văn An, Trần Thị Bình",
 }
 CONTRACT_BLOCKS_PER_READ = 8
 CONTRACT_ENTITY_THRESHOLD = 0.5
 CONTRACT_CHUNK_WORDS = 384
+# Default max_width=8 cuts Vietnamese company names and law citations (9-12 tokens); SpanMarkerV0 has no width weights.
+CONTRACT_ENTITY_MAX_WIDTH = 16
 # The labels whose spans are kept (validate_mentions); a decoy's spans are dropped.
 ENTITY_LABELS = dict.fromkeys(
     ENTITY_DETECTION_LABELS[:-4]
@@ -230,6 +233,12 @@ def run_with_gliner25(operation):
             map_location="cpu" if cpu else "cuda",
             local_files_only=True,
         ).eval()
+        _gliner25.max_width = CONTRACT_ENTITY_MAX_WIDTH
+        if getattr(_gliner25, "config", None) is not None:
+            _gliner25.config.max_width = CONTRACT_ENTITY_MAX_WIDTH
+        span_layer = getattr(getattr(_gliner25, "span_rep", None), "span_rep_layer", None)
+        if span_layer is not None and hasattr(span_layer, "max_width"):
+            span_layer.max_width = CONTRACT_ENTITY_MAX_WIDTH
     precision = contextlib.nullcontext() if cpu else torch.autocast("cuda", dtype=torch.float16)
     with torch.inference_mode(), precision:
         return operation(_gliner25)
@@ -1707,7 +1716,7 @@ CONTRACT_LAYOUT_REFERENCE_SCHEMA = LAYOUT_REFERENCE_SCHEMA + "-contract-gliner2-
 # scratch/entity-eval/ref_block_probe.py); a numberless span (a defined term) is dropped, so the label's floor is lower.
 # shortcut: tuned on one contract; measure on more contracts before trusting it.
 CONTRACT_REFERENCE_THRESHOLD = 0.25
-CONTRACT_REFERENCE_LABELS = ["cross-reference to an Điều (article), khoản (clause) or điểm (point)"]
+CONTRACT_REFERENCE_LABELS = ["điều khoản hoặc mục được dẫn chiếu"]
 REFERENCE_PART_LABELS = [
     "number of a table, figure, equation or section",
     "label of a part or panel inside a figure or table",

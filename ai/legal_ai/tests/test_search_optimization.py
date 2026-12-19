@@ -128,7 +128,7 @@ class SearchOptimizationIntegrationTests(TestCase):
         self.assertGreater(result["context_coverage"]["source_selection"]["omitted_seeds"], 0)
         self.assertTrue(result["context_coverage"]["partial"])
 
-    @override_settings(A3_HYBRID_ENABLED=True)
+    @override_settings(A3_HYBRID_ENABLED=True, A2_BATCH_RERANK=False, A2_SEARCH_WORKERS=1)
     def test_corpus_subquestions_recover_a_detail_without_selecting_a_document(self):
         Clause.objects.create(
             version=self.new_version,
@@ -205,7 +205,7 @@ class SearchOptimizationIntegrationTests(TestCase):
         self.assertGreater(result["context_coverage"]["versions_deeply_searched"], 0)
         self.assertTrue(model.called)
 
-    @override_settings(A3_HYBRID_ENABLED=True)
+    @override_settings(A3_HYBRID_ENABLED=True, A2_BATCH_RERANK=False)
     def test_reranker_outage_is_not_reported_as_missing_document_evidence(self):
         with (
             patch(
@@ -248,7 +248,7 @@ class SearchOptimizationIntegrationTests(TestCase):
         self.assertIn("Runtime", sources[self.foreign_version.pk][0]["text"])
         self.assertEqual(completed[self.new_version.pk].pk, run.pk)
 
-    @override_settings(A3_HYBRID_ENABLED=True)
+    @override_settings(A3_HYBRID_ENABLED=True, A2_BATCH_RERANK=False)
     def test_multiple_documents_rerank_once_before_graph_expansion(self):
         Clause.objects.create(
             version=self.foreign_version,

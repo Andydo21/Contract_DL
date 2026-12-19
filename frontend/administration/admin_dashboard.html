@@ -630,6 +630,9 @@
                         <button class="tab-btn" onclick="switchTab('tab-legal'); loadLegalDocuments();">
                             <i class="fa-solid fa-scale-balanced"></i> Văn bản pháp luật
                         </button>
+                        <button class="tab-btn" onclick="switchTab('tab-tags'); loadAdminTags();">
+                            <i class="fa-solid fa-tags"></i> Quản lý Tag
+                        </button>
                     </div>
 
                     <!-- TAB 1: USERS REGISTRY -->
@@ -872,6 +875,60 @@
                                 <div style="display:flex; justify-content:flex-end; gap:8px;">
                                     <button type="button" class="cg-btn" onclick="closeLegalModal()">Hủy</button>
                                     <button id="legal-form-submit" type="submit" class="cg-btn cg-btn-primary">Lưu</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- TAB 5: TAG MANAGEMENT -->
+                    <div id="tab-tags" class="tab-content">
+                        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
+                            <h4 style="margin:0; font-family:'Inter',sans-serif; font-size:16px; color:#171a21;">
+                                <i class="fa-solid fa-tags" style="color:#2563eb;"></i> Danh mục Tag hợp đồng
+                            </h4>
+                            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                                <input id="tag-search" type="search" placeholder="Tìm tên tag..." oninput="renderAdminTags()"
+                                    style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; width:200px;">
+                                <span style="font-size:12px; color:var(--text-muted);">Tổng số:
+                                    <span id="tags-count" style="color:#171a21; font-weight:600;">0</span></span>
+                                <button type="button" class="cg-btn cg-btn-sm cg-btn-primary" onclick="openTagModal()">
+                                    <i class="fa-solid fa-plus"></i> Thêm tag
+                                </button>
+                            </div>
+                        </div>
+                        <div class="table-container">
+                            <table class="registry-table">
+                                <thead>
+                                    <tr>
+                                        <th style="width:70px;">ID</th>
+                                        <th>Tên tag</th>
+                                        <th style="width:180px;">Số hợp đồng đang gắn</th>
+                                        <th style="text-align:right; width:130px;">Thao tác</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="tags-table-body">
+                                    <tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:24px;">Đang tải...</td></tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- MODAL: ADD / EDIT TAG -->
+                    <div id="admin-tag-modal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,.5); z-index:1200; align-items:center; justify-content:center; padding:16px;">
+                        <div style="background:#fff; border-radius:12px; width:100%; max-width:420px; padding:22px; box-shadow:0 20px 40px rgba(0,0,0,.2);">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+                                <h4 id="tag-modal-title" style="margin:0; font-size:16px; color:#171a21;">Thêm tag</h4>
+                                <button type="button" class="modal-close" onclick="closeTagModal()">&times;</button>
+                            </div>
+                            <form id="admin-tag-form" onsubmit="submitTagModal(event)">
+                                <input type="hidden" id="tag-form-id">
+                                <div style="margin-bottom:16px;">
+                                    <label style="display:block; font-size:12px; font-weight:600; margin-bottom:4px;">Tên tag *</label>
+                                    <input id="tag-form-name" required maxlength="100" placeholder="VD: Ưu tiên, Mua bán, NDA..." style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; box-sizing:border-box;">
+                                </div>
+                                <div style="display:flex; justify-content:flex-end; gap:8px;">
+                                    <button type="button" class="cg-btn" onclick="closeTagModal()">Hủy</button>
+                                    <button id="tag-form-submit" type="submit" class="cg-btn cg-btn-primary">Lưu</button>
                                 </div>
                             </form>
                         </div>
@@ -1633,6 +1690,106 @@
                 alert(err.message);
             }
             await loadLegalDocuments();
+        }
+
+        // Tag Management
+        let adminTagsCache = [];
+
+        async function loadAdminTags() {
+            try {
+                const resp = await fetch('/api/admin/tags/');
+                const data = await resp.json();
+                if (!resp.ok) throw Error(data.error || 'Không tải được danh sách tag.');
+                adminTagsCache = data.tags || [];
+                renderAdminTags();
+            } catch (err) {
+                document.getElementById('tags-table-body').innerHTML =
+                    `<tr><td colspan="4" style="text-align:center; color:#dc2626; padding:24px;">${legalText(err.message)}</td></tr>`;
+            }
+        }
+
+        function renderAdminTags() {
+            const q = ((document.getElementById('tag-search') || {}).value || '').trim().toLowerCase();
+            const list = q ? adminTagsCache.filter(t => t.name.toLowerCase().includes(q)) : adminTagsCache;
+            document.getElementById('tags-count').textContent = list.length;
+            const tbody = document.getElementById('tags-table-body');
+            if (!list.length) {
+                tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:24px;">Chưa có tag nào.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = list.map(t => `
+                <tr>
+                    <td>#${t.id}</td>
+                    <td style="font-weight:600; color:#171a21;">${legalText(t.name)}</td>
+                    <td>${t.contract_count} hợp đồng</td>
+                    <td style="text-align:right; white-space:nowrap;">
+                        <div class="action-btn-group" style="justify-content:flex-end;">
+                            <button type="button" class="cg-btn-icon" onclick="openTagModal(${t.id})" title="Sửa tag">
+                                <i class="fa-regular fa-pen-to-square"></i>
+                            </button>
+                            <button type="button" class="cg-btn-icon danger" onclick="deleteAdminTag(${t.id})" title="Xóa tag">
+                                <i class="fa-regular fa-trash-can"></i>
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function openTagModal(tagId) {
+            const tag = tagId ? adminTagsCache.find(t => t.id === tagId) : null;
+            document.getElementById('tag-modal-title').textContent = tag ? 'Sửa tag' : 'Thêm tag';
+            document.getElementById('tag-form-id').value = tag ? tag.id : '';
+            const input = document.getElementById('tag-form-name');
+            input.value = tag ? tag.name : '';
+            document.getElementById('admin-tag-modal').style.display = 'flex';
+            setTimeout(() => input.focus(), 30);
+        }
+
+        function closeTagModal() {
+            document.getElementById('admin-tag-modal').style.display = 'none';
+        }
+
+        async function submitTagModal(event) {
+            event.preventDefault();
+            const tagId = document.getElementById('tag-form-id').value;
+            const name = document.getElementById('tag-form-name').value.trim();
+            const btn = document.getElementById('tag-form-submit');
+            btn.disabled = true;
+            try {
+                const url = tagId ? `/api/admin/tags/${tagId}/update/` : '/api/admin/tags/create/';
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken') },
+                    body: JSON.stringify({ name })
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw Error(data.error || `Không lưu được tag (HTTP ${resp.status}).`);
+                closeTagModal();
+                await loadAdminTags();
+            } catch (err) {
+                alert(err.message);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function deleteAdminTag(tagId) {
+            const tag = adminTagsCache.find(t => t.id === tagId);
+            const label = tag ? `"${tag.name}"` : `#${tagId}`;
+            const warn = tag && tag.contract_count ? `\nTag này đang gắn với ${tag.contract_count} hợp đồng và sẽ được gỡ khỏi các hợp đồng đó.` : '';
+            if (!confirm(`Xóa tag ${label}?${warn}`)) return;
+            try {
+                const resp = await fetch(`/api/admin/tags/${tagId}/delete/`, {
+                    method: 'DELETE',
+                    headers: { 'X-CSRFToken': getCookie('csrftoken') }
+                });
+                const data = await resp.json().catch(() => ({}));
+                if (!resp.ok) throw Error(data.error || `Không xóa được tag (HTTP ${resp.status}).`);
+                await loadAdminTags();
+            } catch (err) {
+                alert(err.message);
+            }
         }
 
         // Key Management JavaScript Functions

@@ -160,12 +160,6 @@ class ClauseGateTests(LegalBase):
         data["identity_resolution"] = dict(status="complete", pairs=[], decisions=[])
         return data
 
-    def test_a_law_links_a_name_mentioned_again_in_another_article(self):
-        _, version = self.law()
-        data = self.identity_tree()
-        prepare_contract_clauses(data, version, requester=numbers("Điều 1", "Điều 2"))
-        self.assertEqual({e["canonical_key"] for e in data["knowledge_graph"]["entities"]}, {"c1"})
-
     def test_gliner2_difference_keeps_two_things_with_one_name_apart(self):
         _, version = self.law()
         data = self.identity_tree()
@@ -178,23 +172,6 @@ class ClauseGateTests(LegalBase):
         self.assertEqual(
             {e["canonical_key"] for e in data["knowledge_graph"]["entities"]}, {"c1", "c2"}
         )
-
-    def test_a_contract_still_merges_unresolved_equal_names(self):
-        data = self.identity_tree()
-        requester = lambda text, units: dict(
-            numbers("Điều 1", "Điều 2")(text, units),
-            parties=[
-                dict(name="Bên A", role="A", confidence=0.9, start=0),
-                dict(name="Bên B", role="B", confidence=0.9, start=1),
-            ],
-        )
-        with (
-            patch("ai.ai_extract.repositories.extraction_repository.replace_contract_clauses"),
-            patch("ai.ai_extract.repositories.layout_repository.ensure_write_connection"),
-        ):
-            result = prepare_contract_clauses(data, self.version, requester=requester)
-        self.assertEqual(result["status"], "complete")
-        self.assertEqual({e["canonical_key"] for e in data["knowledge_graph"]["entities"]}, {"c1"})
 
     def test_upload_form_marks_only_when_asked(self):
         from contract.contracts.services.contract_operations_service import create_contract

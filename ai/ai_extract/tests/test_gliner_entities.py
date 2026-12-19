@@ -800,7 +800,7 @@ class GLiNEREntityTests(SimpleTestCase):
         # Only names of people and organizations are asked for; dates, amounts and numbers are not.
         self.assertEqual(
             set(v25.extract_entities_long.call_args.args[1]),
-            {"tên công ty", "tên ngân hàng", "tên cơ quan hoặc tổ chức", "họ tên người"},
+            {"tên công ty", "tên ngân hàng", "tên cơ quan hoặc tổ chức", "tên văn bản pháp luật", "họ tên người"},
         )
         self.assertEqual(
             [(e["source_id"], e["name"], e["label"]) for e in result["entities"]],
