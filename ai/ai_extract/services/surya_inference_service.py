@@ -12,8 +12,14 @@ from pathlib import Path
 from threading import RLock
 from urllib.request import urlopen
 from urllib.parse import urlparse
-from copy import copy
+from copy import copy, deepcopy
 from concurrent.futures import ThreadPoolExecutor
+from html import escape
+from html.parser import HTMLParser
+from types import SimpleNamespace
+
+from . import ocr_service
+from .document_structure_service import normalize_layout
 
 _managed_backend = None
 VISUAL_OCR_POLICY = "surya-image-text-only-v22-single-pass"
@@ -29,7 +35,6 @@ VIETOCR_TEXT_LABELS = {
     "figure_caption",
     "table_caption",
 }
-# VietOCR only knows Vietnamese and Latin; these letters occur only in Vietnamese text.
 LANGUAGE_SAMPLE_BOXES = 2
 VIETOCR_DOUBT = 0.8
 # Surya's time grows with the text it writes. A block this share of the page holds a line or two.
@@ -38,6 +43,56 @@ LANGUAGE_SAMPLE_MIN_AREA = 0.02
 
 BLOCK_PIXELS_PER_TOKEN = 150
 BLOCK_MIN_TOKENS = 128
+
+
+def _read_full_page(image, predictor, high_resolution_image, manager):
+    """One full-page Surya read, with polygons mapped back to the page image."""
+    source_image = (
+        (high_resolution_image or image) if isinstance(manager, SuryaStreamManager) else image
+    )
+    result = predictor([source_image], full_page=True)[0]
+    # No blocks after a failed generation is an OCR failure, not a blank page.
+    calls = manager.calls if isinstance(manager, SuryaStreamManager) else []
+    if not result.blocks and (
+        getattr(result, "error", False) or any(call["status"] != "completed" for call in calls)
+    ):
+        raise RuntimeError(
+            "Surya could not read the page: "
+            + ",".join(sorted({call["status"] for call in calls}))
+        )
+    if source_image is not image:
+        sx, sy = source_image.width / image.width, source_image.height / image.height
+        for block in result.blocks:
+            block.polygon = [[x / sx, y / sy] for x, y in block.polygon]
+    return result
+
+
+def _page_regions(blocks, source):
+    """Layout regions and OCR lines of a page, in the model's reading order."""
+    regions, lines = ([], [])
+    for block, order in native_reading_order(blocks, source=source):
+        bbox = [float(value) for value in block.bbox]
+        score = float(getattr(block, "confidence", None) or 0)
+        region_id = f"surya:{len(regions)}"
+        regions.append(
+            dict(
+                bbox=bbox,
+                label=block.label,
+                confidence=score,
+                region_id=region_id,
+                chunk_policy="surya_layout_region",
+                ocr_status="failed" if block.error else "skipped" if block.skipped else "completed",
+                source_region_order=len(regions),
+                **order,
+            )
+        )
+        if block.skipped or block.error:
+            continue
+        regions[-1].update(source_html_metadata(block.html))
+        text = _html_text(block.html)
+        if text:
+            lines.append(dict(text=text, score=score, bbox=bbox, region_id=region_id))
+    return regions, lines
 
 
 def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"):
@@ -64,47 +119,9 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
             # Dark divider slides can trap LayoutPredictor in a token-budget loop; fall back to full_page.
             mode = "full_page_layout_fallback"
     if not used_layout:
-        source_image = (
-            (high_resolution_image or image) if isinstance(manager, SuryaStreamManager) else image
-        )
-        result = predictor([source_image], full_page=True)[0]
-        # No blocks after a failed generation is an OCR failure, not a blank page.
-        calls = manager.calls if isinstance(manager, SuryaStreamManager) else []
-        if not result.blocks and (
-            getattr(result, "error", False) or any(call["status"] != "completed" for call in calls)
-        ):
-            raise RuntimeError(
-                "Surya could not read the page: "
-                + ",".join(sorted({call["status"] for call in calls}))
-            )
-        if source_image is not image:
-            sx, sy = source_image.width / image.width, source_image.height / image.height
-            for block in result.blocks:
-                block.polygon = [[x / sx, y / sy] for x, y in block.polygon]
-    regions, lines = ([], [])
+        result = _read_full_page(image, predictor, high_resolution_image, manager)
     source = "surya_layout_model" if used_layout else "surya_full_page_model"
-    for block, order in native_reading_order(result.blocks, source=source):
-        bbox = [float(value) for value in block.bbox]
-        score = float(getattr(block, "confidence", None) or 0)
-        region_id = f"surya:{len(regions)}"
-        regions.append(
-            dict(
-                bbox=bbox,
-                label=block.label,
-                confidence=score,
-                region_id=region_id,
-                chunk_policy="surya_layout_region",
-                ocr_status="failed" if block.error else "skipped" if block.skipped else "completed",
-                source_region_order=len(regions),
-                **order,
-            )
-        )
-        if block.skipped or block.error:
-            continue
-        regions[-1].update(source_html_metadata(block.html))
-        text = _html_text(block.html)
-        if text:
-            lines.append(dict(text=text, score=score, bbox=bbox, region_id=region_id))
+    regions, lines = _page_regions(result.blocks, source)
     metrics = dict(
         elapsed_s=round(time.perf_counter() - started, 3),
         body_ocr_policy=BODY_OCR_POLICY,
@@ -123,8 +140,6 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
         metrics["generation_calls"] = list(manager.calls)
         metrics["ocr_mode"] = mode
     page = dict(layout=regions, ocr_lines=lines, model="surya-ocr-v2", metrics=metrics)
-    from .document_structure_service import normalize_layout
-
     if any(normalize_layout(r["label"]) == "figure" for r in regions):
         page = merge_visual_ocr(
             page,
@@ -146,6 +161,46 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
     return page
 
 
+def _read_with_surya(predictor, layout, image, sharp, boxes):
+    """Surya reads the given layout boxes from the sharp copy; blocks report layout coordinates."""
+    if not boxes:
+        return []
+    sx, sy = sharp.width / image.width, sharp.height / image.height
+    subset = deepcopy(layout)
+    subset.bboxes = deepcopy(boxes)
+    for box in subset.bboxes:
+        box.polygon = [[x * sx, y * sy] for x, y in box.polygon]
+    subset.image_bbox = [0, 0, sharp.width, sharp.height]
+    read = predictor([sharp], layout_results=[subset], full_page=False)[0]
+    if len(read.blocks) != len(boxes):
+        raise RuntimeError("Surya block result count mismatch")
+    # Surya computes bbox from its sharp-image polygon; report layout coordinates.
+    return [
+        SimpleNamespace(
+            bbox=list(box.bbox),
+            label=block.label,
+            confidence=getattr(block, "confidence", None),
+            reading_order=box.position,
+            skipped=block.skipped,
+            error=block.error,
+            html=block.html,
+        )
+        for block, box in zip(read.blocks, boxes)
+    ]
+
+
+def _text_block(box, text):
+    return SimpleNamespace(
+        bbox=list(box.bbox),
+        label=box.label,
+        confidence=None,
+        reading_order=box.position,
+        skipped=False,
+        error=not text.strip(),
+        html="<p>" + escape(text).replace("\n", "<br>") + "</p>",
+    )
+
+
 def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     """Surya keeps layout, tables and figures; VietOCR reads Vietnamese body text.
 
@@ -153,71 +208,29 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     a Vietnamese page goes to VietOCR, any other to Surya. Measured in the main flow, Surya read Japanese,
     Korean and scanned pages better than Tesseract, which lost 21 of 22 numbers on a Japanese page.
     """
-    from copy import deepcopy
-    from html import escape
-    from types import SimpleNamespace
-    from surya.layout import LayoutPredictor
-    from . import ocr_service
-    from .document_structure_service import normalize_layout
+    from surya.layout import LayoutPredictor  # lazy: GPU library
 
     layout = LayoutPredictor(predictor.manager)([image])
     if len(layout) != 1 or layout[0].error:
         raise RuntimeError("Surya could not detect source layout")
     sharp = high_resolution_image or image
-    sx, sy = sharp.width / image.width, sharp.height / image.height
     text_boxes = [
         box for box in layout[0].bboxes if normalize_layout(box.label) in VIETOCR_TEXT_LABELS
     ]
     other_boxes = [
         box for box in layout[0].bboxes if normalize_layout(box.label) not in VIETOCR_TEXT_LABELS
     ]
-
-    def read_with_surya(boxes):
-        if not boxes:
-            return []
-        subset = deepcopy(layout[0])
-        subset.bboxes = deepcopy(boxes)
-        for box in subset.bboxes:
-            box.polygon = [[x * sx, y * sy] for x, y in box.polygon]
-        subset.image_bbox = [0, 0, sharp.width, sharp.height]
-        read = predictor([sharp], layout_results=[subset], full_page=False)[0]
-        if len(read.blocks) != len(boxes):
-            raise RuntimeError("Surya block result count mismatch")
-        # Surya computes bbox from its sharp-image polygon; report layout coordinates.
-        return [
-            SimpleNamespace(
-                bbox=list(box.bbox),
-                label=block.label,
-                confidence=getattr(block, "confidence", None),
-                reading_order=box.position,
-                skipped=block.skipped,
-                error=block.error,
-                html=block.html,
-            )
-            for block, box in zip(read.blocks, boxes)
-        ]
-
-    def text_block(box, text):
-        return SimpleNamespace(
-            bbox=list(box.bbox),
-            label=box.label,
-            confidence=None,
-            reading_order=box.position,
-            skipped=False,
-            error=not text.strip(),
-            html="<p>" + escape(text).replace("\n", "<br>") + "</p>",
-        )
-
     if text_engine == "auto":
         sample = language_sample(text_boxes, image.width * image.height)
-        sampled = read_with_surya(sample)
+        sampled = _read_with_surya(predictor, layout[0], image, sharp, sample)
         if (
             ocr_service.language(" ".join(_html_text(block.html or "") for block in sampled))
             != "vi"
         ):
             chosen = {id(box) for box in sample}
             rest = [box for box in layout[0].bboxes if id(box) not in chosen]
-            boxes, blocks = sample + rest, sampled + read_with_surya(rest)
+            boxes = sample + rest
+            blocks = sampled + _read_with_surya(predictor, layout[0], image, sharp, rest)
             # A Vietnamese passage on a page in another language goes back to VietOCR, which reads Vietnamese better.
             readable = {id(box) for box in text_boxes}
             vietnamese = [
@@ -232,11 +245,11 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
                     vietnamese,
                     ocr_service.read_blocks(image, [list(boxes[i].bbox) for i in vietnamese]),
                 ):
-                    blocks[i] = text_block(boxes[i], text)
+                    blocks[i] = _text_block(boxes[i], text)
             return SimpleNamespace(
                 blocks=blocks, text_engine="surya+vietocr" if vietnamese else "surya"
             )
-    blocks = read_with_surya(other_boxes)
+    blocks = _read_with_surya(predictor, layout[0], image, sharp, other_boxes)
     # VietOCR invents words at the end of long lines on sharper pages. Measured on 10 law pages against
     # their source: 300 dpi 19 invented numbers and 98.30% of characters, 150 dpi none and 99.71%.
     read = ocr_service.read_blocks(
@@ -244,11 +257,11 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     )
     if text_engine != "auto":
         return SimpleNamespace(
-            blocks=blocks + [text_block(box, text) for box, text in zip(text_boxes, read)],
+            blocks=blocks + [_text_block(box, text) for box, text in zip(text_boxes, read)],
             text_engine=text_engine,
         )
     first = len(blocks)
-    blocks += [text_block(box, text) for box, (text, _) in zip(text_boxes, read)]
+    blocks += [_text_block(box, text) for box, (text, _) in zip(text_boxes, read)]
     # VietOCR writes a Chinese or Korean line as Latin noise ('E15(E4)') or bare digits ('038150012428').
     # A block is in doubt when fastText calls its text foreign or VietOCR itself is unsure of a line;
     # Surya then reads it, and its reading stands only when fastText calls that reading foreign.
@@ -259,7 +272,8 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
         if probability < VIETOCR_DOUBT or ocr_service.language(text) not in (None, "vi")
     ]
     foreign = []
-    for i, block in zip(doubtful, read_with_surya([text_boxes[i] for i in doubtful])):
+    rereads = _read_with_surya(predictor, layout[0], image, sharp, [text_boxes[i] for i in doubtful])
+    for i, block in zip(doubtful, rereads):
         if not block.error and ocr_service.language(_html_text(block.html or "")) not in (
             None,
             "vi",
@@ -283,96 +297,86 @@ def create_surya_predictor():
     return RecognitionPredictor(SuryaStreamManager(manager))
 
 
-# OCR các ô chữ con nằm bên trong hình vẽ/sơ đồ kỹ thuật (không liên quan ColPali).
-def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resolution_image=None):
-    """Run one extra layout -> block OCR pass inside each page image region.
-
-    Each detected child is independent. Parent images never aggregate child
-    text; IDs and bboxes retain the exact source containment and chunk boundary.
-    """
-    from .document_structure_service import normalize_layout
-
-    manager = predictor.manager
-    if reset_budget and isinstance(manager, SuryaStreamManager):
-        manager.begin_page()
-    started = time.perf_counter()
-    calls_before = len(manager.calls) if isinstance(manager, SuryaStreamManager) else 0
-    sharp = high_resolution_image or image
-    if abs(sharp.width / sharp.height - image.width / image.height) > 0.01:
-        raise ValueError("Visual source images must have the same page aspect ratio")
-    sx, sy = sharp.width / image.width, sharp.height / image.height
-    roots, children, pending = [], [], []
-
-    def crop_for(box):
-        from PIL import ImageDraw
-
-        x0, y0 = int(box[0] * sx), int(box[1] * sy)
-        crop = sharp.crop((x0, y0, math.ceil(box[2] * sx), math.ceil(box[3] * sy)))
-        draw = ImageDraw.Draw(crop)
-        for text_box in text_boxes:
-            left, top = max(box[0], text_box[0]), max(box[1], text_box[1])
-            right, bottom = min(box[2], text_box[2]), min(box[3], text_box[3])
-            if left < right and top < bottom:
-                draw.rectangle(
-                    (
-                        int(left * sx) - x0,
-                        int(top * sy) - y0,
-                        math.ceil(right * sx) - x0 - 1,
-                        math.ceil(bottom * sy) - y0 - 1,
-                    ),
-                    fill="white",
-                )
-        return crop
-
-    def valid_box(box, width, height):
-        return (
-            len(box) == 4
-            and all(
-                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
-                for v in box
-            )
-            and 0 <= box[0] < box[2] <= width
-            and 0 <= box[1] < box[3] <= height
+def _valid_box(box, width, height):
+    return (
+        len(box) == 4
+        and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+            for v in box
         )
+        and 0 <= box[0] < box[2] <= width
+        and 0 <= box[1] < box[3] <= height
+    )
 
-    # A picture bbox can overlap page text. Preserve ownership of that text
-    # instead of reading clipped fragments into the picture's child chunks.
-    text_boxes = [
+
+PAGE_TEXT_LABELS = {
+    "title",
+    "paragraph",
+    "list_item",
+    "list_group",
+    "figure_caption",
+    "table_caption",
+    "table",
+    "code",
+    "formula",
+    "page_header",
+    "page_footer",
+}
+
+
+def _page_text_boxes(layout, image):
+    """Boxes of page text: a picture that overlaps them must not read their text again."""
+    return [
         r["bbox"]
         for r in layout
-        if normalize_layout(r.get("label"))
-        in {
-            "title",
-            "paragraph",
-            "list_item",
-            "list_group",
-            "figure_caption",
-            "table_caption",
-            "table",
-            "code",
-            "formula",
-            "page_header",
-            "page_footer",
-        }
+        if normalize_layout(r.get("label")) in PAGE_TEXT_LABELS
         and r.get("ocr_status", "completed") == "completed"
-        and valid_box(r.get("bbox", []), image.width, image.height)
+        and _valid_box(r.get("bbox", []), image.width, image.height)
     ]
 
-    def belongs_to_page_text(box):
-        area = (box[2] - box[0]) * (box[3] - box[1])
-        return area > 0 and any(
-            max(0, min(box[2], b[2]) - max(box[0], b[0]))
-            * max(0, min(box[3], b[3]) - max(box[1], b[1]))
-            / area
-            >= 0.9
-            for b in text_boxes
-        )
 
+def _belongs_to_page_text(box, text_boxes):
+    area = (box[2] - box[0]) * (box[3] - box[1])
+    return area > 0 and any(
+        max(0, min(box[2], b[2]) - max(box[0], b[0]))
+        * max(0, min(box[3], b[3]) - max(box[1], b[1]))
+        / area
+        >= 0.9
+        for b in text_boxes
+    )
+
+
+def _masked_crop(sharp, sx, sy, text_boxes, box):
+    """Sharp crop of a figure with the page text inside it painted white."""
+    from PIL import ImageDraw
+
+    x0, y0 = int(box[0] * sx), int(box[1] * sy)
+    crop = sharp.crop((x0, y0, math.ceil(box[2] * sx), math.ceil(box[3] * sy)))
+    draw = ImageDraw.Draw(crop)
+    for text_box in text_boxes:
+        left, top = max(box[0], text_box[0]), max(box[1], text_box[1])
+        right, bottom = min(box[2], text_box[2]), min(box[3], text_box[3])
+        if left < right and top < bottom:
+            draw.rectangle(
+                (
+                    int(left * sx) - x0,
+                    int(top * sy) - y0,
+                    math.ceil(right * sx) - x0 - 1,
+                    math.ceil(bottom * sy) - y0 - 1,
+                ),
+                fill="white",
+            )
+    return crop
+
+
+def _figure_roots(layout, image):
+    """One root per figure region, and the queue of (region id, bbox, depth, root) to read."""
+    roots, pending = [], []
     for index, region in enumerate(layout):
         if normalize_layout(region.get("label")) != "figure":
             continue
         box = region.get("bbox", [])
-        if not valid_box(box, image.width, image.height):
+        if not _valid_box(box, image.width, image.height):
             raise ValueError("Visual OCR requires a valid page-pixel bbox")
         root = dict(
             index=index,
@@ -392,128 +396,161 @@ def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resol
         )
         roots.append(root)
         pending.append((region.get("region_id", f"surya:{index}"), box, 1, root))
+    return roots, pending
+
+
+def _root_status(root):
+    incomplete = root["candidate_failures"] or root["candidate_rejections"]
+    return (
+        (
+            "partial"
+            if root["ocr_lines"]
+            else "failed"
+            if root["candidate_failures"]
+            else "unresolved"
+        )
+        if incomplete
+        else "completed"
+        if root["ocr_lines"]
+        else "no_text"
+    )
+
+
+def _read_figure_children(image, predictor, sharp, text_boxes, wave):
+    """Layout then block OCR on the figure crops; returns the text regions found inside them."""
+    manager = predictor.manager
+    sx, sy = sharp.width / image.width, sharp.height / image.height
+    children = []
+    # Exactly one batch of page-level image regions. Inner images are never queued.
+    crops = [_masked_crop(sharp, sx, sy, text_boxes, box) for _, box, _, _ in wave]
+    print(
+        json.dumps(dict(event="surya_visual_layout", depth=wave[0][2], regions=len(wave))),
+        flush=True,
+    )
+    try:
+        layouts = _visual_layout(crops, manager)
+        if len(layouts) != len(wave):
+            raise RuntimeError("Visual layout result count mismatch")
+    except Exception as error:
+        for _, _, _, root in wave:
+            root["candidate_failures"] += 1
+            root["error_type"] = type(error).__name__
+        return children
+    # OCR only regions labelled as text/table/etc by this layout pass.
+    # The same RecognitionPredictor skips inner images; they are saved as-is.
+    usable = [(i, result) for i, result in enumerate(layouts) if not result.error]
+    try:
+        recognized = (
+            predictor(
+                [crops[i] for i, _ in usable],
+                layout_results=[result for _, result in usable],
+                full_page=False,
+            )
+            if usable
+            else []
+        )
+        if len(recognized) != len(usable):
+            raise RuntimeError("Visual OCR result count mismatch")
+        by_index = {i: r for (i, _), r in zip(usable, recognized)}
+    except Exception as error:
+        by_index = {}
+        for i, _ in usable:
+            wave[i][3]["candidate_failures"] += 1
+            wave[i][3]["error_type"] = type(error).__name__
+    for i, (parent_id, parent_box, depth, root) in enumerate(wave):
+        if layouts[i].error:
+            root["candidate_failures"] += 1
+            root["error_type"] = "LayoutError"
+            continue
+        result = by_index.get(i)
+        if result is None:
+            continue
+        origin_x, origin_y = int(parent_box[0] * sx), int(parent_box[1] * sy)
+        for child_index, (block, order) in enumerate(
+            native_reading_order(result.blocks, scope=parent_id)
+        ):
+            # The extra pass extracts text only. Inner pictures are not
+            # source chunks, graph nodes, or inputs to Granite.
+            if normalize_layout(block.label) == "figure":
+                continue
+            local = list(block.bbox)
+            if not _valid_box(local, crops[i].width, crops[i].height):
+                root["candidate_failures"] += 1
+                continue
+            box = [
+                (origin_x + local[0]) / sx,
+                (origin_y + local[1]) / sy,
+                min(image.width, (origin_x + local[2]) / sx),
+                min(image.height, (origin_y + local[3]) / sy),
+            ]
+            if _belongs_to_page_text(box, text_boxes):
+                root["excluded_page_text"] += 1
+                continue
+            region_id = parent_id + "/" + str(child_index)
+            child = dict(
+                region_id=region_id,
+                parent_region_id=parent_id,
+                bbox=box,
+                label=block.label,
+                confidence=float(getattr(block, "confidence", None) or 0),
+                visual_depth=depth,
+                chunk_policy="surya_layout_region",
+                ocr_status="failed" if block.error else "completed",
+                **order,
+            )
+            children.append(child)
+            root["children"].append(child)
+            if block.error:
+                root["candidate_failures"] += 1
+                continue
+            raw = block.html or ""
+            text = _html_text(raw)
+            if not text:
+                child["ocr_status"] = "empty"
+                continue
+            child["ocr_validation"] = "surya_single_pass_unverified"
+            child.update(source_html_metadata(raw))
+            root["ocr_lines"].append(
+                dict(
+                    text=text,
+                    bbox=box,
+                    score=child["confidence"],
+                    region_id=region_id,
+                    parent_region_id=parent_id,
+                    text_source="surya_image_layout_ocr",
+                    text_bbox_scope="surya_layout_region",
+                )
+            )
+    return children
+
+
+def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resolution_image=None):
+    """Run one extra layout -> block OCR pass inside each page image region.
+
+    Each detected child is independent. Parent images never aggregate child
+    text; IDs and bboxes retain the exact source containment and chunk boundary.
+    """
+    manager = predictor.manager
+    if reset_budget and isinstance(manager, SuryaStreamManager):
+        manager.begin_page()
+    started = time.perf_counter()
+    calls_before = len(manager.calls) if isinstance(manager, SuryaStreamManager) else 0
+    sharp = high_resolution_image or image
+    if abs(sharp.width / sharp.height - image.width / image.height) > 0.01:
+        raise ValueError("Visual source images must have the same page aspect ratio")
+    text_boxes = _page_text_boxes(layout, image)
+    roots, pending = _figure_roots(layout, image)
+    children = []
     if isinstance(manager, SuryaStreamManager):
         manager.visual_phase = True
     try:
-        # Exactly one batch of page-level image regions. Inner images are never queued.
-        for wave in [pending] if pending else []:
-            crops = [crop_for(box) for _, box, _, _ in wave]
-            print(
-                json.dumps(dict(event="surya_visual_layout", depth=wave[0][2], regions=len(wave))),
-                flush=True,
-            )
-            try:
-                layouts = _visual_layout(crops, manager)
-                if len(layouts) != len(wave):
-                    raise RuntimeError("Visual layout result count mismatch")
-            except Exception as error:
-                for _, _, _, root in wave:
-                    root["candidate_failures"] += 1
-                    root["error_type"] = type(error).__name__
-                continue
-            # OCR only regions labelled as text/table/etc by this layout pass.
-            # The same RecognitionPredictor skips inner images; they are saved as-is.
-            usable = [(i, result) for i, result in enumerate(layouts) if not result.error]
-            try:
-                recognized = (
-                    predictor(
-                        [crops[i] for i, _ in usable],
-                        layout_results=[result for _, result in usable],
-                        full_page=False,
-                    )
-                    if usable
-                    else []
-                )
-                if len(recognized) != len(usable):
-                    raise RuntimeError("Visual OCR result count mismatch")
-                by_index = {i: r for (i, _), r in zip(usable, recognized)}
-            except Exception as error:
-                by_index = {}
-                for i, _ in usable:
-                    wave[i][3]["candidate_failures"] += 1
-                    wave[i][3]["error_type"] = type(error).__name__
-            for i, (parent_id, parent_box, depth, root) in enumerate(wave):
-                if layouts[i].error:
-                    root["candidate_failures"] += 1
-                    root["error_type"] = "LayoutError"
-                    continue
-                result = by_index.get(i)
-                if result is None:
-                    continue
-                origin_x, origin_y = int(parent_box[0] * sx), int(parent_box[1] * sy)
-                for child_index, (block, order) in enumerate(
-                    native_reading_order(result.blocks, scope=parent_id)
-                ):
-                    # The extra pass extracts text only. Inner pictures are not
-                    # source chunks, graph nodes, or inputs to Granite.
-                    if normalize_layout(block.label) == "figure":
-                        continue
-                    local = list(block.bbox)
-                    if not valid_box(local, crops[i].width, crops[i].height):
-                        root["candidate_failures"] += 1
-                        continue
-                    box = [
-                        (origin_x + local[0]) / sx,
-                        (origin_y + local[1]) / sy,
-                        min(image.width, (origin_x + local[2]) / sx),
-                        min(image.height, (origin_y + local[3]) / sy),
-                    ]
-                    if belongs_to_page_text(box):
-                        root["excluded_page_text"] += 1
-                        continue
-                    region_id = parent_id + "/" + str(child_index)
-                    child = dict(
-                        region_id=region_id,
-                        parent_region_id=parent_id,
-                        bbox=box,
-                        label=block.label,
-                        confidence=float(getattr(block, "confidence", None) or 0),
-                        visual_depth=depth,
-                        chunk_policy="surya_layout_region",
-                        ocr_status="failed" if block.error else "completed",
-                        **order,
-                    )
-                    children.append(child)
-                    root["children"].append(child)
-                    if block.error:
-                        root["candidate_failures"] += 1
-                        continue
-                    raw = block.html or ""
-                    text = _html_text(raw)
-                    if not text:
-                        child["ocr_status"] = "empty"
-                        continue
-                    child["ocr_validation"] = "surya_single_pass_unverified"
-                    child.update(source_html_metadata(raw))
-                    root["ocr_lines"].append(
-                        dict(
-                            text=text,
-                            bbox=box,
-                            score=child["confidence"],
-                            region_id=region_id,
-                            parent_region_id=parent_id,
-                            text_source="surya_image_layout_ocr",
-                            text_bbox_scope="surya_layout_region",
-                        )
-                    )
+        if pending:
+            children = _read_figure_children(image, predictor, sharp, text_boxes, pending)
     finally:
         if isinstance(manager, SuryaStreamManager):
             manager.visual_phase = False
     for root in roots:
-        incomplete = root["candidate_failures"] or root["candidate_rejections"]
-        root["status"] = (
-            (
-                "partial"
-                if root["ocr_lines"]
-                else "failed"
-                if root["candidate_failures"]
-                else "unresolved"
-            )
-            if incomplete
-            else "completed"
-            if root["ocr_lines"]
-            else "no_text"
-        )
+        root["status"] = _root_status(root)
     metrics = dict(
         policy=VISUAL_OCR_POLICY,
         regions=len(roots),
@@ -821,26 +858,238 @@ def frame_text_crop(image, rescue=False):
     return frame
 
 
+TRANSPORT_ERRORS = {"APITimeoutError", "APIConnectionError", "ReadError", "RemoteProtocolError"}
+
+
 class SuryaStreamManager:
     """Use Surya's prompts/parsers, cancel repetition before decoding a whole page again."""
 
     def __init__(self, manager):
         self.manager = manager
         self.client = None
+        # Set around the figure pass: the library calls generate() itself, so it cannot be an argument.
+        self.visual_phase = False
         self.begin_page()
 
     def begin_page(self):
         self.started = time.perf_counter()
         self.calls = []
 
+    def _read(self, item, handle, retry, retry_reason, rescue):
+        """One crop through the streaming server, with its single retry or whitespace rescue."""
+        from surya.inference.schema import BatchOutputItem  # lazy: GPU library
+        from surya.settings import settings  # lazy: GPU library
+
+        started = time.perf_counter()
+        page_budget = float(os.getenv("SURYA_PAGE_GENERATION_TIMEOUT", "0"))
+        request_budget = float(os.getenv("SURYA_REQUEST_GENERATION_TIMEOUT", "0"))
+        remaining = page_budget - (started - self.started) if page_budget > 0 else float("inf")
+        limit = min(remaining, request_budget if request_budget > 0 else float("inf"))
+        if item.metadata.get("table_cell_ocr"):
+            limit = min(limit, 45, item.metadata["table_cell_deadline"] - started)
+        visual_block = item.prompt_type == "block" and (
+            item.metadata.get("visual_ocr") or self.visual_phase
+        )
+        crop = (
+            frame_text_crop(item.image, rescue=True) if visual_block and rescue else item.image
+        )
+        messages, submitted_image = self._messages(item, crop)
+        token_budget, area_capped, read_timeout = self._token_budget(item, retry, rescue)
+        options = dict(
+            model=handle.model_name,
+            messages=messages,
+            stream=True,
+            stream_options={"include_usage": True},
+            temperature=0,
+            top_p=0.1,
+            max_tokens=token_budget,
+            timeout=max(1, min(limit, read_timeout)),
+            logprobs=bool(item.request_logprobs or settings.SURYA_INFERENCE_LOGPROBS),
+        )
+        if item.guided_json is not None:
+            options["response_format"] = dict(
+                type="json_schema",
+                json_schema=dict(name="surya_layout", schema=item.guided_json, strict=True),
+            )
+        if item.guided_regex is not None:
+            options["extra_body"] = {"guided_regex": item.guided_regex}
+        raw, status, tokens, logprobs = self._stream(
+            options, item, started, limit, (area_capped, rescue)
+        )
+        probabilities = [
+            math.exp(entry["logprob"]) for entry in logprobs if entry.get("logprob") is not None
+        ]
+        mean = sum(probabilities) / len(probabilities) if probabilities else None
+        event = dict(
+            prompt=item.prompt_type,
+            status=status,
+            elapsed_s=round(time.perf_counter() - started, 3),
+            output_tokens=tokens or None,
+            output_chars=len(raw),
+            retries=int(retry),
+            block_index=item.metadata.get("block_idx"),
+            max_new_tokens=token_budget,
+            retry_reason=retry_reason,
+            rescue=rescue,
+            region_index=item.metadata.get("page_idx"),
+            source_image_size=list(item.image.size),
+            input_image_size=list(submitted_image.size),
+        )
+        if item.metadata.get("visual_ocr") or self.visual_phase:
+            event["visual_ocr"] = True
+        self.calls.append(event)
+        print(json.dumps(dict(event="surya_runtime", **event)), flush=True)
+        if (
+            not retry
+            and item.prompt_type == "block"
+            and status in {"whitespace_loop_cancelled", "token_budget_exceeded", *TRANSPORT_ERRORS}
+            and (page_budget <= 0 or time.perf_counter() - self.started < page_budget)
+        ):
+            # Retry only this failed crop once; optional deadlines are opt-in.
+            replacement = self._retry_item(item, status)
+            return self.generate([replacement], retry=True, retry_reason=status)[0]
+        if (
+            visual_block
+            and retry
+            and not rescue
+            and status == "whitespace_loop_cancelled"
+            and (page_budget <= 0 or time.perf_counter() - self.started < page_budget)
+        ):
+            # One final, deterministic rescue; never repeat successful siblings
+            # or recurse through pictures. Failed output remains unavailable.
+            replacement = copy(item)
+            return self.generate([replacement], retry=True, retry_reason=status, rescue=True)[0]
+        return BatchOutputItem(
+            raw=raw if status == "completed" else "",
+            token_count=tokens,
+            error=status != "completed",
+            mean_token_prob=mean,
+            logprobs=logprobs,
+            metadata=item.metadata,
+        )
+
+    @staticmethod
+    def _messages(item, crop):
+        """Chat messages carrying the crop as a PNG data URL; also returns the image actually sent."""
+        from surya.inference.prompts import PROMPT_MAPPING  # lazy: GPU library
+        from surya.inference.util import scale_to_fit  # lazy: GPU library
+
+        buffer = io.BytesIO()
+        submitted_image = scale_to_fit(crop)
+        submitted_image.save(buffer, format="PNG")
+        messages = [
+            dict(
+                role="user",
+                content=[
+                    dict(
+                        type="image_url",
+                        image_url=dict(
+                            url="data:image/png;base64,"
+                            + base64.b64encode(buffer.getvalue()).decode("ascii")
+                        ),
+                    ),
+                    dict(type="text", text=item.prompt or PROMPT_MAPPING[item.prompt_type]),
+                ],
+            )
+        ]
+        return messages, submitted_image
+
+    @staticmethod
+    def _token_budget(item, retry, rescue):
+        """(max tokens, whether the crop's area capped it, read timeout) for one crop."""
+        token_budget = item.max_tokens or 2048
+        area_capped = False
+        # A whole page can take minutes to reach its first token; a crop cannot.
+        read_timeout = (
+            30
+            if item.prompt_type == "block"
+            else float(os.getenv("SURYA_PAGE_READ_TIMEOUT_SECONDS", "300"))
+        )
+        if item.prompt_type == "block":
+            # Layout count estimates omit markup/code punctuation. Provide headroom
+            # up front; EOS still ends short crops immediately without a retry.
+            minimum = max(1024, int(os.getenv("SURYA_MIN_BLOCK_TOKENS", "1024")))
+            if retry:
+                minimum *= 2
+            token_budget = min(8192, max(minimum, token_budget * 2))
+            if rescue:
+                token_budget = min(token_budget, 1024)
+            area_cap = block_token_cap(item.image)
+            area_capped = area_cap < token_budget
+            token_budget = min(token_budget, area_cap)
+        return token_budget, area_capped, read_timeout
+
+    def _stream(self, options, item, started, limit, caps):
+        """Stream the completion and cancel loops early; returns (raw, status, tokens, logprobs)."""
+        area_capped, rescue = caps
+        raw, status, tokens, logprobs, last_check = "", "unfinished", 0, [], 0
+        try:
+            if limit <= 0:
+                raise TimeoutError("Surya page generation budget exceeded")
+            with self.client.chat.completions.create(**options) as stream:
+                for chunk in stream:
+                    if time.perf_counter() - started >= limit:
+                        status = "deadline_exceeded"
+                        break
+                    if chunk.usage:
+                        tokens = chunk.usage.completion_tokens
+                    if not chunk.choices:
+                        continue
+                    choice = chunk.choices[0]
+                    raw += choice.delta.content or ""
+                    if choice.logprobs and choice.logprobs.content:
+                        logprobs.extend(entry.model_dump() for entry in choice.logprobs.content)
+                    whitespace_run = len(raw) - len(raw.rstrip(" \t\u00a0"))
+                    if whitespace_run >= max(256, item.image.width // 2):
+                        status = "whitespace_loop_cancelled"
+                        break
+                    if len(raw) >= (384 if rescue else 1000) and len(raw) - last_check >= (
+                        128 if rescue else 200
+                    ):
+                        last_check = len(raw)
+                        if repeating_output(raw):
+                            status = "repetition_cancelled"
+                            break
+                    if choice.finish_reason:
+                        status = (
+                            "completed"
+                            if choice.finish_reason == "stop"
+                            # More tokens than the crop can hold: a loop, not a long text cut short.
+                            else (
+                                "area_budget_exceeded"
+                                if area_capped
+                                else "token_budget_exceeded"
+                            )
+                        )
+            # Closing the SSE stream cancels the llama.cpp task, including loops.
+        except Exception as error:
+            status = type(error).__name__
+        return raw, status, tokens, logprobs
+
+    @staticmethod
+    def _retry_item(item, status):
+        """The crop to retry: wider framing after a whitespace loop, a doubled budget unless transport failed."""
+        replacement = copy(item)
+        if status == "whitespace_loop_cancelled":
+            from PIL import Image  # lazy: GPU-side imaging
+
+            # Wider framing prevents the decoder's endless <pre> indentation.
+            # Every original pixel and the source layout bbox remain unchanged.
+            framed = Image.new(
+                "RGB", (int(item.image.width * 1.32), item.image.height), "white"
+            )
+            framed.paste(item.image.convert("RGB"), (0, 0))
+            replacement.image = framed
+        # Transport failure does not justify changing pixels, sampling or
+        # token budget. Retry the original crop; completed siblings stay.
+        if status not in TRANSPORT_ERRORS:
+            replacement.max_tokens = min(4096, (item.max_tokens or 2048) * 2)
+        return replacement
+
     def generate(self, batch, *, retry=False, retry_reason=None, rescue=False):
         if not batch:
             return []
         from openai import OpenAI
-        from surya.inference.prompts import PROMPT_MAPPING
-        from surya.inference.schema import BatchOutputItem
-        from surya.inference.util import scale_to_fit
-        from surya.settings import settings
 
         handle = self.manager.backend.start()
         if self.client is None:
@@ -848,195 +1097,7 @@ class SuryaStreamManager:
             self.client = OpenAI(api_key="EMPTY", base_url=handle.base_url, max_retries=0)
 
         def read(item):
-            started = time.perf_counter()
-            page_budget = float(os.getenv("SURYA_PAGE_GENERATION_TIMEOUT", "0"))
-            request_budget = float(os.getenv("SURYA_REQUEST_GENERATION_TIMEOUT", "0"))
-            remaining = page_budget - (started - self.started) if page_budget > 0 else float("inf")
-            limit = min(remaining, request_budget if request_budget > 0 else float("inf"))
-            if item.metadata.get("table_cell_ocr"):
-                limit = min(limit, 45, item.metadata["table_cell_deadline"] - started)
-            visual_block = item.prompt_type == "block" and (
-                item.metadata.get("visual_ocr") or getattr(self, "visual_phase", False)
-            )
-            crop = (
-                frame_text_crop(item.image, rescue=True) if visual_block and rescue else item.image
-            )
-            buffer = io.BytesIO()
-            submitted_image = scale_to_fit(crop)
-            submitted_image.save(buffer, format="PNG")
-            messages = [
-                dict(
-                    role="user",
-                    content=[
-                        dict(
-                            type="image_url",
-                            image_url=dict(
-                                url="data:image/png;base64,"
-                                + base64.b64encode(buffer.getvalue()).decode("ascii")
-                            ),
-                        ),
-                        dict(type="text", text=item.prompt or PROMPT_MAPPING[item.prompt_type]),
-                    ],
-                )
-            ]
-            token_budget = item.max_tokens or 2048
-            area_capped = False
-            # A whole page can take minutes to reach its first token; a crop cannot.
-            read_timeout = (
-                30
-                if item.prompt_type == "block"
-                else float(os.getenv("SURYA_PAGE_READ_TIMEOUT_SECONDS", "300"))
-            )
-            if item.prompt_type == "block":
-                # Layout count estimates omit markup/code punctuation. Provide headroom
-                # up front; EOS still ends short crops immediately without a retry.
-                minimum = max(1024, int(os.getenv("SURYA_MIN_BLOCK_TOKENS", "1024")))
-                if retry:
-                    minimum *= 2
-                token_budget = min(8192, max(minimum, token_budget * 2))
-                if rescue:
-                    token_budget = min(token_budget, 1024)
-                area_cap = block_token_cap(item.image)
-                area_capped = area_cap < token_budget
-                token_budget = min(token_budget, area_cap)
-            options = dict(
-                model=handle.model_name,
-                messages=messages,
-                stream=True,
-                stream_options={"include_usage": True},
-                temperature=0,
-                top_p=0.1,
-                max_tokens=token_budget,
-                timeout=max(1, min(limit, read_timeout)),
-                logprobs=bool(item.request_logprobs or settings.SURYA_INFERENCE_LOGPROBS),
-            )
-            if item.guided_json is not None:
-                options["response_format"] = dict(
-                    type="json_schema",
-                    json_schema=dict(name="surya_layout", schema=item.guided_json, strict=True),
-                )
-            if item.guided_regex is not None:
-                options["extra_body"] = {"guided_regex": item.guided_regex}
-            raw, status, tokens, logprobs, last_check = "", "unfinished", 0, [], 0
-            try:
-                if limit <= 0:
-                    raise TimeoutError("Surya page generation budget exceeded")
-                with self.client.chat.completions.create(**options) as stream:
-                    for chunk in stream:
-                        if time.perf_counter() - started >= limit:
-                            status = "deadline_exceeded"
-                            break
-                        if chunk.usage:
-                            tokens = chunk.usage.completion_tokens
-                        if not chunk.choices:
-                            continue
-                        choice = chunk.choices[0]
-                        raw += choice.delta.content or ""
-                        if choice.logprobs and choice.logprobs.content:
-                            logprobs.extend(entry.model_dump() for entry in choice.logprobs.content)
-                        whitespace_run = len(raw) - len(raw.rstrip(" \t\u00a0"))
-                        if whitespace_run >= max(256, item.image.width // 2):
-                            status = "whitespace_loop_cancelled"
-                            break
-                        if len(raw) >= (384 if rescue else 1000) and len(raw) - last_check >= (
-                            128 if rescue else 200
-                        ):
-                            last_check = len(raw)
-                            if repeating_output(raw):
-                                status = "repetition_cancelled"
-                                break
-                        if choice.finish_reason:
-                            status = (
-                                "completed"
-                                if choice.finish_reason == "stop"
-                                # More tokens than the crop can hold: a loop, not a long text cut short.
-                                else (
-                                    "area_budget_exceeded"
-                                    if area_capped
-                                    else "token_budget_exceeded"
-                                )
-                            )
-                # Closing the SSE stream cancels the llama.cpp task, including loops.
-            except Exception as error:
-                status = type(error).__name__
-            probabilities = [
-                math.exp(entry["logprob"]) for entry in logprobs if entry.get("logprob") is not None
-            ]
-            mean = sum(probabilities) / len(probabilities) if probabilities else None
-            event = dict(
-                prompt=item.prompt_type,
-                status=status,
-                elapsed_s=round(time.perf_counter() - started, 3),
-                output_tokens=tokens or None,
-                output_chars=len(raw),
-                retries=int(retry),
-                block_index=item.metadata.get("block_idx"),
-                max_new_tokens=token_budget,
-                retry_reason=retry_reason,
-                rescue=rescue,
-                region_index=item.metadata.get("page_idx"),
-                source_image_size=list(item.image.size),
-                input_image_size=list(submitted_image.size),
-            )
-            if item.metadata.get("visual_ocr") or getattr(self, "visual_phase", False):
-                event["visual_ocr"] = True
-            self.calls.append(event)
-            print(json.dumps(dict(event="surya_runtime", **event)), flush=True)
-            if (
-                not retry
-                and item.prompt_type == "block"
-                and status
-                in {
-                    "whitespace_loop_cancelled",
-                    "token_budget_exceeded",
-                    "APITimeoutError",
-                    "APIConnectionError",
-                    "ReadError",
-                    "RemoteProtocolError",
-                }
-                and (page_budget <= 0 or time.perf_counter() - self.started < page_budget)
-            ):
-                # Retry only this failed crop once; optional deadlines are opt-in.
-                replacement = copy(item)
-                if status == "whitespace_loop_cancelled":
-                    from PIL import Image
-
-                    # Wider framing prevents the decoder's endless <pre> indentation.
-                    # Every original pixel and the source layout bbox remain unchanged.
-                    framed = Image.new(
-                        "RGB", (int(item.image.width * 1.32), item.image.height), "white"
-                    )
-                    framed.paste(item.image.convert("RGB"), (0, 0))
-                    replacement.image = framed
-                # Transport failure does not justify changing pixels, sampling or
-                # token budget. Retry the original crop; completed siblings stay.
-                if status not in {
-                    "APITimeoutError",
-                    "APIConnectionError",
-                    "ReadError",
-                    "RemoteProtocolError",
-                }:
-                    replacement.max_tokens = min(4096, (item.max_tokens or 2048) * 2)
-                return self.generate([replacement], retry=True, retry_reason=status)[0]
-            if (
-                visual_block
-                and retry
-                and not rescue
-                and status == "whitespace_loop_cancelled"
-                and (page_budget <= 0 or time.perf_counter() - self.started < page_budget)
-            ):
-                # One final, deterministic rescue; never repeat successful siblings
-                # or recurse through pictures. Failed output remains unavailable.
-                replacement = copy(item)
-                return self.generate([replacement], retry=True, retry_reason=status, rescue=True)[0]
-            return BatchOutputItem(
-                raw=raw if status == "completed" else "",
-                token_count=tokens,
-                error=status != "completed",
-                mean_token_prob=mean,
-                logprobs=logprobs,
-                metadata=item.metadata,
-            )
+            return self._read(item, handle, retry, retry_reason, rescue)
 
         workers = min(
             len(batch),
@@ -1050,105 +1111,148 @@ class SuryaStreamManager:
             return list(pool.map(read, batch))
 
 
+class _TextParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        if tag in {"td", "th"}:
+            self.parts.append("\t")
+        elif tag in {"p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        self.parts.append(data)
+
+
 def _html_text(html):
-    from html.parser import HTMLParser
-
-    class TextParser(HTMLParser):
-        def __init__(self):
-            super().__init__(convert_charrefs=True)
-            self.parts = []
-
-        def handle_starttag(self, tag, attrs):
-            if tag in {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
-                self.parts.append("\n")
-
-        def handle_endtag(self, tag):
-            if tag in {"td", "th"}:
-                self.parts.append("\t")
-            elif tag in {"p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
-                self.parts.append("\n")
-
-        def handle_data(self, data):
-            self.parts.append(data)
-
-    parser = TextParser()
+    parser = _TextParser()
     parser.feed(html)
     parser.close()
     return "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())
 
 
-def source_html_metadata(html, *, strict_table=False):
-    """Preserve Surya's explicit HTML structure; never infer levels or columns."""
-    from html.parser import HTMLParser
+class _StructureParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.rows, self.cells, self.headings = [], [], []
+        self.row, self.cell, self.heading, self.table_depth = None, None, None, 0
+        self.header_depth = 0
+        self.invalid_table = False
+        self.table_count = 0
+        self.nested_table = False
 
-    class StructureParser(HTMLParser):
-        def __init__(self):
-            super().__init__(convert_charrefs=True)
-            self.rows, self.cells, self.headings = [], [], []
-            self.row, self.cell, self.heading, self.table_depth = None, None, None, 0
-            self.header_depth = 0
-            self.invalid_table = False
-            self.table_count = 0
-            self.nested_table = False
-
-        def handle_starttag(self, tag, attrs):
-            attrs = dict(attrs)
-            if tag == "table":
-                if self.table_depth == 0:
-                    self.table_count += 1
-                else:
-                    self.nested_table = True
-                self.table_depth += 1
-            if tag == "thead" and self.table_depth == 1:
-                self.header_depth += 1
-            if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
-                self.heading = dict(level=int(tag[1]), parts=[])
-            if self.table_depth == 1 and tag == "tr":
-                self.row = []
-            if self.table_depth == 1 and self.row is not None and tag in {"td", "th"}:
-                try:
-                    rowspan, colspan = int(attrs.get("rowspan", 1)), int(attrs.get("colspan", 1))
-                    if not 1 <= rowspan <= 200 or not 1 <= colspan <= 100:
-                        self.invalid_table = True
-                        self.cell = None
-                        return
-                except (TypeError, ValueError):
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "table":
+            if self.table_depth == 0:
+                self.table_count += 1
+            else:
+                self.nested_table = True
+            self.table_depth += 1
+        if tag == "thead" and self.table_depth == 1:
+            self.header_depth += 1
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            self.heading = dict(level=int(tag[1]), parts=[])
+        if self.table_depth == 1 and tag == "tr":
+            self.row = []
+        if self.table_depth == 1 and self.row is not None and tag in {"td", "th"}:
+            try:
+                rowspan, colspan = int(attrs.get("rowspan", 1)), int(attrs.get("colspan", 1))
+                if not 1 <= rowspan <= 200 or not 1 <= colspan <= 100:
                     self.invalid_table = True
                     self.cell = None
                     return
-                self.cell = dict(
-                    parts=[],
-                    rowspan=rowspan,
-                    colspan=colspan,
-                    header=tag == "th" or self.header_depth > 0,
-                )
-            if tag in {"br", "p", "div", "li"} and self.cell is not None:
-                self.handle_data("\n")
-
-        def handle_data(self, data):
-            if self.cell is not None:
-                self.cell["parts"].append(data)
-            if self.heading is not None:
-                self.heading["parts"].append(data)
-
-        def handle_endtag(self, tag):
-            if tag in {"p", "div", "li"} and self.cell is not None:
-                self.handle_data("\n")
-            if tag in {"h1", "h2", "h3", "h4", "h5", "h6"} and self.heading is not None:
-                self.headings.append(self.heading)
-                self.heading = None
-            if tag in {"td", "th"} and self.cell is not None:
-                self.row.append(self.cell)
+            except (TypeError, ValueError):
+                self.invalid_table = True
                 self.cell = None
-            if tag == "tr" and self.row is not None:
-                self.rows.append(self.row)
-                self.row = None
-            if tag == "table":
-                self.table_depth = max(0, self.table_depth - 1)
-            if tag == "thead":
-                self.header_depth = max(0, self.header_depth - 1)
+                return
+            self.cell = dict(
+                parts=[],
+                rowspan=rowspan,
+                colspan=colspan,
+                header=tag == "th" or self.header_depth > 0,
+            )
+        if tag in {"br", "p", "div", "li"} and self.cell is not None:
+            self.handle_data("\n")
 
-    parser = StructureParser()
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell["parts"].append(data)
+        if self.heading is not None:
+            self.heading["parts"].append(data)
+
+    def handle_endtag(self, tag):
+        if tag in {"p", "div", "li"} and self.cell is not None:
+            self.handle_data("\n")
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"} and self.heading is not None:
+            self.headings.append(self.heading)
+            self.heading = None
+        if tag in {"td", "th"} and self.cell is not None:
+            self.row.append(self.cell)
+            self.cell = None
+        if tag == "tr" and self.row is not None:
+            self.rows.append(self.row)
+            self.row = None
+        if tag == "table":
+            self.table_depth = max(0, self.table_depth - 1)
+        if tag == "thead":
+            self.header_depth = max(0, self.header_depth - 1)
+
+
+def _html_grid(parser, metadata, strict_table):
+    """Table cells with spans placed on a grid; an overlapping or ragged table is marked unresolved."""
+    occupied, cells, rows = set(), [], []
+    for row_number, row in enumerate(parser.rows, 1):
+        column = 1
+        for cell in row:
+            while (row_number, column) in occupied:
+                column += 1
+            value = "".join(cell.pop("parts")).strip()
+            cells.append(dict(row=row_number, column=column, text=value, **cell))
+            for r in range(row_number, row_number + cell["rowspan"]):
+                for c in range(column, column + cell["colspan"]):
+                    if (r, c) in occupied or r > len(parser.rows):
+                        return dict(
+                            metadata,
+                            table_structure_status="unresolved",
+                            table_structure_error="overlapping_or_out_of_grid_span",
+                        )
+                    occupied.add((r, c))
+            column += cell["colspan"]
+        width = max((c for r, c in occupied if r == row_number), default=0)
+        rows.append(
+            [
+                next(
+                    (c["text"] for c in cells if c["row"] == row_number and c["column"] == col),
+                    "",
+                )
+                for col in range(1, width + 1)
+            ]
+        )
+    if strict_table and (not rows or len({len(row) for row in rows}) != 1):
+        return dict(
+            metadata,
+            table_structure_status="unresolved",
+            table_structure_error="incomplete_grid",
+        )
+    metadata.update(
+        table_rows=rows,
+        table_cells=cells,
+        table_header_origin="surya_html_unreviewed",
+        table_structure_status="model_supplied",
+    )
+    return metadata
+
+
+def source_html_metadata(html, *, strict_table=False):
+    """Preserve Surya's explicit HTML structure; never infer levels or columns."""
+    parser = _StructureParser()
     parser.feed(html or "")
     parser.close()
     metadata = {}
@@ -1177,50 +1281,10 @@ def source_html_metadata(html, *, strict_table=False):
             table_structure_status="unresolved", table_structure_error="invalid_cell_span"
         )
     elif parser.rows:
-        occupied, cells, rows = set(), [], []
-        for row_number, row in enumerate(parser.rows, 1):
-            column = 1
-            for cell in row:
-                while (row_number, column) in occupied:
-                    column += 1
-                value = "".join(cell.pop("parts")).strip()
-                cells.append(dict(row=row_number, column=column, text=value, **cell))
-                for r in range(row_number, row_number + cell["rowspan"]):
-                    for c in range(column, column + cell["colspan"]):
-                        if (r, c) in occupied or r > len(parser.rows):
-                            return dict(
-                                metadata,
-                                table_structure_status="unresolved",
-                                table_structure_error="overlapping_or_out_of_grid_span",
-                            )
-                        occupied.add((r, c))
-                column += cell["colspan"]
-            width = max((c for r, c in occupied if r == row_number), default=0)
-            rows.append(
-                [
-                    next(
-                        (c["text"] for c in cells if c["row"] == row_number and c["column"] == col),
-                        "",
-                    )
-                    for col in range(1, width + 1)
-                ]
-            )
-        if strict_table and (not rows or len({len(row) for row in rows}) != 1):
-            return dict(
-                metadata,
-                table_structure_status="unresolved",
-                table_structure_error="incomplete_grid",
-            )
-        metadata.update(
-            table_rows=rows,
-            table_cells=cells,
-            table_header_origin="surya_html_unreviewed",
-            table_structure_status="model_supplied",
-        )
+        return _html_grid(parser, metadata, strict_table)
     return metadata
 
 
-# Chạy layout detector lần 2 bên trong vùng ảnh/sơ đồ (figure) để tìm các ô chữ con nằm trong hình.
 def _visual_layout(crops, manager):
     from surya.layout import LayoutPredictor
     from PIL import Image
@@ -1279,7 +1343,28 @@ def _visual_layout(crops, manager):
     return results
 
 
-# Gộp chữ vừa đọc trong hình vẽ vào layout trang chung, giữ parent_region_id trỏ về hình cha.
+# A large figure can overlap an already extracted page text region.
+# Deduplicate only equal text at the same location, never by text alone.
+def _duplicate_line(candidate, lines):
+    text = " ".join(candidate.get("text", "").casefold().split())
+    a = candidate.get("bbox", [])
+    if not text or len(a) != 4:
+        return False
+    for existing in lines:
+        if text != " ".join(existing.get("text", "").casefold().split()):
+            continue
+        b = existing.get("bbox", [])
+        if len(b) != 4:
+            continue
+        overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(
+            0, min(a[3], b[3]) - max(a[1], b[1])
+        )
+        largest = max((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+        if largest > 0 and overlap / largest >= 0.8:
+            return True
+    return False
+
+
 def merge_visual_ocr(page, supplemental):
     """Flatten the region tree in source order, retaining each child as a chunk."""
     roots = [
@@ -1295,27 +1380,6 @@ def merge_visual_ocr(page, supplemental):
                 item["region_id"] = matches[0]["region_id"]
         lines.append(item)
 
-    # A large figure can overlap an already extracted page text region.
-    # Deduplicate only equal text at the same location, never by text alone.
-    def duplicate(candidate):
-        text = " ".join(candidate.get("text", "").casefold().split())
-        a = candidate.get("bbox", [])
-        if not text or len(a) != 4:
-            return False
-        for existing in lines:
-            if text != " ".join(existing.get("text", "").casefold().split()):
-                continue
-            b = existing.get("bbox", [])
-            if len(b) != 4:
-                continue
-            overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(
-                0, min(a[3], b[3]) - max(a[1], b[1])
-            )
-            largest = max((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
-            if largest > 0 and overlap / largest >= 0.8:
-                return True
-        return False
-
     descendants = {}
     duplicates = 0
     for row in supplemental["regions"]:
@@ -1330,7 +1394,7 @@ def merge_visual_ocr(page, supplemental):
         )
         duplicate_ids = set()
         for line in row.get("ocr_lines", []):
-            if duplicate(line):
+            if _duplicate_line(line, lines):
                 duplicate_ids.add(line["region_id"])
                 duplicates += 1
             else:

@@ -89,29 +89,6 @@ class HybridTests(SimpleTestCase):
         self.assertEqual(coverage["context_reranker_omitted"], 0)
         self.assertEqual([row["chunk_id"] for row in selected], ["a", "c", "b"])
 
-    @override_settings(RAG_INFERENCE_URL="", RAG_LOCAL_MODELS=True)
-    def test_local_reranking_uses_shared_runtime_and_keeps_source_identity(self):
-        candidates = [
-            dict(chunk_id="first", text="ABC", heading_path=[]),
-            dict(chunk_id="second", text="DEF", heading_path=[]),
-        ]
-        backend = HybridBackend()
-        with (
-            patch.object(HybridBackend, "_rerank_runtime", None),
-            patch("ai.ai_extract.services.inference_runtime_service.TextModelRuntime") as runtime,
-            patch(
-                "ai.ai_extract.services.inference_runtime_service.rerank_passages",
-                return_value=[-1.0, 2.0],
-            ) as score,
-        ):
-            first = backend.rerank("query", candidates)
-            second = backend.rerank("query", candidates)
-        runtime.assert_called_once()
-        self.assertEqual(score.call_count, 2)
-        self.assertEqual([c["chunk_id"] for c in first], ["second", "first"])
-        self.assertEqual(first, second)
-        self.assertNotIn("neural_logit", candidates[0])
-
     def test_equal_weight_baseline_does_not_change_with_query_intent(self):
         for query in ("payment", "E-404", "hình vẽ", "diagram"):
             policy = query_policy(query)
@@ -153,11 +130,8 @@ class HybridTests(SimpleTestCase):
     def test_embedding_outage_preserves_existing_dense_index(self):
         self.check_dense_index(True)
 
-    def test_page_dense_write_never_deletes_previous_points(self):
-        self.check_dense_index(False, page_number=1)
-
     def test_invalid_or_duplicate_dense_sources_never_mutate_vector_store(self):
-        from ai.ai_extract.services.contract_pipeline_service import PlanACollectionIndexer
+        from ai.ai_extract.services.contract_pipeline_service import index_dense
         from unittest.mock import Mock
 
         page = SimpleNamespace(page_number=1, blocks=Mock())
@@ -175,43 +149,39 @@ class HybridTests(SimpleTestCase):
         run = SimpleNamespace(
             id=7, version=version(), version_id=3, pages=pages, structure=dict(leaves=[leaf])
         )
-        indexer = object.__new__(PlanACollectionIndexer)
-        indexer.client = Mock()
+        opened = patch("ai.ai_extract.services.contract_pipeline_service.open_qdrant")
+        open_qdrant = opened.start()
+        self.addCleanup(opened.stop)
         for vector in ([float("nan")] * 1024, [0.0] * 1024, [True] + [0.0] * 1023, [1.0, 0.0]):
             with patch(
-                "ai.ai_extract.services.contract_pipeline_service._BgeM3Embedding.embed_batch",
+                "ai.ai_extract.services.contract_pipeline_service.HybridBackend.embedding",
                 return_value=[vector],
             ):
-                result = indexer.index_dense(run)
+                result = index_dense(run)
             self.assertEqual(result.status, "FAILED")
             self.assertIn("Invalid dense source vector", result.error)
         run.structure["leaves"] = [leaf, dict(leaf)]
         with patch(
-            "ai.ai_extract.services.contract_pipeline_service._BgeM3Embedding.embed_batch"
+            "ai.ai_extract.services.contract_pipeline_service.HybridBackend.embedding"
         ) as embed:
-            result = indexer.index_dense(run)
+            result = index_dense(run)
         self.assertIn("Duplicate dense source IDs", result.error)
         embed.assert_not_called()
         run.structure["leaves"] = [dict(leaf, structure_metadata=dict(ocr_status="failed"))]
         with patch(
-            "ai.ai_extract.services.contract_pipeline_service._BgeM3Embedding.embed_batch"
+            "ai.ai_extract.services.contract_pipeline_service.HybridBackend.embedding"
         ) as embed:
-            result = indexer.index_dense(run)
+            result = index_dense(run)
         self.assertEqual(result.status, "SKIPPED")
         embed.assert_not_called()
-        self.assertEqual(indexer.client.mock_calls, [])
+        open_qdrant.assert_not_called()
 
-    @override_settings(RAG_INFERENCE_URL="", RAG_LOCAL_MODELS=False)
-    def test_dense_model_is_not_loaded_when_local_inference_is_disabled(self):
-        from ai.ai_extract.services.contract_pipeline_service import _BgeM3Embedding
-
-        with patch("ai.ai_extract.services.inference_runtime_service.TextModelRuntime") as runtime:
-            with self.assertRaisesRegex(RuntimeError, "Dense inference is not configured"):
-                _BgeM3Embedding.embed_batch(["Original source"])
-            runtime.assert_not_called()
-
-    def test_new_run_full_index_preserves_previous_run_points(self):
-        self.check_dense_index(False, replace_existing=False)
+    @override_settings(RAG_INFERENCE_URL="")
+    def test_models_without_a_runtime_url_raise(self):
+        with self.assertRaisesRegex(RuntimeError, "Dense inference is not configured"):
+            HybridBackend().embedding(["Original source"])
+        with self.assertRaisesRegex(RuntimeError, "Neural reranker is not configured"):
+            HybridBackend().rerank("query", [dict(text="ABC", heading_path=[])])
 
     def test_large_document_is_written_to_qdrant_in_batches(self):
         """The Civil Code's 2,856 leaves in one write timed out; every point still arrives once."""
@@ -219,7 +189,7 @@ class HybridTests(SimpleTestCase):
             import qdrant_client
         except ImportError:
             raise SkipTest("Qdrant client is installed in the Docker runtime")
-        from ai.ai_extract.services.contract_pipeline_service import PlanACollectionIndexer
+        from ai.ai_extract.services.contract_pipeline_service import index_dense
         from unittest.mock import Mock
 
         page = SimpleNamespace(page_number=1, image_path="")
@@ -248,16 +218,16 @@ class HybridTests(SimpleTestCase):
         client.get_collections.return_value = SimpleNamespace(collections=[])
         with (
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanAQdrantClient.get",
+                "ai.ai_extract.services.contract_pipeline_service.open_qdrant",
                 return_value=client,
             ),
             patch("ai.ai_extract.services.contract_pipeline_service.DENSE_WRITE_BATCH", 3),
             patch(
-                "ai.ai_extract.services.contract_pipeline_service._BgeM3Embedding.embed_batch",
+                "ai.ai_extract.services.contract_pipeline_service.HybridBackend.embedding",
                 side_effect=lambda texts: [[1.0] + [0.0] * 1023 for _ in texts],
             ),
         ):
-            result = PlanACollectionIndexer().index_dense(run, replace_existing=False)
+            result = index_dense(run)
         self.assertEqual(result.status, "COMPLETED", result.error)
         sizes = [len(call.kwargs["points"]) for call in client.upsert.call_args_list]
         self.assertTrue(all(size <= 3 for size in sizes))
@@ -266,12 +236,12 @@ class HybridTests(SimpleTestCase):
         self.assertEqual(len(set(ids)), len(ids))
         self.assertGreater(len(sizes), 1)
 
-    def check_dense_index(self, fail, page_number=None, replace_existing=True):
+    def check_dense_index(self, fail):
         try:
             import qdrant_client
         except ImportError:
             raise SkipTest("Qdrant client is installed in the Docker runtime")
-        from ai.ai_extract.services.contract_pipeline_service import PlanACollectionIndexer
+        from ai.ai_extract.services.contract_pipeline_service import index_dense
         from unittest.mock import Mock
 
         v = version()
@@ -304,25 +274,22 @@ class HybridTests(SimpleTestCase):
 
         with (
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanAQdrantClient.get",
+                "ai.ai_extract.services.contract_pipeline_service.open_qdrant",
                 return_value=client,
             ),
             patch(
-                "ai.ai_extract.services.contract_pipeline_service._BgeM3Embedding.embed_batch",
+                "ai.ai_extract.services.contract_pipeline_service.HybridBackend.embedding",
                 side_effect=embed,
             ),
         ):
-            result = PlanACollectionIndexer().index_dense(
-                run, page_number=page_number, replace_existing=replace_existing
-            )
+            result = index_dense(run)
         if fail:
             self.assertEqual(result.status, "FAILED")
             client.delete.assert_not_called()
             client.upsert.assert_not_called()
         else:
             self.assertEqual(result.status, "COMPLETED")
-            if page_number is not None or not replace_existing:
-                client.delete.assert_not_called()
+            client.delete.assert_not_called()  # points of a previous run are pruned later
             points = client.upsert.call_args.kwargs["points"]
             self.assertGreater(len(points), 1)
             for point in points:

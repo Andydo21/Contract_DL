@@ -98,12 +98,7 @@ def without_text(rows, fields):
     return [{k: v for k, v in row.items() if k not in fields} for row in rows]
 
 
-def replace_snapshot(scope, nodes, edges):
-    """Replace atomically; retries neither duplicate edges nor expose half a tree."""
-    validate_passage_links(
-        [e for e in edges if e["type"] == "RELATED_PASSAGE"], "from_key", "to_key"
-    )
-    nodes, edges = without_text(nodes, NODE_TEXT_FIELDS), without_text(edges, EDGE_TEXT_FIELDS)
+def _check_snapshot(scope, nodes, edges):
     if len({n["key"] for n in nodes}) != len(nodes):
         raise ValueError("Duplicate graph node keys")
     keys = {n["key"] for n in nodes}
@@ -122,69 +117,79 @@ def replace_snapshot(scope, nodes, edges):
             "Shared entity registry writes are retired; prepare document-local identities first"
         )
 
-    def write(tx):
+
+def _write_snapshot(tx, scope, nodes, edges):
+    tx.run(
+        "MERGE (s:A3Snapshot {key:$scope.key}) SET s += $scope, s.entity_resolution_state=$state, s.entity_resolution_attempts=0, s.entity_resolution_claim=null, s.entity_resolution_lease=null",
+        scope=scope,
+        state="complete" if scope.get("identity_prepared") else "pending",
+    ).consume()
+    tx.run("MATCH (n:A3Node {snapshot_key:$key}) DETACH DELETE n", key=scope["key"]).consume()
+    tx.run(
+        "UNWIND $rows AS row CREATE (n:A3Node) SET n = row REMOVE n.identity_embedding",
+        rows=nodes,
+    ).consume()
+    for kind in dict.fromkeys(
+        (
+            "CONTAINS",
+            "HAS_EVIDENCE",
+            "MENTIONS",
+            "RELATED",
+            "HAS_VISUAL",
+            "APPEARS_IN",
+            "EXPLAINS",
+            "LEFT_OF",
+            "ABOVE",
+            "NEAR",
+            "NEXT",
+            "HAS_ROW",
+            "HAS_CELL",
+            "HAS_CLAUSE",
+            *SEMANTIC_EDGE_TYPES,
+            *RETRIEVAL_EDGE_TYPES,
+            *VISUAL_SOURCE_EDGE_TYPES,
+        )
+    ):
+        rows = [e for e in edges if e["type"] == kind]
+        if not rows:
+            continue
+        # Only application-owned relationship types are interpolated.
         tx.run(
-            "MERGE (s:A3Snapshot {key:$scope.key}) SET s += $scope, s.entity_resolution_state=$state, s.entity_resolution_attempts=0, s.entity_resolution_claim=null, s.entity_resolution_lease=null",
-            scope=scope,
-            state="complete" if scope.get("identity_prepared") else "pending",
+            "UNWIND $rows AS row MATCH (a:A3Node {key:row.from_key, snapshot_key:$key}), "
+            "(b:A3Node {key:row.to_key, snapshot_key:$key}) "
+            f"CREATE (a)-[r:{kind}]->(b) SET r.predicate=row.predicate, "
+            "r.quote=row.quote, r.source_leaf_id=row.source_leaf_id, r.origin=row.origin, "
+            "r.target_quote=row.target_quote, r.threshold=row.threshold, r.review_status=row.review_status, "
+            "r.polarity=row.polarity, r.modality=row.modality, r.condition_quotes=row.condition_quotes, "
+            "r.scope_quote=row.scope_quote, r.qualification_quote=row.qualification_quote, r.confidence=row.confidence, "
+            "r.qualification_validation=row.qualification_validation, r.relation_review_json=row.relation_review_json, r.reading_stream_id=row.reading_stream_id, "
+            "r.occurrence_key=row.occurrence_key, r.target_source_leaf_id=row.target_source_leaf_id, r.from_char_start=row.from_char_start, "
+            "r.from_char_end=row.from_char_end, r.to_char_start=row.to_char_start, r.to_char_end=row.to_char_end, "
+            "r.dense_similarity=row.dense_similarity, r.rerank_logit=row.rerank_logit, r.retrieval_rank=row.retrieval_rank, "
+            "r.relation_semantics=row.relation_semantics, r.score_semantics=row.score_semantics, r.reference_type=row.reference_type, r.mention=row.mention, r.matched_title=row.matched_title, r.link_method=row.link_method",
+            rows=rows,
+            key=scope["key"],
         ).consume()
-        tx.run("MATCH (n:A3Node {snapshot_key:$key}) DETACH DELETE n", key=scope["key"]).consume()
-        tx.run(
-            "UNWIND $rows AS row CREATE (n:A3Node) SET n = row REMOVE n.identity_embedding",
-            rows=nodes,
-        ).consume()
-        for kind in dict.fromkeys(
-            (
-                "CONTAINS",
-                "HAS_EVIDENCE",
-                "MENTIONS",
-                "RELATED",
-                "HAS_VISUAL",
-                "APPEARS_IN",
-                "EXPLAINS",
-                "LEFT_OF",
-                "ABOVE",
-                "NEAR",
-                "NEXT",
-                "HAS_ROW",
-                "HAS_CELL",
-                "HAS_CLAUSE",
-                *SEMANTIC_EDGE_TYPES,
-                *RETRIEVAL_EDGE_TYPES,
-                *VISUAL_SOURCE_EDGE_TYPES,
-            )
-        ):
-            rows = [e for e in edges if e["type"] == kind]
-            if not rows:
-                continue
-            # Only application-owned relationship types are interpolated.
-            tx.run(
-                "UNWIND $rows AS row MATCH (a:A3Node {key:row.from_key, snapshot_key:$key}), "
-                "(b:A3Node {key:row.to_key, snapshot_key:$key}) "
-                f"CREATE (a)-[r:{kind}]->(b) SET r.predicate=row.predicate, "
-                "r.quote=row.quote, r.source_leaf_id=row.source_leaf_id, r.origin=row.origin, "
-                "r.target_quote=row.target_quote, r.threshold=row.threshold, r.review_status=row.review_status, "
-                "r.polarity=row.polarity, r.modality=row.modality, r.condition_quotes=row.condition_quotes, "
-                "r.scope_quote=row.scope_quote, r.qualification_quote=row.qualification_quote, r.confidence=row.confidence, "
-                "r.qualification_validation=row.qualification_validation, r.relation_review_json=row.relation_review_json, r.reading_stream_id=row.reading_stream_id, "
-                "r.occurrence_key=row.occurrence_key, r.target_source_leaf_id=row.target_source_leaf_id, r.from_char_start=row.from_char_start, "
-                "r.from_char_end=row.from_char_end, r.to_char_start=row.to_char_start, r.to_char_end=row.to_char_end, "
-                "r.dense_similarity=row.dense_similarity, r.rerank_logit=row.rerank_logit, r.retrieval_rank=row.retrieval_rank, "
-                "r.relation_semantics=row.relation_semantics, r.score_semantics=row.score_semantics, r.reference_type=row.reference_type, r.mention=row.mention, r.matched_title=row.matched_title, r.link_method=row.link_method",
-                rows=rows,
-                key=scope["key"],
-            ).consume()
-        # A growing extraction has a new source fingerprint after each page.
-        # Prune only older snapshots of this exact tenant/version/run, in the
-        # same transaction after the new projection has been written.
-        tx.run(
-            "MATCH (s:A3Snapshot) WHERE s.company_id=$scope.company_id "
-            "AND s.contract_id=$scope.contract_id AND s.version_id=$scope.version_id "
-            "AND s.run_id=$scope.run_id AND s.key<>$scope.key "
-            "OPTIONAL MATCH (n:A3Node {snapshot_key:s.key}) "
-            "DETACH DELETE n, s",
-            scope=scope,
-        ).consume()
+    # A growing extraction has a new source fingerprint after each page.
+    # Prune only older snapshots of this exact tenant/version/run, in the
+    # same transaction after the new projection has been written.
+    tx.run(
+        "MATCH (s:A3Snapshot) WHERE s.company_id=$scope.company_id "
+        "AND s.contract_id=$scope.contract_id AND s.version_id=$scope.version_id "
+        "AND s.run_id=$scope.run_id AND s.key<>$scope.key "
+        "OPTIONAL MATCH (n:A3Node {snapshot_key:s.key}) "
+        "DETACH DELETE n, s",
+        scope=scope,
+    ).consume()
+
+
+def replace_snapshot(scope, nodes, edges):
+    """Replace atomically; retries neither duplicate edges nor expose half a tree."""
+    validate_passage_links(
+        [e for e in edges if e["type"] == "RELATED_PASSAGE"], "from_key", "to_key"
+    )
+    nodes, edges = without_text(nodes, NODE_TEXT_FIELDS), without_text(edges, EDGE_TEXT_FIELDS)
+    _check_snapshot(scope, nodes, edges)
 
     with connection() as session:
         session.run(
@@ -199,7 +204,7 @@ def replace_snapshot(scope, nodes, edges):
         session.run(
             "CREATE CONSTRAINT a3_entity_key IF NOT EXISTS FOR (e:A3Entity) REQUIRE e.key IS UNIQUE"
         ).consume()
-        session.execute_write(write)
+        session.execute_write(lambda tx: _write_snapshot(tx, scope, nodes, edges))
 
 
 def contract_outline(scope):

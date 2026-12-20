@@ -1,17 +1,55 @@
 """Prepare pipeline screens and run the authorized A3 extraction workflow."""
 
+import base64
+import hashlib
+import io
 import logging
+import math
+from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
+
+import requests
+from PIL import Image
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
-from .inference_runtime_service import PipelineProgress
-from django.conf import settings
-from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService
+
 from ai.ai_extract.repositories import layout_repository
+from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService
 from ai.legal_ai.repositories.contract_repository import contract_version
+from .document_graph_service import graph_payload, page_payload
+from .document_structure_service import normalize_layout
+from .inference_runtime_service import PipelineProgress, read_progress
+from .table_lines_service import TABLE_CELL_POLICY
+
+# Pipeline services are imported inside the stage that uses them: some import this module back, and tests patch
+# them at their source module.
 
 logger = logging.getLogger(__name__)
+
+# Appended to run.error_message in this order; {} is the incomplete page list.
+INCOMPLETE_MESSAGES = (
+    (
+        "body",
+        "\nBody OCR incomplete on pages: {}. Failed source regions are excluded from retrieval and entities.",
+    ),
+    (
+        "entity",
+        "\nEntity extraction incomplete on pages: {}. Source text, structure and dense index retained.",
+    ),
+    ("related", "\nRelated-passage retrieval unavailable; no similarity links were invented."),
+    (
+        "document",
+        "\nDocument relation analysis incomplete; source structure and local relation proposals retained.",
+    ),
+    (
+        "table",
+        "\nPhysical table structure unresolved on pages: {}. Source text retained; candidate rows/cells were not published.",
+    ),
+    ("graph", "\nNeo4j index unavailable; extracted sources and vector indexes retained."),
+)
 
 
 def image_url(path):
@@ -49,8 +87,6 @@ def inspect_page(
             block.box_style = "display:none;"
     numbers = layout_repository.page_numbers(run)
     index = numbers.index(page_number)
-    from .document_graph_service import page_payload
-    from .document_graph_service import graph_payload
 
     return dict(
         contract=contract,
@@ -88,12 +124,12 @@ purge_contract_index = delete_contract_indexes
 
 def delete_indexes(company_id, contract_id, keys=()):
     """Drop a contract's graph and vectors; the whole-graph check runs only while no extraction holds the GPU slot."""
-    from .contract_pipeline_service import PlanACollectionIndexer
+    from .contract_pipeline_service import delete_contract_points
     from ai.ai_extract.repositories.document_graph_repository import reset_contract_graph
 
     with layout_repository.workflow_slot() as idle:
         graph = reset_contract_graph(company_id, contract_id, keys, strict=idle)
-        vectors = PlanACollectionIndexer().delete_contract_points(company_id, contract_id)
+        vectors = delete_contract_points(company_id, contract_id)
     return dict(graph=graph, vectors=vectors)
 
 
@@ -117,8 +153,6 @@ def get_extraction_status(user, contract_id):
         identity = identity_status(
             graph_scope(run, dict(source_fingerprint=run.status_fingerprint))
         )
-    from .inference_runtime_service import read_progress
-
     return dict(
         success=True,
         run_id=run.pk,
@@ -161,10 +195,8 @@ def rebuild_vector_indexes(version_id=None, *, dense_only=False):
 def rebuild_document_graph(run, deferred_contract_ids=()):
     """Enrich a completed source tree without redoing OCR or changing vector IDs. In a bulk rerun,
     deferred_contract_ids are the documents still waiting for their turn (see link_documents)."""
-    from copy import deepcopy
     from .document_structure_service import attach_reading_streams
     from .document_graph_service import sync_graph
-    from ai.ai_extract.services.inference_runtime_service import PipelineProgress
 
     if run.status != "COMPLETED" or not run.structure.get("source_fingerprint"):
         raise ValueError("A completed source-grounded extraction is required")
@@ -221,97 +253,137 @@ def link_related_documents(run, progress, deferred_contract_ids=()):
         layout_repository.save_run(run, ["structure"])
 
 
+TABLE_MARKUP_KEYS = (
+    "table_rows",
+    "table_cells",
+    "table_values",
+    "table_headers",
+    "table_structure_status",
+    "table_header_origin",
+    "table_structure_review",
+    "table_structure_policy",
+    "table_cell_bbox_scope",
+)
+
+
+def _drop_table_markup(block, metadata):
+    """OCR may use HTML tables for navigation, lists or page furniture; only the layout type makes a table."""
+    if any(key in metadata for key in ("table_rows", "table_cells", "table_structure_status")):
+        metadata = dict(metadata)
+        for key in TABLE_MARKUP_KEYS:
+            metadata.pop(key, None)
+        metadata["table_markup_status"] = "ignored_non_table_layout"
+        block.structure_metadata = metadata
+
+
+def _table_crop(page, block, metadata, root):
+    """PNG crop of the table region (page-image padded by 1.2% of its width): path, box, page size, crop."""
+    path = (root / (metadata.get("structure_image_path") or page.image_path)).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("Table image outside media root")
+    bbox = block.bbox
+    if len(bbox) != 4 or any(not math.isfinite(float(v)) for v in bbox):
+        raise ValueError("Invalid table source bbox")
+    with Image.open(path) as image:
+        width, height = image.size
+        pad = round(width * 0.012)
+        box = (
+            max(0, int(width * bbox[0] / 1000) - pad),
+            max(0, int(height * bbox[1] / 1000) - pad),
+            min(width, int(width * bbox[2] / 1000) + pad),
+            min(height, int(height * bbox[3] / 1000) + pad),
+        )
+        if box[2] <= box[0] or box[3] <= box[1]:
+            raise ValueError("Empty table crop")
+        crop = image.crop(box).convert("RGB")
+    return path, box, (width, height), crop
+
+
+def _read_table_cells(metadata, crop):
+    """Send the crop to the Surya table endpoint and check what comes back."""
+    buffer = io.BytesIO()
+    crop.save(buffer, format="PNG")
+    blob = buffer.getvalue()
+    endpoint = getattr(settings, "RAG_INFERENCE_URL", "").rstrip("/")
+    if not endpoint:
+        raise ValueError("Surya table endpoint unavailable")
+    # The 300 dpi structure image is halved for VietOCR, which reads 150 dpi best.
+    response = requests.post(
+        endpoint + "/rag/table_cells",
+        json=dict(
+            image_base64=base64.b64encode(blob).decode(),
+            source_cells=metadata.get("table_cells", []),
+            vietocr_scale=0.5 if metadata.get("structure_image_path") else 1.0,
+        ),
+        timeout=(5, 1800),
+    )
+    if response.status_code == 422:
+        raise ValueError(str(response.json().get("detail", "Physical table unresolved"))[:300])
+    response.raise_for_status()
+    result = response.json()
+    validate_table_cells(result, crop.size)
+    proof = result.get("table_structure_review", {})
+    if result.get("table_structure_policy") != TABLE_CELL_POLICY or proof.get(
+        "image_size"
+    ) != list(crop.size):
+        raise ValueError("Table inference policy or image size mismatch")
+    return result, hashlib.sha256(blob).hexdigest()
+
+
+def _apply_table_cells(block, metadata, result, review):
+    """Replace the OCR text with the physical rows; cell boxes move to page-normalized 1000 coordinates."""
+    box, (width, height) = review["crop_bbox_pixels"], review["page_image_size"]
+    metadata = dict(metadata, table_original_text=block.text, **result)
+    metadata["table_structure_review"] = review
+    block.text = "\n".join("\t".join(row) for row in result["table_rows"])
+    metadata["text_source"] = "surya_table_cell_ocr"
+    for cell in metadata["table_cells"]:
+        x0, y0, x1, y1 = cell["bbox"]
+        cell["bbox"] = [
+            (box[0] + x0) * 1000 / width,
+            (box[1] + y0) * 1000 / height,
+            (box[0] + x1) * 1000 / width,
+            (box[1] + y1) * 1000 / height,
+        ]
+    metadata["table_cell_bbox_scope"] = "page_normalized_1000"
+    metadata.pop("table_values", None)
+    metadata["table_source_text_retained"] = True
+    return metadata
+
+
+def _mark_table_unresolved(block, metadata, error):
+    """Keep page OCR for diagnostics, but never substitute it for the table-specific cell reading."""
+    metadata = dict(
+        metadata,
+        table_original_text=block.text,
+        table_structure_status="unresolved",
+        table_structure_policy=TABLE_CELL_POLICY,
+        table_structure_review=dict(
+            status="unresolved", error_type=type(error).__name__, reason=str(error)[:300]
+        ),
+    )
+    for key in ("table_rows", "table_cells", "table_values"):
+        metadata.pop(key, None)
+    block.text = ""
+    return metadata
+
+
 def extract_page_tables(page, progress):
     """Reconstruct PDF tables before source persistence, NER and indexing."""
-    import base64
-    import hashlib
-    import io
-    import math
-    import requests
-    from PIL import Image
-    from .table_lines_service import TABLE_CELL_POLICY
-    from .document_structure_service import normalize_layout
-
     counts = dict(completed=0, unresolved=0)
     root = Path(settings.MEDIA_ROOT).resolve()
-    endpoint = getattr(settings, "RAG_INFERENCE_URL", "").rstrip("/")
     for block in getattr(page, "blocks", []):
         metadata = getattr(block, "structure_metadata", {}) or {}
         # Native Office tables already supply their physical cell structure.
         if metadata.get("text_source") != "surya_ocr":
             continue
         if normalize_layout(getattr(block, "layout_type", "")) != "table":
-            # OCR may use HTML tables to arrange navigation, lists or page
-            # furniture. Layout supplies the region type; markup cannot
-            # promote these regions into document tables.
-            if any(
-                key in metadata for key in ("table_rows", "table_cells", "table_structure_status")
-            ):
-                metadata = dict(metadata)
-                for key in (
-                    "table_rows",
-                    "table_cells",
-                    "table_values",
-                    "table_headers",
-                    "table_structure_status",
-                    "table_header_origin",
-                    "table_structure_review",
-                    "table_structure_policy",
-                    "table_cell_bbox_scope",
-                ):
-                    metadata.pop(key, None)
-                metadata["table_markup_status"] = "ignored_non_table_layout"
-                block.structure_metadata = metadata
+            _drop_table_markup(block, metadata)
             continue
         with progress.stage("table_cells", page=page.page_number) as details:
             try:
-                path = (root / (metadata.get("structure_image_path") or page.image_path)).resolve()
-                if not path.is_relative_to(root):
-                    raise ValueError("Table image outside media root")
-                bbox = block.bbox
-                if len(bbox) != 4 or any(not math.isfinite(float(v)) for v in bbox):
-                    raise ValueError("Invalid table source bbox")
-                with Image.open(path) as image:
-                    width, height = image.size
-                    pad = round(width * 0.012)
-                    box = (
-                        max(0, int(width * bbox[0] / 1000) - pad),
-                        max(0, int(height * bbox[1] / 1000) - pad),
-                        min(width, int(width * bbox[2] / 1000) + pad),
-                        min(height, int(height * bbox[3] / 1000) + pad),
-                    )
-                    if box[2] <= box[0] or box[3] <= box[1]:
-                        raise ValueError("Empty table crop")
-                    crop = image.crop(box).convert("RGB")
-                    buffer = io.BytesIO()
-                    crop.save(buffer, format="PNG")
-                blob = buffer.getvalue()
-                digest = hashlib.sha256(blob).hexdigest()
-                source_cells = metadata.get("table_cells", [])
-                if not endpoint:
-                    raise ValueError("Surya table endpoint unavailable")
-                # The 300 dpi structure image is halved for VietOCR, which reads 150 dpi best.
-                response = requests.post(
-                    endpoint + "/rag/table_cells",
-                    json=dict(
-                        image_base64=base64.b64encode(blob).decode(),
-                        source_cells=source_cells,
-                        vietocr_scale=0.5 if metadata.get("structure_image_path") else 1.0,
-                    ),
-                    timeout=(5, 1800),
-                )
-                if response.status_code == 422:
-                    raise ValueError(
-                        str(response.json().get("detail", "Physical table unresolved"))[:300]
-                    )
-                response.raise_for_status()
-                result = response.json()
-                validate_table_cells(result, crop.size)
-                proof = result.get("table_structure_review", {})
-                if result.get("table_structure_policy") != TABLE_CELL_POLICY or proof.get(
-                    "image_size"
-                ) != list(crop.size):
-                    raise ValueError("Table inference policy or image size mismatch")
+                path, box, (width, height), crop = _table_crop(page, block, metadata, root)
+                result, digest = _read_table_cells(metadata, crop)
                 review = dict(
                     result["table_structure_review"],
                     source_image_sha256=digest,
@@ -319,43 +391,11 @@ def extract_page_tables(page, progress):
                     crop_bbox_pixels=list(box),
                     page_image_size=[width, height],
                 )
-                metadata = dict(metadata, table_original_text=block.text, **result)
-                metadata["table_structure_review"] = review
-                block.text = "\n".join("\t".join(row) for row in result["table_rows"])
-                metadata["text_source"] = "surya_table_cell_ocr"
-                # Cell boxes exported to the graph use the same normalized
-                # page coordinates as the original layout blocks.
-                for cell in metadata["table_cells"]:
-                    x0, y0, x1, y1 = cell["bbox"]
-                    cell["bbox"] = [
-                        (box[0] + x0) * 1000 / width,
-                        (box[1] + y0) * 1000 / height,
-                        (box[0] + x1) * 1000 / width,
-                        (box[1] + y1) * 1000 / height,
-                    ]
-                metadata["table_cell_bbox_scope"] = "page_normalized_1000"
-                metadata.pop("table_values", None)
-                metadata["table_source_text_retained"] = True
+                metadata = _apply_table_cells(block, metadata, result, review)
                 counts["completed"] += 1
                 details.update(status="cell_aware", rows=review["rows"], columns=review["columns"])
             except (OSError, ValueError, KeyError, TypeError, requests.RequestException) as error:
-                # Keep page OCR for diagnostics, but do not substitute it for
-                # the requested table-specific cell reading.
-                metadata = dict(
-                    metadata,
-                    table_original_text=block.text,
-                    table_structure_status="unresolved",
-                    table_structure_policy=TABLE_CELL_POLICY,
-                    table_structure_review=dict(
-                        status="unresolved",
-                        error_type=type(error).__name__,
-                        reason=str(error)[:300],
-                    ),
-                )
-                metadata.pop("table_rows", None)
-                metadata.pop("table_cells", None)
-                metadata.pop("table_values", None)
-                block.text = ""
+                metadata = _mark_table_unresolved(block, metadata, error)
                 counts["unresolved"] += 1
                 details.update(status="unresolved", error_type=type(error).__name__)
             block.structure_metadata = metadata
@@ -366,8 +406,6 @@ def extract_page_tables(page, progress):
 
 def validate_table_cells(result, image_size):
     """Reject holes, duplicate anchors, overlap and coordinates outside the crop."""
-    import math
-
     rows = result["table_rows"]
     cells = result["table_cells"]
     review = result["table_structure_review"]
@@ -410,6 +448,37 @@ def validate_table_cells(result, image_size):
         occupied.update(slots)
     if len(occupied) != height * width:
         raise ValueError("Physical grid contains holes")
+
+
+def _ocr_gaps(records):
+    """Per-page counts of regions whose OCR failed or stayed unreadable."""
+    metas = [record.get("structure_metadata") or {} for record in records]
+    visual_states = [m["visual_ocr_status"] for m in metas if m.get("visual_ocr_status")]
+    return dict(
+        visual_ocr=dict(
+            regions=len(visual_states),
+            failed=visual_states.count("failed"),
+            unreadable=sum(v in {"unreadable", "partial", "unresolved"} for v in visual_states),
+        ),
+        body_ocr_failed_regions=sum(
+            not m.get("visual_depth") and m.get("ocr_status") in {"failed", "rejected", "unresolved"}
+            for m in metas
+        ),
+    )
+
+
+def _disable_graphs(run):
+    run.structure["knowledge_graph"] = dict(
+        status="disabled",
+        provider="source_layout",
+        entities=[],
+        relations=[],
+        source_relations=[],
+        errors=[],
+    )
+    run.structure["visual_graph"] = dict(
+        status="disabled", images=[], objects=[], relations=[], text_links=[]
+    )
 
 
 class PageExtractionSession:
@@ -476,12 +545,7 @@ class PageExtractionSession:
             raise ValueError("Duplicate extraction page")
         run = self.run
         table_counts = extract_page_tables(page, self.progress)
-        layout_repository.ensure_write_connection()
-        with transaction.atomic():
-            records, _ = layout_repository.persist_pages(
-                run, SimpleNamespace(pages=[page]), incremental=True, cumulative=False
-            )
-        self.records.extend(records)
+        records = self._persist_page(page)
         state = next((s for s in self.page_states if s["page_number"] == page.page_number), None)
         if state is None:
             state = dict(page_number=page.page_number, dense="DEFERRED")
@@ -500,22 +564,7 @@ class PageExtractionSession:
             dense="DEFERRED",
         )
         state["table_cells"] = table_counts
-        visual_states = [
-            (record.get("structure_metadata") or {}).get("visual_ocr_status")
-            for record in records
-            if (record.get("structure_metadata") or {}).get("visual_ocr_status")
-        ]
-        state["visual_ocr"] = dict(
-            regions=len(visual_states),
-            failed=visual_states.count("failed"),
-            unreadable=sum(v in {"unreadable", "partial", "unresolved"} for v in visual_states),
-        )
-        state["body_ocr_failed_regions"] = sum(
-            not (record.get("structure_metadata") or {}).get("visual_depth")
-            and (record.get("structure_metadata") or {}).get("ocr_status")
-            in {"failed", "rejected", "unresolved"}
-            for record in records
-        )
+        state.update(_ocr_gaps(records))
         run.total_pages += 1
         run.total_blocks += len(page.blocks)
         run.structure["graph_index"] = dict(
@@ -533,6 +582,15 @@ class PageExtractionSession:
             dense="DEFERRED",
         )
         self.completed_pages.add(page.page_number)
+
+    def _persist_page(self, page):
+        layout_repository.ensure_write_connection()
+        with transaction.atomic():
+            records, _ = layout_repository.persist_pages(
+                self.run, SimpleNamespace(pages=[page]), incremental=True, cumulative=False
+            )
+        self.records.extend(records)
+        return records
 
     def _save_progress(self, phase):
         self.run.structure["processing"] = dict(
@@ -561,46 +619,39 @@ class PageExtractionSession:
             ],
         )
 
+    def _close_failed(self, message, phase, graph_index=None, **event):
+        """A run whose OCR failed keeps its rendered pages but publishes no graph."""
+        run = self.run
+        if graph_index:
+            run.structure["graph_index"] = dict(status=graph_index)
+        run.status = "FAILED"
+        run.error_message = message
+        run.completed_at = timezone.now()
+        self._save_progress(phase)
+        layout_repository.save_run(run, ["status", "error_message", "completed_at"])
+        self.progress.emit("pipeline", "partial", failed_pages=self.failed_pages, **event)
+
     def finish(self):
-        from .contract_pipeline_service import PlanACollectionIndexer, IndexResult
         from .document_graph_service import sync_graph
 
         run = self.run
         if not self.records and self.failed_pages:
-            run.status = "FAILED"
-            run.error_message = "OCR failed on every page; rendered pages retained."
-            run.completed_at = timezone.now()
-            self._save_progress("finished")
-            layout_repository.save_run(run, ["status", "error_message", "completed_at"])
-            self.progress.emit("pipeline", "partial", failed_pages=self.failed_pages, pages=0)
+            self._close_failed(
+                "OCR failed on every page; rendered pages retained.", "finished", pages=0
+            )
             return
         if self.failed_pages:
-            run.structure["graph_index"] = dict(status="incomplete_ocr")
-            run.status = "FAILED"
-            run.error_message = (
+            self._close_failed(
                 "OCR incomplete; final graph was not published. Failed pages: "
-                + ",".join(str(p["page_number"]) for p in self.failed_pages)
-            )
-            run.completed_at = timezone.now()
-            self._save_progress("incomplete_ocr_no_graph")
-            layout_repository.save_run(run, ["status", "error_message", "completed_at"])
-            self.progress.emit(
-                "pipeline", "partial", failed_pages=self.failed_pages, graph="not_published"
+                + ",".join(str(p["page_number"]) for p in self.failed_pages),
+                "incomplete_ocr_no_graph",
+                graph_index="incomplete_ocr",
+                graph="not_published",
             )
             return
         self._save_progress("finalizing")
         # Only the whole-document pass extracts entities and relations.
-        run.structure["knowledge_graph"] = dict(
-            status="disabled",
-            provider="source_layout",
-            entities=[],
-            relations=[],
-            source_relations=[],
-            errors=[],
-        )
-        run.structure["visual_graph"] = dict(
-            status="disabled", images=[], objects=[], relations=[], text_links=[]
-        )
+        _disable_graphs(run)
         if getattr(settings, "A3_KNOWLEDGE_ENABLED", False):
             if getattr(settings, "A3_ENTITY_PROVIDER", "disabled") != "gliner":
                 raise RuntimeError(
@@ -611,28 +662,39 @@ class PageExtractionSession:
                 state["entities"] = run.structure["knowledge_graph"]["status"]
             self._save_progress("analysis_complete_before_graph")
         # Dense text uses the completed source hierarchy.
-        run.dense_index_status = "RUNNING"
-        self._save_progress("indexing_dense")
-        with self.progress.stage(
-            "dense_index", pages=run.total_pages, chunks=len(run.structure.get("leaves", []))
-        ) as details:
-            dense = IndexResult.capture(
-                lambda: PlanACollectionIndexer().index_dense(run, replace_existing=False)
-            )
-            dense.apply_to(run, "dense")
-            details.update(status=dense.status, points=dense.indexed_count)
-        if (
-            getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True)
-            and "related_passages" not in run.structure
-        ):
-            build_related_passages(run, self.progress)
-        with self.progress.stage(
-            "neo4j_final", pages=run.total_pages, chunks=len(run.structure.get("leaves", []))
-        ) as details:
-            run.structure["graph_index"] = sync_graph(run)
-            details["structure_review"] = {}
-            details.update(status=run.structure["graph_index"]["status"])
-        self.finalize_graph()
+        _index_dense_stage(run, self)
+        _finalize_graph_stage(run, self, sync_graph, link_cross_documents=True)
+
+    def _processing_gaps(self):
+        """Record which pages are incomplete in `processing`; returns the lists the error message needs."""
+        processing = self.run.structure["processing"]
+        structure = self.run.structure
+        visual = [
+            s["page_number"]
+            for s in self.page_states
+            if s.get("visual_ocr", {}).get("failed") or s.get("visual_ocr", {}).get("unreadable")
+        ]
+        body = [s["page_number"] for s in self.page_states if s.get("body_ocr_failed_regions")]
+        entity = [
+            s["page_number"]
+            for s in self.page_states
+            if s.get("entities") in {"partial", "unavailable"}
+        ]
+        processing["visual_ocr_incomplete_pages"] = visual
+        processing["body_ocr_incomplete_pages"] = body
+        processing["entity_incomplete_pages"] = entity
+        relations = processing["global_relations"] = dict(
+            graph=structure.get("graph_index", {}).get("status"),
+            knowledge=structure.get("knowledge_graph", {}).get("status"),
+            visual=structure.get("visual_graph", {}).get("status"),
+        )
+        relations["document_relations"] = structure.get("knowledge_graph", {}).get(
+            "document_relations", {}
+        )
+        related = structure.get("related_passages", {})
+        relations["related_passages"] = {k: v for k, v in related.items() if k != "links"}
+        relations["structure_review"] = {}
+        return visual, body, entity, related.get("status") in {"unavailable", "partial"}
 
     def finalize_graph(self, *, link_cross_documents=True):
         """Finish a prepared run, including one resumed after graph publication failure."""
@@ -653,36 +715,7 @@ class PageExtractionSession:
             )
             return
         self._save_progress("finished")
-        visual_missing = [
-            s["page_number"]
-            for s in self.page_states
-            if s.get("visual_ocr", {}).get("failed") or s.get("visual_ocr", {}).get("unreadable")
-        ]
-        run.structure["processing"]["visual_ocr_incomplete_pages"] = visual_missing
-        body_missing = [
-            s["page_number"] for s in self.page_states if s.get("body_ocr_failed_regions")
-        ]
-        run.structure["processing"]["body_ocr_incomplete_pages"] = body_missing
-        entity_missing = [
-            s["page_number"]
-            for s in self.page_states
-            if s.get("entities") in {"partial", "unavailable"}
-        ]
-        run.structure["processing"]["entity_incomplete_pages"] = entity_missing
-        run.structure["processing"]["global_relations"] = dict(
-            graph=run.structure.get("graph_index", {}).get("status"),
-            knowledge=run.structure.get("knowledge_graph", {}).get("status"),
-            visual=run.structure.get("visual_graph", {}).get("status"),
-        )
-        run.structure["processing"]["global_relations"]["document_relations"] = run.structure.get(
-            "knowledge_graph", {}
-        ).get("document_relations", {})
-        related = run.structure.get("related_passages", {})
-        run.structure["processing"]["global_relations"]["related_passages"] = {
-            k: v for k, v in related.items() if k != "links"
-        }
-        related_missing = related.get("status") in {"unavailable", "partial"}
-        run.structure["processing"]["global_relations"]["structure_review"] = {}
+        visual_missing, body_missing, entity_missing, related_missing = self._processing_gaps()
         run.status = "FAILED" if self.failed_pages else "COMPLETED"
         if self.failed_pages:
             run.error_message = (
@@ -696,51 +729,47 @@ class PageExtractionSession:
                 + ", ".join(map(str, visual_missing))
                 + ". Readable text retained; failed requests retry on rerun, unreadable crops remain marked."
             )
-        if body_missing:
-            run.error_message = (
-                getattr(run, "error_message", "")
-                + "\nBody OCR incomplete on pages: "
-                + ", ".join(map(str, body_missing))
-                + ". Failed source regions are excluded from retrieval and entities."
-            ).strip()
-        if entity_missing:
-            run.error_message = (
-                getattr(run, "error_message", "")
-                + "\nEntity extraction incomplete on pages: "
-                + ", ".join(map(str, entity_missing))
-                + ". Source text, structure and dense index retained."
-            ).strip()
-        if related_missing:
-            run.error_message = (
-                getattr(run, "error_message", "")
-                + "\nRelated-passage retrieval unavailable; no similarity links were invented."
-            ).strip()
+        graph_ready = run.structure["graph_index"]["status"] == "ready"
         document_missing = run.structure.get("knowledge_graph", {}).get(
             "document_relations", {}
         ).get("status") in {"partial", "unavailable"}
-        if document_missing:
-            run.error_message = (
-                getattr(run, "error_message", "")
-                + "\nDocument relation analysis incomplete; source structure and local relation proposals retained."
-            ).strip()
         table_missing = run.structure["processing"].get("table_structure_incomplete_pages", [])
-        if table_missing:
-            run.error_message = (
-                getattr(run, "error_message", "")
-                + "\nPhysical table structure unresolved on pages: "
-                + ", ".join(map(str, table_missing))
-                + ". Source text retained; candidate rows/cells were not published."
-            ).strip()
-        graph_ready = run.structure["graph_index"]["status"] == "ready"
-        if not graph_ready:
-            run.error_message = (
-                getattr(run, "error_message", "")
-                + "\nNeo4j index unavailable; extracted sources and vector indexes retained."
-            ).strip()
+        gaps = dict(
+            body=body_missing,
+            entity=entity_missing,
+            related=related_missing,
+            document=document_missing,
+            table=table_missing,
+            graph=not graph_ready,
+        )
+        for key, message in INCOMPLETE_MESSAGES:
+            if gaps[key]:
+                pages = ", ".join(map(str, gaps[key])) if isinstance(gaps[key], list) else ""
+                run.error_message = (getattr(run, "error_message", "") + message.format(pages)).strip()
         run.completed_at = timezone.now()
         layout_repository.save_run(run, ["structure", "status", "error_message", "completed_at"])
+        self._cleanup_and_link(graph_ready, link_cross_documents)
+        indexes_ready = graph_ready and run.dense_index_status == "COMPLETED"
+        if self.failed_pages:
+            outcome = "partial"
+        elif visual_missing or any(gaps[key] for key in ("body", "entity", "document", "related", "table")):
+            outcome = "completed_with_source_warnings"
+        else:
+            outcome = "completed" if indexes_ready else "completed_with_index_errors"
+        self.progress.emit(
+            "pipeline",
+            outcome,
+            pages=run.total_pages,
+            blocks=run.total_blocks,
+            indexes_ready=indexes_ready,
+            dense=run.dense_index_status,
+            graph=run.structure["graph_index"]["status"],
+        )
+
+    def _cleanup_and_link(self, graph_ready, link_cross_documents):
         from .document_graph_service import cleanup_old_run_graphs
 
+        run = self.run
         with self.progress.stage("neo4j_cleanup") as details:
             details.update(cleanup_old_run_graphs(run))
         if link_cross_documents and graph_ready and run.status == "COMPLETED":
@@ -752,39 +781,18 @@ class PageExtractionSession:
                 from ai.legal_ai.services.knowledge_search_service import refresh_snapshot
 
                 refresh_snapshot(run.version)
-        indexes_ready = graph_ready and run.dense_index_status == "COMPLETED"
-        self.progress.emit(
-            "pipeline",
-            "partial"
-            if self.failed_pages
-            else "completed_with_source_warnings"
-            if visual_missing
-            or body_missing
-            or entity_missing
-            or document_missing
-            or related_missing
-            or table_missing
-            else "completed"
-            if indexes_ready
-            else "completed_with_index_errors",
-            pages=run.total_pages,
-            blocks=run.total_blocks,
-            indexes_ready=indexes_ready,
-            dense=run.dense_index_status,
-            graph=run.structure["graph_index"]["status"],
-        )
 
 
 def cleanup_old_run_data(run):
     """Retire derived indexes through the pipeline, preserving original run history."""
-    from .contract_pipeline_service import PlanACollectionIndexer
+    from .contract_pipeline_service import prune_old_run_points
 
     if getattr(run, "status", None) != "COMPLETED":
         return dict(status="skipped")
     result = {}
     try:
         result["page_contexts_deleted"] = layout_repository.retire_old_page_contexts(run)
-        result["vectors"] = PlanACollectionIndexer().prune_old_run_points(run)
+        result["vectors"] = prune_old_run_points(run)
         result["status"] = (
             "completed"
             if all(v in {"completed", "skipped", "not_created"} for v in result["vectors"].values())
@@ -830,8 +838,6 @@ def get_reusable_stages(previous, tree):
     """A rerun keeps a stage's stored output while the source text, the stage's schema and every earlier stage are
     unchanged: rerunning after one stage changed redid the whole graph (about 40 minutes for 9 laws). Only a tree
     whose earlier pipeline finished counts; the first stage that runs again makes every later one run too."""
-    from copy import deepcopy
-
     previous = previous or {}
     finished = (previous.get("pregraph_analysis") or {}).get(
         "status"
@@ -852,13 +858,24 @@ def get_reusable_stages(previous, tree):
     return previous, reuse
 
 
+def _review_entities(run):
+    """LLM review of entity candidates, then mark names too common to link; saved with the run."""
+    from .contract_clause_service import mark_common_names
+    from .entity_review_service import review_entities
+
+    if settings.A3_ENTITY_REVIEW_ENABLED:
+        review_entities(run.structure)
+    mark_common_names(run.structure)
+    layout_repository.save_run(run, ["structure"])
+
+
 def extract_clauses_stage(run, progress, previous=None):
     """Run GLiNER2 clause extraction and the LLM entity review for one run (usable standalone in batch Phase 2)."""
+    from .contract_clause_service import prepare_contract_clauses, SCHEMA as CLAUSE_SCHEMA
+
     tree = run.structure
     previous, reuse = get_reusable_stages(previous, tree)
     with progress.stage("contract_clauses", pages=run.total_pages, provider="gliner") as details:
-        from .contract_clause_service import prepare_contract_clauses, SCHEMA as CLAUSE_SCHEMA
-
         try:
             clauses = reuse(previous.get("contract_clauses"), CLAUSE_SCHEMA)
             details.update(reused=clauses is not None)
@@ -876,35 +893,18 @@ def extract_clauses_stage(run, progress, previous=None):
             clauses=len(clauses["clauses"]),
             parties=len(clauses["parties"]),
         )
-        from .contract_clause_service import mark_common_names
-        from .entity_review_service import review_entities
-
-        if settings.A3_ENTITY_REVIEW_ENABLED:
-            review_entities(tree)
-        mark_common_names(tree)
-        layout_repository.save_run(run, ["structure"])
+        _review_entities(run)
     return clauses
 
 
 def finish_extraction_batch(runs, *, on_phase=None):
     """Finish OCR-completed runs stage-by-stage so each GPU model loads once per batch."""
-    from .contract_pipeline_service import PlanACollectionIndexer, IndexResult
     from .document_graph_service import sync_graph
 
     active = []
     errors = {}
     for run in runs:
-        run.structure["knowledge_graph"] = dict(
-            status="disabled",
-            provider="source_layout",
-            entities=[],
-            relations=[],
-            source_relations=[],
-            errors=[],
-        )
-        run.structure["visual_graph"] = dict(
-            status="disabled", images=[], objects=[], relations=[], text_links=[]
-        )
+        _disable_graphs(run)
         active.append((run, PageExtractionSession(run)))
 
     def linkable(run):
@@ -920,32 +920,20 @@ def finish_extraction_batch(runs, *, on_phase=None):
             run.version.contract_id
         }
 
+    knowledge = getattr(settings, "A3_KNOWLEDGE_ENABLED", False)
     for phase, fn in (
-        (
-            "clauses",
-            lambda r, s: (
-                extract_clauses_stage(r, s.progress)
-                if getattr(settings, "A3_KNOWLEDGE_ENABLED", False)
-                else None
-            ),
-        ),
+        ("clauses", lambda r, s: knowledge and extract_clauses_stage(r, s.progress)),
         (
             "analysis",
-            lambda r, s: (
-                analyze_document(r, s.progress, defer_related_passages=True, skip_clauses=True)
-                if getattr(settings, "A3_KNOWLEDGE_ENABLED", False)
-                else None
-            ),
+            lambda r, s: knowledge
+            and analyze_document(r, s.progress, defer_related_passages=True, skip_clauses=True),
         ),
-        ("dense", lambda r, s: _index_dense_stage(r, s, PlanACollectionIndexer, IndexResult)),
+        ("dense", _index_dense_stage),
         ("graph", lambda r, s: _finalize_graph_stage(r, s, sync_graph)),
         (
             "cross_links",
-            lambda r, s: (
-                link_related_documents(r, s.progress, deferred_contract_ids=later_in_batch(r))
-                if linkable(r)
-                else None
-            ),
+            lambda r, s: linkable(r)
+            and link_related_documents(r, s.progress, deferred_contract_ids=later_in_batch(r)),
         ),
     ):
         survivors = []
@@ -965,14 +953,16 @@ def finish_extraction_batch(runs, *, on_phase=None):
     return errors
 
 
-def _index_dense_stage(run, session, indexer_cls, result_cls):
+def _index_dense_stage(run, session):
+    from .contract_pipeline_service import index_dense
+
     run.dense_index_status = "RUNNING"
     session._save_progress("indexing_dense")
     with session.progress.stage(
         "dense_index", pages=run.total_pages, chunks=len(run.structure.get("leaves", []))
     ) as details:
-        dense = result_cls.capture(lambda: indexer_cls().index_dense(run, replace_existing=False))
-        dense.apply_to(run, "dense")
+        dense = index_dense(run)
+        dense.apply_to(run)
         details.update(status=dense.status, points=dense.indexed_count)
     if (
         getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True)
@@ -981,7 +971,7 @@ def _index_dense_stage(run, session, indexer_cls, result_cls):
         build_related_passages(run, session.progress)
 
 
-def _finalize_graph_stage(run, session, sync_graph):
+def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
     session.page_states = (run.structure.get("processing") or {}).get("pages", [])
     session.expected_pages = (run.structure.get("processing") or {}).get("pages_total")
     session._save_progress("publishing_graph")
@@ -993,27 +983,13 @@ def _finalize_graph_stage(run, session, sync_graph):
     ) as details:
         run.structure["graph_index"] = sync_graph(run)
         details.update(status=run.structure["graph_index"]["status"])
-    session.finalize_graph(link_cross_documents=False)
+    session.finalize_graph(link_cross_documents=link_cross_documents)
 
 
-def analyze_document(
-    run, progress, *, defer_related_passages=False, previous=None, skip_clauses=False
-):
-    from copy import deepcopy
+def _stage_reading(run, progress):
     from .document_structure_service import prepare_reading
-    from .document_graph_service import PREGRAPH_PIPELINE_SCHEMA
 
     tree = run.structure
-    if not tree.get("source_fingerprint"):
-        raise ValueError("Original whole-document source fingerprint is required")
-    previous, reuse = get_reusable_stages(previous, tree)
-    stored_graph = previous.get("knowledge_graph") or {}
-    tree["graph_index"] = dict(status="analysis_pending")
-    tree["entity_index"] = dict(status="DISABLED", points=0, reason="entity_embeddings_removed")
-    tree.pop("pregraph_analysis", None)
-    tree.pop("identity_resolution", None)
-    tree.pop("knowledge_graph", None)
-    tree.pop("related_passages", None)
     with progress.stage("pregraph_source_reading", pages=run.total_pages) as details:
         prepare_reading(run)
         if tree["reading_analysis"]["status"] != "complete":
@@ -1029,22 +1005,20 @@ def analyze_document(
             semantic_review="disabled",
         )
         layout_repository.save_run(run, ["structure"])
-    # Every document gets its entities, stored per clause (replace_clause_entities). Laws link to one another through
-    # the state bodies and legal terms they share; a contract links to no other document (passage_reference_service).
+
+
+def _stage_entities(run, progress, reuse, stored_graph):
+    """Every document gets its entities, stored per clause (replace_clause_entities). Laws link to one another
+    through the state bodies and legal terms they share; a contract links to no other document. Returns legal."""
     from .gliner_entity_service import extract_graph_entities, ENTITY_SCHEMA, CONTRACT_ENTITY_SCHEMA
     from ai.ai_extract.repositories.extraction_repository import is_legal_document
-    from .gliner_identity_classifier import (
-        resolve_identities,
-        MODEL_ID as IDENTITY_MODEL,
-        PREGRAPH_IDENTITY_SCHEMA,
-        CONTRACT_IDENTITY_SCHEMA,
-        SCHEMA as CLASSIFIER_SCHEMA,
-    )
 
+    tree = run.structure
     with progress.stage(
         "whole_document_entities", pages=run.total_pages, provider="gliner"
     ) as details:
-        contract = not is_legal_document(run.version)
+        legal = is_legal_document(run.version)
+        contract = not legal
         knowledge = reuse(stored_graph, CONTRACT_ENTITY_SCHEMA if contract else ENTITY_SCHEMA)
         details.update(reused=knowledge is not None)
         knowledge = knowledge or extract_graph_entities(tree, contract=contract)
@@ -1059,6 +1033,19 @@ def analyze_document(
             sources_completed=len(knowledge["source_coverage"]["completed_ids"]),
         )
         layout_repository.save_run(run, ["structure"])
+    return legal
+
+
+def _stage_identity(run, progress, reuse, previous, contract):
+    from .gliner_identity_classifier import (
+        resolve_identities,
+        MODEL_ID as IDENTITY_MODEL,
+        PREGRAPH_IDENTITY_SCHEMA,
+        CONTRACT_IDENTITY_SCHEMA,
+        SCHEMA as CLASSIFIER_SCHEMA,
+    )
+
+    tree = run.structure
     with progress.stage(
         "pregraph_identity", pages=run.total_pages, model=IDENTITY_MODEL
     ) as details:
@@ -1080,40 +1067,33 @@ def analyze_document(
             canonical_entities=result["canonical_entities"],
         )
         layout_repository.save_run(run, ["structure"])
-    if not skip_clauses:
-        extract_clauses_stage(run, progress, previous=previous)
-    elif contract:
-        from .contract_clause_service import mark_common_names
-        from .entity_review_service import review_entities
 
-        if settings.A3_ENTITY_REVIEW_ENABLED:
-            review_entities(tree)
-        mark_common_names(tree)
-        layout_repository.save_run(run, ["structure"])
+
+def _refresh_clause_entities(run, clauses, details):
+    from ai.ai_extract.repositories.extraction_repository import replace_clause_entities
+
+    entities = (run.structure.get("knowledge_graph") or {}).get("entities", [])
+    details.update(clause_entities=replace_clause_entities(run.version, clauses["clauses"], entities))
+
+
+def _stage_headings(run, progress, reuse, previous):
+    """Parts, chapters and sections from multilingual GLiNER2, articles from the clause split; a failure keeps
+    the tree as the layout built it."""
+    from ai.ai_extract.repositories.extraction_repository import update_clause_contents
+    from .document_structure_service import RANK, find_headings, SCHEMA as HEADING_SCHEMA
+    from .document_structure_service import apply_heading_hierarchy
+
+    tree = run.structure
     with progress.stage("heading_hierarchy", pages=run.total_pages, provider="gliner2") as details:
-        # Parts, chapters and sections from multilingual GLiNER2, articles from the clause split; a failure
-        # keeps the tree as the layout built it.
-        from collections import Counter
-        from .document_structure_service import RANK, find_headings, SCHEMA as HEADING_SCHEMA
-        from .document_structure_service import apply_heading_hierarchy
-
         stored = reuse(previous.get("heading_hierarchy"), HEADING_SCHEMA)
         details.update(reused=stored is not None)
         tree.pop("heading_hierarchy", None)
+        clauses = tree.get("contract_clauses") or {}
         if stored is not None:
             # The copied tree already holds these headings; refresh clause entities when entities changed.
             tree["heading_hierarchy"] = stored
-            clauses = tree.get("contract_clauses") or {}
             if clauses.get("status") == "complete":
-                from ai.ai_extract.repositories.extraction_repository import replace_clause_entities
-
-                details.update(
-                    clause_entities=replace_clause_entities(
-                        run.version,
-                        clauses["clauses"],
-                        (tree.get("knowledge_graph") or {}).get("entities", []),
-                    )
-                )
+                _refresh_clause_entities(run, clauses, details)
             details.update(status="complete")
         else:
             try:
@@ -1125,41 +1105,28 @@ def analyze_document(
                 clauses = tree.get("contract_clauses") or {}
                 if clauses.get("status") == "complete":
                     # The stored clauses were written before the heading lines left the articles' ends.
-                    from ai.ai_extract.repositories.extraction_repository import (
-                        update_clause_contents,
-                    )
-
                     details.update(
                         clause_rows_updated=update_clause_contents(run.version, clauses["clauses"])
                     )
-                    from ai.ai_extract.repositories.extraction_repository import (
-                        replace_clause_entities,
-                    )
-
-                    details.update(
-                        clause_entities=replace_clause_entities(
-                            run.version,
-                            clauses["clauses"],
-                            (tree.get("knowledge_graph") or {}).get("entities", []),
-                        )
-                    )
+                    _refresh_clause_entities(run, clauses, details)
                 tree["heading_hierarchy"] = dict(schema=HEADING_SCHEMA, status="complete")
             except Exception as error:
                 logger.exception("Heading hierarchy failed for run %s", run.id)
                 details.update(status="unavailable", error_type=type(error).__name__)
         layout_repository.save_run(run, ["structure"])
+
+
+def _stage_layout_references(run, progress, reuse, stored_graph, legal):
+    """Table, figure, footnote and numberless references via GLiNER2 label-matching v7; clause numbers are linked
+    in the next stage. A failure keeps the document."""
+    from .gliner_entity_service import (
+        enrich_layout_references,
+        CONTRACT_LAYOUT_REFERENCE_SCHEMA,
+        LAYOUT_REFERENCE_SCHEMA,
+    )
+
+    tree = run.structure
     with progress.stage("layout_references", pages=run.total_pages, provider="gliner2") as details:
-        # Table, figure, footnote and numberless references via GLiNER2 label-matching v7; clause numbers are
-        # linked in the next stage. A failure keeps the document.
-        from .gliner_entity_service import (
-            enrich_layout_references,
-            CONTRACT_LAYOUT_REFERENCE_SCHEMA,
-            LAYOUT_REFERENCE_SCHEMA,
-        )
-
-        from ai.ai_extract.repositories.extraction_repository import is_legal_document
-
-        legal = is_legal_document(run.version)
         knowledge = tree.get("knowledge_graph") or {}
         # A contract's own schema also re-reads one stored before its clause headings were reference targets.
         stored = reuse(
@@ -1190,14 +1157,18 @@ def analyze_document(
             tree["knowledge_graph"] = dict(knowledge, layout_references=report)
         details.update(status=report["status"], references=report["accepted_reference_relations"])
         layout_repository.save_run(run, ["structure"])
+
+
+def _stage_document_references(run, progress, reuse, stored_graph, legal):
+    from .passage_reference_service import (
+        attach_document_references,
+        SCHEMA as REFERENCE_SCHEMA,
+    )
+
+    tree = run.structure
     with progress.stage(
         "document_references", pages=run.total_pages, provider="gliner2"
     ) as details:
-        from .passage_reference_service import (
-            attach_document_references,
-            SCHEMA as REFERENCE_SCHEMA,
-        )
-
         references = reuse(stored_graph.get("document_relations"), REFERENCE_SCHEMA) if legal else None
         details.update(reused=references is not None)
         if references is None:
@@ -1208,9 +1179,36 @@ def analyze_document(
             status=references["status"], references=references["accepted_reference_relations"]
         )
         layout_repository.save_run(run, ["structure"])
-    if getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True) and not defer_related_passages:
+
+
+def analyze_document(
+    run, progress, *, defer_related_passages=False, previous=None, skip_clauses=False
+):
+    from .document_graph_service import PREGRAPH_PIPELINE_SCHEMA
+
+    tree = run.structure
+    if not tree.get("source_fingerprint"):
+        raise ValueError("Original whole-document source fingerprint is required")
+    previous, reuse = get_reusable_stages(previous, tree)
+    stored_graph = previous.get("knowledge_graph") or {}
+    tree["graph_index"] = dict(status="analysis_pending")
+    tree["entity_index"] = dict(status="DISABLED", points=0, reason="entity_embeddings_removed")
+    for key in ("pregraph_analysis", "identity_resolution", "knowledge_graph", "related_passages"):
+        tree.pop(key, None)
+    _stage_reading(run, progress)
+    legal = _stage_entities(run, progress, reuse, stored_graph)
+    _stage_identity(run, progress, reuse, previous, contract=not legal)
+    if not skip_clauses:
+        extract_clauses_stage(run, progress, previous=previous)
+    elif not legal:
+        _review_entities(run)
+    _stage_headings(run, progress, reuse, previous)
+    _stage_layout_references(run, progress, reuse, stored_graph, legal)
+    _stage_document_references(run, progress, reuse, stored_graph, legal)
+    related = getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True)
+    if related and not defer_related_passages:
         build_related_passages(run, progress, previous.get("related_passages"))
-    elif not getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True):
+    elif not related:
         tree["related_passages"] = dict(status="disabled", links=[])
     tree["pregraph_analysis"] = dict(
         schema=PREGRAPH_PIPELINE_SCHEMA,
@@ -1219,11 +1217,7 @@ def analyze_document(
         stages=["surya_source_reading"]
         + ["whole_document_entities", "same_name_context_identity"]
         + ["contract_clauses", "layout_references", "document_references"]
-        + (
-            ["related_passages"]
-            if getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True) and not defer_related_passages
-            else []
-        ),
+        + (["related_passages"] if related and not defer_related_passages else []),
         disabled_stages=[],
         graph_used_as_analysis_input=False,
     )

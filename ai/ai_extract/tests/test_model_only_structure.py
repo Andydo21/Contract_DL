@@ -1,7 +1,7 @@
 from django.test import SimpleTestCase
 from ai.ai_extract.services.document_structure_service import (
     build_document_structure,
-    HierarchicalChunker,
+    process_hierarchical_chunks,
 )
 
 
@@ -40,9 +40,7 @@ class ModelOnlyStructureTests(SimpleTestCase):
         self.assertEqual(tree["leaves"][-1]["heading_path"], ["Document", "運転", "起動"])
 
     def test_chunker_does_not_invent_a_heading_level(self):
-        chunks = HierarchicalChunker.process_hierarchical_chunks(
-            [dict(layout_type="title", text="起動")]
-        )
+        chunks = process_hierarchical_chunks([dict(layout_type="title", text="起動")])
         self.assertNotIn("heading_level", chunks[0])
 
     def test_source_text_is_not_stripped_by_a_prefix_pattern(self):

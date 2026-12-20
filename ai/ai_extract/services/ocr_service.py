@@ -3,6 +3,7 @@
 import base64
 import functools
 import io
+import logging
 import os
 import re
 import threading
@@ -87,7 +88,7 @@ def detect(image):
     if not url:
         return infer(image)
     import requests
-    from .contract_pipeline_service import NGROK_HEADERS
+    from .layout_extractor import NGROK_HEADERS  # lazy: imports this module
 
     small = image.copy()
     small.thumbnail((SEND_SIZE, SEND_SIZE))
@@ -114,9 +115,7 @@ def upright(image, *companions):
     try:
         found = detect(image)
     except Exception as error:
-        # A failed orientation call must not fail the whole document: the page is read as it lies, as before this step.
-        import logging
-
+        # A failed orientation call must not fail the document; read the page as it lies.
         logging.getLogger(__name__).warning(
             "Page orientation unavailable, page kept as is: %s: %s", type(error).__name__, error
         )
@@ -233,13 +232,8 @@ def restore_vietocr_quotes(text):
     return "".join(chars)
 
 
-def read_lines(image, split=None, models=None):
-    """Every detected text line with where it is, what it says and VietOCR's probability for it.
-    split may cut detected boxes first, e.g. where a line runs over a table's column boundary."""
-    detector, reader = models or _load_vietocr()
-    boxes = [list(line.bbox) for line in detector([image])[0].bboxes]
-    if split:
-        boxes = split(boxes)
+def _read_crops(reader, image, boxes, with_prob):
+    """Read each box (4 px margin) in batches; probabilities are empty unless with_prob."""
     width, height = image.size
     crops = [
         image.crop(
@@ -254,9 +248,23 @@ def read_lines(image, split=None, models=None):
     ]
     read, probability = [], []
     for offset in range(0, len(crops), LINE_BATCH):
-        texts, probs = reader.predict_batch(crops[offset : offset + LINE_BATCH], return_prob=True)
-        read.extend(restore_vietocr_quotes(t) for t in texts)
-        probability.extend(float(p) for p in probs)
+        if with_prob:
+            texts, probs = reader.predict_batch(crops[offset : offset + LINE_BATCH], return_prob=True)
+            read.extend(restore_vietocr_quotes(t) for t in texts)
+            probability.extend(float(p) for p in probs)
+        else:
+            read.extend(restore_vietocr_quotes(t) for t in reader.predict_batch(crops[offset : offset + LINE_BATCH]))
+    return read, probability
+
+
+def read_lines(image, split=None, models=None):
+    """Every detected text line with where it is, what it says and VietOCR's probability for it.
+    split may cut detected boxes first, e.g. where a line runs over a table's column boundary."""
+    detector, reader = models or _load_vietocr()
+    boxes = [list(line.bbox) for line in detector([image])[0].bboxes]
+    if split:
+        boxes = split(boxes)
+    read, probability = _read_crops(reader, image, boxes, True)
     return [
         dict(bbox=box, text=text.strip(), probability=p)
         for box, text, p in zip(boxes, read, probability)
@@ -291,30 +299,9 @@ def read_blocks(image, blocks, models=None, confidence=False, split_lines=False)
     lines = [line.bbox for line in detector([image])[0].bboxes]
     if split_lines:
         lines = split_at_cell_edges(lines, blocks)
-    width, height = image.size
-    grouped = lines_in_blocks(lines, blocks, width)
-    crops = [
-        image.crop(
-            (
-                max(0, int(x0) - 4),
-                max(0, int(y0) - 4),
-                min(width, int(x1) + 4),
-                min(height, int(y1) + 4),
-            )
-        )
-        for block_lines in grouped
-        for x0, y0, x1, y1 in block_lines
-    ]
-    read, probability = [], []
-    for offset in range(0, len(crops), LINE_BATCH):
-        if confidence:
-            texts, probs = reader.predict_batch(
-                crops[offset : offset + LINE_BATCH], return_prob=True
-            )
-            read.extend(restore_vietocr_quotes(t) for t in texts)
-            probability.extend(float(p) for p in probs)
-        else:
-            read.extend(restore_vietocr_quotes(t) for t in reader.predict_batch(crops[offset : offset + LINE_BATCH]))
+    grouped = lines_in_blocks(lines, blocks, image.size[0])
+    boxes = [line for block_lines in grouped for line in block_lines]
+    read, probability = _read_crops(reader, image, boxes, confidence)
     texts, cursor = [], 0
     for block_lines in grouped:
         parts = read[cursor : cursor + len(block_lines)]

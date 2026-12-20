@@ -9,6 +9,8 @@ import hashlib
 import re
 
 VISUAL = {"figure", "picture", "image", "diagram", "chart"}
+FURNITURE = {"page_header", "page_footer", "footnote"}
+HEADING_KINDS = {"section", "article", "chapter", "clause", "point", "appendix", "part"}
 
 
 def normalize_layout(label):
@@ -110,6 +112,31 @@ def order_source_regions(records):
         for row in rows:
             visit(row)
     return ordered
+
+
+def _pack_leaves(leaves, child_chars):
+    """Join the lines of one source block into leaves of at most child_chars."""
+    packed = []
+    for leaf in leaves:
+        previous = packed[-1] if packed else None
+        same_line = (
+            previous
+            and previous.get("source_line_end", previous["source_line"]) == leaf["source_line"]
+        )
+        separator = "" if same_line else "\n"
+        if (
+            previous
+            and previous["node_id"] == leaf["node_id"]
+            and previous["source_chunk_id"] == leaf["source_chunk_id"]
+            and previous["layout_type"] not in VISUAL
+            and len(previous["text"]) + len(separator) + len(leaf["text"]) <= child_chars
+        ):
+            previous["text"] += separator + leaf["text"]
+            previous["source_line_end"] = leaf["source_line"]
+            previous["content_hash"] = hashlib.sha256(previous["text"].encode()).hexdigest()
+        else:
+            packed.append(leaf)
+    return packed
 
 
 def build_document_structure(records, title="Document", child_chars=900):
@@ -246,26 +273,7 @@ def build_document_structure(records, title="Document", child_chars=900):
                     related_chunk_ids=[],
                 )
                 leaves.append(leaf)
-    packed = []
-    for leaf in leaves:
-        previous = packed[-1] if packed else None
-        same_line = (
-            previous
-            and previous.get("source_line_end", previous["source_line"]) == leaf["source_line"]
-        )
-        separator = "" if same_line else "\n"
-        if (
-            previous
-            and previous["node_id"] == leaf["node_id"]
-            and previous["source_chunk_id"] == leaf["source_chunk_id"]
-            and previous["layout_type"] not in VISUAL
-            and len(previous["text"]) + len(separator) + len(leaf["text"]) <= child_chars
-        ):
-            previous["text"] += separator + leaf["text"]
-            previous["source_line_end"] = leaf["source_line"]
-            previous["content_hash"] = hashlib.sha256(previous["text"].encode()).hexdigest()
-        else:
-            packed.append(leaf)
+    packed = _pack_leaves(leaves, child_chars)
     tree = dict(
         schema="document-structure-v2",
         nodes=nodes,
@@ -277,9 +285,6 @@ def build_document_structure(records, title="Document", child_chars=900):
     return attach_reading_streams(tree)
 
 
-HEADING_KINDS = {"section", "article", "chapter", "clause", "point", "appendix", "part"}
-
-
 def reading_order(tree):
     """Leaves in the document's reading sequence; the heading tree is built walking it, so an article running
     over a page break stays one article and a page number read at the foot of a page interrupts nothing."""
@@ -287,22 +292,8 @@ def reading_order(tree):
     return sorted(tree["leaves"], key=lambda leaf: rank.get(leaf["chunk_id"], len(rank)))
 
 
-FURNITURE = {"page_header", "page_footer", "footnote"}
-
-
-def apply_heading_hierarchy(tree, headings, rank):
-    """Rebuild the heading nodes of a tree from headings found by models; leaves and region nodes stay.
-
-    headings: {leaf id: (kind, title)} with kind in rank, or ('continuation', leaf id of its heading) for the second
-    block of a heading split over two. A heading closes every open heading of its rank or a lower one, so articles
-    sit inside their section, sections inside their chapter. A title the layout model labelled but no model ranked
-    keeps a node at section rank, so a document without found headings loses none of its titles.
-    Region nodes (tables, figures) move under the heading open where they start; page furniture stays at the root.
-    """
-    nodes = {n["id"]: n for n in tree["nodes"]}
-    root = nodes["root"]
-    kept = [n for n in tree["nodes"] if n["id"] == "root" or n.get("kind") not in HEADING_KINDS]
-    kept_ids = {n["id"] for n in kept}
+def _seed_headings(tree, headings):
+    """(headings, weak): weak roles set aside, layout titles no model ranked added at section rank."""
     headings = dict(headings)
     # Heading roles below their threshold: taken only as a sibling of an open section with the same numbering word.
     weak = {chunk: found[1] for chunk, found in headings.items() if found[0] == "weak"}
@@ -320,14 +311,109 @@ def apply_heading_hierarchy(tree, headings, rank):
                 "layout_title_unranked",
             )
     continue_outline_numbers(tree, headings)
-    created, stack, placed, ordinal = (
-        [],
-        [(0, root)],
-        set(),
-        max([n.get("ordinal", 0) for n in tree["nodes"]] + [0]) + 1,
+    return headings, weak
+
+
+def _leads_to_heading(headings, following, by_chunk, chunk, steps=4):
+    """A heading line and its name lead straight to the next article or heading through at most a few short
+    unnumbered lines; a provision the model took for a heading is followed by more provisions."""
+    current = following.get(chunk)
+    for _ in range(steps):
+        if current is None:
+            return False
+        if current in headings and headings[current][0] != "continuation":
+            return True
+        text = by_chunk[current].get("text", "").strip()
+        if (
+            not text
+            or len(text) > 200
+            or LIST_MARK.match(text)
+            or normalize_layout(by_chunk[current].get("layout_type")) in {"table", "figure"}
+        ):
+            return False
+        current = following.get(current)
+    return False
+
+
+def _open_heading(headings, heading_nodes, chunk):
+    """The part, chapter or section node a line right after it would name, through name lines already joined."""
+    found = headings.get(chunk)
+    if found and found[0] == "continuation":
+        chunk = found[1]
+    node = heading_nodes.get(chunk)
+    return (
+        node
+        if node is not None and node["kind"] != "article" and len(headings.get(chunk, ())) == 2
+        else None
     )
-    heading_nodes = {}
-    previous = None
+
+
+def _append_title(tree, node, extra):
+    node["title"] = node["title"] + " " + extra
+    for other in tree["leaves"]:
+        if other.get("node_id") == node["id"]:
+            other["heading_path"] = other["heading_path"][:-1] + [node["title"]]
+
+
+def _place_leaf(leaf, stack, node_id):
+    leaf.update(
+        node_id=node_id,
+        ancestor_ids=[n["id"] for _, n in stack],
+        heading_path=[n["title"] for _, n in stack],
+    )
+
+
+def _heading_node(found, level, depth, parent_id, ordinal):
+    kind, title = found[0], found[1]
+    return dict(
+        id=f"h{ordinal}",
+        parent_id=parent_id,
+        kind=kind,
+        title=title,
+        ordinal=ordinal,
+        level=depth,
+        heading_rank=level,
+        hierarchy_level_status=found[2] if len(found) > 2 else "model_supplied",
+        structure_source="layout_title"
+        if len(found) > 2
+        else ("contract_clause_title" if kind == "article" else "gliner2_heading_role"),
+        outline_marker=outline_marker(title) if kind == "section" else "",
+    )
+
+
+def _reparent_region(leaf, owner, nodes, kept_ids, placed, open_id):
+    """A region node (table, figure) keeps its own region parent; its outermost region goes under the open heading."""
+    top = owner
+    while top.get("parent_id") in kept_ids and top["parent_id"] != "root":
+        top = nodes[top["parent_id"]]
+    if top["id"] not in placed:
+        top["parent_id"] = "root" if top.get("kind") in FURNITURE else open_id
+        placed.add(top["id"])
+    path = []
+    node = owner
+    while node is not None:
+        path.append(node)
+        node = nodes.get(node.get("parent_id"))
+    path.reverse()
+    leaf.update(
+        ancestor_ids=[n["id"] for n in path], heading_path=[n["title"] for n in path]
+    )
+
+
+def apply_heading_hierarchy(tree, headings, rank):
+    """Rebuild the heading nodes of a tree from headings found by models; leaves and region nodes stay.
+
+    headings: {leaf id: (kind, title)} with kind in rank, or ('continuation', leaf id of its heading) for the second
+    block of a heading split over two. A heading closes every open heading of its rank or a lower one, so articles
+    sit inside their section, sections inside their chapter. A title the layout model labelled but no model ranked
+    keeps a node at section rank, so a document without found headings loses none of its titles.
+    Region nodes (tables, figures) move under the heading open where they start; page furniture stays at the root.
+    """
+    nodes = {n["id"]: n for n in tree["nodes"]}
+    root = nodes["root"]
+    kept = [n for n in tree["nodes"] if n["id"] == "root" or n.get("kind") not in HEADING_KINDS]
+    kept_ids = {n["id"] for n in kept}
+    headings, weak = _seed_headings(tree, headings)
     sequence = reading_order(tree)
     content = [
         leaf["chunk_id"]
@@ -336,55 +422,26 @@ def apply_heading_hierarchy(tree, headings, rank):
         or len(headings.get(leaf["chunk_id"], ())) == 2
     ]
     following = dict(zip(content, content[1:]))
-    last_item, article_text = None, False
     by_chunk = {leaf["chunk_id"]: leaf for leaf in sequence}
-
-    def leads_to_heading(chunk, steps=4):
-        """A heading line and its name lead straight to the next article or heading through at most a few short
-        unnumbered lines; a provision the model took for a heading is followed by more provisions."""
-        current = following.get(chunk)
-        for _ in range(steps):
-            if current is None:
-                return False
-            if current in headings and headings[current][0] != "continuation":
-                return True
-            text = by_chunk[current].get("text", "").strip()
-            if (
-                not text
-                or len(text) > 200
-                or LIST_MARK.match(text)
-                or normalize_layout(by_chunk[current].get("layout_type")) in {"table", "figure"}
-            ):
-                return False
-            current = following.get(current)
-        return False
-
-    def open_heading(chunk):
-        """The part, chapter or section node a line right after it would name, through name lines already joined."""
-        found = headings.get(chunk)
-        if found and found[0] == "continuation":
-            chunk = found[1]
-        node = heading_nodes.get(chunk)
-        return (
-            node
-            if node is not None and node["kind"] != "article" and len(headings.get(chunk, ())) == 2
-            else None
-        )
-
+    created, placed, heading_nodes = [], set(), {}
+    ordinal = max([n.get("ordinal", 0) for n in tree["nodes"]] + [0]) + 1
+    stack = [(0, root)]
+    previous, last_item, article_text = None, None, False
     for leaf in sequence:
-        found = headings.get(leaf["chunk_id"])
-        if leaf["chunk_id"] in weak and (found is None or len(found) > 2):
-            marker = outline_marker(weak[leaf["chunk_id"]])
+        chunk = leaf["chunk_id"]
+        found = headings.get(chunk)
+        # A weak role counts when an open section carries the same numbering word.
+        if chunk in weak and (found is None or len(found) > 2):
+            marker = outline_marker(weak[chunk])
             if marker and any(
                 node.get("kind") == "section" and node.get("outline_marker") == marker
                 for _, node in stack
             ):
-                headings[leaf["chunk_id"]] = found = ("section", weak[leaf["chunk_id"]])
+                headings[chunk] = found = ("section", weak[chunk])
         item = ITEM_NUMBER.match(leaf.get("text", ""))
         in_article = stack[-1][1].get("kind") == "article"
-        # Structure rule: inside an article, a layout title numbered right after the article's previous numbered
-        # paragraph ("1. Trừ trường hợp …" then "2.Khi thực hiện …") continues that list, it does not head the articles
-        # after it.
+        # Inside an article, a layout title numbered right after the article's previous numbered paragraph
+        # ("1. Trừ trường hợp …" then "2.Khi thực hiện …") continues that list, it does not head the articles after it.
         if (
             found
             and len(found) > 2
@@ -394,22 +451,19 @@ def apply_heading_hierarchy(tree, headings, rank):
             and int(item.group(1)) == last_item + 1
         ):
             found = None
-        # Structure rule: a part, chapter or section found right after an article's title, before that article has any
-        # text, is the article's text ("Điều 85. Đại diện của pháp nhân" / "Đại diện của pháp nhân có thể là …").
-        # Inside an article that already has text, a part, chapter or section must lead to the next article or heading;
-        # one followed by more provisions ("2. … trong các trường hợp sau:" / "a) …") is a provision of the article.
+        # A part, chapter or section right after an article's title, before the article has any text, is its text;
+        # in an article with text it must lead to the next article or heading, else it is a provision of the article.
         if (
             found
             and len(found) == 2
             and found[0] in ("part", "chapter", "section")
             and in_article
-            and (not article_text or not leads_to_heading(leaf["chunk_id"]))
+            and (not article_text or not _leads_to_heading(headings, following, by_chunk, chunk))
         ):
             found = None
-        # Structure rule: short lines right after a part, chapter or section heading that lead to the next article or
-        # heading are that heading's name ("Mục 6" / "GHI VÀO SỔ …" / "THEO BẢN ÁN …" / "Điều 30. …"), whatever the
-        # layout called them.
-        node = open_heading(previous) if previous is not None else None
+        # Short lines after a heading that lead to the next article or heading are its name ("Mục 6" / "GHI VÀO SỔ …"
+        # / "Điều 30. …"), whatever the layout called them.
+        node = _open_heading(headings, heading_nodes, previous) if previous is not None else None
         # A name line the model ranked on its own (no number of its own) is still that heading's name.
         unnumbered = (
             found
@@ -424,19 +478,16 @@ def apply_heading_hierarchy(tree, headings, rank):
             and not LIST_MARK.match(leaf.get("text", ""))
             and 0 < len(leaf.get("text", "").strip()) <= 200
             and normalize_layout(leaf.get("layout_type")) not in {"table", "figure"}
-            and (following.get(leaf["chunk_id"]) in headings or leads_to_heading(leaf["chunk_id"]))
-            and headings.get(following.get(leaf["chunk_id"]), ("",))[0] != "continuation"
+            and (following.get(chunk) in headings or _leads_to_heading(headings, following, by_chunk, chunk))
+            and headings.get(following.get(chunk), ("",))[0] != "continuation"
         ):
             head = (
                 headings[previous][1]
                 if headings.get(previous, ("",))[0] == "continuation"
                 else previous
             )
-            node["title"] = node["title"] + " " + " ".join(leaf["text"].split())
-            headings[leaf["chunk_id"]] = found = ("continuation", head)
-            for other in tree["leaves"]:
-                if other.get("node_id") == node["id"]:
-                    other["heading_path"] = other["heading_path"][:-1] + [node["title"]]
+            headings[chunk] = found = ("continuation", head)
+            _append_title(tree, node, " ".join(leaf["text"].split()))
         # A title the layout model labelled right after a heading a model ranked is that heading's name:
         # "Mục 2" / "ĐĂNG KÝ KẾT HÔN" is one section, not two sections side by side.
         if (
@@ -447,21 +498,17 @@ def apply_heading_hierarchy(tree, headings, rank):
             and headings.get(previous, ("",))[0] != "continuation"
             and len(headings.get(previous, ())) == 2
         ):
-            node = heading_nodes[previous]
-            node["title"] = node["title"] + " " + found[1]
-            headings[leaf["chunk_id"]] = found = ("continuation", previous)
-            for other in tree["leaves"]:
-                if other.get("node_id") == node["id"]:
-                    other["heading_path"] = other["heading_path"][:-1] + [node["title"]]
+            title = found[1]
+            headings[chunk] = found = ("continuation", previous)
+            _append_title(tree, heading_nodes[previous], title)
         # A title no model ranked inside an open article, with more of that article after it, is a line of the
-        # article ("4. Nội dung đăng ký khai tử gồm:" before its points), not a heading over the articles that follow.
-        # One right before the next heading or article may be a section name and keeps its node.
+        # article, not a heading over the articles that follow; one right before the next heading may be a section name.
         if (
             found
             and len(found) > 2
             and stack[-1][1].get("kind") == "article"
-            and following.get(leaf["chunk_id"]) is not None
-            and following[leaf["chunk_id"]] not in headings
+            and following.get(chunk) is not None
+            and following[chunk] not in headings
         ):
             found = None
         if not found and in_article and normalize_layout(leaf.get("layout_type")) not in FURNITURE:
@@ -473,75 +520,36 @@ def apply_heading_hierarchy(tree, headings, rank):
         ):
             # A page number between a heading and its name does not separate them; a heading the layout called a
             # footer ("MỤC 2" at the foot of a page) still takes the name that opens the next page.
-            previous = leaf["chunk_id"]
+            previous = chunk
         if found and found[0] == "continuation":
             node = heading_nodes.get(found[1])
             if node is not None:
-                leaf.update(
-                    node_id=node["id"],
-                    ancestor_ids=[n["id"] for _, n in stack],
-                    heading_path=[n["title"] for _, n in stack],
-                )
+                _place_leaf(leaf, stack, node["id"])
                 continue
             found = None
         if found:
-            kind, title = found[0], found[1]
+            # A new heading closes the open headings of its rank or a lower one and opens its own node.
+            kind = found[0]
             level = rank.get(kind, rank["section"])
             if kind == "section" and len(found) == 2:
-                level = section_level(title, stack, level)
+                level = section_level(found[1], stack, level)
             if kind == "article":
                 last_item, article_text = None, False
             while len(stack) > 1 and stack[-1][0] >= level:
                 stack.pop()
-            node = dict(
-                id=f"h{ordinal}",
-                parent_id=stack[-1][1]["id"],
-                kind=kind,
-                title=title,
-                ordinal=ordinal,
-                level=len(stack),
-                heading_rank=level,
-                hierarchy_level_status=found[2] if len(found) > 2 else "model_supplied",
-                structure_source="layout_title"
-                if len(found) > 2
-                else ("contract_clause_title" if kind == "article" else "gliner2_heading_role"),
-            )
+            node = _heading_node(found, level, len(stack), stack[-1][1]["id"], ordinal)
             ordinal += 1
             created.append(node)
             nodes[node["id"]] = node
-            heading_nodes[leaf["chunk_id"]] = node
+            heading_nodes[chunk] = node
             stack.append((level, node))
-            node["outline_marker"] = outline_marker(title) if kind == "section" else ""
-            leaf.update(
-                node_id=node["id"],
-                ancestor_ids=[n["id"] for _, n in stack],
-                heading_path=[n["title"] for _, n in stack],
-            )
+            _place_leaf(leaf, stack, node["id"])
             continue
         owner = nodes.get(leaf.get("node_id"))
         if owner is not None and owner["id"] in kept_ids and owner["id"] != "root":
-            # A region node (table, figure) keeps its own region parent; its outermost region goes under the open heading.
-            top = owner
-            while top.get("parent_id") in kept_ids and top["parent_id"] != "root":
-                top = nodes[top["parent_id"]]
-            if top["id"] not in placed:
-                top["parent_id"] = "root" if top.get("kind") in FURNITURE else stack[-1][1]["id"]
-                placed.add(top["id"])
-            path = []
-            node = owner
-            while node is not None:
-                path.append(node)
-                node = nodes.get(node.get("parent_id"))
-            path.reverse()
-            leaf.update(
-                ancestor_ids=[n["id"] for n in path], heading_path=[n["title"] for n in path]
-            )
+            _reparent_region(leaf, owner, nodes, kept_ids, placed, stack[-1][1]["id"])
             continue
-        leaf.update(
-            node_id=stack[-1][1]["id"],
-            ancestor_ids=[n["id"] for _, n in stack],
-            heading_path=[n["title"] for _, n in stack],
-        )
+        _place_leaf(leaf, stack, stack[-1][1]["id"])
     for node in kept:
         if node["id"] != "root":
             depth, current = 0, node
@@ -661,8 +669,8 @@ def detach_heading_lines(tree, lines):
         clause.update(source_ids=ids, content=content)
 
 
-def attach_reading_streams(tree):
-    """Project source scopes into separate streams; never infer semantic continuation."""
+def _streams(tree):
+    """(streams, regions, sources): one stream per page scope and channel, with its items in source order."""
     streams = {}
     regions = {}
     sources = {}
@@ -709,6 +717,11 @@ def attach_reading_streams(tree):
         if meta.get("surya_region_id"):
             regions[(page, frame, str(meta["surya_region_id"]))] = (identity, source)
         leaf.update(reading_stream_id=identity, reading_stream_kind=stream["kind"])
+    return streams, regions, sources
+
+
+def _link_region_streams(streams, regions, sources):
+    """Order each stream's items, hang region streams under their parent item, and mark broken ones unresolved."""
     for stream in streams.values():
         items = stream["items"]
         native = any(
@@ -741,6 +754,10 @@ def attach_reading_streams(tree):
                 break
             seen.add(current["id"])
             current = streams.get(current["parent_stream_id"])
+
+
+def _reading_sequence(tree, streams):
+    """Leaf ids in document reading order, walking parent streams before the streams they own."""
     leaves = {l["chunk_id"]: l for l in tree.get("leaves", [])}
     visited = set()
     sequence = []
@@ -767,6 +784,14 @@ def attach_reading_streams(tree):
         visit(stream)
     for stream in streams.values():
         visit(stream)
+    return sequence
+
+
+def attach_reading_streams(tree):
+    """Project source scopes into separate streams; never infer semantic continuation."""
+    streams, regions, sources = _streams(tree)
+    _link_region_streams(streams, regions, sources)
+    sequence = _reading_sequence(tree, streams)
     tree.update(
         reading_structure_schema="source-reading-streams-v1",
         reading_streams=list(streams.values()),
@@ -819,7 +844,6 @@ def source_fingerprint(records):
 def structure_for_version(version, records, title):
     """Use the stored analysis in retrieval; never invoke a model on search."""
     from ai.ai_extract.repositories import layout_repository
-    from .document_structure_service import build_document_structure
 
     run = layout_repository.latest_run(version, completed=True)
     stored = run.structure if run else None
@@ -868,22 +892,18 @@ def analyze_document_structure(records, title):
     return tree
 
 
-class HierarchicalChunker:
-    @classmethod
-    def process_hierarchical_chunks(cls, raw_chunks, doc_title="Document"):
-        from .document_structure_service import normalize_layout
-
-        chunks = [dict(record) for record in raw_chunks]
-        for index, chunk in enumerate(chunks, 1):
-            chunk["chunk_id"] = index
-            chunk["original_layout_type"] = chunk.get("layout_type", "")
-            chunk["layout_type"] = normalize_layout(chunk.get("layout_type"))
-            # Keep page/region boundaries and original text. Hierarchy and leaf
-            # budgets are handled once by the shared structure builder.
-            if chunk["layout_type"] == "title" and not chunk.get("heading_level"):
-                chunk["heading_source"] = "surya_layout"
-                chunk["hierarchy_level_status"] = "unspecified_by_layout"
-        return chunks
+def process_hierarchical_chunks(raw_chunks, doc_title="Document"):
+    chunks = [dict(record) for record in raw_chunks]
+    for index, chunk in enumerate(chunks, 1):
+        chunk["chunk_id"] = index
+        chunk["original_layout_type"] = chunk.get("layout_type", "")
+        chunk["layout_type"] = normalize_layout(chunk.get("layout_type"))
+        # Keep page/region boundaries and original text. Hierarchy and leaf
+        # budgets are handled once by the shared structure builder.
+        if chunk["layout_type"] == "title" and not chunk.get("heading_level"):
+            chunk["heading_source"] = "surya_layout"
+            chunk["hierarchy_level_status"] = "unspecified_by_layout"
+    return chunks
 
 
 def table_context(leaf):
@@ -922,8 +942,6 @@ def table_context(leaf):
 
 
 def context_text(leaf):
-    import json
-
     context = table_context(leaf)
     if not context:
         return ""
@@ -988,7 +1006,6 @@ RANK = {"part": 1, "chapter": 2, "section": 3, "article": 4}
 # The three Civil Code sub-sections and one section the role labels missed scored .53 to .85 as chapters.
 WEAK_HEADING = 0.4
 MAX_CHARS = 220
-HEADING_FURNITURE = {"page_header", "page_footer", "footnote"}
 
 
 def candidate(leaf):
@@ -1122,7 +1139,7 @@ def find_headings(tree, requester=None):
     order = [
         leaf["chunk_id"]
         for leaf in leaves
-        if leaf.get("layout_type") not in HEADING_FURNITURE or leaf["chunk_id"] in found
+        if leaf.get("layout_type") not in FURNITURE or leaf["chunk_id"] in found
     ]
     position = {chunk: i for i, chunk in enumerate(order)}
     pairs = []

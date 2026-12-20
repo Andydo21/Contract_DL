@@ -53,6 +53,19 @@ class EntityReviewTests(TestCase):
         by = {e["key"]: e for e in t["knowledge_graph"]["entities"]}
         self.assertEqual((by["k2"]["refers_to_key"], by["k5"]["refers_to_key"]), ("c1", "c1"))
 
+    @patch.object(llm, "is_connected", return_value=True)
+    def test_one_name_with_two_labels_gets_one_verdict_per_label(self, _):
+        leaves = [dict(chunk_id="a", text="Hà Nội. Hà Nội.")]
+        entities = [
+            dict(key="k1", name="Hà Nội", label="địa danh", source_id="a", start=0, end=6),
+            dict(key="k2", name="Hà Nội", label="tổ chức", source_id="a", start=8, end=14),
+        ]
+        t = dict(leaves=leaves, knowledge_graph=dict(entities=entities))
+        answer = dict(items=[dict(id=0, keep=True, role="nơi ký", refers_to=""), dict(id=1, keep=False, role="", refers_to="")])
+        with patch.object(llm, "chat_json", return_value=answer):
+            review.review_entities(t)
+        self.assertEqual([e["key"] for e in t["knowledge_graph"]["entities"]], ["k1"])
+
     @patch.dict("os.environ", GEMINI_API_KEYS="k1")
     @patch.object(llm, "is_connected", return_value=False)
     def test_gemini_answers_when_qwen_is_down(self, _):

@@ -24,7 +24,7 @@ Trong `.env` gốc, `RAG_INFERENCE_URL` là URL gốc của gateway, không có 
 - `POST /colpali/embed_query`, `POST /colpali/embed_page`: ColPali của notebook hiện có.
 - `/v1/chat/completions`: Qwen hiện có.
 
-`GET /rag/health` báo dependency và model đã nạp; chỉ endpoint inference thành công mới xác nhận model thực sự chạy. Web không cần cài Torch/Surya nếu dùng gateway. Nếu chạy inference cục bộ, dùng môi trường riêng với `ai_extract/requirements-vision.txt`, rồi bật `RAG_LOCAL_MODELS=True`. Surya 0.22 cần backend vLLM hoặc llama-server; notebook chuẩn bị server Surya riêng trước gateway.
+`GET /rag/health` báo dependency và model đã nạp; chỉ endpoint inference thành công mới xác nhận model thực sự chạy. Web không cần cài Torch/Surya vì mọi model chạy qua gateway. Surya 0.22 cần backend vLLM hoặc llama-server; notebook chuẩn bị server Surya riêng trước gateway.
 
 ## Kịch bản trình diễn
 

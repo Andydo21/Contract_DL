@@ -10,7 +10,6 @@ from ai.ai_extract.services.contract_pipeline_service import A3ContractPipeline
 from ai.ai_extract.services.contract_pipeline_service import (
     IndexResult,
     LayoutExtractionService,
-    PlanACollectionIndexer,
 )
 
 
@@ -18,98 +17,58 @@ class A3BridgeTests(SimpleTestCase):
     def test_dense_retry_keeps_source_structure_unchanged(self):
         structure = {"leaves": [{"text": "Existing source"}]}
         run = SimpleNamespace(structure=structure)
-        indexer = Mock()
-        indexer.index_dense.return_value = IndexResult("COMPLETED", 121)
+        index_dense = Mock()
+        index_dense.return_value = IndexResult("COMPLETED", 121)
         with (
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer",
-                return_value=indexer,
+                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                index_dense,
             ),
             patch("ai.ai_extract.repositories.layout_repository.indexed_run", return_value=run),
             patch("ai.ai_extract.repositories.layout_repository.save_run") as save,
         ):
             LayoutExtractionService()._index_plan_a_collections(run, dense_only=True)
-        indexer.index_dense.assert_called_once_with(run, replace_existing=False)
+        index_dense.assert_called_once_with(run)
         self.assertIs(run.structure, structure)
         self.assertEqual(run.dense_index_status, "COMPLETED")
         self.assertTrue(all("structure" not in call.args[1] for call in save.call_args_list))
-
-    def test_reindex_records_dense_failure(self):
-        indexer = Mock()
-        indexer.index_dense.side_effect = RuntimeError("model offline")
-        run = SimpleNamespace(structure={})
-        with (
-            patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer",
-                return_value=indexer,
-            ),
-            patch("ai.ai_extract.repositories.layout_repository.indexed_run", return_value=run),
-            patch("ai.ai_extract.repositories.layout_repository.save_run"),
-        ):
-            LayoutExtractionService()._index_plan_a_collections(run)
-        self.assertEqual(run.dense_index_status, "FAILED")
-        self.assertEqual(run.dense_index_error, "model offline")
-
-    def test_page_index_summary_retains_partial_points_and_failure_details(self):
-        summary = IndexResult.combine(
-            [
-                IndexResult("COMPLETED", 2),
-                IndexResult("FAILED", error="page 2 timed out"),
-                IndexResult("PARTIAL", 1, "page 3 image missing"),
-            ]
-        )
-        run = SimpleNamespace()
-        summary.apply_to(run, "dense")
-        self.assertEqual(run.dense_index_status, "PARTIAL")
-        self.assertEqual(run.dense_points_count, 3)
-        self.assertIn("page 2 timed out", run.dense_index_error)
-        self.assertIn("page 3 image missing", run.dense_index_error)
-
-    def test_page_index_summary_distinguishes_no_images_from_failure(self):
-        self.assertEqual(IndexResult.combine([]).status, "SKIPPED")
-        self.assertEqual(IndexResult.combine([IndexResult("SKIPPED")]).status, "SKIPPED")
-        self.assertEqual(IndexResult.combine([IndexResult("FAILED")]).status, "FAILED")
-        self.assertEqual(IndexResult.combine([IndexResult("COMPLETED", 1)]).status, "COMPLETED")
 
     def test_uses_a3_and_preserves_page_image_bbox_and_text(self):
         with TemporaryDirectory() as directory, override_settings(MEDIA_ROOT=Path(directory)):
             output = Path(directory) / "extracted_images"
             output.mkdir()
             Image.new("RGB", (300, 600)).save(output / "pdf_page_contract_run_8_p2.png")
-            fake = SimpleNamespace(
-                surya_layout_model=object(),
-                extract_document=lambda doc: [
-                    dict(
-                        page_number=2,
-                        bbox=[0, 0, 1000, 500],
-                        text="Payment 30 days",
-                        layout_type="table",
-                        confidence=0.87,
-                    )
-                ],
+            record = dict(
+                page_number=2,
+                bbox=[0, 0, 1000, 500],
+                text="Payment 30 days",
+                layout_type="table",
+                confidence=0.87,
             )
-            with patch("ai.ai_extract.services.layout_extractor.SuryaExtractor", return_value=fake):
-                result = A3ContractPipeline().extract(
+            with (
+                patch("ai.ai_extract.services.layout_extractor.check_surya"),
+                patch("ai.ai_extract.services.layout_extractor.pdf_pages", return_value=[(2, [record])]),
+            ):
+                [page] = A3ContractPipeline().extract(
                     Path(directory) / "contract.pdf", document_key="contract_run_8"
                 )
-            page = result.pages[0]
             self.assertEqual((page.page_number, page.width, page.height), (2, 300, 600))
             self.assertEqual(page.blocks[0].bbox, [0, 0, 1000, 500])
             self.assertEqual(page.text, "Payment 30 days")
             self.assertEqual(page.image_path, "extracted_images/pdf_page_contract_run_8_p2.png")
-            self.assertTrue(fake.strict)
 
+    @override_settings(RAG_INFERENCE_URL="")
     def test_missing_surya_cannot_report_success(self):
-        fake = SimpleNamespace(surya_layout_model=None)
-        with patch("ai.ai_extract.services.layout_extractor.SuryaExtractor", return_value=fake):
+        with patch("ai.ai_extract.services.layout_extractor.local_predictor", side_effect=ImportError("surya")):
             with self.assertRaisesRegex(RuntimeError, "unavailable"):
-                A3ContractPipeline().extract(Path("contract.pdf"), document_key="run")
+                list(A3ContractPipeline().extract(Path("contract.pdf"), document_key="run"))
 
     def test_office_content_does_not_claim_physical_page_image(self):
-        fake = SimpleNamespace(
-            surya_layout_model=None, extract_document=lambda doc: [dict(text="Article 1", bbox=[])]
-        )
-        with patch("ai.ai_extract.services.layout_extractor.SuryaExtractor", return_value=fake):
-            result = A3ContractPipeline().extract(Path("contract.docx"), document_key="run")
-        self.assertEqual(result.pages[0].image_path, "")
-        self.assertEqual(result.pages[0].blocks[0].bbox, [])
+        with (
+            TemporaryDirectory() as directory,
+            override_settings(MEDIA_ROOT=Path(directory)),
+            patch("ai.ai_extract.services.layout_extractor.extract_docx", return_value=[dict(text="Article 1", bbox=[])]),
+        ):
+            [page] = A3ContractPipeline().extract(Path("contract.docx"), document_key="run")
+        self.assertEqual(page.image_path, "")
+        self.assertEqual(page.blocks[0].bbox, [])

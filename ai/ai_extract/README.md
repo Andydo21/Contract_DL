@@ -1,59 +1,85 @@
-# A3 extraction and contract AI
+# ai_extract: trích xuất hợp đồng và hỏi đáp có trích dẫn
 
-PDF pages are rendered to PNG before Surya layout/OCR. PDF text layers are never read.
-Surya reads text once inside page-level image regions; nested pictures are not scanned further.
-Each source region remains one chunk with its text, page and bbox.
-Unreadably small text inside images (below 6 preview pixels on a 1755px-high page,
-scaled with preview resolution) is ignored before OCR, not reported as a failure.
-`SURYA_VISUAL_MIN_TEXT_HEIGHT=0` disables this filter. Page text is unaffected.
-Visual OCR preserves its first two recognition attempts. Only a crop still looping
-gets one final contrast/framing rescue, with a smaller repetition budget. A failed
-image layout is retried once with source-coordinate remapping; healthy siblings
-are not repeated. Unresolved text remains flagged, rather than counted as complete.
+Module làm hai việc: đọc một file thành dữ liệu có cấu trúc (PostgreSQL, Neo4j, Qdrant), và cung cấp phần tìm kiếm
+cùng lời gọi Qwen để trả lời câu hỏi kèm trích dẫn. Tóm tắt và phân tích rủi ro dùng lại hai phần này.
 
-The active flow is Surya/native Office parsers ? source structure and GLiNER ? Neo4j ? BGE/ColPali indexes.
-GLiNER-RelEx multilingual v1.0 extracts typed spans and allowlisted entity relation proposals independently per source region. Code validates IDs, character spans, same-region endpoints, quotes and scores before Neo4j projection; semantic links remain unreviewed.
-Qwen is used for A2 answers and expert submissions, never A3 relationship creation.
+## Chạy ở đâu
 
-Granite and LayoutLM runtime services, HTTP endpoints and training launcher were removed on 2026-10-14.
-Historical observations remain readable in saved runs; no extraction data or graph snapshots were deleted.
+| Tiến trình | Việc |
+|---|---|
+| `riskdl_web` (Django) | Trang web và API; không tự chạy model |
+| `riskdl_ai` (cùng mã nguồn) | Chạy hàng đợi trích xuất, tìm kiếm, gọi Qwen |
+| Runtime GPU, cổng 8010 (Windows, `views/inference_app.py`) | Surya, VietOCR, GLiNER2, Contractner, BGE-M3, reranker |
+| Qwen (máy chủ vLLM riêng) | Duyệt thực thể, trả lời câu hỏi, rủi ro |
 
-- `surya_inference_service.py`: model prompts, layout/OCR and one image-text pass.
-- `layout_extractor.py`, `office_parser.py`: source normalization and media.
-- `document_structure_service.py`: project source/model labels and supplied hierarchy levels; resolve GLiNER references.
-- `document_graph_service.py`: graph projection, source links and graph context.
-- `graph_visualization_service.py`: persisted graph and source previews.
-- `layout_service.py`: per-page persistence, parallel ColPali and final dense indexing.
+Runtime GPU nạp mã khi khởi động: sửa code OCR hoặc GLiNER xong phải bật lại nó.
 
-ColPali visual indexing is figure-only: after Surya blocks are persisted, crop each
-`figure` from the rendered page into PNG and embed it. Text and table blocks never
-fall back to a full-page visual embedding. The visual branch overlaps page structure
-and entity processing; pages without figures are skipped normally.
+## Luồng trích xuất
 
-Qdrant stores one multivector point per figure, with run, page, block ID, page bbox
-and crop path. After an acknowledged write, Neo4j projects
-`layout_block(kind=figure) -[:HAS_EMBEDDING]-> visual_embedding`, whose properties
-identify the Qdrant collection and point. Vector arrays remain in Qdrant.
-Final graph sync follows visual retries. A2 retrieves the matching crop and source
-block; legacy full-page points are excluded. Re-extract/reindex existing documents
-to create figure vectors; no automatic data migration occurs.
+```
+upload
+  -> bulk_service.extract_after_upload        ghi một job vào hàng đợi
+  -> bulk_service._run_staged_extract         riskdl_ai lấy job ra chạy
+     1. OCR từng trang    LayoutExtractionService.extract_version
+          A3ContractPipeline.extract -> layout_extractor.document_records -> PageExtractionSession.process_page
+     2. cả tài liệu       layout_service.finish_extraction_batch
+          clauses         contract_clause_service      tách điều khoản
+          analysis        layout_service.analyze_document
+                            thực thể -> trùng tên -> Qwen duyệt -> cấp tiêu đề -> dẫn chiếu
+          dense           contract_pipeline_service.index_dense      vector vào Qdrant
+                          layout_service.build_related_passages      đoạn liên quan
+          graph           document_graph_service.sync_graph          đồ thị vào Neo4j
+          cross_links     layout_service.link_related_documents      nối với tài liệu khác
+```
 
-Reading order uses Surya 2's native layout/OCR sequence, not a custom prompt or
-the completion order of parallel OCR calls. `native_reading_order()` preserves
-the model rank, source and scope; each figure's inner text has a separate scope.
-The hierarchy sorts source records by those ranks before assigning headings.
-Neo4j creates `NEXT` only between distinct, unambiguous model ranks in the same
-page/scope. A page sequence does not detour through inner-image text, and image
-text sequences do not cross between figures. Missing/duplicate ranks retain
-source text but suppress that scope's `NEXT`. Rank validity is a structural
-check, not a guarantee of correct visual reading order on every document.
-Older OCR caches are invalidated by the revised policy on the next extraction;
-existing persisted runs/graphs are not rewritten automatically.
+Mỗi bước ở phần 2 chạy cho mọi tài liệu của lô rồi mới sang bước sau, để mỗi model chỉ nạp vào GPU một lần.
+Lỗi OCR một trang không làm dừng các trang khác, nhưng lần chạy đó không xuất đồ thị.
 
-A3 uses Surya for OCR/layout and GLiNER for source-region entities and typed
-relations. Code projects their grounded outputs into Neo4j. BGE and ColPali only
-create retrieval indexes. A3 does not call Qwen or judge pairs of excerpts.
+## Luồng hỏi đáp
 
-A2 retrieves authorized evidence, expands existing graph links, and supplies
-source text plus prioritized graph context to Qwen for cited answers. Similarity
-and repeated wording never create new graph relationships.
+```
+câu hỏi
+  -> legal_ai/knowledge_search_service.search_knowledge
+     tách câu hỏi      plan_retrieval_questions
+     tìm ứng viên      từ khoá (BM25) + vector (HybridBackend.dense_knowledge)
+     xếp lại           HybridBackend.rerank
+     mở rộng           expand_retrieval_context    đoạn cha, dẫn chiếu, quan hệ trong đồ thị
+     trả lời           request_qwen("contract_qa")
+     kiểm tra          render_cited_claims         bỏ ý không có trích dẫn khớp nguồn
+```
+
+`retrieve_hybrid` là bản của luồng này cho một hợp đồng (`legal_ai/contract_search_service.py` gọi nó).
+
+## File nào làm gì (`services/`)
+
+| File | Việc |
+|---|---|
+| `bulk_service.py` | Hàng đợi job: thêm, chạy, huỷ |
+| `contract_pipeline_service.py` | Điều khiển trích xuất một file; chỉ mục Qdrant; tìm kiếm; gọi Qwen và kiểm tra câu trả lời |
+| `qwen_tasks.py` | Prompt và JSON schema của từng việc giao cho Qwen |
+| `layout_extractor.py` | File -> bản ghi theo trang |
+| `surya_inference_service.py` | Surya: bố cục và chữ của một trang |
+| `ocr_service.py` | Xoay trang, nhận ngôn ngữ, VietOCR |
+| `table_lines_service.py` | Dựng lưới ô của bảng |
+| `office_parser.py` | Đọc DOCX, XLSX, PPTX |
+| `document_structure_service.py` | Cây tiêu đề và các đoạn lá |
+| `contract_clause_service.py` | Tách điều khoản |
+| `gliner_entity_service.py` | Tìm thực thể và cụm dẫn chiếu |
+| `gliner_identity_classifier.py` | Gộp hoặc tách các thực thể trùng tên |
+| `entity_review_service.py` | Qwen duyệt thực thể: bỏ từ chung, ghi vai trò |
+| `passage_reference_service.py` | Nối đoạn văn với điều khoản hoặc văn bản được nhắc tới |
+| `document_graph_service.py` | Dựng node và cạnh, đọc lại đồ thị |
+| `layout_service.py` | Thứ tự các bước của một lần chạy, trạng thái, xoá dữ liệu cũ |
+| `summary_service.py` | Tóm tắt hợp đồng |
+| `inference_runtime_service.py` | Nạp và giải phóng model, khoá GPU, ghi tiến độ |
+| `ai_service_client.py` | `riskdl_web` gọi sang `riskdl_ai` |
+
+`repositories/` là nơi duy nhất đọc, ghi PostgreSQL và Neo4j. `views/` chỉ nhận yêu cầu và trả JSON hoặc HTML.
+
+## Quy tắc khi sửa
+
+- Gọi hàm trực tiếp, truyền tham số rõ ràng; không cất dữ liệu tạm lên `self`.
+- Không thêm regex hay danh sách từ khoá vào bước trích xuất; dùng model và tín hiệu bố cục.
+- Không dùng lớp chữ có sẵn trong PDF; mọi trang đều đọc từ ảnh.
+
+Chạy test: `docker exec riskdl_web python manage.py test ai.ai_extract --settings=config.sqlite_test_settings --noinput`

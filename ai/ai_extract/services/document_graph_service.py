@@ -1,55 +1,140 @@
 """Project source-grounded structure and model-proposed knowledge into Neo4j."""
 
-import math
 import hashlib
 import json
 import logging
+import math
 import time
-from django.conf import settings
-from ai.ai_extract import SEMANTIC_RELATIONS, SEMANTIC_EDGE_TYPES
-from ai.ai_extract.repositories import document_graph_repository as repository
+from functools import partial
 
-SOURCE_RELATIONS = {
-    "NEXT",
-    "CONTAINS",
-    "HAS_EVIDENCE",
-    "HAS_ROW",
-    "HAS_CELL",
-    "HAS_VISUAL",
-    "APPEARS_IN",
-    "LEFT_OF",
-    "ABOVE",
-}
+from django.conf import settings
+from django.urls import reverse
+
+from ai.ai_extract import (
+    RETRIEVAL_EDGE_TYPES,
+    SEMANTIC_EDGE_TYPES,
+    SEMANTIC_RELATIONS,
+    VISUAL_SOURCE_EDGE_TYPES,
+)
+from ai.ai_extract.repositories import document_graph_repository, layout_repository
+from . import gliner_entity_service, gliner_identity_classifier
+
+# Tests patch both names; they are one module.
+repository = document_graph_repository
 logger = logging.getLogger(__name__)
 
-
-def infer_related_passages(
-    tree,
-    backend=None,
-    *,
-    candidate_limit=5,
-    link_limit=2,
-    min_logit=0.0,
-    reviewer=None,
-    previous=None,
-):
-    """Build source-to-source retrieval links during ingestion, without an LLM.
-
-    Scores select navigation candidates. They do not establish a reference,
-    semantic entailment, entity identity, or the truth of either passage.
-    """
-    import numpy as np
-    from .contract_pipeline_service import HybridBackend
-    from .gliner_entity_service import source_retrieval_eligible
-    from .gliner_identity_classifier import (
-        request_passage_links,
-        PASSAGE_REVIEW_SCHEMA,
-        passage_link_supported,
-        passage_pair_digest,
-        MODEL_ID,
-        REVISION,
+PREGRAPH_PIPELINE_SCHEMA = "specific-entity-relations-with-related-passages-v5"
+BATCH_SIZE = 128
+READING_STREAM_FIELDS = (
+    "reading_stream_id",
+    "reading_stream_kind",
+    "reading_stream_status",
+    "reading_stream_position",
+    "parent_reading_stream_id",
+    "reading_document_position",
+)
+LEAF_FIELDS = READING_STREAM_FIELDS + (
+    "source_reading_stream_id",
+    "source_reading_stream_position",
+    "source_parent_reading_stream_id",
+    "layout_type",
+)
+CONTEXT_NODE_FIELDS = (
+    "page_number",
+    "image_path",
+    *READING_STREAM_FIELDS,
+    "table_structure_status",
+    "table_structure_reason",
+)
+CONTEXT_EDGE_FIELDS = (
+    "quote",
+    "target_quote",
+    "confidence",
+    "polarity",
+    "modality",
+    "condition_quotes",
+    "scope_quote",
+    "qualification_quote",
+    "relation_review_json",
+    "reading_stream_id",
+    "occurrence_key",
+    "from_char_start",
+    "from_char_end",
+    "to_char_start",
+    "to_char_end",
+    "dense_similarity",
+    "rerank_logit",
+    "retrieval_rank",
+    "relation_semantics",
+    "score_semantics",
+    "mention",
+    "matched_title",
+)
+# Fields whose value 0 is meaningful and must still be delivered.
+CONTEXT_ZERO_FIELDS = {
+    "from_char_start",
+    "from_char_end",
+    "to_char_start",
+    "to_char_end",
+    "dense_similarity",
+    "rerank_logit",
+    "retrieval_rank",
+}
+# Such a neighbour must also be relevant to the question: sharing a party, a name, a page position
+# or a topic does not connect two passages by itself. "cá nhân" names one concept in a law, not one
+# person, and links dozens of articles. Any other link to it admits it directly.
+QUERY_GATED_REASONS = {
+    "retrieval_similarity",
+    "shared_party_mention",
+    "shared_entity_mention",
+    "spatial_candidate",
+}
+RELATIONS = tuple(
+    dict.fromkeys(
+        (
+            "CONTAINS",
+            "HAS_EVIDENCE",
+            "HAS_VISUAL",
+            "APPEARS_IN",
+            "HAS_ROW",
+            "HAS_CELL",
+            "NEXT",
+            "HAS_CLAUSE",
+            "HAS_PARTY",
+            "NAMES_PARTY",
+            "LEFT_OF",
+            "ABOVE",
+            "NEAR",
+            "MENTIONS",
+            "RELATED",
+            "EXPLAINS",
+        )
+        + SEMANTIC_EDGE_TYPES
+        + RETRIEVAL_EDGE_TYPES
+        + VISUAL_SOURCE_EDGE_TYPES
     )
+)
+STRUCTURAL = (
+    RELATIONS[:7] + ("MENTIONS", "RELATED") + SEMANTIC_EDGE_TYPES + VISUAL_SOURCE_EDGE_TYPES
+)
+LAYOUT_KIND_NAMES = {
+    "paragraph": "Văn bản",
+    "title": "Tiêu đề",
+    "table": "Bảng",
+    "figure": "Hình",
+    "figure_caption": "Chú thích hình",
+    "code": "Mã",
+    "formula": "Công thức",
+    "list_item": "Mục danh sách",
+    "page_header": "Đầu trang",
+    "page_footer": "Chân trang",
+}
 
+
+# ============================================================ Related passages (retrieval links)
+
+
+def _check_retrieval_policy(candidate_limit, link_limit, min_logit):
     if (
         type(candidate_limit) is not int
         or not 1 <= candidate_limit <= 20
@@ -59,15 +144,15 @@ def infer_related_passages(
         or not math.isfinite(min_logit)
     ):
         raise ValueError("Invalid related-passage retrieval policy")
-    leaves = [l for l in tree.get("leaves", []) if source_retrieval_eligible(l)]
-    if len({l["chunk_id"] for l in leaves}) != len(leaves):
-        raise ValueError("Duplicate source passage IDs")
-    policy = dict(
+
+
+def _related_policy(candidate_limit, link_limit, min_logit):
+    return dict(
         schema="bge-related-passages-v5-topic-reviewed",
         embedding_model="BAAI/bge-m3",
-        topic_review_schema=PASSAGE_REVIEW_SCHEMA,
-        topic_review_model=MODEL_ID,
-        topic_review_revision=REVISION,
+        topic_review_schema=gliner_identity_classifier.PASSAGE_REVIEW_SCHEMA,
+        topic_review_model=gliner_identity_classifier.MODEL_ID,
+        topic_review_revision=gliner_identity_classifier.REVISION,
         scoring_input="source_text_only",
         duplicate_policy="reject_before_link_creation_and_reject_invalid_publication_batch",
         reranker_model="BAAI/bge-reranker-v2-m3",
@@ -77,7 +162,10 @@ def infer_related_passages(
         semantics="content_similarity_navigation_only",
         score_semantics="reranker_logit_not_reference_or_truth_probability",
     )
-    fingerprint = hashlib.sha256(
+
+
+def _related_fingerprint(policy, leaves):
+    return hashlib.sha256(
         json.dumps(
             [
                 policy,
@@ -90,24 +178,12 @@ def infer_related_passages(
             sort_keys=True,
         ).encode()
     ).hexdigest()
-    # Same passages, headings and policy as the stored result: the links would come out the same.
-    if (
-        previous
-        and previous.get("fingerprint") == fingerprint
-        and previous.get("status") in ("complete", "empty")
-    ):
-        return dict(previous, reused=True)
-    result = dict(
-        policy,
-        status="empty",
-        fingerprint=fingerprint,
-        source_count=len(leaves),
-        candidate_pairs=0,
-        links=[],
-    )
-    if len(leaves) < 2:
-        return result
-    backend = backend or HybridBackend()
+
+
+def _candidate_groups(leaves, backend, candidate_limit):
+    """Dense top candidates per passage, as (query text, candidates) groups plus their source leaf."""
+    import numpy as np  # lazy: heavy numeric dependency
+
     # Shared document headings can swamp short passages and create spurious links.
     # Score the quoted text itself; preserve headings on the original source nodes.
     texts = [l["text"] for l in leaves]
@@ -120,8 +196,8 @@ def infer_related_passages(
     vectors = vectors / norms
     groups = []
     bindings = []
-    for offset in range(0, len(leaves), 128):
-        similarities = vectors[offset : offset + 128] @ vectors.T
+    for offset in range(0, len(leaves), BATCH_SIZE):
+        similarities = vectors[offset : offset + BATCH_SIZE] @ vectors.T
         for local, scores in enumerate(similarities):
             i = offset + local
             source = leaves[i]
@@ -139,6 +215,11 @@ def infer_related_passages(
             ]
             groups.append((texts[i], candidates))
             bindings.append(source)
+    return groups, bindings
+
+
+def _rerank_proposals(backend, groups, bindings, link_limit, min_logit):
+    """(source, target, rank, logit) for the best reranked candidates of every group."""
     ranked_groups = backend.rerank_many(groups) if groups else []
     if len(ranked_groups) != len(groups):
         raise ValueError("Incomplete related-passage reranking")
@@ -163,6 +244,11 @@ def infer_related_passages(
         for rank, item in enumerate(selected, 1):
             target = originals[item["chunk_id"]]
             proposals.append((source, target, rank, float(item["neural_logit"])))
+    return proposals
+
+
+def _admit_proposals(proposals, policy):
+    """Strongest first; drop self, identical, repeated-target and reciprocal pairs."""
     pending = []
     pairs = set()
     targets = set()
@@ -196,19 +282,25 @@ def infer_related_passages(
                 score_semantics=policy["score_semantics"],
             )
         )
+    return pending, rejected
+
+
+def _review_pending(pending, reviewer):
+    """Topic-review the candidate pairs; return (accepted links, all decisions)."""
+    classifier = gliner_identity_classifier
     links = []
     reviews = []
     review_pairs = [
         dict(id=str(i), source=l["quote"], target=l["target_quote"]) for i, l in enumerate(pending)
     ]
-    for offset in range(0, len(review_pairs), 128):
-        batch = review_pairs[offset : offset + 128]
-        response = (reviewer or request_passage_links)(batch)
+    for offset in range(0, len(review_pairs), BATCH_SIZE):
+        batch = review_pairs[offset : offset + BATCH_SIZE]
+        response = (reviewer or classifier.request_passage_links)(batch)
         decisions = response.get("decisions", [])
         if (
-            response.get("schema") != PASSAGE_REVIEW_SCHEMA
-            or response.get("model") != MODEL_ID
-            or response.get("revision") != REVISION
+            response.get("schema") != classifier.PASSAGE_REVIEW_SCHEMA
+            or response.get("model") != classifier.MODEL_ID
+            or response.get("revision") != classifier.REVISION
             or len(decisions) != len(batch)
             or {d.get("id") for d in decisions} != {p["id"] for p in batch}
         ):
@@ -216,9 +308,9 @@ def infer_related_passages(
         by_id = {p["id"]: p for p in batch}
         for decision in decisions:
             if (
-                decision.get("pair_digest") != passage_pair_digest(by_id[decision["id"]])
+                decision.get("pair_digest") != classifier.passage_pair_digest(by_id[decision["id"]])
                 or type(decision.get("accepted")) is not bool
-                or decision["accepted"] != passage_link_supported(decision)
+                or decision["accepted"] != classifier.passage_link_supported(decision)
             ):
                 raise ValueError("Ungrounded or inconsistent passage topic review")
             reviews.append(decision)
@@ -228,15 +320,64 @@ def infer_related_passages(
                         pending[int(decision["id"])],
                         relation_review_json=json.dumps(
                             dict(
-                                schema=PASSAGE_REVIEW_SCHEMA,
-                                model=MODEL_ID,
-                                revision=REVISION,
+                                schema=classifier.PASSAGE_REVIEW_SCHEMA,
+                                model=classifier.MODEL_ID,
+                                revision=classifier.REVISION,
                                 **decision,
                             ),
                             ensure_ascii=False,
                         ),
                     )
                 )
+    return links, reviews
+
+
+def infer_related_passages(
+    tree,
+    backend=None,
+    *,
+    candidate_limit=5,
+    link_limit=2,
+    min_logit=0.0,
+    reviewer=None,
+    previous=None,
+):
+    """Build source-to-source retrieval links during ingestion, without an LLM.
+
+    Scores select navigation candidates. They do not establish a reference,
+    semantic entailment, entity identity, or the truth of either passage.
+    """
+    _check_retrieval_policy(candidate_limit, link_limit, min_logit)
+    leaves = [l for l in tree.get("leaves", []) if gliner_entity_service.source_retrieval_eligible(l)]
+    if len({l["chunk_id"] for l in leaves}) != len(leaves):
+        raise ValueError("Duplicate source passage IDs")
+    policy = _related_policy(candidate_limit, link_limit, min_logit)
+    fingerprint = _related_fingerprint(policy, leaves)
+    # Same passages, headings and policy as the stored result: the links would come out the same.
+    if (
+        previous
+        and previous.get("fingerprint") == fingerprint
+        and previous.get("status") in ("complete", "empty")
+    ):
+        return dict(previous, reused=True)
+    result = dict(
+        policy,
+        status="empty",
+        fingerprint=fingerprint,
+        source_count=len(leaves),
+        candidate_pairs=0,
+        links=[],
+    )
+    if len(leaves) < 2:
+        return result
+    if not backend:
+        from .contract_pipeline_service import HybridBackend  # lazy: import cycle
+
+        backend = HybridBackend()
+    groups, bindings = _candidate_groups(leaves, backend, candidate_limit)
+    proposals = _rerank_proposals(backend, groups, bindings, link_limit, min_logit)
+    pending, rejected = _admit_proposals(proposals, policy)
+    links, reviews = _review_pending(pending, reviewer)
     repository.validate_passage_links(links)
     return dict(
         result,
@@ -253,728 +394,48 @@ def infer_related_passages(
     )
 
 
-def graph_scope(run, tree):
-    contract = run.version.contract
-    scope = dict(
-        company_id=contract.company_id,
-        contract_id=contract.pk,
-        version_id=run.version_id,
-        run_id=run.pk,
-        fingerprint=tree.get("source_fingerprint", ""),
-    )
-    if not scope["company_id"] or not scope["fingerprint"]:
-        raise ValueError("Graph requires tenant and source fingerprint")
-    scope["key"] = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
-    return scope
+# ============================================================ Pre-graph proof
 
 
-def projection(run, tree):
-    from .gliner_entity_service import source_layout_excluded
-
-    scope = graph_scope(run, tree)
-    nodes, edges, seen_edges = [], [], set()
-
-    def key(logical):
-        return scope["key"] + ":" + logical
-
-    def node(logical, **props):
-        nodes.append(dict(key=key(logical), snapshot_key=scope["key"], **props))
-
-    def edge(a, b, kind, predicate="", quote="", source="", origin="source_structure", **metadata):
-        record = dict(
-            from_key=key(a),
-            to_key=key(b),
-            type=kind,
-            predicate=predicate,
-            quote=quote,
-            source_leaf_id=source,
-            origin=origin,
-            **metadata,
-        )
-        identity = json.dumps(record, sort_keys=True, ensure_ascii=False)
-        if identity not in seen_edges:
-            edges.append(record)
-            seen_edges.add(identity)
-
-    node_ids = {n["id"] for n in tree["nodes"]}
-    for n in tree["nodes"]:
-        node(
-            "node:" + n["id"],
-            category="structure",
-            title=n.get("title", ""),
-            kind=n["kind"],
-            origin=n.get("structure_source", "source_structure"),
-        )
-        if n.get("parent_id") in node_ids:
-            model_structure = n.get("structure_source", "").startswith("surya")
-            edge(
-                "node:" + n["parent_id"],
-                "node:" + n["id"],
-                "CONTAINS",
-                origin="surya_model_structure" if model_structure else "source_structure",
-                review_status="unreviewed" if model_structure else "source_extracted",
-            )
-    leaf_ids = {l["chunk_id"] for l in tree["leaves"]}
-    for leaf in tree["leaves"]:
-        meta = leaf.get("structure_metadata") or {}
-        leaf_props = {
-            k: leaf[k]
-            for k in (
-                "reading_stream_id",
-                "reading_stream_kind",
-                "reading_stream_status",
-                "reading_stream_position",
-                "parent_reading_stream_id",
-                "reading_document_position",
-                "source_reading_stream_id",
-                "source_reading_stream_position",
-                "source_parent_reading_stream_id",
-                "layout_type",
-            )
-            if k in leaf
-        }
-        if meta.get("caption_text"):
-            leaf_props["caption_text"] = meta["caption_text"]
-        if meta.get("in_image_text"):
-            leaf_props["in_image_text_json"] = json.dumps(meta["in_image_text"], ensure_ascii=False)
-        if meta.get("summary_description"):
-            leaf_props["summary_description"] = meta["summary_description"]
-        if meta.get("table_structure_status"):
-            leaf_props["table_structure_status"] = meta["table_structure_status"]
-            warnings = (meta.get("table_structure_review") or {}).get("structure_warnings") or []
-            if warnings:
-                leaf_props["table_structure_warnings"] = warnings
-            if meta["table_structure_status"] == "unresolved":
-                leaf_props["table_structure_reason"] = meta.get("table_structure_review", {}).get(
-                    "reason", ""
-                )
-        node(
-            "leaf:" + leaf["chunk_id"],
-            category="evidence",
-            leaf_id=leaf["chunk_id"],
-            source_id=leaf.get("source_chunk_id", ""),
-            text=leaf["text"],
-            page_number=leaf.get("page_number", 1),
-            bbox_json=json.dumps(leaf.get("bbox", [])),
-            image_path=leaf.get("image_path", ""),
-            **leaf_props,
-        )
-        # Ancestors reach this source through CONTAINS; bind only its nearest
-        # owner instead of repeating the same evidence edge at every level.
-        owner = next((a for a in reversed(leaf.get("ancestor_ids", [])) if a in node_ids), None)
-        if owner is not None:
-            predicted = (leaf.get("structure_metadata") or {}).get(
-                "layout_source"
-            ) == "surya" and owner != "root"
-            edge(
-                "node:" + owner,
-                "leaf:" + leaf["chunk_id"],
-                "HAS_EVIDENCE",
-                origin="surya_heading_sequence" if predicted else "source_structure",
-                review_status="unreviewed" if predicted else "source_extracted",
-            )
-    # Surya-supplied parent bindings are structural evidence, not semantic
-    # assertions. Do not infer an association for captions without a parent.
-    figures = {}
-    for leaf in tree["leaves"]:
-        meta = leaf.get("structure_metadata") or {}
-        if leaf.get("layout_type") == "figure" and meta.get("surya_region_id"):
-            figures.setdefault((leaf.get("page_number"), meta["surya_region_id"]), []).append(leaf)
-    for child in tree["leaves"]:
-        meta = child.get("structure_metadata") or {}
-        parent = meta.get("surya_parent_region_id")
-        if (
-            not parent
-            or meta.get("source_parent_status") == "unresolved"
-            or not child.get("text", "").strip()
-            or child.get("retrieval_excluded")
-        ):
-            continue
-        for figure in figures.get((child.get("page_number"), parent), []):
-            edge(
-                "leaf:" + figure["chunk_id"],
-                "leaf:" + child["chunk_id"],
-                "HAS_FIGURE_TEXT",
-                "surya_parent",
-                child["text"],
-                figure["chunk_id"],
-                "surya_source_parent",
-                target_source_leaf_id=child["chunk_id"],
-                review_status="unreviewed",
-                relation_semantics="source_parent_not_verified_reference",
-            )
-    for figure, caption, spatial in figure_caption_candidates(tree.get("leaves", [])):
-        edge(
-            "leaf:" + figure["chunk_id"],
-            "leaf:" + caption["chunk_id"],
-            "FIGURE_CAPTION_CANDIDATE",
-            "nearby_caption_candidate",
-            caption["text"],
-            figure["chunk_id"],
-            "source_bbox_neighbor_candidate",
-            target_source_leaf_id=caption["chunk_id"],
-            review_status="candidate",
-            relation_semantics="layout_proximity_only_not_verified_ownership",
-        )
-    originals = {l["chunk_id"]: l for l in tree["leaves"]}
-    knowledge = tree.get("knowledge_graph", {})
-    entities = {e["key"]: e for e in knowledge.get("entities", [])}
-    contract = tree.get("contract_clauses") or {}
-    contract_current = contract.get("status") == "complete" and contract.get(
-        "source_fingerprint"
-    ) == tree.get("source_fingerprint")
-    entity_nodes = {}
-    entity_groups = {}
-    for entity in entities.values():
-        logical = "entity:" + str(entity.get("canonical_key") or entity["key"])
-        entity_nodes[entity["key"]] = logical
-        entity_groups.setdefault(logical, []).append(entity)
-    for logical, occurrences in entity_groups.items():
-        first = occurrences[0]
-        node(
-            logical,
-            category="entity",
-            kind="entity",
-            name=first["name"],
-            occurrence_count=len(occurrences),
-            occurrences_json=json.dumps(
-                [
-                    {
-                        k: e.get(k)
-                        for k in ("key", "name", "source_ids", "start", "end", "confidence")
-                    }
-                    for e in occurrences
-                ],
-                ensure_ascii=False,
-            ),
-            origin="gliner_source_span",
-            review_status="unreviewed",
-        )
-        for entity in occurrences:
-            for source in entity["source_ids"]:
-                if source in leaf_ids and not source_layout_excluded(originals[source]):
-                    edge(
-                        "leaf:" + source,
-                        logical,
-                        "MENTIONS",
-                        quote=entity["name"],
-                        source=source,
-                        origin=entity.get("origin", "source_structure"),
-                        review_status="unreviewed",
-                        occurrence_key=entity["key"],
-                        from_char_start=entity.get("start"),
-                        from_char_end=entity.get("end"),
-                        confidence=entity.get("confidence"),
-                    )
-    # Look-alike names the identity stage could not settle stay two nodes, joined by a candidate edge that the
-    # answering model judges from both passages (as REFERENCES_UNCERTAIN).
-    for row in (tree.get("identity_resolution") or {}).get("look_alike", []):
-        keys = row.get("keys") or []
-        a, b = (entity_nodes.get(keys[0]), entity_nodes.get(keys[1])) if len(keys) == 2 else (None, None)
-        if row.get("decision") == "uncertain" and a and b and a != b:
-            edge(
-                a,
-                b,
-                "SAME_AS_UNCERTAIN",
-                "same_as_uncertain",
-                " / ".join(row["names"]),
-                origin="look_alike_identity",
-                review_status="candidate",
-                rerank_logit=row.get("rerank"),
-                identity_model_status=row.get("gliner2", ""),
-            )
-    from .gliner_entity_service import CHECKED_LINK_METHODS
-
-    for link in knowledge.get("source_relations", []):
-        if link["from_id"] in leaf_ids and link["to_id"] in leaf_ids:
-            typed = link.get("origin") in {
-                "gliner_relex_source_span",
-                "gliner2_described_relation",
-                "gliner2_layout_reference",
-            }
-            kind = SEMANTIC_RELATIONS.get(link["kind"], "RELATED") if typed else "RELATED"
-            a, b = entities.get(link.get("from_key"), {}), entities.get(link.get("to_key"), {})
-            described = link.get("link_method") in CHECKED_LINK_METHODS
-            if described and kind == "REFERENCES":
-                kind = "REFERENCES_UNCERTAIN"
-            edge(
-                "leaf:" + link["from_id"],
-                "leaf:" + link["to_id"],
-                kind,
-                link["kind"],
-                link["from_quote"],
-                link["from_id"],
-                link["origin"],
-                target_quote=link["to_quote"],
-                review_status="candidate" if described else "unreviewed",
-                link_method=link.get("link_method", ""),
-                target_source_leaf_id=link["to_id"],
-                confidence=link.get("confidence"),
-                reference_type=link.get("reference_type", ""),
-                mention=link.get("mention"),
-                matched_title=link.get("matched_title"),
-                rerank_logit=link.get("rerank_logit"),
-                endpoint_confidences_json=json.dumps(link.get("endpoint_confidences", {})),
-                score_semantics=link.get("score_semantics", "legacy_model_score"),
-                from_char_start=a.get("start", link.get("from_char_start")),
-                from_char_end=a.get("end", link.get("from_char_end")),
-                to_char_start=b.get("start", link.get("to_char_start")),
-                to_char_end=b.get("end", link.get("to_char_end")),
-            )
-    leaf_map = {leaf["chunk_id"]: leaf for leaf in tree.get("leaves", [])}
-    passage_links = tree.get("related_passages", {}).get("links", [])
-    for link in passage_links:
-        source, target = leaf_map.get(link.get("from_id")), leaf_map.get(link.get("to_id"))
-        if (
-            not source
-            or not target
-            or source["chunk_id"] == target["chunk_id"]
-            or link.get("quote") != source["text"]
-            or link.get("target_quote") != target["text"]
-            or any(
-                type(link.get(k)) not in (int, float) or not math.isfinite(link[k])
-                for k in ("dense_similarity", "rerank_logit")
-            )
-        ):
-            raise ValueError(
-                "Related-passage edge must bind both original sources and finite relevance scores"
-            )
-    repository.validate_passage_links(passage_links)
-    for link in passage_links:
-        source, target = leaf_map[link["from_id"]], leaf_map[link["to_id"]]
-        edge(
-            "leaf:" + source["chunk_id"],
-            "leaf:" + target["chunk_id"],
-            "RELATED_PASSAGE",
-            "content_related",
-            source["text"],
-            source["chunk_id"],
-            "bge_passage_retrieval",
-            target_quote=target["text"],
-            target_source_leaf_id=target["chunk_id"],
-            review_status="candidate",
-            dense_similarity=link["dense_similarity"],
-            rerank_logit=link["rerank_logit"],
-            retrieval_rank=link["retrieval_rank"],
-            relation_review_json=link.get("relation_review_json"),
-            relation_semantics="content_similarity_navigation_only",
-            score_semantics="reranker_logit_not_reference_or_truth_probability",
-        )
-    append_layout_edges(tree, node, edge)
-    edges = compact_relations(edges)
-    if contract_current:
-
-        def link(a, b, kind, **metadata):
-            edges.append(
-                dict(
-                    from_key=key(a),
-                    to_key=key(b),
-                    type=kind,
-                    predicate="",
-                    quote="",
-                    source_leaf_id="",
-                    origin="gliner_contract_clause",
-                    **metadata,
-                )
-            )
-
-        existing = {n["key"] for n in nodes}
-        for ordinal, clause in enumerate(contract["clauses"]):
-            node(
-                f"clause:{ordinal}",
-                category="contract_clause",
-                kind=clause["clause_type"],
-                title=clause["title"],
-                content=clause["content"],
-                ordinal=ordinal,
-            )
-            if "root" in node_ids:
-                link("node:root", f"clause:{ordinal}", "HAS_CLAUSE")
-            blocks = []
-            for leaf_id in clause["source_ids"]:
-                if leaf_id in leaf_ids:
-                    link(f"clause:{ordinal}", "leaf:" + leaf_id, "HAS_EVIDENCE")
-                    leaf = originals[leaf_id]
-                    block = f"layout-block:{leaf.get('page_number', 1)}:{leaf.get('source_chunk_id') or leaf_id}"
-                    if key(block) in existing and block not in blocks:
-                        blocks.append(block)
-                        # A clause running over several Surya blocks is contained by each of them.
-                        link(block, f"clause:{ordinal}", "CONTAINS")
-    return scope, nodes, edges
-
-
-def compact_relations(edges):
-    """Remove redundant graph paths without inferring new semantic facts.
-
-    Directional geometry and bounding boxes remain available. A generic
-    association is redundant only when its full evidence and qualifiers match
-    a specific assertion; sharing endpoints alone is not sufficient.
-    """
-
-    def assertion(edge):
-        return json.dumps(
-            {k: v for k, v in edge.items() if k != "type"}, sort_keys=True, ensure_ascii=False
-        )
-
-    specific = {assertion(e) for e in edges if e["type"] in SEMANTIC_EDGE_TYPES}
-    return [
-        e
-        for e in edges
-        if e["type"] != "NEAR"
-        and not (e["type"] == "RELATED" and assertion(e) in specific)
-    ]
-
-
-def sync_graph(run):
-    tree = run.structure
-    if not getattr(settings, "A3_GRAPH_ENABLED", False):
-        return dict(status="disabled")
-    if not getattr(settings, "NEO4J_URI", "") or not getattr(settings, "NEO4J_PASSWORD", ""):
-        return dict(status="not_configured")
-    try:
-        if getattr(settings, "A3_KNOWLEDGE_ENABLED", False):
-            validate_prepared(tree)
-        scope, nodes, edges = projection(run, tree)
-        identity = tree.get("identity_resolution")
-        if tree.get("pregraph_analysis") and identity:
-            scope.update(
-                identity_prepared=True,
-                entity_compacted=True,
-                entity_resolution_result=json.dumps(
-                    {
-                        k: identity[k]
-                        for k in (
-                            "schema",
-                            "status",
-                            "model",
-                            "revision",
-                            "mentions",
-                            "linked",
-                            "unresolved",
-                            "canonical_entities",
-                        )
-                    },
-                    ensure_ascii=False,
-                ),
-            )
-        from neo4j.exceptions import ServiceUnavailable, SessionExpired, TransientError
-
-        for attempt in range(3):
-            try:
-                repository.replace_snapshot(scope, nodes, edges)
-                break
-            except (ServiceUnavailable, SessionExpired, TransientError):
-                if attempt == 2:
-                    raise
-                logger.warning(
-                    "Neo4j graph publication failed temporarily; retry %s/2",
-                    attempt + 1,
-                    exc_info=True,
-                )
-                time.sleep(2**attempt)
-        return dict(
-            status="ready",
-            fingerprint=scope["fingerprint"],
-            nodes=len(nodes),
-            edges=len(edges),
-            entity_nodes=sum(n.get("category") == "entity" for n in nodes),
-            entity_occurrences=len(tree.get("knowledge_graph", {}).get("entities", [])),
-            structure_review="not_requested",
-        )
-    except Exception as exc:
-        logger.exception("Neo4j graph publication failed for run %s", getattr(run, "id", None))
-        return dict(status="unavailable", error_type=type(exc).__name__)
-
-
-def cleanup_old_run_graphs(run):
-    """Only a persisted completed run with a ready graph may retire history."""
-    if run.status != "COMPLETED" or run.structure.get("graph_index", {}).get("status") != "ready":
-        return dict(status="skipped", deleted_snapshots=0)
-    try:
-        scope = graph_scope(run, run.structure)
-        if run.structure["graph_index"].get("fingerprint") != scope["fingerprint"]:
-            return dict(status="skipped_stale_graph", deleted_snapshots=0)
-        return dict(status="completed", deleted_snapshots=repository.prune_old_runs(scope))
-    except Exception as error:
-        # Cleanup failure must not turn a successfully persisted extraction
-        # into FAILED. A later successful run can retry the scoped deletion.
-        return dict(status="failed", error_type=type(error).__name__)
-
-
-def read_context_graph(run, tree, selected, seed_ids=None):
-    """Hydrate stored edge identities from current A3 data, never Neo4j text."""
-    empty = dict(state="not_indexed", nodes=[], edges=[], partial=False)
+def validate_prepared(tree):
+    proof = tree.get("pregraph_analysis", {})
+    fingerprint = tree.get("source_fingerprint")
     if (
-        not getattr(settings, "A3_GRAPH_ENABLED", False)
-        or tree.get("graph_index", {}).get("status") != "ready"
+        proof.get("schema") != PREGRAPH_PIPELINE_SCHEMA
+        or proof.get("status") != "complete"
+        or not fingerprint
+        or proof.get("source_fingerprint") != fingerprint
     ):
-        return empty
-    try:
-        scope = graph_scope(run, tree)
-        if tree["graph_index"].get("fingerprint") != scope["fingerprint"]:
-            return dict(empty, state="stale")
-        selected_ids = {leaf["chunk_id"] for leaf in selected}
-        if not selected_ids:
-            return dict(empty, state="empty")
-        stored = repository.context_edges(
-            scope,
-            sorted(selected_ids),
-            seed_ids=sorted(selected_ids if seed_ids is None else selected_ids & set(seed_ids)),
+        raise ValueError("Whole-document model analysis must finish before graph publication")
+    entities = tree.get("knowledge_graph", {}).get("entities", [])
+    # Runs extracted before generic entities were dropped still carry them, and with them their identity stage.
+    for key in ("reading_analysis", "identity_resolution") if entities else ("reading_analysis",):
+        stage = tree.get(key, {})
+        if stage.get("status") != "complete" or stage.get("source_fingerprint") != fingerprint:
+            raise ValueError("Missing or stale pregraph stage: " + key)
+    identity_name_key = gliner_identity_classifier.identity_name_key
+    grouped_names = {}
+    for entity in entities:
+        if entity.get("entity_type") != "ENTITY":
+            raise ValueError("Graph entities must not carry semantic subtypes")
+        if not entity.get("canonical_key"):
+            raise ValueError("An identity-bearing mention lacks a precomputed canonical ID")
+        grouped_names.setdefault(entity["canonical_key"], set()).add(
+            identity_name_key(entity["name"])
         )
-        _, nodes, edges = projection(run, tree)
-        identity = lambda edge: (
-            edge["from_key"],
-            edge["to_key"],
-            edge["type"],
-            edge.get("predicate", ""),
-            edge.get("source_leaf_id", ""),
-        )
-        current_edges = {}
-        for edge in edges:
-            current_edges.setdefault(identity(edge), []).append(edge)
-        accepted = []
-        seen = set()
-        for stored_edge in stored["edges"]:
-            for edge in current_edges.get(identity(stored_edge), []):
-                if stored_edge.get("occurrence_key") and stored_edge["occurrence_key"] != edge.get(
-                    "occurrence_key"
-                ):
-                    continue
-                signature = json.dumps(edge, sort_keys=True, ensure_ascii=False)
-                if signature not in seen:
-                    accepted.append(edge)
-                    seen.add(signature)
-        node_map = {node["key"]: node for node in nodes}
-        bindings = {
-            node["key"]: {node["leaf_id"]} & selected_ids
-            for node in nodes
-            if node.get("category") == "evidence"
-        }
-        # Bind headings, table cells and image/object context to actual source
-        # leaves. CONTAINS propagates up only; root membership never binds all
-        # children to the same paragraph.
-        while True:
-            changed = False
-            for edge in edges:
-                a, b, kind = edge["from_key"], edge["to_key"], edge["type"]
-                pairs = (
-                    [(a, b)]
-                    if kind in {"HAS_EVIDENCE", "CONTAINS"}
-                    else [(b, a)]
-                    if kind in {"MENTIONS", "HAS_VISUAL", "EXPLAINS", "HAS_ROW", "HAS_CELL"}
-                    else [(a, b)]
-                    if kind == "APPEARS_IN" and node_map[a].get("category") == "visual_object"
-                    else []
-                )
-                for target, origin in pairs:
-                    before = len(bindings.setdefault(target, set()))
-                    bindings[target].update(bindings.get(origin, set()))
-                    changed |= len(bindings[target]) != before
-            if not changed:
-                break
-        keys = sorted(
-            {
-                edge[side]
-                for edge in accepted
-                for side in ("from_key", "to_key")
-                if bindings.get(edge[side])
-            }
-            | {
-                key
-                for key, node in node_map.items()
-                if node.get("category") == "evidence" and bindings.get(key)
-            }
-        )
-        aliases = {key: f"v{run.version_id}:n{i}" for i, key in enumerate(keys, 1)}
-        result_nodes = []
-        for key in keys:
-            node = node_map[key]
-            item = dict(
-                id=aliases[key],
-                kind=node.get("kind") or node["category"],
-                label=node.get("title")
-                or node.get("name")
-                or node.get("text", "")
-                or node.get("source_id")
-                or node["category"],
-                source_leaf_ids=sorted(bindings[key]),
-                origin=node.get("origin", "source_structure"),
-            )
-            if node.get("bbox_json"):
-                item["bbox"] = json.loads(node["bbox_json"])
-            for field in (
-                "page_number",
-                "image_path",
-                "reading_stream_id",
-                "reading_stream_kind",
-                "reading_stream_status",
-                "reading_stream_position",
-                "parent_reading_stream_id",
-                "reading_document_position",
-                "table_structure_status",
-                "table_structure_reason",
-            ):
-                if field in node:
-                    item[field] = node[field]
-            if node.get("row_index") is not None:
-                item["row"] = node["row_index"]
-            if node.get("column_index") is not None:
-                item["column"] = node["column_index"]
-            for field in ("rowspan", "colspan", "header"):
-                if node.get(field) is not None:
-                    item[field] = node[field]
-            result_nodes.append(item)
-        result_edges = []
-        for edge in accepted:
-            if edge["from_key"] not in aliases or edge["to_key"] not in aliases:
-                continue
-            item = dict(
-                from_id=aliases[edge["from_key"]],
-                to_id=aliases[edge["to_key"]],
-                type=edge["type"],
-                predicate=edge.get("predicate", ""),
-                origin=edge.get("origin", "source_structure"),
-                review_status=edge.get(
-                    "review_status",
-                    "unreviewed"
-                    if edge["type"] in ("RELATED", "EXPLAINS", *SEMANTIC_EDGE_TYPES)
-                    else "source_extracted",
-                ),
-                source_leaf_ids=[edge["source_leaf_id"]]
-                if edge.get("source_leaf_id") in selected_ids
-                else [],
-            )
-            target = edge.get("target_source_leaf_id")
-            if target in selected_ids and target not in item["source_leaf_ids"]:
-                item["source_leaf_ids"].append(target)
-            for field in (
-                "quote",
-                "target_quote",
-                "confidence",
-                "polarity",
-                "modality",
-                "condition_quotes",
-                "scope_quote",
-                "qualification_quote",
-                "relation_review_json",
-                "reading_stream_id",
-                "occurrence_key",
-                "from_char_start",
-                "from_char_end",
-                "to_char_start",
-                "to_char_end",
-                "dense_similarity",
-                "rerank_logit",
-                "retrieval_rank",
-                "relation_semantics",
-                "score_semantics",
-                "mention",
-                "matched_title",
-            ):
-                if (
-                    edge.get(field)
-                    or field
-                    in {
-                        "from_char_start",
-                        "from_char_end",
-                        "to_char_start",
-                        "to_char_end",
-                        "dense_similarity",
-                        "rerank_logit",
-                        "retrieval_rank",
-                    }
-                    and edge.get(field) is not None
-                ):
-                    item[field] = edge[field]
-            result_edges.append(item)
-        return dict(
-            state="ready",
-            version_id=run.version_id,
-            run_id=run.pk,
-            retrieved_edges=len(stored["edges"]),
-            delivered_edges=len(result_edges),
-            delivered_nodes=len(result_nodes),
-            seed_leaf_ids=sorted(
-                selected_ids if seed_ids is None else selected_ids & set(seed_ids)
-            ),
-            context_scope="direct_seed_relations_and_source_paths",
-            nodes=result_nodes,
-            edges=result_edges,
-            omitted_edges=len(stored["edges"]) - len(result_edges),
-            partial=stored["truncated"] or len(result_edges) < len(stored["edges"]),
-            policy="source_bound_graph_context_not_verified_semantic_truth",
-        )
-    except Exception as error:
-        return dict(empty, state="unavailable", error_type=type(error).__name__)
+    # Several names share a node only through look-alike merges the identity stage accepted, each pair directly
+    # (a chain "A"~"B"~"C" does not join "A" and "C").
+    joined = {
+        frozenset(identity_name_key(name) for name in row["names"])
+        for row in tree.get("identity_resolution", {}).get("look_alike", [])
+        if row.get("merged")
+    }
+    for names in grouped_names.values():
+        if any(frozenset((a, b)) not in joined for a in names for b in names if a != b):
+            raise ValueError("Different entity names cannot share a compacted graph node")
 
 
-# Such a neighbour must also be relevant to the question: sharing a party, a name, a page position
-# or a topic does not connect two passages by itself. "cá nhân" names one concept in a law, not one
-# person, and links dozens of articles. Any other link to it admits it directly.
-QUERY_GATED_REASONS = {
-    "retrieval_similarity",
-    "shared_party_mention",
-    "shared_entity_mention",
-    "spatial_candidate",
-}
-
-
-def expand_graph(run, tree, seeds):
-    """Rehydrate current authorized leaves; never trust graph text as evidence."""
-    status = tree.get("graph_index", {}).get("status", "not_indexed")
-    if not getattr(settings, "A3_GRAPH_ENABLED", False) or status != "ready" or not seeds:
-        return tree, dict(state=status, candidates=0)
-    try:
-        scope = graph_scope(run, tree)
-        if tree["graph_index"].get("fingerprint") != scope["fingerprint"]:
-            return tree, dict(state="stale", candidates=0)
-        rows = repository.neighbors(scope, [s["chunk_id"] for s in seeds])
-        allowed = {leaf["chunk_id"] for leaf in tree["leaves"]}
-        seed_ids = {s["chunk_id"] for s in seeds}
-        by_seed = {seed: [] for seed in seed_ids}
-        reasons = {}
-        seed_reasons = {}
-        for row in rows:
-            seed, target = row.get("seed_id"), row.get("leaf_id")
-            if seed in by_seed and target in allowed and target not in by_seed[seed]:
-                by_seed[seed].append(target)
-            if seed in by_seed and target in allowed:
-                reasons.setdefault(target, set()).add(row.get("reason", "source_relation"))
-                seed_reasons.setdefault(seed, {}).setdefault(target, set()).add(
-                    row.get("reason", "source_relation")
-                )
-        similarity_only = {target for target, why in reasons.items() if why <= QUERY_GATED_REASONS}
-        reference_only = {
-            target for target, why in reasons.items() if why == {"described_reference"}
-        }
-        related = {target for targets in by_seed.values() for target in targets}
-        leaves = [
-            dict(
-                leaf,
-                graph_related_chunk_ids=by_seed[leaf["chunk_id"]],
-                graph_relation_reasons={
-                    target: sorted(why)
-                    for target, why in seed_reasons.get(leaf["chunk_id"], {}).items()
-                },
-                graph_similarity_only_chunk_ids=sorted(
-                    similarity_only & set(by_seed[leaf["chunk_id"]])
-                ),
-                graph_described_reference_chunk_ids=sorted(
-                    reference_only & set(by_seed[leaf["chunk_id"]])
-                ),
-            )
-            if leaf["chunk_id"] in by_seed
-            else leaf
-            for leaf in tree["leaves"]
-        ]
-        return dict(tree, leaves=leaves), dict(
-            state="ready",
-            candidates=len(related),
-            seed_neighbors=by_seed,
-            unreviewed_relations_retrieval_only=True,
-        )
-    except Exception as exc:
-        return tree, dict(state="unavailable", candidates=0, error_type=type(exc).__name__)
+# ============================================================ Layout geometry
 
 
 def valid_bbox(box):
@@ -993,6 +454,71 @@ def valid_bbox(box):
     return box
 
 
+def _blocked(boxes, source, target, corridor):
+    return any(
+        k not in (source, target)
+        and min(c[2], corridor[2]) > max(c[0], corridor[0])
+        and min(c[3], corridor[3]) > max(c[1], corridor[1])
+        for k, c in enumerate(boxes)
+    )
+
+
+def _directional_rank(boxes, objects, near_distance, source, target, kind):
+    """Sort rank of `target` as aligned right/below neighbour of `source`; None if too far or obstructed."""
+    a, b = boxes[source], boxes[target]
+    if kind == "LEFT_OF":
+        gap = b[0] - a[2]
+        lo, hi = max(a[1], b[1]), min(a[3], b[3])
+        overlap = (hi - lo) / min(a[3] - a[1], b[3] - b[1])
+        corridor = [a[2], lo, b[0], hi]
+    else:
+        gap = b[1] - a[3]
+        lo, hi = max(a[0], b[0]), min(a[2], b[2])
+        overlap = (hi - lo) / min(a[2] - a[0], b[2] - b[0])
+        corridor = [lo, a[3], hi, b[1]]
+    if not 0 <= gap <= near_distance or overlap < 0.5:
+        return None
+    # Another block in the shared corridor separates these endpoints.
+    if _blocked(boxes, source, target, corridor):
+        return None
+    return (gap, -overlap, str(objects[target]["key"]))
+
+
+def _facing_pairs(a, b, i, j):
+    """(source, target, kind) for boxes a (index i) and b (index j) that face each other."""
+    pairs = []
+    if a[2] <= b[0]:
+        pairs.append((i, j, "LEFT_OF"))
+    elif b[2] <= a[0]:
+        pairs.append((j, i, "LEFT_OF"))
+    if a[3] <= b[1]:
+        pairs.append((i, j, "ABOVE"))
+    elif b[3] <= a[1]:
+        pairs.append((j, i, "ABOVE"))
+    return pairs
+
+
+def _scan_boxes(boxes, objects, near_distance):
+    nearest, nearby = {}, {i: [] for i in range(len(objects))}
+    for i, a in enumerate(boxes):
+        for j in range(i + 1, len(boxes)):
+            b = boxes[j]
+            for source, target, kind in _facing_pairs(a, b, i, j):
+                rank = _directional_rank(boxes, objects, near_distance, source, target, kind)
+                if rank is not None and ((source, kind) not in nearest or rank < nearest[(source, kind)][0]):
+                    nearest[(source, kind)] = (rank, target)
+            dx, dy = max(a[0] - b[2], b[0] - a[2], 0), max(a[1] - b[3], b[1] - a[3], 0)
+            overlaps = min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
+            distance = math.hypot(dx, dy)
+            if not overlaps and distance <= near_distance:
+                x = sorted((min(a[2], b[2]), max(a[0], b[0])))
+                y = sorted((min(a[3], b[3]), max(a[1], b[1])))
+                if not _blocked(boxes, i, j, [x[0], y[0], x[1], y[1]]):
+                    nearby[i].append((distance, str(objects[j]["key"]), j))
+                    nearby[j].append((distance, str(objects[i]["key"]), i))
+    return nearest, nearby
+
+
 def spatial_relations(objects, near_distance=80):
     """Local, aligned, unobstructed neighbors; never semantic connectivity.
 
@@ -1002,58 +528,7 @@ def spatial_relations(objects, near_distance=80):
     if not math.isfinite(near_distance) or not 0 <= near_distance <= 300:
         raise ValueError("Invalid adjacency threshold")
     boxes = [valid_bbox(obj["bbox"]) for obj in objects]
-    nearest, nearby = {}, {i: [] for i in range(len(objects))}
-
-    def blocked(source, target, corridor):
-        return any(
-            k not in (source, target)
-            and min(c[2], corridor[2]) > max(c[0], corridor[0])
-            and min(c[3], corridor[3]) > max(c[1], corridor[1])
-            for k, c in enumerate(boxes)
-        )
-
-    def directional(source, target, kind):
-        a, b = boxes[source], boxes[target]
-        if kind == "LEFT_OF":
-            gap = b[0] - a[2]
-            lo, hi = max(a[1], b[1]), min(a[3], b[3])
-            overlap = (hi - lo) / min(a[3] - a[1], b[3] - b[1])
-            corridor = [a[2], lo, b[0], hi]
-        else:
-            gap = b[1] - a[3]
-            lo, hi = max(a[0], b[0]), min(a[2], b[2])
-            overlap = (hi - lo) / min(a[2] - a[0], b[2] - b[0])
-            corridor = [lo, a[3], hi, b[1]]
-        if not 0 <= gap <= near_distance or overlap < 0.5:
-            return
-        # Another block in the shared corridor separates these endpoints.
-        if blocked(source, target, corridor):
-            return
-        rank = (gap, -overlap, str(objects[target]["key"]))
-        key = (source, kind)
-        if key not in nearest or rank < nearest[key][0]:
-            nearest[key] = (rank, target)
-
-    for i, a in enumerate(boxes):
-        for j in range(i + 1, len(boxes)):
-            b = boxes[j]
-            if a[2] <= b[0]:
-                directional(i, j, "LEFT_OF")
-            elif b[2] <= a[0]:
-                directional(j, i, "LEFT_OF")
-            if a[3] <= b[1]:
-                directional(i, j, "ABOVE")
-            elif b[3] <= a[1]:
-                directional(j, i, "ABOVE")
-            dx, dy = max(a[0] - b[2], b[0] - a[2], 0), max(a[1] - b[3], b[1] - a[3], 0)
-            overlaps = min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
-            distance = math.hypot(dx, dy)
-            if not overlaps and distance <= near_distance:
-                x = sorted((min(a[2], b[2]), max(a[0], b[0])))
-                y = sorted((min(a[3], b[3]), max(a[1], b[1])))
-                if not blocked(i, j, [x[0], y[0], x[1], y[1]]):
-                    nearby[i].append((distance, str(objects[j]["key"]), j))
-                    nearby[j].append((distance, str(objects[i]["key"]), i))
+    nearest, nearby = _scan_boxes(boxes, objects, near_distance)
     close = {i: {row[2] for row in sorted(rows)[:2]} for i, rows in nearby.items()}
     pairs = [(i, target, kind) for (i, kind), (_, target) in nearest.items()]
     directional_pairs = {frozenset((i, j)) for i, j, _ in pairs}
@@ -1130,186 +605,159 @@ def figure_caption_candidates(leaves):
     return result
 
 
-def append_layout_edges(tree, node, edge):
-    pages, spatial_pages, blocks, tables, created, contained = {}, {}, {}, {}, set(), set()
-    row_sources = []
-    table_sources = {}
-    structure_nodes = {n["id"]: n for n in tree.get("nodes", [])}
-    owner_sources = {}
-    for leaf in tree.get("leaves", []):
-        owner_sources.setdefault(leaf.get("node_id"), set()).add(
-            leaf.get("source_chunk_id") or leaf["chunk_id"]
-        )
+# ============================================================ Layout nodes and edges (blocks, tables, reading order)
 
-    def add(identity, **props):
-        if identity not in created:
-            node(identity, **props)
-            created.add(identity)
 
-    for leaf in tree.get("leaves", []):
-        page = leaf.get("page_number", 1)
-        image = leaf.get("page_image_path") or leaf.get("image_path")
-        if image:
-            image_id = "layout-image:" + hashlib.sha256(image.encode()).hexdigest()
-            add(image_id, category="source_image", image_path=image, page_number=page)
-            edge("leaf:" + leaf["chunk_id"], image_id, "HAS_VISUAL", origin="source_image_path")
-        source = str(leaf.get("source_chunk_id") or leaf["chunk_id"])
-        identity = f"layout-block:{page}:{source}"
-        box = leaf.get("bbox") or []
-        if (
-            identity not in blocks
-            and len(box) == 4
-            and box[0] < box[2]
-            and box[1] < box[3]
-            and all(0 <= x <= 1000 for x in box)
-        ):
-            source_metadata = leaf.get("structure_metadata") or {}
-            blocks[identity] = dict(
-                key=identity,
-                bbox=box,
-                stream_id=leaf.get("reading_stream_id"),
-                order_unresolved=source_metadata.get("reading_order_unresolved", False)
-                or leaf.get("reading_stream_status") == "unresolved",
-                order_source=source_metadata.get("reading_order_source", ""),
-                rank=source_metadata.get("reading_order"),
-            )
-            add(
-                identity,
-                category="layout_block",
-                kind=leaf.get("layout_type", "paragraph"),
-                bbox_json=json.dumps(box),
-                page_number=page,
-                image_path=image or "",
-                reading_order=source_metadata.get("reading_order"),
-                reading_order_source=source_metadata.get("reading_order_source", ""),
-                reading_order_scope=source_metadata.get("reading_order_scope", "page"),
-                reading_order_unresolved=blocks[identity]["order_unresolved"],
-                **{
-                    k: leaf[k]
-                    for k in (
-                        "reading_stream_id",
-                        "reading_stream_kind",
-                        "reading_stream_status",
-                        "reading_stream_position",
-                        "parent_reading_stream_id",
-                        "reading_document_position",
-                    )
-                    if k in leaf
-                },
-            )
-            if image:
-                edge(identity, image_id, "APPEARS_IN", origin="source_page_coordinates")
-            # Page reading and reading inside each picture are separate sequences.
-            scope = (
-                source_metadata.get("reading_order_scope")
-                or source_metadata.get("surya_parent_region_id")
-                or "page"
-            )
-            pages.setdefault(
-                (page, image or "", leaf.get("reading_stream_id") or scope), []
-            ).append(blocks[identity])
-            spatial_pages.setdefault((page, image or ""), []).append(blocks[identity])
-        if identity in blocks:
-            edge(identity, "leaf:" + leaf["chunk_id"], "HAS_EVIDENCE", origin="source_block_id")
-        metadata = leaf.get("structure_metadata") or {}
-        if metadata.get("ocr_status") in {"failed", "rejected", "empty", "unresolved"}:
-            continue
-        if metadata.get("table_structure_status") in {
-            "unresolved",
-            "unavailable",
-            "rejected",
-            "failed",
-        }:
-            continue
-        rows = metadata.get("table_rows")
-        if not rows and isinstance(metadata.get("table_values"), list):
-            rows = [metadata["table_values"]]
-        if not isinstance(rows, list) or not rows:
-            continue
-        owner = structure_nodes.get(leaf.get("node_id"), {})
-        native_owner = owner.get("kind") == "table" and owner_sources.get(owner["id"]) == {source}
-        table_id = (
-            "node:" + owner["id"]
-            if native_owner
-            else f"layout-table:{page}:" + str(metadata.get("table_id") or source)
+def _add_once(created, node, identity, **props):
+    """Emit a node the first time its identity is seen."""
+    if identity not in created:
+        node(identity, **props)
+        created.add(identity)
+
+
+def _leaf_page_image(leaf):
+    return leaf.get("page_number", 1), leaf.get("page_image_path") or leaf.get("image_path")
+
+
+def _image_node(leaf, page, image, created, node, edge):
+    """Page-image node the leaf appears on; None when the leaf has no image."""
+    if not image:
+        return None
+    image_id = "layout-image:" + hashlib.sha256(image.encode()).hexdigest()
+    _add_once(created, node, image_id, category="source_image", image_path=image, page_number=page)
+    edge("leaf:" + leaf["chunk_id"], image_id, "HAS_VISUAL", origin="source_image_path")
+    return image_id
+
+
+def _valid_layout_box(box):
+    return (
+        len(box) == 4
+        and box[0] < box[2]
+        and box[1] < box[3]
+        and all(0 <= x <= 1000 for x in box)
+    )
+
+
+def _layout_block(leaf, page, image, image_id, identity, box, created, node, edge):
+    """Emit the layout-block node (and its page-image edge); return the block record for ordering."""
+    source_metadata = leaf.get("structure_metadata") or {}
+    block = dict(
+        key=identity,
+        bbox=box,
+        stream_id=leaf.get("reading_stream_id"),
+        order_unresolved=source_metadata.get("reading_order_unresolved", False)
+        or leaf.get("reading_stream_status") == "unresolved",
+        order_source=source_metadata.get("reading_order_source", ""),
+        rank=source_metadata.get("reading_order"),
+    )
+    _add_once(
+        created,
+        node,
+        identity,
+        category="layout_block",
+        kind=leaf.get("layout_type", "paragraph"),
+        bbox_json=json.dumps(box),
+        page_number=page,
+        image_path=image or "",
+        reading_order=source_metadata.get("reading_order"),
+        reading_order_source=source_metadata.get("reading_order_source", ""),
+        reading_order_scope=source_metadata.get("reading_order_scope", "page"),
+        reading_order_unresolved=block["order_unresolved"],
+        **{k: leaf[k] for k in READING_STREAM_FIELDS if k in leaf},
+    )
+    if image:
+        edge(identity, image_id, "APPEARS_IN", origin="source_page_coordinates")
+    return block
+
+
+def _reading_key(leaf, page, image):
+    """Page reading and reading inside each picture are separate sequences."""
+    source_metadata = leaf.get("structure_metadata") or {}
+    scope = (
+        source_metadata.get("reading_order_scope")
+        or source_metadata.get("surya_parent_region_id")
+        or "page"
+    )
+    return (page, image or "", leaf.get("reading_stream_id") or scope)
+
+
+def _table_rows(metadata):
+    """Source table rows of a leaf, or None when its OCR or table structure cannot be trusted."""
+    if metadata.get("ocr_status") in {"failed", "rejected", "empty", "unresolved"}:
+        return None
+    if metadata.get("table_structure_status") in {
+        "unresolved",
+        "unavailable",
+        "rejected",
+        "failed",
+    }:
+        return None
+    rows = metadata.get("table_rows")
+    if not rows and isinstance(metadata.get("table_values"), list):
+        rows = [metadata["table_values"]]
+    return rows if isinstance(rows, list) and rows else None
+
+
+def _table_provenance(metadata):
+    """origin / review_status shared by a table and its rows and cells."""
+    model_cells = metadata.get("table_header_origin") in {
+        "surya_html_unreviewed",
+        "surya_cell_source_headers_unreviewed",
+    }
+    origin = (
+        "surya_cell_ocr"
+        if metadata.get("table_structure_status") == "cell_aware"
+        else "surya_html"
+        if metadata.get("table_header_origin") == "surya_html_unreviewed"
+        else "granite_table_values_source_aligned"
+        if model_cells
+        else "source_table_cells"
+    )
+    return dict(origin=origin, review_status="unreviewed" if model_cells else "source_extracted")
+
+
+def _row_cells(metadata, values, row_index):
+    explicit = metadata.get("table_cells")
+    if isinstance(explicit, list):
+        return [c for c in explicit if c["row"] == row_index]
+    return [dict(column=col, text=value) for col, value in enumerate(values, 1)]
+
+
+def _table_row(leaf, metadata, table_id, row_id, row_index, values, provenance, created, node, edge):
+    """Row node, its HAS_ROW edge, and each cell node with its HAS_CELL edge."""
+    page, image = _leaf_page_image(leaf)
+    _add_once(created, node, row_id, category="table_row", row_index=row_index, **provenance)
+    edge(table_id, row_id, "HAS_ROW", **provenance)
+    for cell in _row_cells(metadata, values, row_index):
+        col, value = cell["column"], cell["text"]
+        cell_id = f"{row_id}:cell:{col}"
+        _add_once(
+            created,
+            node,
+            cell_id,
+            category="table_cell",
+            row_index=row_index,
+            column_index=col,
+            bbox_json=json.dumps(cell["bbox"])
+            if metadata.get("table_cell_bbox_scope") == "page_normalized_1000" and cell.get("bbox")
+            else None,
+            page_number=page,
+            image_path=image or "",
+            header=cell.get("header") if type(cell.get("header")) is bool else None,
+            rowspan=cell.get("rowspan", 1),
+            colspan=cell.get("colspan", 1),
+            table_leaf_id=leaf["chunk_id"],
+            text=str(value or ""),
+            **provenance,
         )
-        model_cells = metadata.get("table_header_origin") in {
-            "surya_html_unreviewed",
-            "surya_cell_source_headers_unreviewed",
-        }
-        cell_origin = (
-            "surya_cell_ocr"
-            if metadata.get("table_structure_status") == "cell_aware"
-            else "surya_html"
-            if metadata.get("table_header_origin") == "surya_html_unreviewed"
-            else "granite_table_values_source_aligned"
-            if model_cells
-            else "source_table_cells"
-        )
-        cell_review = "unreviewed" if model_cells else "source_extracted"
-        if not native_owner:
-            add(table_id, category="table", origin=cell_origin, review_status=cell_review)
-        if not native_owner:
-            edge(table_id, "leaf:" + leaf["chunk_id"], "HAS_EVIDENCE", origin=cell_origin)
-        table_sources.setdefault(table_id, set()).add(leaf["chunk_id"])
-        if identity in blocks and (identity, table_id) not in contained:
-            contained.add((identity, table_id))
-            edge(identity, table_id, "CONTAINS", origin="source_table_block")
-        for i, values in enumerate(rows):
-            if not isinstance(values, list):
-                continue
-            row_index = metadata.get("table_row", i + 1) if len(rows) == 1 else i + 1
-            row_id = f"{table_id}:row:{row_index}"
-            if row_id in tables:
-                continue
-            tables[row_id] = True
-            add(
-                row_id,
-                category="table_row",
-                row_index=row_index,
-                origin=cell_origin,
-                review_status=cell_review,
-            )
-            edge(table_id, row_id, "HAS_ROW", origin=cell_origin, review_status=cell_review)
-            row_sources.append((table_id, row_id, leaf["chunk_id"]))
-            explicit = metadata.get("table_cells")
-            cells = (
-                [c for c in explicit if c["row"] == row_index]
-                if isinstance(explicit, list)
-                else [dict(column=col, text=value) for col, value in enumerate(values, 1)]
-            )
-            for cell in cells:
-                col, value = cell["column"], cell["text"]
-                cell_id = f"{row_id}:cell:{col}"
-                add(
-                    cell_id,
-                    category="table_cell",
-                    row_index=row_index,
-                    column_index=col,
-                    bbox_json=json.dumps(cell["bbox"])
-                    if metadata.get("table_cell_bbox_scope") == "page_normalized_1000"
-                    and cell.get("bbox")
-                    else None,
-                    page_number=page,
-                    image_path=image or "",
-                    header=cell.get("header") if type(cell.get("header")) is bool else None,
-                    rowspan=cell.get("rowspan", 1),
-                    colspan=cell.get("colspan", 1),
-                    table_leaf_id=leaf["chunk_id"],
-                    text=str(value or ""),
-                    origin=cell_origin,
-                    review_status=cell_review,
-                )
-                edge(row_id, cell_id, "HAS_CELL", origin=cell_origin, review_status=cell_review)
-    # A one-source table already identifies every row's source. With multiple
-    # source fragments retain row bindings to avoid mixing their provenance.
-    for table_id, row_id, source_id in row_sources:
-        if len(table_sources[table_id]) > 1:
-            edge(row_id, "leaf:" + source_id, "HAS_EVIDENCE")
+        edge(row_id, cell_id, "HAS_CELL", **provenance)
+
+
+def _next_edges(pages, edge):
+    """NEXT edges along each reading sequence; an ambiguous order yields none."""
     for group in pages.values():
         native = any(
-            b["order_source"] in {"surya_layout_model", "surya_full_page_model"}
-            for b in group
+            b["order_source"] in {"surya_layout_model", "surya_full_page_model"} for b in group
         )
         if native:
             ranks = [b["rank"] for b in group]
@@ -1322,7 +770,6 @@ def append_layout_edges(tree, node, edge):
                 continue
             group = sorted(group, key=lambda b: b["rank"])
         # The chosen source/model stream is separate from spatial relations.
-        # Ambiguous order must not produce NEXT edges.
         for a, b in zip(group, group[1:]):
             if a["order_unresolved"] or b["order_unresolved"]:
                 continue
@@ -1332,7 +779,10 @@ def append_layout_edges(tree, node, edge):
                 else "observed_source_order"
             )
             edge(a["key"], b["key"], "NEXT", origin=provider, reading_stream_id=a.get("stream_id"))
-    for group in spatial_pages.values():
+
+
+def _spatial_edges(spatial_groups, edge):
+    for group in spatial_groups.values():
         for relation in spatial_relations(group):
             edge(
                 relation["from_key"],
@@ -1343,82 +793,803 @@ def append_layout_edges(tree, node, edge):
             )
 
 
-PREGRAPH_PIPELINE_SCHEMA = "specific-entity-relations-with-related-passages-v5"
-
-
-def validate_prepared(tree):
-    proof = tree.get("pregraph_analysis", {})
-    fingerprint = tree.get("source_fingerprint")
-    if (
-        proof.get("schema") != PREGRAPH_PIPELINE_SCHEMA
-        or proof.get("status") != "complete"
-        or not fingerprint
-        or proof.get("source_fingerprint") != fingerprint
-    ):
-        raise ValueError("Whole-document model analysis must finish before graph publication")
-    entities = tree.get("knowledge_graph", {}).get("entities", [])
-    # Runs extracted before generic entities were dropped still carry them, and with them their identity stage.
-    for key in ("reading_analysis", "identity_resolution") if entities else ("reading_analysis",):
-        stage = tree.get(key, {})
-        if stage.get("status") != "complete" or stage.get("source_fingerprint") != fingerprint:
-            raise ValueError("Missing or stale pregraph stage: " + key)
-    from .gliner_identity_classifier import identity_name_key
-
-    grouped_names = {}
-    for entity in entities:
-        if entity.get("entity_type") != "ENTITY":
-            raise ValueError("Graph entities must not carry semantic subtypes")
-        if not entity.get("canonical_key"):
-            raise ValueError("An identity-bearing mention lacks a precomputed canonical ID")
-        grouped_names.setdefault(entity["canonical_key"], set()).add(
-            identity_name_key(entity["name"])
+def append_layout_edges(tree, node, edge):
+    """Emit image, layout-block, table and reading-order nodes/edges for every source leaf."""
+    leaves = tree.get("leaves", [])
+    structure_nodes = {n["id"]: n for n in tree.get("nodes", [])}
+    owner_sources = {}
+    for leaf in leaves:
+        owner_sources.setdefault(leaf.get("node_id"), set()).add(
+            leaf.get("source_chunk_id") or leaf["chunk_id"]
         )
-    # Several names share a node only through look-alike merges the identity stage accepted, each pair directly
-    # (a chain "A"~"B"~"C" does not join "A" and "C").
-    joined = {
-        frozenset(identity_name_key(name) for name in row["names"])
-        for row in tree.get("identity_resolution", {}).get("look_alike", [])
-        if row.get("merged")
-    }
-    for names in grouped_names.values():
-        if any(frozenset((a, b)) not in joined for a in names for b in names if a != b):
-            raise ValueError("Different entity names cannot share a compacted graph node")
-
-
-# ================================================================== Graph & structure visualization payloads
-from django.urls import reverse
-from ai.ai_extract import SEMANTIC_EDGE_TYPES, RETRIEVAL_EDGE_TYPES, VISUAL_SOURCE_EDGE_TYPES
-from ai.ai_extract.repositories import document_graph_repository
-from ai.ai_extract.repositories import layout_repository
-
-RELATIONS = tuple(
-    dict.fromkeys(
-        (
-            "CONTAINS",
-            "HAS_EVIDENCE",
-            "HAS_VISUAL",
-            "APPEARS_IN",
-            "HAS_ROW",
-            "HAS_CELL",
-            "NEXT",
-            "HAS_CLAUSE",
-            "HAS_PARTY",
-            "NAMES_PARTY",
-            "LEFT_OF",
-            "ABOVE",
-            "NEAR",
-            "MENTIONS",
-            "RELATED",
-            "EXPLAINS",
+    created = set()
+    blocks, reading_groups, spatial_groups = {}, {}, {}
+    seen_rows, contained, row_sources, table_sources = set(), set(), [], {}
+    for leaf in leaves:
+        page, image = _leaf_page_image(leaf)
+        image_id = _image_node(leaf, page, image, created, node, edge)
+        source = str(leaf.get("source_chunk_id") or leaf["chunk_id"])
+        identity = f"layout-block:{page}:{source}"
+        box = leaf.get("bbox") or []
+        if identity not in blocks and _valid_layout_box(box):
+            block = _layout_block(leaf, page, image, image_id, identity, box, created, node, edge)
+            blocks[identity] = block
+            reading_groups.setdefault(_reading_key(leaf, page, image), []).append(block)
+            spatial_groups.setdefault((page, image or ""), []).append(block)
+        if identity in blocks:
+            edge(identity, "leaf:" + leaf["chunk_id"], "HAS_EVIDENCE", origin="source_block_id")
+        metadata = leaf.get("structure_metadata") or {}
+        rows = _table_rows(metadata)
+        if rows is None:
+            continue
+        owner = structure_nodes.get(leaf.get("node_id"), {})
+        native_owner = owner.get("kind") == "table" and owner_sources.get(owner["id"]) == {source}
+        table_id = (
+            "node:" + owner["id"]
+            if native_owner
+            else f"layout-table:{page}:" + str(metadata.get("table_id") or source)
         )
-        + SEMANTIC_EDGE_TYPES
-        + RETRIEVAL_EDGE_TYPES
-        + VISUAL_SOURCE_EDGE_TYPES
+        provenance = _table_provenance(metadata)
+        if not native_owner:
+            _add_once(created, node, table_id, category="table", **provenance)
+            edge(table_id, "leaf:" + leaf["chunk_id"], "HAS_EVIDENCE", origin=provenance["origin"])
+        table_sources.setdefault(table_id, set()).add(leaf["chunk_id"])
+        if identity in blocks and (identity, table_id) not in contained:
+            contained.add((identity, table_id))
+            edge(identity, table_id, "CONTAINS", origin="source_table_block")
+        for i, values in enumerate(rows):
+            if not isinstance(values, list):
+                continue
+            row_index = metadata.get("table_row", i + 1) if len(rows) == 1 else i + 1
+            row_id = f"{table_id}:row:{row_index}"
+            if row_id in seen_rows:
+                continue
+            seen_rows.add(row_id)
+            _table_row(leaf, metadata, table_id, row_id, row_index, values, provenance, created, node, edge)
+            row_sources.append((table_id, row_id, leaf["chunk_id"]))
+    # A one-source table already identifies every row's source. With multiple
+    # source fragments retain row bindings to avoid mixing their provenance.
+    for table_id, row_id, source_id in row_sources:
+        if len(table_sources[table_id]) > 1:
+            edge(row_id, "leaf:" + source_id, "HAS_EVIDENCE")
+    _next_edges(reading_groups, edge)
+    _spatial_edges(spatial_groups, edge)
+
+
+# ============================================================ Snapshot projection
+
+
+def graph_scope(run, tree):
+    contract = run.version.contract
+    scope = dict(
+        company_id=contract.company_id,
+        contract_id=contract.pk,
+        version_id=run.version_id,
+        run_id=run.pk,
+        fingerprint=tree.get("source_fingerprint", ""),
     )
-)
-STRUCTURAL = (
-    RELATIONS[:7] + ("MENTIONS", "RELATED") + SEMANTIC_EDGE_TYPES + VISUAL_SOURCE_EDGE_TYPES
-)
+    if not scope["company_id"] or not scope["fingerprint"]:
+        raise ValueError("Graph requires tenant and source fingerprint")
+    scope["key"] = hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest()
+    return scope
+
+
+def _record_node(nodes, scope_key, logical, **props):
+    nodes.append(dict(key=scope_key + ":" + logical, snapshot_key=scope_key, **props))
+
+
+def _record_edge(
+    edges, seen_edges, scope_key, a, b, kind, predicate="", quote="", source="", origin="source_structure", **metadata
+):
+    """Append an edge unless an identical record was already appended."""
+    record = dict(
+        from_key=scope_key + ":" + a,
+        to_key=scope_key + ":" + b,
+        type=kind,
+        predicate=predicate,
+        quote=quote,
+        source_leaf_id=source,
+        origin=origin,
+        **metadata,
+    )
+    identity = json.dumps(record, sort_keys=True, ensure_ascii=False)
+    if identity not in seen_edges:
+        edges.append(record)
+        seen_edges.add(identity)
+
+
+def _structure_nodes(tree, node_ids, node, edge):
+    for n in tree["nodes"]:
+        node(
+            "node:" + n["id"],
+            category="structure",
+            title=n.get("title", ""),
+            kind=n["kind"],
+            origin=n.get("structure_source", "source_structure"),
+        )
+        if n.get("parent_id") in node_ids:
+            model_structure = n.get("structure_source", "").startswith("surya")
+            edge(
+                "node:" + n["parent_id"],
+                "node:" + n["id"],
+                "CONTAINS",
+                origin="surya_model_structure" if model_structure else "source_structure",
+                review_status="unreviewed" if model_structure else "source_extracted",
+            )
+
+
+def _leaf_properties(leaf):
+    meta = leaf.get("structure_metadata") or {}
+    props = {k: leaf[k] for k in LEAF_FIELDS if k in leaf}
+    if meta.get("caption_text"):
+        props["caption_text"] = meta["caption_text"]
+    if meta.get("in_image_text"):
+        props["in_image_text_json"] = json.dumps(meta["in_image_text"], ensure_ascii=False)
+    if meta.get("summary_description"):
+        props["summary_description"] = meta["summary_description"]
+    if meta.get("table_structure_status"):
+        props["table_structure_status"] = meta["table_structure_status"]
+        warnings = (meta.get("table_structure_review") or {}).get("structure_warnings") or []
+        if warnings:
+            props["table_structure_warnings"] = warnings
+        if meta["table_structure_status"] == "unresolved":
+            props["table_structure_reason"] = meta.get("table_structure_review", {}).get(
+                "reason", ""
+            )
+    return props
+
+
+def _leaf_nodes(tree, node_ids, node, edge):
+    for leaf in tree["leaves"]:
+        node(
+            "leaf:" + leaf["chunk_id"],
+            category="evidence",
+            leaf_id=leaf["chunk_id"],
+            source_id=leaf.get("source_chunk_id", ""),
+            text=leaf["text"],
+            page_number=leaf.get("page_number", 1),
+            bbox_json=json.dumps(leaf.get("bbox", [])),
+            image_path=leaf.get("image_path", ""),
+            **_leaf_properties(leaf),
+        )
+        # Ancestors reach this source through CONTAINS; bind only its nearest
+        # owner instead of repeating the same evidence edge at every level.
+        owner = next((a for a in reversed(leaf.get("ancestor_ids", [])) if a in node_ids), None)
+        if owner is not None:
+            predicted = (leaf.get("structure_metadata") or {}).get(
+                "layout_source"
+            ) == "surya" and owner != "root"
+            edge(
+                "node:" + owner,
+                "leaf:" + leaf["chunk_id"],
+                "HAS_EVIDENCE",
+                origin="surya_heading_sequence" if predicted else "source_structure",
+                review_status="unreviewed" if predicted else "source_extracted",
+            )
+
+
+def _figure_edges(tree, edge):
+    # Surya-supplied parent bindings are structural evidence, not semantic
+    # assertions. Do not infer an association for captions without a parent.
+    figures = {}
+    for leaf in tree["leaves"]:
+        meta = leaf.get("structure_metadata") or {}
+        if leaf.get("layout_type") == "figure" and meta.get("surya_region_id"):
+            figures.setdefault((leaf.get("page_number"), meta["surya_region_id"]), []).append(leaf)
+    for child in tree["leaves"]:
+        meta = child.get("structure_metadata") or {}
+        parent = meta.get("surya_parent_region_id")
+        if (
+            not parent
+            or meta.get("source_parent_status") == "unresolved"
+            or not child.get("text", "").strip()
+            or child.get("retrieval_excluded")
+        ):
+            continue
+        for figure in figures.get((child.get("page_number"), parent), []):
+            edge(
+                "leaf:" + figure["chunk_id"],
+                "leaf:" + child["chunk_id"],
+                "HAS_FIGURE_TEXT",
+                "surya_parent",
+                child["text"],
+                figure["chunk_id"],
+                "surya_source_parent",
+                target_source_leaf_id=child["chunk_id"],
+                review_status="unreviewed",
+                relation_semantics="source_parent_not_verified_reference",
+            )
+    for figure, caption, spatial in figure_caption_candidates(tree.get("leaves", [])):
+        edge(
+            "leaf:" + figure["chunk_id"],
+            "leaf:" + caption["chunk_id"],
+            "FIGURE_CAPTION_CANDIDATE",
+            "nearby_caption_candidate",
+            caption["text"],
+            figure["chunk_id"],
+            "source_bbox_neighbor_candidate",
+            target_source_leaf_id=caption["chunk_id"],
+            review_status="candidate",
+            relation_semantics="layout_proximity_only_not_verified_ownership",
+        )
+
+
+def _mention_edges(logical, occurrences, leaf_ids, originals, edge):
+    for entity in occurrences:
+        for source in entity["source_ids"]:
+            if source in leaf_ids and not gliner_entity_service.source_layout_excluded(
+                originals[source]
+            ):
+                edge(
+                    "leaf:" + source,
+                    logical,
+                    "MENTIONS",
+                    quote=entity["name"],
+                    source=source,
+                    origin=entity.get("origin", "source_structure"),
+                    review_status="unreviewed",
+                    occurrence_key=entity["key"],
+                    from_char_start=entity.get("start"),
+                    from_char_end=entity.get("end"),
+                    confidence=entity.get("confidence"),
+                )
+
+
+def _entity_nodes(entities, leaf_ids, originals, node, edge):
+    """One node per canonical entity with its MENTIONS edges; returns {mention key: node id}."""
+    entity_nodes = {}
+    entity_groups = {}
+    for entity in entities.values():
+        logical = "entity:" + str(entity.get("canonical_key") or entity["key"])
+        entity_nodes[entity["key"]] = logical
+        entity_groups.setdefault(logical, []).append(entity)
+    for logical, occurrences in entity_groups.items():
+        first = occurrences[0]
+        node(
+            logical,
+            category="entity",
+            kind="entity",
+            name=first["name"],
+            occurrence_count=len(occurrences),
+            occurrences_json=json.dumps(
+                [
+                    {
+                        k: e.get(k)
+                        for k in ("key", "name", "source_ids", "start", "end", "confidence")
+                    }
+                    for e in occurrences
+                ],
+                ensure_ascii=False,
+            ),
+            origin="gliner_source_span",
+            review_status="unreviewed",
+        )
+        _mention_edges(logical, occurrences, leaf_ids, originals, edge)
+    return entity_nodes
+
+
+def _look_alike_edges(tree, entity_nodes, edge):
+    # Look-alike names the identity stage could not settle stay two nodes, joined by a candidate edge that the
+    # answering model judges from both passages (as REFERENCES_UNCERTAIN).
+    for row in (tree.get("identity_resolution") or {}).get("look_alike", []):
+        keys = row.get("keys") or []
+        a, b = (entity_nodes.get(keys[0]), entity_nodes.get(keys[1])) if len(keys) == 2 else (None, None)
+        if row.get("decision") == "uncertain" and a and b and a != b:
+            edge(
+                a,
+                b,
+                "SAME_AS_UNCERTAIN",
+                "same_as_uncertain",
+                " / ".join(row["names"]),
+                origin="look_alike_identity",
+                review_status="candidate",
+                rerank_logit=row.get("rerank"),
+                identity_model_status=row.get("gliner2", ""),
+            )
+
+
+def _source_relation_edges(knowledge, entities, leaf_ids, edge):
+    for link in knowledge.get("source_relations", []):
+        if link["from_id"] in leaf_ids and link["to_id"] in leaf_ids:
+            typed = link.get("origin") in {
+                "gliner_relex_source_span",
+                "gliner2_described_relation",
+                "gliner2_layout_reference",
+            }
+            kind = SEMANTIC_RELATIONS.get(link["kind"], "RELATED") if typed else "RELATED"
+            a, b = entities.get(link.get("from_key"), {}), entities.get(link.get("to_key"), {})
+            described = link.get("link_method") in gliner_entity_service.CHECKED_LINK_METHODS
+            if described and kind == "REFERENCES":
+                kind = "REFERENCES_UNCERTAIN"
+            edge(
+                "leaf:" + link["from_id"],
+                "leaf:" + link["to_id"],
+                kind,
+                link["kind"],
+                link["from_quote"],
+                link["from_id"],
+                link["origin"],
+                target_quote=link["to_quote"],
+                review_status="candidate" if described else "unreviewed",
+                link_method=link.get("link_method", ""),
+                target_source_leaf_id=link["to_id"],
+                confidence=link.get("confidence"),
+                reference_type=link.get("reference_type", ""),
+                mention=link.get("mention"),
+                matched_title=link.get("matched_title"),
+                rerank_logit=link.get("rerank_logit"),
+                endpoint_confidences_json=json.dumps(link.get("endpoint_confidences", {})),
+                score_semantics=link.get("score_semantics", "legacy_model_score"),
+                from_char_start=a.get("start", link.get("from_char_start")),
+                from_char_end=a.get("end", link.get("from_char_end")),
+                to_char_start=b.get("start", link.get("to_char_start")),
+                to_char_end=b.get("end", link.get("to_char_end")),
+            )
+
+
+def _related_passage_edges(tree, edge):
+    leaf_map = {leaf["chunk_id"]: leaf for leaf in tree.get("leaves", [])}
+    passage_links = tree.get("related_passages", {}).get("links", [])
+    for link in passage_links:
+        source, target = leaf_map.get(link.get("from_id")), leaf_map.get(link.get("to_id"))
+        if (
+            not source
+            or not target
+            or source["chunk_id"] == target["chunk_id"]
+            or link.get("quote") != source["text"]
+            or link.get("target_quote") != target["text"]
+            or any(
+                type(link.get(k)) not in (int, float) or not math.isfinite(link[k])
+                for k in ("dense_similarity", "rerank_logit")
+            )
+        ):
+            raise ValueError(
+                "Related-passage edge must bind both original sources and finite relevance scores"
+            )
+    repository.validate_passage_links(passage_links)
+    for link in passage_links:
+        source, target = leaf_map[link["from_id"]], leaf_map[link["to_id"]]
+        edge(
+            "leaf:" + source["chunk_id"],
+            "leaf:" + target["chunk_id"],
+            "RELATED_PASSAGE",
+            "content_related",
+            source["text"],
+            source["chunk_id"],
+            "bge_passage_retrieval",
+            target_quote=target["text"],
+            target_source_leaf_id=target["chunk_id"],
+            review_status="candidate",
+            dense_similarity=link["dense_similarity"],
+            rerank_logit=link["rerank_logit"],
+            retrieval_rank=link["retrieval_rank"],
+            relation_review_json=link.get("relation_review_json"),
+            relation_semantics="content_similarity_navigation_only",
+            score_semantics="reranker_logit_not_reference_or_truth_probability",
+        )
+
+
+def compact_relations(edges):
+    """Remove redundant graph paths without inferring new semantic facts.
+
+    Directional geometry and bounding boxes remain available. A generic
+    association is redundant only when its full evidence and qualifiers match
+    a specific assertion; sharing endpoints alone is not sufficient.
+    """
+
+    def assertion(edge):
+        return json.dumps(
+            {k: v for k, v in edge.items() if k != "type"}, sort_keys=True, ensure_ascii=False
+        )
+
+    specific = {assertion(e) for e in edges if e["type"] in SEMANTIC_EDGE_TYPES}
+    return [
+        e
+        for e in edges
+        if e["type"] != "NEAR" and not (e["type"] == "RELATED" and assertion(e) in specific)
+    ]
+
+
+def _clause_link(edges, scope_key, a, b, kind, **metadata):
+    edges.append(
+        dict(
+            from_key=scope_key + ":" + a,
+            to_key=scope_key + ":" + b,
+            type=kind,
+            predicate="",
+            quote="",
+            source_leaf_id="",
+            origin="gliner_contract_clause",
+            **metadata,
+        )
+    )
+
+
+def _clause_nodes(contract, node_ids, leaf_ids, originals, scope_key, nodes, edges, node):
+    """Clause nodes with their root, evidence and layout-block links (added after compaction)."""
+    existing = {n["key"] for n in nodes}
+    for ordinal, clause in enumerate(contract["clauses"]):
+        node(
+            f"clause:{ordinal}",
+            category="contract_clause",
+            kind=clause["clause_type"],
+            title=clause["title"],
+            content=clause["content"],
+            ordinal=ordinal,
+        )
+        if "root" in node_ids:
+            _clause_link(edges, scope_key, "node:root", f"clause:{ordinal}", "HAS_CLAUSE")
+        blocks = []
+        for leaf_id in clause["source_ids"]:
+            if leaf_id in leaf_ids:
+                _clause_link(edges, scope_key, f"clause:{ordinal}", "leaf:" + leaf_id, "HAS_EVIDENCE")
+                leaf = originals[leaf_id]
+                block = f"layout-block:{leaf.get('page_number', 1)}:{leaf.get('source_chunk_id') or leaf_id}"
+                if scope_key + ":" + block in existing and block not in blocks:
+                    blocks.append(block)
+                    # A clause running over several Surya blocks is contained by each of them.
+                    _clause_link(edges, scope_key, block, f"clause:{ordinal}", "CONTAINS")
+
+
+def projection(run, tree):
+    scope = graph_scope(run, tree)
+    nodes, edges = [], []
+    node = partial(_record_node, nodes, scope["key"])
+    edge = partial(_record_edge, edges, set(), scope["key"])
+    node_ids = {n["id"] for n in tree["nodes"]}
+    _structure_nodes(tree, node_ids, node, edge)
+    leaf_ids = {l["chunk_id"] for l in tree["leaves"]}
+    _leaf_nodes(tree, node_ids, node, edge)
+    _figure_edges(tree, edge)
+    originals = {l["chunk_id"]: l for l in tree["leaves"]}
+    knowledge = tree.get("knowledge_graph", {})
+    entities = {e["key"]: e for e in knowledge.get("entities", [])}
+    entity_nodes = _entity_nodes(entities, leaf_ids, originals, node, edge)
+    _look_alike_edges(tree, entity_nodes, edge)
+    _source_relation_edges(knowledge, entities, leaf_ids, edge)
+    _related_passage_edges(tree, edge)
+    append_layout_edges(tree, node, edge)
+    edges = compact_relations(edges)
+    contract = tree.get("contract_clauses") or {}
+    if contract.get("status") == "complete" and contract.get(
+        "source_fingerprint"
+    ) == tree.get("source_fingerprint"):
+        _clause_nodes(contract, node_ids, leaf_ids, originals, scope["key"], nodes, edges, node)
+    return scope, nodes, edges
+
+
+# ============================================================ Publication
+
+
+def _identity_scope(identity):
+    """Scope fields recording that entity identities were resolved before publication."""
+    return dict(
+        identity_prepared=True,
+        entity_compacted=True,
+        entity_resolution_result=json.dumps(
+            {
+                k: identity[k]
+                for k in (
+                    "schema",
+                    "status",
+                    "model",
+                    "revision",
+                    "mentions",
+                    "linked",
+                    "unresolved",
+                    "canonical_entities",
+                )
+            },
+            ensure_ascii=False,
+        ),
+    )
+
+
+def _publish_snapshot(scope, nodes, edges):
+    from neo4j.exceptions import ServiceUnavailable, SessionExpired, TransientError  # lazy: optional driver
+
+    for attempt in range(3):
+        try:
+            repository.replace_snapshot(scope, nodes, edges)
+            break
+        except (ServiceUnavailable, SessionExpired, TransientError):
+            if attempt == 2:
+                raise
+            logger.warning(
+                "Neo4j graph publication failed temporarily; retry %s/2",
+                attempt + 1,
+                exc_info=True,
+            )
+            time.sleep(2**attempt)
+
+
+def sync_graph(run):
+    tree = run.structure
+    if not getattr(settings, "A3_GRAPH_ENABLED", False):
+        return dict(status="disabled")
+    if not getattr(settings, "NEO4J_URI", "") or not getattr(settings, "NEO4J_PASSWORD", ""):
+        return dict(status="not_configured")
+    try:
+        if getattr(settings, "A3_KNOWLEDGE_ENABLED", False):
+            validate_prepared(tree)
+        scope, nodes, edges = projection(run, tree)
+        identity = tree.get("identity_resolution")
+        if tree.get("pregraph_analysis") and identity:
+            scope.update(_identity_scope(identity))
+        _publish_snapshot(scope, nodes, edges)
+        return dict(
+            status="ready",
+            fingerprint=scope["fingerprint"],
+            nodes=len(nodes),
+            edges=len(edges),
+            entity_nodes=sum(n.get("category") == "entity" for n in nodes),
+            entity_occurrences=len(tree.get("knowledge_graph", {}).get("entities", [])),
+            structure_review="not_requested",
+        )
+    except Exception as exc:
+        logger.exception("Neo4j graph publication failed for run %s", getattr(run, "id", None))
+        return dict(status="unavailable", error_type=type(exc).__name__)
+
+
+def cleanup_old_run_graphs(run):
+    """Only a persisted completed run with a ready graph may retire history."""
+    if run.status != "COMPLETED" or run.structure.get("graph_index", {}).get("status") != "ready":
+        return dict(status="skipped", deleted_snapshots=0)
+    try:
+        scope = graph_scope(run, run.structure)
+        if run.structure["graph_index"].get("fingerprint") != scope["fingerprint"]:
+            return dict(status="skipped_stale_graph", deleted_snapshots=0)
+        return dict(status="completed", deleted_snapshots=repository.prune_old_runs(scope))
+    except Exception as error:
+        # Cleanup failure must not turn a successfully persisted extraction
+        # into FAILED. A later successful run can retry the scoped deletion.
+        return dict(status="failed", error_type=type(error).__name__)
+
+
+# ============================================================ Reading the graph back for question answering
+
+
+def _edge_identity(edge):
+    return (
+        edge["from_key"],
+        edge["to_key"],
+        edge["type"],
+        edge.get("predicate", ""),
+        edge.get("source_leaf_id", ""),
+    )
+
+
+def _current_edges(stored, edges):
+    """Current projected edges matching the stored identities, each delivered once."""
+    current_edges = {}
+    for edge in edges:
+        current_edges.setdefault(_edge_identity(edge), []).append(edge)
+    accepted = []
+    seen = set()
+    for stored_edge in stored["edges"]:
+        for edge in current_edges.get(_edge_identity(stored_edge), []):
+            if stored_edge.get("occurrence_key") and stored_edge["occurrence_key"] != edge.get(
+                "occurrence_key"
+            ):
+                continue
+            signature = json.dumps(edge, sort_keys=True, ensure_ascii=False)
+            if signature not in seen:
+                accepted.append(edge)
+                seen.add(signature)
+    return accepted
+
+
+def _binding_pairs(edge, node_map):
+    """(target, origin) node pairs through which an edge passes selected source leaves."""
+    a, b, kind = edge["from_key"], edge["to_key"], edge["type"]
+    return (
+        [(a, b)]
+        if kind in {"HAS_EVIDENCE", "CONTAINS"}
+        else [(b, a)]
+        if kind in {"MENTIONS", "HAS_VISUAL", "EXPLAINS", "HAS_ROW", "HAS_CELL"}
+        else [(a, b)]
+        if kind == "APPEARS_IN" and node_map[a].get("category") == "visual_object"
+        else []
+    )
+
+
+def _source_bindings(nodes, edges, node_map, selected_ids):
+    """Selected source leaves each node stands for, propagated to a fixpoint."""
+    bindings = {
+        node["key"]: {node["leaf_id"]} & selected_ids
+        for node in nodes
+        if node.get("category") == "evidence"
+    }
+    # Bind headings, table cells and image/object context to actual source
+    # leaves. CONTAINS propagates up only; root membership never binds all
+    # children to the same paragraph.
+    while True:
+        changed = False
+        for edge in edges:
+            for target, origin in _binding_pairs(edge, node_map):
+                before = len(bindings.setdefault(target, set()))
+                bindings[target].update(bindings.get(origin, set()))
+                changed |= len(bindings[target]) != before
+        if not changed:
+            return bindings
+
+
+def _context_node(node, alias, sources):
+    item = dict(
+        id=alias,
+        kind=node.get("kind") or node["category"],
+        label=node.get("title")
+        or node.get("name")
+        or node.get("text", "")
+        or node.get("source_id")
+        or node["category"],
+        source_leaf_ids=sorted(sources),
+        origin=node.get("origin", "source_structure"),
+    )
+    if node.get("bbox_json"):
+        item["bbox"] = json.loads(node["bbox_json"])
+    for field in CONTEXT_NODE_FIELDS:
+        if field in node:
+            item[field] = node[field]
+    if node.get("row_index") is not None:
+        item["row"] = node["row_index"]
+    if node.get("column_index") is not None:
+        item["column"] = node["column_index"]
+    for field in ("rowspan", "colspan", "header"):
+        if node.get(field) is not None:
+            item[field] = node[field]
+    return item
+
+
+def _context_edge(edge, aliases, selected_ids):
+    item = dict(
+        from_id=aliases[edge["from_key"]],
+        to_id=aliases[edge["to_key"]],
+        type=edge["type"],
+        predicate=edge.get("predicate", ""),
+        origin=edge.get("origin", "source_structure"),
+        review_status=edge.get(
+            "review_status",
+            "unreviewed"
+            if edge["type"] in ("RELATED", "EXPLAINS", *SEMANTIC_EDGE_TYPES)
+            else "source_extracted",
+        ),
+        source_leaf_ids=[edge["source_leaf_id"]]
+        if edge.get("source_leaf_id") in selected_ids
+        else [],
+    )
+    target = edge.get("target_source_leaf_id")
+    if target in selected_ids and target not in item["source_leaf_ids"]:
+        item["source_leaf_ids"].append(target)
+    for field in CONTEXT_EDGE_FIELDS:
+        if edge.get(field) or field in CONTEXT_ZERO_FIELDS and edge.get(field) is not None:
+            item[field] = edge[field]
+    return item
+
+
+def _context_graph(run, tree, scope, selected_ids, seed_leaf_ids):
+    stored = repository.context_edges(scope, sorted(selected_ids), seed_ids=seed_leaf_ids)
+    _, nodes, edges = projection(run, tree)
+    accepted = _current_edges(stored, edges)
+    node_map = {node["key"]: node for node in nodes}
+    bindings = _source_bindings(nodes, edges, node_map, selected_ids)
+    keys = sorted(
+        {
+            edge[side]
+            for edge in accepted
+            for side in ("from_key", "to_key")
+            if bindings.get(edge[side])
+        }
+        | {
+            key
+            for key, node in node_map.items()
+            if node.get("category") == "evidence" and bindings.get(key)
+        }
+    )
+    aliases = {key: f"v{run.version_id}:n{i}" for i, key in enumerate(keys, 1)}
+    result_nodes = [_context_node(node_map[key], aliases[key], bindings[key]) for key in keys]
+    result_edges = [
+        _context_edge(edge, aliases, selected_ids)
+        for edge in accepted
+        if edge["from_key"] in aliases and edge["to_key"] in aliases
+    ]
+    return dict(
+        state="ready",
+        version_id=run.version_id,
+        run_id=run.pk,
+        retrieved_edges=len(stored["edges"]),
+        delivered_edges=len(result_edges),
+        delivered_nodes=len(result_nodes),
+        seed_leaf_ids=seed_leaf_ids,
+        context_scope="direct_seed_relations_and_source_paths",
+        nodes=result_nodes,
+        edges=result_edges,
+        omitted_edges=len(stored["edges"]) - len(result_edges),
+        partial=stored["truncated"] or len(result_edges) < len(stored["edges"]),
+        policy="source_bound_graph_context_not_verified_semantic_truth",
+    )
+
+
+def read_context_graph(run, tree, selected, seed_ids=None):
+    """Hydrate stored edge identities from current A3 data, never Neo4j text."""
+    empty = dict(state="not_indexed", nodes=[], edges=[], partial=False)
+    if (
+        not getattr(settings, "A3_GRAPH_ENABLED", False)
+        or tree.get("graph_index", {}).get("status") != "ready"
+    ):
+        return empty
+    try:
+        scope = graph_scope(run, tree)
+        if tree["graph_index"].get("fingerprint") != scope["fingerprint"]:
+            return dict(empty, state="stale")
+        selected_ids = {leaf["chunk_id"] for leaf in selected}
+        if not selected_ids:
+            return dict(empty, state="empty")
+        seed_leaf_ids = sorted(selected_ids if seed_ids is None else selected_ids & set(seed_ids))
+        return _context_graph(run, tree, scope, selected_ids, seed_leaf_ids)
+    except Exception as error:
+        return dict(empty, state="unavailable", error_type=type(error).__name__)
+
+
+def expand_graph(run, tree, seeds):
+    """Rehydrate current authorized leaves; never trust graph text as evidence."""
+    status = tree.get("graph_index", {}).get("status", "not_indexed")
+    if not getattr(settings, "A3_GRAPH_ENABLED", False) or status != "ready" or not seeds:
+        return tree, dict(state=status, candidates=0)
+    try:
+        scope = graph_scope(run, tree)
+        if tree["graph_index"].get("fingerprint") != scope["fingerprint"]:
+            return tree, dict(state="stale", candidates=0)
+        rows = repository.neighbors(scope, [s["chunk_id"] for s in seeds])
+        allowed = {leaf["chunk_id"] for leaf in tree["leaves"]}
+        seed_ids = {s["chunk_id"] for s in seeds}
+        by_seed = {seed: [] for seed in seed_ids}
+        reasons = {}
+        seed_reasons = {}
+        for row in rows:
+            seed, target = row.get("seed_id"), row.get("leaf_id")
+            if seed not in by_seed or target not in allowed:
+                continue
+            if target not in by_seed[seed]:
+                by_seed[seed].append(target)
+            why = row.get("reason", "source_relation")
+            reasons.setdefault(target, set()).add(why)
+            seed_reasons.setdefault(seed, {}).setdefault(target, set()).add(why)
+        similarity_only = {target for target, why in reasons.items() if why <= QUERY_GATED_REASONS}
+        reference_only = {
+            target for target, why in reasons.items() if why == {"described_reference"}
+        }
+        related = {target for targets in by_seed.values() for target in targets}
+        leaves = [
+            dict(
+                leaf,
+                graph_related_chunk_ids=by_seed[leaf["chunk_id"]],
+                graph_relation_reasons={
+                    target: sorted(why)
+                    for target, why in seed_reasons.get(leaf["chunk_id"], {}).items()
+                },
+                graph_similarity_only_chunk_ids=sorted(
+                    similarity_only & set(by_seed[leaf["chunk_id"]])
+                ),
+                graph_described_reference_chunk_ids=sorted(
+                    reference_only & set(by_seed[leaf["chunk_id"]])
+                ),
+            )
+            if leaf["chunk_id"] in by_seed
+            else leaf
+            for leaf in tree["leaves"]
+        ]
+        return dict(tree, leaves=leaves), dict(
+            state="ready",
+            candidates=len(related),
+            seed_neighbors=by_seed,
+            unreviewed_relations_retrieval_only=True,
+        )
+    except Exception as exc:
+        return tree, dict(state="unavailable", candidates=0, error_type=type(exc).__name__)
+
+
+# ============================================================ Graph and structure payloads for the UI
 
 
 def source_text(node, leaves):
@@ -1444,9 +1615,7 @@ def source_text(node, leaves):
     return node.get("text", "")
 
 
-def graph_payload(
-    run, contract_id, version_id, page=None, relation="structure", offset=0, focus=None
-):
+def _check_graph_request(page, relation, offset, focus):
     if focus and (not isinstance(focus, str) or len(focus) > 256):
         raise ValueError("Node graph không hợp lệ.")
     if relation not in ("structure", "all", *RELATIONS):
@@ -1455,7 +1624,9 @@ def graph_payload(
         raise ValueError("Trang graph không hợp lệ.")
     if not str(offset).isdecimal() or int(offset) > 100000:
         raise ValueError("Vị trí graph không hợp lệ.")
-    page = int(page) if page else None
+
+
+def _stored_graph(run, relation, page, offset, focus):
     result = dict(
         status="not_indexed",
         nodes=[],
@@ -1486,82 +1657,91 @@ def graph_payload(
         except Exception:
             logger.exception("Unable to read AI Extract graph snapshot for run %s", run.pk)
             result["status"] = "unavailable"
-    leaves = (
-        {leaf["chunk_id"]: leaf for leaf in (run.structure or {}).get("leaves", [])} if run else {}
-    )
+    return result
 
-    def source_url(page_number, source_id=""):
-        if not page_number:
-            return ""
-        url = f"/ai-extract/contracts/{contract_id}/pages/{page_number}/?version_id={version_id}"
-        return url + (
-            "#block-" + source_id.split(":", 1)[1] if source_id.startswith("block:") else ""
-        )
 
+def _source_url(contract_id, version_id, page_number, source_id=""):
+    if not page_number:
+        return ""
+    url = f"/ai-extract/contracts/{contract_id}/pages/{page_number}/?version_id={version_id}"
+    return url + ("#block-" + source_id.split(":", 1)[1] if source_id.startswith("block:") else "")
+
+
+def _block_source_ids(nodes):
+    """{node key: numeric extraction-block id} for nodes standing for a stored block."""
     source_ids = {}
-    for node in result["nodes"]:
+    for node in nodes:
         source = node.get("source_id", "")
         if node.get("category") == "layout_block" and ":block:" in node["key"]:
             source = "block:" + node["key"].rsplit(":block:", 1)[1]
         if source.startswith("block:") and source.split(":", 1)[1].isdecimal():
             source_ids[node["key"]] = source.split(":", 1)[1]
-    originals = layout_repository.graph_source_blocks(run, set(source_ids.values())) if run else {}
-    kind_names = {
-        "paragraph": "Văn bản",
-        "title": "Tiêu đề",
-        "table": "Bảng",
-        "figure": "Hình",
-        "figure_caption": "Chú thích hình",
-        "code": "Mã",
-        "formula": "Công thức",
-        "list_item": "Mục danh sách",
-        "page_header": "Đầu trang",
-        "page_footer": "Chân trang",
-    }
-    for node in result["nodes"]:
-        node["text"] = source_text(node, leaves)
-        node["label"] = (
-            node.get("title")
-            or node.get("name")
-            or node.get("text")
-            or (
-                "Trang " + str(node["page_number"])
-                if node.get("category") == "source_image"
-                else ""
-            )
-            or (f"Hàng {node['row_index']}" if node.get("category") == "table_row" else "")
-            or node.get("kind")
-            or node.get("category")
-            or "Node"
+    return source_ids
+
+
+def _describe_node(node, leaves, original, contract_id, version_id):
+    """Fill text, label and source link of a visualization node from PostgreSQL."""
+    node["text"] = source_text(node, leaves)
+    node["label"] = (
+        node.get("title")
+        or node.get("name")
+        or node.get("text")
+        or ("Trang " + str(node["page_number"]) if node.get("category") == "source_image" else "")
+        or (f"Hàng {node['row_index']}" if node.get("category") == "table_row" else "")
+        or node.get("kind")
+        or node.get("category")
+        or "Node"
+    )
+    node["source_url"] = _source_url(
+        contract_id, version_id, node.get("page_number"), node.get("source_id", "")
+    )
+    node["text"] = node["text"][:1800]
+    if original:
+        node["source_id"] = "block:" + str(original["id"])
+        node["block_order"] = original["block_order"]
+        node["page_number"] = original["page__page_number"]
+        if node["category"] == "layout_block":
+            node["text"] = original["text"][:1800]
+        kind = (
+            LAYOUT_KIND_NAMES.get(node.get("kind"), node.get("kind", ""))
+            if node["category"] == "layout_block"
+            else "Đoạn nguồn"
         )
-        node["source_url"] = source_url(node.get("page_number"), node.get("source_id", ""))
-        node["text"] = node["text"][:1800]
-        original = originals.get(source_ids.get(node["key"]))
-        if original:
-            node["source_id"] = "block:" + str(original["id"])
-            node["block_order"] = original["block_order"]
-            node["page_number"] = original["page__page_number"]
-            if node["category"] == "layout_block":
-                node["text"] = original["text"][:1800]
-            kind = (
-                kind_names.get(node.get("kind"), node.get("kind", ""))
-                if node["category"] == "layout_block"
-                else "Đoạn nguồn"
-            )
-            node["display_label"] = f"P{node['page_number']} · #{node['block_order']} · {kind}"
-            node["preview"] = " ".join(node["text"].split())[:80] or "Vùng không có chữ"
-            node["label"] = node["display_label"] + " — " + node["preview"]
-            node["source_url"] = source_url(node["page_number"], node["source_id"])
+        node["display_label"] = f"P{node['page_number']} · #{node['block_order']} · {kind}"
+        node["preview"] = " ".join(node["text"].split())[:80] or "Vùng không có chữ"
+        node["label"] = node["display_label"] + " — " + node["preview"]
+        node["source_url"] = _source_url(
+            contract_id, version_id, node["page_number"], node["source_id"]
+        )
+
+
+def graph_payload(
+    run, contract_id, version_id, page=None, relation="structure", offset=0, focus=None
+):
+    _check_graph_request(page, relation, offset, focus)
+    page = int(page) if page else None
+    result = _stored_graph(run, relation, page, offset, focus)
+    leaves = (
+        {leaf["chunk_id"]: leaf for leaf in (run.structure or {}).get("leaves", [])} if run else {}
+    )
+    source_ids = _block_source_ids(result["nodes"])
+    originals = layout_repository.graph_source_blocks(run, set(source_ids.values())) if run else {}
+    for node in result["nodes"]:
+        _describe_node(
+            node, leaves, originals.get(source_ids.get(node["key"])), contract_id, version_id
+        )
     for edge in result["edges"]:
         leaf = leaves.get(edge.get("source_leaf_id"), {})
-        edge["source_url"] = source_url(leaf.get("page_number"), leaf.get("source_chunk_id", ""))
+        edge["source_url"] = _source_url(
+            contract_id, version_id, leaf.get("page_number"), leaf.get("source_chunk_id", "")
+        )
     # Table keys encode the source page when the node has no page property.
     # This is a navigation link only, not a new model observation.
     for node in result["nodes"]:
         if not node["source_url"] and ":layout-table:" in node["key"]:
             stored_page = node["key"].split(":layout-table:", 1)[1].split(":", 1)[0]
             if stored_page.isdecimal():
-                node["source_url"] = source_url(int(stored_page))
+                node["source_url"] = _source_url(contract_id, version_id, int(stored_page))
     result.update(
         page=page,
         relation=relation,
@@ -1651,57 +1831,55 @@ def tree_payload(tree, contract_id, version_id):
     )
 
 
+def _page_block(block, page_blocks, region_blocks, tree, nodes):
+    leaves = [
+        leaf for leaf in tree.get("leaves", []) if leaf.get("source_chunk_id") == f"block:{block.pk}"
+    ]
+    metadata = block.structure_metadata or {}
+    return dict(
+        id=f"block-{block.pk}",
+        bbox=block.bbox,
+        text=block.text or "",
+        kind=block.layout_type,
+        visual_ocr_status=metadata.get("visual_ocr_status", ""),
+        visual_text_regions=metadata.get("visual_text_regions", []),
+        parent_block_id=region_blocks.get(metadata.get("surya_parent_region_id")),
+        child_block_ids=[
+            f"block-{b.pk}"
+            for b in page_blocks
+            if metadata.get("surya_region_id")
+            and (b.structure_metadata or {}).get("surya_parent_region_id")
+            == metadata["surya_region_id"]
+        ],
+        ocr_status=metadata.get("ocr_status", ""),
+        classified=bool(leaves)
+        and all(
+            nodes.get(l["node_id"], {}).get("structure_source")
+            not in {None, "", "unclassified_source"}
+            for l in leaves
+        ),
+        units=[
+            dict(
+                id=l["chunk_id"],
+                headings=l.get("heading_path", []),
+                origin=nodes.get(l["node_id"], {}).get("structure_source", "unavailable"),
+                granite=nodes.get(l["node_id"], {}).get("model_evidence"),
+            )
+            for l in leaves
+        ],
+    )
+
+
 def page_payload(run, page):
     tree = run.structure or {}
     nodes = {n["id"]: n for n in tree.get("nodes", [])}
-    blocks = []
     page_blocks = layout_repository.page_blocks(page)
     region_blocks = {
         (b.structure_metadata or {}).get("surya_region_id"): f"block-{b.pk}"
         for b in page_blocks
         if (b.structure_metadata or {}).get("surya_region_id")
     }
-    for block in page_blocks:
-        leaves = [
-            leaf
-            for leaf in tree.get("leaves", [])
-            if leaf.get("source_chunk_id") == f"block:{block.pk}"
-        ]
-        metadata = block.structure_metadata or {}
-        blocks.append(
-            dict(
-                id=f"block-{block.pk}",
-                bbox=block.bbox,
-                text=block.text or "",
-                kind=block.layout_type,
-                visual_ocr_status=metadata.get("visual_ocr_status", ""),
-                visual_text_regions=metadata.get("visual_text_regions", []),
-                parent_block_id=region_blocks.get(metadata.get("surya_parent_region_id")),
-                child_block_ids=[
-                    f"block-{b.pk}"
-                    for b in page_blocks
-                    if metadata.get("surya_region_id")
-                    and (b.structure_metadata or {}).get("surya_parent_region_id")
-                    == metadata["surya_region_id"]
-                ],
-                ocr_status=metadata.get("ocr_status", ""),
-                classified=bool(leaves)
-                and all(
-                    nodes.get(l["node_id"], {}).get("structure_source")
-                    not in {None, "", "unclassified_source"}
-                    for l in leaves
-                ),
-                units=[
-                    dict(
-                        id=l["chunk_id"],
-                        headings=l.get("heading_path", []),
-                        origin=nodes.get(l["node_id"], {}).get("structure_source", "unavailable"),
-                        granite=nodes.get(l["node_id"], {}).get("model_evidence"),
-                    )
-                    for l in leaves
-                ],
-            )
-        )
+    blocks = [_page_block(block, page_blocks, region_blocks, tree, nodes) for block in page_blocks]
     visual = tree.get("visual_graph", {})
     return dict(
         blocks=blocks,

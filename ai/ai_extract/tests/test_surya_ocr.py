@@ -6,8 +6,8 @@ from unittest import skipUnless
 from unittest.mock import Mock, patch
 from django.test import SimpleTestCase, override_settings
 from PIL import Image
-from ai.ai_extract.services.contract_pipeline_service import surya_page, remote_page
-from ai.ai_extract.services.layout_extractor import SuryaExtractor
+from ai.ai_extract.services.layout_extractor import page_records, read_page, remote_page
+from ai.ai_extract.services.surya_inference_service import surya_page
 
 
 class SuryaOCRTests(SimpleTestCase):
@@ -1494,22 +1494,21 @@ class SuryaOCRTests(SimpleTestCase):
             self.assertEqual(box.polygon, [[10, 20], [50, 20], [50, 40], [10, 40]])
 
     def test_extractor_keeps_one_chunk_per_region_without_bbox_text_leak(self):
-        extractor = SuryaExtractor.__new__(SuryaExtractor)
         regions = [
-            SimpleNamespace(
+            dict(
                 region_id="surya:0",
                 label="Picture",
                 bbox=[0, 0, 300, 300],
                 chunk_policy="surya_layout_region",
             ),
-            SimpleNamespace(
+            dict(
                 region_id="surya:0/0",
                 parent_region_id="surya:0",
                 label="Text",
                 bbox=[10, 10, 100, 100],
                 chunk_policy="surya_layout_region",
             ),
-            SimpleNamespace(
+            dict(
                 region_id="surya:0/1",
                 parent_region_id="surya:0",
                 label="Text",
@@ -1518,18 +1517,20 @@ class SuryaOCRTests(SimpleTestCase):
             ),
         ]
         text = "First source\n" + ("Long original source " * 150)
-        extractor._ocr_png_image = Mock(
-            return_value=[
-                dict(region_id="surya:0/0", text=text, bbox=[10, 10, 100, 100]),
-                dict(region_id="surya:0/1", text="Different source", bbox=[10, 10, 100, 100]),
-            ]
-        )
-        extractor.surya_layout_model = Mock(return_value=[SimpleNamespace(bboxes=regions)])
-        extractor._draw_visual_bbox_crop = Mock(return_value="/media/figure.png")
-        chunks, count = extractor._extract_chunks_from_page_image(
-            Image.new("RGB", (400, 400)), 1, 1, "test", Path("page.png"), "/media/page.png"
-        )
-        self.assertEqual(count, 4)
+        lines = [
+            dict(region_id="surya:0/0", text=text, bbox=[10, 10, 100, 100]),
+            dict(region_id="surya:0/1", text="Different source", bbox=[10, 10, 100, 100]),
+        ]
+        with patch("ai.ai_extract.services.layout_extractor._save_region_crop", return_value="/media/figure.png"):
+            chunks = page_records(
+                dict(layout=regions, ocr_lines=lines),
+                Image.new("RGB", (400, 400)),
+                1,
+                1,
+                Path("page.png"),
+                "/media/page.png",
+            )
+        self.assertEqual([c["chunk_id"] for c in chunks], [1, 2, 3])
         # The image has an explicit type label; its child OCR stays separate.
         self.assertIn("Hình ảnh kỹ thuật", chunks[0]["text"])
         self.assertNotIn("First source", chunks[0]["text"])
@@ -1537,21 +1538,20 @@ class SuryaOCRTests(SimpleTestCase):
         self.assertEqual(chunks[1]["surya_parent_region_id"], "surya:0")
 
     def test_unbound_ocr_is_preserved_without_guessing_paragraph_groups(self):
-        extractor = SuryaExtractor.__new__(SuryaExtractor)
-        extractor.surya_layout_model = None
-        extractor._ocr_png_image = Mock(
-            return_value=[
-                dict(region_id="missing", text="First source", bbox=[0, 0, 100, 20]),
-                dict(text="Adjacent different source", bbox=[0, 20, 100, 40]),
-            ]
-        )
-        chunks, count = extractor._extract_chunks_from_page_image(
-            Image.new("RGB", (200, 200)), 1, 1, "test", Path("page.png"), "/media/page.png"
+        lines = [
+            dict(region_id="missing", text="First source", bbox=[0, 0, 100, 20]),
+            dict(text="Adjacent different source", bbox=[0, 20, 100, 40]),
+        ]
+        chunks = page_records(
+            dict(layout=[], ocr_lines=lines),
+            Image.new("RGB", (200, 200)),
+            1,
+            1,
+            Path("page.png"),
+            "/media/page.png",
         )
         self.assertEqual([c["text"] for c in chunks], ["First source", "Adjacent different source"])
-        self.assertEqual(count, 3)
         self.assertTrue(all(c["reading_order_unresolved"] for c in chunks))
-        extractor._ocr_png_image.assert_called_once()
 
     def test_atomic_chunks_keep_multiline_text_and_image_scope_in_graph(self):
         from ai.ai_extract.services.document_structure_service import build_document_structure
@@ -1591,33 +1591,21 @@ class SuryaOCRTests(SimpleTestCase):
         self.assertEqual(nodes[after["node_id"]]["title"], "Document heading")
 
     @override_settings(OCR_TEXT_ENGINE="surya")
-    @override_settings(OCR_TEXT_ENGINE="surya")
     @override_settings(RAG_INFERENCE_URL="")
-    def test_local_layout_and_ocr_share_cached_prediction(self):
+    def test_local_layout_and_ocr_come_from_one_prediction(self):
         predictor = Mock(return_value=[SimpleNamespace(blocks=[self.block(0, "<p>Payment</p>")])])
-        with (
-            TemporaryDirectory() as directory,
-            override_settings(MEDIA_ROOT=Path(directory)),
-            patch.object(SuryaExtractor, "_shared_ocr_predictor", None),
-            patch(
-                "ai.ai_extract.services.surya_inference_service.create_surya_predictor",
-                return_value=predictor,
-            ),
-        ):
-            extractor = SuryaExtractor()
-            image = Image.new("RGB", (400, 400))
-            lines = extractor._ocr_png_image(image)
-            layout = extractor.surya_layout_model([image])[0]
-            self.assertEqual(lines[0]["text"], "Payment")
-            self.assertEqual(layout.bboxes[0].bbox, lines[0]["bbox"])
-            predictor.assert_called_once()
+        with patch("ai.ai_extract.services.layout_extractor.local_predictor", return_value=predictor):
+            page = read_page(Image.new("RGB", (400, 400)))
+        self.assertEqual(page["ocr_lines"][0]["text"], "Payment")
+        self.assertEqual(page["layout"][0]["bbox"], page["ocr_lines"][0]["bbox"])
+        predictor.assert_called_once()
 
     @override_settings(RAG_INFERENCE_URL="http://inference.test")
     def test_remote_requires_new_surya_protocol(self):
         response = Mock()
         response.json.return_value = dict(model="legacy-ocr", layout=[], ocr_lines=[])
         with patch(
-            "ai.ai_extract.services.contract_pipeline_service.requests.post", return_value=response
+            "ai.ai_extract.services.layout_extractor.requests.post", return_value=response
         ):
             with self.assertRaises(ValueError):
-                remote_page(SimpleNamespace(), Image.new("RGB", (20, 20)))
+                remote_page(Image.new("RGB", (20, 20)))

@@ -21,8 +21,17 @@ import os
 import re
 import statistics
 import time
+from functools import partial
 from pathlib import Path
 from threading import RLock
+
+from .surya_inference_service import (
+    VIETOCR_DOUBT,
+    _html_text,
+    block_token_cap,
+    frame_text_crop,
+    source_html_metadata,
+)
 
 ALIGN = 0.35  # of the median line height: a value this close to a name line is level with it
 FULL_RULE = 0.85  # of the table width: a rule this long separates bands
@@ -137,24 +146,11 @@ def body_bands(lines, x_cuts, horizontal, top, bottom):
     return chosen
 
 
-def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
-    """Rows of one band: (rows of texts, cells numbered from 1 within the band, issues: values that fit no row or share one)."""
-    a, b = band
-    columns = len(x_cuts) - 1
-    inside = [l for l in lines if a <= _center(l["bbox"]) < b]
-    per_column = [
-        _visual_lines([l for l in inside if _column(l["bbox"], x_cuts) == c], pitch)
-        for c in range(columns)
-    ]
-    name = max(range(columns), key=lambda c: len(per_column[c]))
+def _place_values(per_column, name, merged, tolerance):
+    """Anchor each value line to the name line level with it; values between two name lines join them."""
+    columns = len(per_column)
     names = per_column[name]
     centers = [_center(l["bbox"]) for l in names]
-    tolerance = pitch * ALIGN
-    merged = {
-        c
-        for c in range(columns)
-        if c != name and per_column[c] and _merged_column(per_column[c], pitch, band, len(names))
-    }
     issues, joins, placed = [], set(), {}
     for c in range(columns):
         if c == name or c in merged:
@@ -181,6 +177,12 @@ def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
                         )
                     )
             placed.setdefault(anchor, {}).setdefault(c, []).append(line)
+    return issues, joins, placed
+
+
+def _name_groups(names, x_cuts, name, placed, joins):
+    """Name lines grouped into rows; joins (extended here) are name lines continuing the one above."""
+    centers = [_center(l["bbox"]) for l in names]
     gaps = [q - p for p, q in zip(centers, centers[1:])]
     usual = statistics.median(gaps) if gaps else 0
     # A name line with no value continues the line above when it sits closer than rows do, or when the line
@@ -203,6 +205,29 @@ def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
             groups.append(current)
             current = [index]
     groups.append(current)
+    return groups
+
+
+def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
+    """Rows of one band: (rows of texts, cells numbered from 1 within the band, issues: values that fit no row or share one)."""
+    a, b = band
+    columns = len(x_cuts) - 1
+    inside = [l for l in lines if a <= _center(l["bbox"]) < b]
+    per_column = [
+        _visual_lines([l for l in inside if _column(l["bbox"], x_cuts) == c], pitch)
+        for c in range(columns)
+    ]
+    name = max(range(columns), key=lambda c: len(per_column[c]))
+    names = per_column[name]
+    centers = [_center(l["bbox"]) for l in names]
+    tolerance = pitch * ALIGN
+    merged = {
+        c
+        for c in range(columns)
+        if c != name and per_column[c] and _merged_column(per_column[c], pitch, band, len(names))
+    }
+    issues, joins, placed = _place_values(per_column, name, merged, tolerance)
+    groups = _name_groups(names, x_cuts, name, placed, joins)
     rows, cells = [], []
     for number, group in enumerate(groups):
         values = {}
@@ -298,11 +323,8 @@ def band_row(lines, x_cuts, band, *, ocr_engine="vietocr"):
     return [texts], cells, []
 
 
-def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine="vietocr"):
-    """A header band as cells drawn by its own rules, for a table whose given grid could not be kept.
-    A short horizontal rule splits only the columns it runs under ("Hao phí" over "Hao phí kiểm định" and
-    "Hao phí cấp GCN"); two neighbouring cells merge where no vertical rule runs the height between them, so
-    "Hao phí" spans two columns and "Mã dịch vụ" two rows. Falls back to one row when no rule splits the band."""
+def _header_edges(x_cuts, band, segments, slack):
+    """Per column, the y of short rules splitting the band; and the band's row edges, near ones merged."""
     a, b = band
     columns = len(x_cuts) - 1
     width = lambda c: x_cuts[c + 1] - x_cuts[c]
@@ -326,6 +348,17 @@ def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine=
         merged_edges.append(y)
     if merged_edges[-1] != b:
         merged_edges[-1] = b
+    return splits, merged_edges
+
+
+def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine="vietocr"):
+    """A header band as cells drawn by its own rules, for a table whose given grid could not be kept.
+    A short horizontal rule splits only the columns it runs under ("Hao phí" over "Hao phí kiểm định" and
+    "Hao phí cấp GCN"); two neighbouring cells merge where no vertical rule runs the height between them, so
+    "Hao phí" spans two columns and "Mã dịch vụ" two rows. Falls back to one row when no rule splits the band."""
+    a, b = band
+    columns = len(x_cuts) - 1
+    splits, merged_edges = _header_edges(x_cuts, band, segments, slack)
     if len(merged_edges) <= 2:
         return band_row(lines, x_cuts, band, ocr_engine=ocr_engine)
     snap = lambda y: min(range(len(merged_edges)), key=lambda i: abs(merged_edges[i] - y))
@@ -439,17 +472,55 @@ def assemble(grid_cells, chosen, aligned, columns):
     return rows, cells
 
 
-# ── Physical table reconstruction (moved from surya_inference_service) ────────
-from .surya_inference_service import (
-    VIETOCR_DOUBT,
-    _html_text,
-    block_token_cap,
-    frame_text_crop,
-    source_html_metadata,
-)
-
 TABLE_IMAGE_CELL = "[image]"
 TABLE_CELL_POLICY = "physical-cell-surya-ocr-v22-model-spans+text-line-rows"
+
+
+def _rectangular_cells(groups, xs, ys):
+    """One cell per merged group of grid positions; a group that is not a rectangle is ambiguous."""
+    cells = []
+    for group in groups:
+        r0 = min(r for r, c in group)
+        r1 = max(r for r, c in group) + 1
+        c0 = min(c for r, c in group)
+        c1 = max(c for r, c in group) + 1
+        if len(group) != (r1 - r0) * (c1 - c0):
+            raise ValueError("Ambiguous nonrectangular merged cell")
+        cells.append(
+            dict(
+                row=r0 + 1,
+                column=c0 + 1,
+                rowspan=r1 - r0,
+                colspan=c1 - c0,
+                bbox=[xs[c0], ys[r0], xs[c1], ys[r1]],
+            )
+        )
+    return cells
+
+
+def _cluster(values, distance=None, *, tolerance):
+    """Medians of runs of sorted values closer than distance (default: tolerance)."""
+    distance = tolerance if distance is None else distance
+    groups = []
+    for value in sorted(values):
+        if not groups or value - groups[-1][-1] > distance:
+            groups.append([value])
+        else:
+            groups[-1].append(value)
+    return [float(statistics.median(group)) for group in groups]
+
+
+def _coverage(intervals, low, high, *, tolerance):
+    """Share of [low, high] covered by the intervals, gaps up to tolerance bridged."""
+    merged = []
+    for a, b in sorted(
+        (max(a, low), min(b, high)) for a, b in intervals if min(b, high) > max(a, low)
+    ):
+        if merged and a <= merged[-1][1] + tolerance:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return sum(b - a for a, b in merged) / max(1, high - low)
 
 
 def physical_table_grid(
@@ -469,30 +540,9 @@ def physical_table_grid(
     Production column counts come from the structure model; observed rules
     refine their boundaries. Missing rules imply spans on a visibly ruled axis.
     """
-    from statistics import median
-
     tolerance = max(2, round(min(width, height) * 0.004))
-
-    def cluster(values, distance=None):
-        distance = tolerance if distance is None else distance
-        groups = []
-        for value in sorted(values):
-            if not groups or value - groups[-1][-1] > distance:
-                groups.append([value])
-            else:
-                groups[-1].append(value)
-        return [float(median(group)) for group in groups]
-
-    def coverage(intervals, low, high):
-        merged = []
-        for a, b in sorted(
-            (max(a, low), min(b, high)) for a, b in intervals if min(b, high) > max(a, low)
-        ):
-            if merged and a <= merged[-1][1] + tolerance:
-                merged[-1][1] = max(merged[-1][1], b)
-            else:
-                merged.append([a, b])
-        return sum(b - a for a, b in merged) / max(1, high - low)
+    cluster = partial(_cluster, tolerance=tolerance)
+    coverage = partial(_coverage, tolerance=tolerance)
 
     if len(horizontal) < 2:
         raise ValueError("No reliable physical row separators")
@@ -651,23 +701,7 @@ def physical_table_grid(
     for row in range(rows):
         for col in range(columns):
             groups.setdefault(find(row * columns + col), []).append((row, col))
-    cells = []
-    for group in groups.values():
-        r0 = min(r for r, c in group)
-        r1 = max(r for r, c in group) + 1
-        c0 = min(c for r, c in group)
-        c1 = max(c for r, c in group) + 1
-        if len(group) != (r1 - r0) * (c1 - c0):
-            raise ValueError("Ambiguous nonrectangular merged cell")
-        cells.append(
-            dict(
-                row=r0 + 1,
-                column=c0 + 1,
-                rowspan=r1 - r0,
-                colspan=c1 - c0,
-                bbox=[xs[c0], ys[r0], xs[c1], ys[r1]],
-            )
-        )
+    cells = _rectangular_cells(groups.values(), xs, ys)
     return dict(
         rows=rows,
         columns=columns,
@@ -815,27 +849,10 @@ def infer_table_structure(image):
     )
 
 
-def corroborated_table_grid(image, rules, prediction, source_cells):
-    """Require agreement for row topology; align model spans to a learned grid.
-
-    Columns always come from the detector. Physical ruling can recover a row
-    omitted by the model or coalesce wrapped OCR lines into physical cells.
-    A disagreement is retained as unresolved, never accepted as a new fact.
-    """
+def _physical_rows(image, rules, columns, model_rows, prediction):
+    """Rows from the ink rules, trimmed of caption padding; None when the rules give no usable grid."""
     import numpy as np
 
-    columns = sorted(prediction["columns"], key=lambda b: b[0])
-    model_rows = sorted(prediction.get("rows", []), key=lambda b: b[1])
-    if not columns or len(columns) > 64:
-        raise ValueError("Table model did not confirm columns")
-    source_rows = max((c["row"] + c.get("rowspan", 1) - 1 for c in source_cells), default=0)
-    source_columns = max((c["column"] + c.get("colspan", 1) - 1 for c in source_cells), default=0)
-    if (
-        source_columns
-        and source_columns != len(columns)
-        and not prediction.get("columns_confirmed")
-    ):
-        raise ValueError("Independent column predictions disagree; retain original source")
     physical = None
     try:
         horizontal = rules["horizontal"]
@@ -877,6 +894,11 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
             physical["rows"] -= 1
     except ValueError:
         pass
+    return physical
+
+
+def _choose_row_source(prediction, rules, physical, model_rows, source_rows):
+    """Which row evidence wins (origin label, whether the ruled cells are used); raises when they disagree."""
     physical_count = physical["rows"] if physical else 0
     full_rules = False
     if physical:
@@ -927,64 +949,38 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
     if native and physical and physical_count == len(model_rows):
         use_physical = True
         origin = "physical_native_row_consensus"
-    if use_physical and not native:
-        # Re-run on the selected boundaries so source/caption padding cannot
-        # reintroduce a trimmed row. Geometry, rather than text, owns spans.
-        selected = [
-            l
-            for l in rules["horizontal"]
-            if physical["y_cuts"][0] - 2 <= l[1] <= physical["y_cuts"][-1] + 2
+    return origin, use_physical
+
+
+def _snap_native_rows(ys, physical):
+    """Match learned row boundaries to distinct observed rules; None when they would shift any row too far."""
+    # Match learned boundaries to distinct observed rules. A glyph edge
+    # can add an extra rule inside a header; it must not shift all rows.
+    candidates = physical["y_cuts"]
+    states = {0: (0.0, [])}
+    for target in ys:
+        following = {}
+        best = None
+        for j, value in enumerate(candidates):
+            if j in states and (best is None or states[j][0] < best[0]):
+                best = states[j]
+            if best is not None:
+                following[j + 1] = (best[0] + abs(value - target), best[1] + [value])
+        states = following
+    if states:
+        matched = min(states.values(), key=lambda item: item[0])[1]
+        limits = [
+            max(8, (ys[min(i + 1, len(ys) - 1)] - ys[max(0, i - 1)]) * 0.45)
+            for i in range(len(ys))
         ]
-        grid = physical_table_grid(
-            image.width,
-            image.height,
-            selected,
-            rules["vertical"],
-            columns,
-            row_segments=rules.get("horizontal_segments"),
-        )
-        grid["row_origin"] = origin
-        return grid
-    xs = [
-        max(0, min(b[0] for b in columns)),
-        *[(a[2] + b[0]) / 2 for a, b in zip(columns, columns[1:])],
-        min(image.width, max(b[2] for b in columns)),
-    ]
-    ys = [
-        max(0, model_rows[0][1]),
-        *[(a[3] + b[1]) / 2 for a, b in zip(model_rows, model_rows[1:])],
-        min(image.height, model_rows[-1][3]),
-    ]
-    if physical:
-        xs = physical["x_cuts"][:]
-    if use_physical:
-        ys = physical["y_cuts"][:]
-    elif native and physical and len(physical["y_cuts"]) >= len(ys):
-        # Match learned boundaries to distinct observed rules. A glyph edge
-        # can add an extra rule inside a header; it must not shift all rows.
-        candidates = physical["y_cuts"]
-        states = {0: (0.0, [])}
-        for target in ys:
-            following = {}
-            best = None
-            for j, value in enumerate(candidates):
-                if j in states and (best is None or states[j][0] < best[0]):
-                    best = states[j]
-                if best is not None:
-                    following[j + 1] = (best[0] + abs(value - target), best[1] + [value])
-            states = following
-        if states:
-            matched = min(states.values(), key=lambda item: item[0])[1]
-            limits = [
-                max(8, (ys[min(i + 1, len(ys) - 1)] - ys[max(0, i - 1)]) * 0.45)
-                for i in range(len(ys))
-            ]
-            if all(abs(a - b) <= limit for a, b, limit in zip(ys, matched, limits)):
-                ys = matched
-                origin = "native_rows_snapped_to_observed_rules"
+        if all(abs(a - b) <= limit for a, b, limit in zip(ys, matched, limits)):
+            return matched
+    return None
+
+
+def _row_column_cuts(xs, ys, rules, native):
+    """Column cuts per row; native rows move a cut onto a full-height vertical rule near it."""
     rows, cols = len(ys) - 1, len(xs) - 1
-    if rows * cols > 2048 or any(b <= a for cuts in (xs, ys) for a, b in zip(cuts, cuts[1:])):
-        raise ValueError("Invalid learned table grid")
     row_xs = [xs[:] for _ in range(rows)]
     if native:
         for row in range(rows):
@@ -1001,6 +997,13 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
                 ]
                 if candidates:
                     row_xs[row][col + 1] = min(candidates, key=lambda l: abs(l[0] - xs[col + 1]))[0]
+    return row_xs
+
+
+def _apply_spans(prediction, rules, xs, ys, row_xs):
+    """Merge grid cells under the model's spans, unless a rule divides them or a span overlaps another."""
+    rows, cols = len(ys) - 1, len(xs) - 1
+    native = prediction.get("structure_provider") == "surya_table_rec"
 
     def has_divider(row, col):
         y0, y1 = ys[row : row + 2]
@@ -1045,6 +1048,76 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
         if any(not g <= region for g in overlaps):
             continue  # TATR span NMS.
         groups = [g for g in groups if not g & region] + [region]
+    return groups
+
+
+def corroborated_table_grid(image, rules, prediction, source_cells):
+    """Require agreement for row topology; align model spans to a learned grid.
+
+    Columns always come from the detector. Physical ruling can recover a row
+    omitted by the model or coalesce wrapped OCR lines into physical cells.
+    A disagreement is retained as unresolved, never accepted as a new fact.
+    """
+    columns = sorted(prediction["columns"], key=lambda b: b[0])
+    model_rows = sorted(prediction.get("rows", []), key=lambda b: b[1])
+    if not columns or len(columns) > 64:
+        raise ValueError("Table model did not confirm columns")
+    source_rows = max((c["row"] + c.get("rowspan", 1) - 1 for c in source_cells), default=0)
+    source_columns = max((c["column"] + c.get("colspan", 1) - 1 for c in source_cells), default=0)
+    if (
+        source_columns
+        and source_columns != len(columns)
+        and not prediction.get("columns_confirmed")
+    ):
+        raise ValueError("Independent column predictions disagree; retain original source")
+    physical = _physical_rows(image, rules, columns, model_rows, prediction)
+    origin, use_physical = _choose_row_source(
+        prediction, rules, physical, model_rows, source_rows
+    )
+    native = prediction.get("structure_provider") == "surya_table_rec"
+    if use_physical and not native:
+        # Re-run on the selected boundaries so source/caption padding cannot
+        # reintroduce a trimmed row. Geometry, rather than text, owns spans.
+        selected = [
+            l
+            for l in rules["horizontal"]
+            if physical["y_cuts"][0] - 2 <= l[1] <= physical["y_cuts"][-1] + 2
+        ]
+        grid = physical_table_grid(
+            image.width,
+            image.height,
+            selected,
+            rules["vertical"],
+            columns,
+            row_segments=rules.get("horizontal_segments"),
+        )
+        grid["row_origin"] = origin
+        return grid
+    xs = [
+        max(0, min(b[0] for b in columns)),
+        *[(a[2] + b[0]) / 2 for a, b in zip(columns, columns[1:])],
+        min(image.width, max(b[2] for b in columns)),
+    ]
+    ys = [
+        max(0, model_rows[0][1]),
+        *[(a[3] + b[1]) / 2 for a, b in zip(model_rows, model_rows[1:])],
+        min(image.height, model_rows[-1][3]),
+    ]
+    if physical:
+        xs = physical["x_cuts"][:]
+    if use_physical:
+        ys = physical["y_cuts"][:]
+    elif native and physical and len(physical["y_cuts"]) >= len(ys):
+        snapped = _snap_native_rows(ys, physical)
+        if snapped is not None:
+            ys = snapped
+            origin = "native_rows_snapped_to_observed_rules"
+    rows, cols = len(ys) - 1, len(xs) - 1
+    if rows * cols > 2048 or any(b <= a for cuts in (xs, ys) for a, b in zip(cuts, cuts[1:])):
+        raise ValueError("Invalid learned table grid")
+    row_xs = _row_column_cuts(xs, ys, rules, native)
+
+    groups = _apply_spans(prediction, rules, xs, ys, row_xs)
     # A missing line is not evidence of a merged cell: borderless tables and
     # partially ruled tables still have separate model-predicted cells.
     cells = []
@@ -1402,25 +1475,13 @@ def vietocr_table_lines(image, x_cuts, horizontal=(), scale=1.0, vertical=()):
     return lines
 
 
-def rescue_table_lines(image, predictor, lines):
-    """A line VietOCR doubted is read by Surya too; Surya's reading wins only when fastText calls it
-    Vietnamese and VietOCR's not, the rule already used for table cells."""
-    from PIL import ImageOps
-    from surya.inference.schema import BatchInputItem
-    from . import ocr_service
+def _read_line_boxes(image, predictor, boxes, deadline):
+    """Surya block-prompt reading of each box (4 px margin, white border), in batches of 128."""
+    from PIL import ImageOps  # lazy: GPU-side imaging
+    from surya.inference.schema import BatchInputItem  # lazy: GPU library
 
-    doubtful = [
-        line
-        for line in lines
-        if line["probability"] < VIETOCR_DOUBT
-        or ocr_service.language(line["text"]) not in (None, "vi")
-    ]
-    if not doubtful:
-        return lines
-    deadline = time.perf_counter() + max(120, 10 * len(doubtful))
     batch = []
-    for line in doubtful:
-        x0, y0, x1, y1 = line["bbox"]
+    for x0, y0, x1, y1 in boxes:
         crop = image.crop(
             (
                 max(0, math.floor(x0) - 4),
@@ -1441,6 +1502,24 @@ def rescue_table_lines(image, predictor, lines):
     results = []
     for offset in range(0, len(batch), 128):
         results.extend(predictor.manager.generate(batch[offset : offset + 128]))
+    return results
+
+
+def rescue_table_lines(image, predictor, lines):
+    """A line VietOCR doubted is read by Surya too; Surya's reading wins only when fastText calls it
+    Vietnamese and VietOCR's not, the rule already used for table cells."""
+    from . import ocr_service
+
+    doubtful = [
+        line
+        for line in lines
+        if line["probability"] < VIETOCR_DOUBT
+        or ocr_service.language(line["text"]) not in (None, "vi")
+    ]
+    if not doubtful:
+        return lines
+    deadline = time.perf_counter() + max(120, 10 * len(doubtful))
+    results = _read_line_boxes(image, predictor, [line["bbox"] for line in doubtful], deadline)
     for line, result in zip(doubtful, results):
         text = _html_text(result.raw or "").strip() if not result.error else ""
         if (
@@ -1538,33 +1617,9 @@ def table_line_boxes(image, x_cuts, horizontal=(), vertical=(), detector=None):
 
 def read_table_lines(image, predictor, boxes):
     """Each line box read by Surya with the block prompt, in one batch; lines it cannot read are left out."""
-    from PIL import ImageOps
-    from surya.inference.schema import BatchInputItem
-
     deadline = time.perf_counter() + max(240, 10 * len(boxes))
-    batch = []
-    for x0, y0, x1, y1 in boxes:
-        crop = image.crop(
-            (
-                max(0, math.floor(x0) - 4),
-                max(0, math.floor(y0) - 4),
-                min(image.width, math.ceil(x1) + 4),
-                min(image.height, math.ceil(y1) + 4),
-            )
-        ).convert("RGB")
-        crop = ImageOps.expand(crop, border=8, fill="white")
-        batch.append(
-            BatchInputItem(
-                image=frame_text_crop(crop),
-                prompt_type="block",
-                max_tokens=block_token_cap(crop),
-                metadata=dict(table_cell_ocr=True, table_cell_deadline=deadline),
-            )
-        )
-    results = []
-    for offset in range(0, len(batch), 128):
-        results.extend(predictor.manager.generate(batch[offset : offset + 128]))
-    if len(results) != len(batch):
+    results = _read_line_boxes(image, predictor, boxes, deadline)
+    if len(results) != len(boxes):
         raise ValueError("Surya table line OCR count mismatch")
     lines = []
     for box, result in zip(boxes, results):
@@ -1574,51 +1629,36 @@ def read_table_lines(image, predictor, boxes):
     return lines
 
 
-def read_physical_cells(
-    image,
-    predictor,
-    cells,
-    rules,
-    boxes,
-    *,
-    force_cell_ocr=False,
-    vietocr_scale=1.0,
-    header_roles=None,
-    use_vietocr=True,
-):
-    """Read cells of a known grid with VietOCR (Vietnamese) or Surya block prompt + detect-then-assign gating."""
+def _cell_lines(box, boxes):
+    """Detected text lines inside a cell box, clipped to it; None when no line detection ran."""
+    if not boxes:
+        return None
+    return [
+        (max(box[0], x0), max(box[1], y0), min(box[2], x1), min(box[3], y1))
+        for x0, y0, x1, y1 in boxes
+        if box[0] <= (x0 + x1) / 2 <= box[2] and box[1] <= (y0 + y1) / 2 <= box[3]
+    ]
+
+
+def _table_frame(crop, *, rescue=False):
+    from PIL import Image  # lazy: GPU-side imaging
+
+    if rescue:
+        scale = min(3, max(1, 128 / crop.height), 2048 / crop.width)
+        if scale > 1:
+            crop = crop.resize(
+                (round(crop.width * scale), round(crop.height * scale)),
+                Image.Resampling.LANCZOS,
+            )
+    return frame_text_crop(crop, rescue=rescue)
+
+
+def _cell_crops(image, cells, rules, boxes, force_cell_ocr):
+    """Pixel box per cell that may hold text; the others get their empty status here."""
     import numpy as np
-    from PIL import Image, ImageOps
-    from surya.inference.schema import BatchInputItem
-    from . import ocr_service
 
-    normalized = normalize_table_ocr_comparison
-    header_roles = header_roles or {}
-
-    def cell_lines(box):
-        if not boxes:
-            return None
-        return [
-            (max(box[0], x0), max(box[1], y0), min(box[2], x1), min(box[3], y1))
-            for x0, y0, x1, y1 in boxes
-            if box[0] <= (x0 + x1) / 2 <= box[2] and box[1] <= (y0 + y1) / 2 <= box[3]
-        ]
-
-    def table_frame(crop, *, rescue=False):
-        if rescue:
-            scale = min(3, max(1, 128 / crop.height), 2048 / crop.width)
-            if scale > 1:
-                crop = crop.resize(
-                    (round(crop.width * scale), round(crop.height * scale)),
-                    Image.Resampling.LANCZOS,
-                )
-        return frame_text_crop(crop, rescue=rescue)
-
-    batch = []
-    pending = []
     cell_boxes = {}
     occupied = {}
-    deadline = time.perf_counter() + max(240, 30 * len(cells))
     for index, cell in enumerate(cells):
         a, b, c, d = cell["bbox"]
         if a >= c or b >= d:
@@ -1642,11 +1682,72 @@ def read_physical_cells(
         ):
             cell["ocr_status"] = "empty_separator_only_crop"
             continue
-        if cell_lines(box) == []:
+        if _cell_lines(box, boxes) == []:
             cell["ocr_status"] = "empty_no_text_line"
             continue
         occupied[index] = cell
         cell_boxes[index] = box
+    return occupied, cell_boxes
+
+
+def _recheck_empty_cell(image, predictor, box, lines, deadline):
+    """Second Surya read of an unread cell, tight around its text lines; None when that read fails."""
+    from PIL import ImageOps  # lazy: GPU-side imaging
+    from surya.inference.schema import BatchInputItem  # lazy: GPU library
+
+    text_box = (
+        (
+            max(box[0], math.floor(min(l[0] for l in lines)) - 4),
+            max(box[1], math.floor(min(l[1] for l in lines)) - 4),
+            min(box[2], math.ceil(max(l[2] for l in lines)) + 4),
+            min(box[3], math.ceil(max(l[3] for l in lines)) + 4),
+        )
+        if lines
+        else box
+    )
+    crop = ImageOps.expand(image.crop(text_box).convert("RGB"), border=8, fill="white")
+    check = predictor.manager.generate(
+        [
+            BatchInputItem(
+                image=frame_text_crop(crop, rescue=True)
+                if lines
+                else _table_frame(crop, rescue=True),
+                prompt_type="block",
+                max_tokens=1024,
+                metadata=dict(table_cell_ocr=True, table_cell_deadline=deadline),
+            )
+        ]
+    )
+    second = (
+        _html_text(check[0].raw or "") if len(check) == 1 and not check[0].error else None
+    )
+    return second
+
+
+def read_physical_cells(
+    image,
+    predictor,
+    cells,
+    rules,
+    boxes,
+    *,
+    force_cell_ocr=False,
+    vietocr_scale=1.0,
+    header_roles=None,
+    use_vietocr=True,
+):
+    """Read cells of a known grid with VietOCR (Vietnamese) or Surya block prompt + detect-then-assign gating."""
+    from PIL import ImageOps  # lazy: GPU-side imaging
+    from surya.inference.schema import BatchInputItem  # lazy: GPU library
+    from . import ocr_service
+
+    normalized = normalize_table_ocr_comparison
+    header_roles = header_roles or {}
+
+    batch = []
+    pending = []
+    deadline = time.perf_counter() + max(240, 30 * len(cells))
+    occupied, cell_boxes = _cell_crops(image, cells, rules, boxes, force_cell_ocr)
 
     if use_vietocr and cell_boxes:
         for index, (text, probability) in vietocr_table_cells(
@@ -1706,38 +1807,13 @@ def read_physical_cells(
             continue
         if result.error or not text.strip():
             box = cell_boxes[next(i for i, c in occupied.items() if c is cell)]
-            lines = cell_lines(box)
+            lines = _cell_lines(box, boxes)
             has_text = (
                 bool(lines)
                 if lines is not None
                 else table_crop_has_text(rules["ink"][box[1] : box[3], box[0] : box[2]])
             )
-            text_box = (
-                (
-                    max(box[0], math.floor(min(l[0] for l in lines)) - 4),
-                    max(box[1], math.floor(min(l[1] for l in lines)) - 4),
-                    min(box[2], math.ceil(max(l[2] for l in lines)) + 4),
-                    min(box[3], math.ceil(max(l[3] for l in lines)) + 4),
-                )
-                if lines
-                else box
-            )
-            crop = ImageOps.expand(image.crop(text_box).convert("RGB"), border=8, fill="white")
-            check = predictor.manager.generate(
-                [
-                    BatchInputItem(
-                        image=frame_text_crop(crop, rescue=True)
-                        if lines
-                        else table_frame(crop, rescue=True),
-                        prompt_type="block",
-                        max_tokens=1024,
-                        metadata=dict(table_cell_ocr=True, table_cell_deadline=deadline),
-                    )
-                ]
-            )
-            second = (
-                _html_text(check[0].raw or "") if len(check) == 1 and not check[0].error else None
-            )
+            second = _recheck_empty_cell(image, predictor, box, lines, deadline)
             if second is None:
                 cell.update(text="", ocr_status="ocr_failed")
                 continue
@@ -1750,6 +1826,103 @@ def read_physical_cells(
             text = second
         cell.update(text=text, ocr_status="completed")
         cell["header"] = header_roles.get(normalized(text), set()) == {True}
+
+
+def _rebuilt_bands(image, grid, rules, lines, chosen, slack, pitch, engine):
+    """Text bands inside the table frame, each aligned (body) or read as header, from the given lines."""
+    frame = (grid["y_cuts"][0] - slack, grid["y_cuts"][-1] + slack)
+    everything = [
+        band
+        for band in text_bands(lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
+        if frame[0] <= (band[0] + band[1]) / 2 <= frame[1]
+    ]
+    return (
+        everything,
+        [
+            align_band(lines, grid["x_cuts"], band, pitch, ocr_engine=engine)
+            if band in chosen
+            else header_grid(
+                lines,
+                grid["x_cuts"],
+                band,
+                rules.get("horizontal_segments", ()),
+                rules.get("vertical", ()),
+                ocr_engine=engine,
+            )
+            for band in everything
+        ],
+    )
+
+
+def _rebuild_from_lines(image, predictor, grid, rules, vietocr_scale):
+    """Rebuild rows from text lines (VietOCR, else Surya) when a body band is found; empties grid cells then."""
+    rebuilt = None
+    body = []
+    rebuilt_engine = "vietocr"
+    boxes = None
+    lines = vietocr_table_lines(
+        image, grid["x_cuts"], rules.get("horizontal", ()), vietocr_scale, rules.get("vertical", ())
+    )
+    if lines:
+        chosen = body_bands(lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
+        slack = _pitch(lines) * 0.5
+        if chosen:
+            lines = rescue_table_lines(image, predictor, lines)
+            pitch = _pitch(lines)
+            body = chosen
+            rebuilt = _rebuilt_bands(
+                image, grid, rules, lines, chosen, slack, pitch, "vietocr"
+            )
+            grid["cells"] = []
+    else:
+        boxes = table_line_boxes(
+            image, grid["x_cuts"], rules.get("horizontal", ()), rules.get("vertical", ())
+        )
+        if boxes:
+            if body_bands(
+                [dict(bbox=box) for box in boxes],
+                grid["x_cuts"],
+                rules["horizontal"],
+                0,
+                image.height,
+            ):
+                surya_lines = read_table_lines(image, predictor, boxes)
+                chosen = (
+                    body_bands(surya_lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
+                    if surya_lines
+                    else []
+                )
+                body = chosen
+                if chosen:
+                    rebuilt_engine = "surya_text_lines"
+                    pitch = _pitch(surya_lines)
+                    slack = pitch * 0.5
+                    rebuilt = _rebuilt_bands(
+                        image, grid, rules, surya_lines, chosen, slack, pitch, rebuilt_engine
+                    )
+                    grid["cells"] = []
+    return rebuilt, body, rebuilt_engine, boxes
+
+
+def _mark_image_cells(cells, rows, body, rules):
+    """A body cell with no text but ink inside is a picture: mark it as an image cell."""
+    for cell in cells:
+        x0, y0, x1, y1 = cell["bbox"]
+        if (
+            cell["text"].strip()
+            or cell.get("rowspan", 1) > 1
+            or cell.get("colspan", 1) > 1
+            or not any(a <= (y0 + y1) / 2 < b for a, b in body)
+        ):
+            continue
+        inset = (y1 - y0) * 0.2
+        if table_crop_has_text(
+            rules["ink"][
+                math.ceil(y0 + inset) : math.floor(y1 - inset), math.ceil(x0) : math.floor(x1)
+            ]
+        ):
+            cell.update(text=TABLE_IMAGE_CELL, content="image")
+            rows[cell["row"] - 1][cell["column"] - 1] = TABLE_IMAGE_CELL
 
 
 def _recognize_physical_table(
@@ -1782,97 +1955,9 @@ def _recognize_physical_table(
     for cell in source_cells:
         if cell.get("text", "").strip() and type(cell.get("header")) is bool:
             header_roles.setdefault(normalized(cell["text"]), set()).add(cell["header"])
-    rebuilt = None
-    body = []
-    rebuilt_engine = "vietocr"
-    boxes = None
-    lines = vietocr_table_lines(
-        image, grid["x_cuts"], rules.get("horizontal", ()), vietocr_scale, rules.get("vertical", ())
+    rebuilt, body, rebuilt_engine, boxes = _rebuild_from_lines(
+        image, predictor, grid, rules, vietocr_scale
     )
-    if lines:
-        chosen = body_bands(lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
-        slack = _pitch(lines) * 0.5
-        if chosen:
-            lines = rescue_table_lines(image, predictor, lines)
-            pitch = _pitch(lines)
-            body = chosen
-            frame = (grid["y_cuts"][0] - slack, grid["y_cuts"][-1] + slack)
-            everything = [
-                band
-                for band in text_bands(lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
-                if frame[0] <= (band[0] + band[1]) / 2 <= frame[1]
-            ]
-            rebuilt = (
-                everything,
-                [
-                    align_band(lines, grid["x_cuts"], band, pitch, ocr_engine="vietocr")
-                    if band in chosen
-                    else header_grid(
-                        lines,
-                        grid["x_cuts"],
-                        band,
-                        rules.get("horizontal_segments", ()),
-                        rules.get("vertical", ()),
-                        ocr_engine="vietocr",
-                    )
-                    for band in everything
-                ],
-            )
-            grid["cells"] = []
-    else:
-        boxes = table_line_boxes(
-            image, grid["x_cuts"], rules.get("horizontal", ()), rules.get("vertical", ())
-        )
-        if boxes:
-            if body_bands(
-                [dict(bbox=box) for box in boxes],
-                grid["x_cuts"],
-                rules["horizontal"],
-                0,
-                image.height,
-            ):
-                surya_lines = read_table_lines(image, predictor, boxes)
-                chosen = (
-                    body_bands(surya_lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
-                    if surya_lines
-                    else []
-                )
-                body = chosen
-                if chosen:
-                    rebuilt_engine = "surya_text_lines"
-                    pitch = _pitch(surya_lines)
-                    slack = pitch * 0.5
-                    frame = (grid["y_cuts"][0] - slack, grid["y_cuts"][-1] + slack)
-                    everything = [
-                        band
-                        for band in text_bands(
-                            surya_lines, grid["x_cuts"], rules["horizontal"], 0, image.height
-                        )
-                        if frame[0] <= (band[0] + band[1]) / 2 <= frame[1]
-                    ]
-                    rebuilt = (
-                        everything,
-                        [
-                            align_band(
-                                surya_lines,
-                                grid["x_cuts"],
-                                band,
-                                pitch,
-                                ocr_engine="surya_text_lines",
-                            )
-                            if band in chosen
-                            else header_grid(
-                                surya_lines,
-                                grid["x_cuts"],
-                                band,
-                                rules.get("horizontal_segments", ()),
-                                rules.get("vertical", ()),
-                                ocr_engine="surya_text_lines",
-                            )
-                            for band in everything
-                        ],
-                    )
-                    grid["cells"] = []
     read_physical_cells(
         image,
         predictor,
@@ -1895,23 +1980,7 @@ def _recognize_physical_table(
                 {c["bbox"][1] for c in grid["cells"]} | {max(c["bbox"][3] for c in grid["cells"])}
             ),
         )
-        for cell in grid["cells"]:
-            x0, y0, x1, y1 = cell["bbox"]
-            if (
-                cell["text"].strip()
-                or cell.get("rowspan", 1) > 1
-                or cell.get("colspan", 1) > 1
-                or not any(a <= (y0 + y1) / 2 < b for a, b in body)
-            ):
-                continue
-            inset = (y1 - y0) * 0.2
-            if table_crop_has_text(
-                rules["ink"][
-                    math.ceil(y0 + inset) : math.floor(y1 - inset), math.ceil(x0) : math.floor(x1)
-                ]
-            ):
-                cell.update(text=TABLE_IMAGE_CELL, content="image")
-                rows[cell["row"] - 1][cell["column"] - 1] = TABLE_IMAGE_CELL
+        _mark_image_cells(grid["cells"], rows, body, rules)
         alignment_issues = [issue for _, _, issues in aligned for issue in issues]
         if alignment_issues:
             structure_warnings.append(WARNING)

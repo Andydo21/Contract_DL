@@ -225,12 +225,9 @@ class ContractIntelligenceTests(TestCase):
                 "ai.ai_extract.services.document_graph_service.sync_graph",
                 return_value=dict(status="ready"),
             ),
-            patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer"
-            ) as indexer,
+            patch("ai.ai_extract.services.contract_pipeline_service.index_dense", return_value=IndexResult("COMPLETED")),
+            patch("ai.ai_extract.services.contract_pipeline_service.prune_old_run_points", return_value=dict(dense="skipped")),
         ):
-            indexer.return_value.index_dense.return_value = IndexResult("COMPLETED")
-            indexer.return_value.prune_old_run_points.return_value = dict(dense="skipped")
             with PageExtractionSession(run) as session:
                 session.process_page(result.pages[0])
                 session.finish()

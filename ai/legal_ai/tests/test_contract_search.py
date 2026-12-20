@@ -55,26 +55,12 @@ class ContractSearchTests(TestCase):
                 version=self.version, file_name="contract.txt", file_path="contract.txt"
             )
 
-            def extract(doc):
-                return [
-                    dict(
-                        page_number=1,
-                        text=Path(doc.file.path).read_text(),
-                        bbox=[10, 20, 900, 400],
-                        layout_type="paragraph",
-                    )
-                ]
+            def records(path):
+                return [dict(page_number=1, text=path.read_text(), bbox=[10, 20, 900, 400], layout_type="paragraph")]
 
-            extractor = SimpleNamespace(surya_layout_model=None, extract_document=extract)
-            indexer = SimpleNamespace(index_dense=lambda run: IndexResult("COMPLETED", 1))
             with (
-                patch(
-                    "ai.ai_extract.services.layout_extractor.SuryaExtractor", return_value=extractor
-                ),
-                patch(
-                    "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer",
-                    return_value=indexer,
-                ),
+                patch("ai.ai_extract.services.layout_extractor._text_records", side_effect=records),
+                patch("ai.ai_extract.services.contract_pipeline_service.index_dense", return_value=IndexResult("COMPLETED", 1)),
                 patch(
                     "ai.ai_extract.services.contract_pipeline_service.request_qwen",
                     side_effect=RuntimeError("Model offline"),

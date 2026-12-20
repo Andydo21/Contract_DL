@@ -17,10 +17,8 @@ class DeleteContractPointsTests(SimpleTestCase):
                 SimpleNamespace(name=pipeline.ENTITY_COLLECTION),
             ]
         )
-        with patch.object(pipeline.PlanAQdrantClient, "get", return_value=client):
-            result = pipeline.PlanACollectionIndexer().delete_contract_points(
-                company_id=1, contract_id=7
-            )
+        with patch.object(pipeline, "open_qdrant", return_value=client):
+            result = pipeline.delete_contract_points(company_id=1, contract_id=7)
         self.assertEqual(result[pipeline.DENSE_COLLECTION], "deleted")
         self.assertEqual(result[pipeline.ENTITY_COLLECTION], "deleted")
         self.assertEqual(client.delete.call_count, 2)

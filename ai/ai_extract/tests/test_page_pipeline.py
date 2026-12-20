@@ -519,8 +519,8 @@ class PagePipelineTests(SimpleTestCase):
             events.append("related")
             run.structure["related_passages"] = dict(status="complete", links=[])
 
-        indexer = Mock()
-        indexer.index_dense.side_effect = lambda *a, **k: (
+        index_dense = Mock()
+        index_dense.side_effect = lambda *a, **k: (
             events.append("dense") or IndexResult("COMPLETED", 0)
         )
         with (
@@ -530,8 +530,8 @@ class PagePipelineTests(SimpleTestCase):
             ),
             patch("ai.ai_extract.repositories.layout_repository.save_run"),
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer",
-                return_value=indexer,
+                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                index_dense,
             ),
             patch(
                 "ai.ai_extract.services.document_graph_service.sync_graph",
@@ -541,7 +541,6 @@ class PagePipelineTests(SimpleTestCase):
             with PageExtractionSession(run) as session:
                 session.finish()
         self.assertEqual(events, ["entities", "dense", "related", "graph"])
-        indexer.index_entities.assert_not_called()
 
     def setUp(self):
         for target in (
@@ -606,7 +605,6 @@ class PagePipelineTests(SimpleTestCase):
             ),
         ):
             with PageExtractionSession(self.run_object()) as session:
-                session._index_visual = lambda number: IndexResult("SKIPPED")
                 for number in (1, 2):
                     session.process_page(SimpleNamespace(page_number=number, blocks=[object()]))
         self.assertEqual(
@@ -621,8 +619,8 @@ class PagePipelineTests(SimpleTestCase):
         )
 
     def test_dense_waits_for_complete_document(self):
-        indexer = Mock()
-        indexer.index_dense.return_value = IndexResult("COMPLETED", 4)
+        index_dense = Mock()
+        index_dense.return_value = IndexResult("COMPLETED", 4)
         with (
             patch(
                 "ai.ai_extract.services.layout_service.transaction.atomic", side_effect=nullcontext
@@ -641,8 +639,8 @@ class PagePipelineTests(SimpleTestCase):
                 return_value={"status": "ready"},
             ),
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer",
-                return_value=indexer,
+                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                index_dense,
             ),
         ):
             run = self.run_object()
@@ -657,15 +655,15 @@ class PagePipelineTests(SimpleTestCase):
                         )
                     session.process_page(SimpleNamespace(page_number=number, blocks=[]))
                     self.assertEqual(session.page_states[-1]["dense"], "DEFERRED")
-                    indexer.index_dense.assert_not_called()
+                    index_dense.assert_not_called()
                 session.finish()
-        indexer.index_dense.assert_called_once_with(run, replace_existing=False)
+        index_dense.assert_called_once_with(run)
         self.assertEqual(run.total_pages, 2)
         self.assertEqual(run.dense_points_count, 4)
 
     def test_dense_failure_is_recorded(self):
-        indexer = Mock()
-        indexer.index_dense.return_value = IndexResult("FAILED", error="embedding unavailable")
+        index_dense = Mock()
+        index_dense.return_value = IndexResult("FAILED", error="embedding unavailable")
         with (
             patch(
                 "ai.ai_extract.services.layout_service.transaction.atomic", side_effect=nullcontext
@@ -683,8 +681,8 @@ class PagePipelineTests(SimpleTestCase):
                 return_value={"status": "ready"},
             ),
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer",
-                return_value=indexer,
+                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                index_dense,
             ),
         ):
             run = self.run_object()
@@ -740,9 +738,7 @@ class PagePipelineTests(SimpleTestCase):
         run = self.run_object()
         with (
             patch("ai.ai_extract.repositories.layout_repository.save_run"),
-            patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer"
-            ) as indexer,
+            patch("ai.ai_extract.services.contract_pipeline_service.index_dense") as index_dense,
         ):
             with PageExtractionSession(run) as session:
                 session.expected_pages = 1
@@ -752,11 +748,11 @@ class PagePipelineTests(SimpleTestCase):
                 session.finish()
         self.assertEqual(run.status, "FAILED")
         self.assertEqual(run.structure["processing"]["failed_pages"][0]["page_number"], 1)
-        indexer.assert_not_called()
+        index_dense.assert_not_called()
 
     def test_incomplete_document_retains_sources_but_never_publishes_final_graph(self):
-        indexer = Mock()
-        indexer.index_dense.return_value = IndexResult("COMPLETED", 2)
+        index_dense = Mock()
+        index_dense.return_value = IndexResult("COMPLETED", 2)
         with (
             patch("ai.ai_extract.repositories.layout_repository.save_run"),
             patch(
@@ -764,8 +760,8 @@ class PagePipelineTests(SimpleTestCase):
                 return_value={"status": "ready"},
             ) as publish,
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer",
-                return_value=indexer,
+                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                index_dense,
             ),
         ):
             run = self.run_object()
@@ -782,7 +778,7 @@ class PagePipelineTests(SimpleTestCase):
                 session.finish()
         self.assertEqual(run.status, "FAILED")
         self.assertEqual(run.total_pages, 2)
-        indexer.index_dense.assert_not_called()
+        index_dense.assert_not_called()
         publish.assert_not_called()
         self.assertIn("Failed pages: 2", run.error_message)
         self.assertEqual(run.structure["processing"]["failed_pages"][0]["page_number"], 2)

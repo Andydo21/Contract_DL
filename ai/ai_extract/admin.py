@@ -1,4 +1,9 @@
-from django.contrib import admin
+from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
+from django.utils.html import format_html
+
+from ai.ai_extract.repositories import layout_repository
+from ai.ai_extract.services import bulk_service
 from .models import (
     ContractSummary,
     Clause,
@@ -13,10 +18,6 @@ from .models import (
 def start_background_job(modeladmin, request, contract_ids, mode):
     """Queue the selected documents for one background job (extract: read the files again; rerun: rebuild tree,
     links and vectors from the stored reading). Other work on the site goes on while it runs."""
-    from django.contrib import messages
-    from django.core.exceptions import PermissionDenied
-    from ai.ai_extract.services import bulk_service
-
     try:
         job = bulk_service.start(request.user, list(contract_ids), mode)
     except (ValueError, PermissionDenied) as error:
@@ -33,8 +34,6 @@ def start_background_job(modeladmin, request, contract_ids, mode):
 
 
 def extraction_label(contract):
-    from ai.ai_extract.repositories import layout_repository
-
     version = contract.latest_version if contract else None
     run = layout_repository.latest_run(version) if version else None
     return f"{run.status} · {run.started_at:%d/%m %H:%M}" if run else "chưa trích xuất"
@@ -141,8 +140,6 @@ class LegalDocumentAdmin(admin.ModelAdmin):
     @admin.display(description="Bật / tắt")
     def toggle(self, document):
         """One-click switch for this row: it runs the same turn_off / turn_on action on this text alone."""
-        from django.utils.html import format_html
-
         off = document.status != LegalDocument.REPEALED
         script = (
             "var f=this.form;f.querySelectorAll('input.action-select').forEach(function(c){c.checked=false});"
@@ -163,7 +160,6 @@ class LegalDocumentAdmin(admin.ModelAdmin):
         return knowledge_repository.legal_applied(document)
 
     def set_status(self, request, queryset, status, label):
-        from django.contrib import messages
         from ai.legal_ai.repositories import knowledge_repository
 
         changed = 0
@@ -190,8 +186,6 @@ class LegalDocumentAdmin(admin.ModelAdmin):
         self.set_status(request, queryset, LegalDocument.FULLY_IN_FORCE, "Đã bật")
 
     def latest_run(self, document):
-        from ai.ai_extract.repositories import layout_repository
-
         return layout_repository.latest_run(document.contract.latest_version, completed=True)
 
     @admin.display(description="Trích xuất")

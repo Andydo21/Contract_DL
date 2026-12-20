@@ -261,7 +261,6 @@ RAG_INFERENCE_URL = os.environ.get("RAG_INFERENCE_URL", "")
 SURYA_PAGE_READ_TIMEOUT = max(0, int(os.environ.get("SURYA_PAGE_READ_TIMEOUT", "0")))
 # Who reads body text inside Surya's layout blocks: vietocr (main flow) or surya.
 OCR_TEXT_ENGINE = os.environ.get("OCR_TEXT_ENGINE", "auto").lower()
-RAG_LOCAL_MODELS = os.environ.get("RAG_LOCAL_MODELS", "False").lower() == "true"
 A3_HYBRID_ENABLED = os.environ.get("A3_HYBRID_ENABLED", "True").lower() == "true"
 
 # Workflow Service URL

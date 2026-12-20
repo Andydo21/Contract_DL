@@ -1,10 +1,15 @@
 """Native Office content with source coordinates; never pretend to render pages."""
 
 import csv
+import hashlib
+import io
 import posixpath
+import re
 from pathlib import Path
 from zipfile import ZipFile
 from xml.etree import ElementTree as ET
+
+from PIL import Image
 
 NS = {
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
@@ -13,11 +18,93 @@ NS = {
 }
 
 
+def save_embedded_image(blob, directory, document_key):
+    if len(blob) > 30 * 1024 * 1024:
+        raise ValueError("Embedded image exceeds the 30 MB limit.")
+    with Image.open(io.BytesIO(blob)) as image:
+        image.verify()
+        extension = {
+            "PNG": ".png",
+            "JPEG": ".jpg",
+            "WEBP": ".webp",
+            "GIF": ".gif",
+            "TIFF": ".tiff",
+            "BMP": ".bmp",
+        }.get(image.format)
+        if not extension:
+            raise ValueError("Embedded image format is not supported.")
+    key = hashlib.sha256(blob).hexdigest()
+    name = f"embedded_{hashlib.sha256(str(document_key).encode()).hexdigest()[:16]}_{key[:24]}{extension}"
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / name
+    path.write_bytes(blob)
+    return path
+
+
+DOCX_NS = dict(NS, w="http://schemas.openxmlformats.org/wordprocessingml/2006/main")
+
+
+def _docx_styles(archive):
+    """Outline level (1-based) of each style that declares one."""
+    ns = DOCX_NS
+    styles = {}
+    if "word/styles.xml" in archive.namelist():
+        for style in ET.fromstring(archive.read("word/styles.xml")).findall("w:style", ns):
+            level = style.find("w:pPr/w:outlineLvl", ns)
+            if level is not None:
+                styles[style.attrib.get(f"{{{ns['w']}}}styleId")] = (
+                    int(level.attrib[f"{{{ns['w']}}}val"]) + 1
+                )
+    return styles
+
+
+def _docx_paragraph(element, location, styles, add):
+    """A paragraph becomes a title when its style (or a HeadingN name) gives a level."""
+    ns = DOCX_NS
+    text = "".join(t.text or "" for t in element.findall(".//w:t", ns))
+    style = element.find("w:pPr/w:pStyle", ns)
+    style_id = style.attrib.get(f"{{{ns['w']}}}val", "") if style is not None else ""
+    level = styles.get(style_id)
+    if level is None:
+        match = re.fullmatch(r"Heading([1-9])", style_id, re.I)
+        level = int(match.group(1)) if match else None
+    if text.strip():
+        add(
+            text,
+            "title" if level else "paragraph",
+            location,
+            **(dict(heading_level=level, heading_source="native_style") if level else {}),
+        )
+
+
+def _docx_table(element, index, location, add):
+    """One chunk per table row; the first row is kept as unverified headers."""
+    ns = DOCX_NS
+    rows = [
+        [
+            "".join(t.text or "" for t in cell.findall(".//w:t", ns))
+            for cell in row.findall("w:tc", ns)
+        ]
+        for row in element.findall("w:tr", ns)
+    ]
+    headers = rows[0] if rows else []
+    for row_index, row in enumerate(rows, 1):
+        add(
+            " | ".join(row),
+            "table",
+            f"{location}, row {row_index}",
+            table_headers=headers,
+            table_values=row,
+            table_row=row_index,
+            table_id=f"word-table:{index}",
+            table_header_origin="source_first_row_unverified",
+        )
+
+
 def extract_docx(path, image_directory, document_key):
     """Read paragraphs, tables and original images in XML document order."""
-    from .layout_extractor import save_embedded_image
-
-    ns = dict(NS, w="http://schemas.openxmlformats.org/wordprocessingml/2006/main")
+    ns = DOCX_NS
     chunks = []
     with ZipFile(path) as archive:
         document = ET.fromstring(archive.read("word/document.xml"))
@@ -31,14 +118,7 @@ def extract_docx(path, image_directory, document_key):
             for r in rels
             if r.attrib.get("TargetMode") != "External"
         }
-        styles = {}
-        if "word/styles.xml" in archive.namelist():
-            for style in ET.fromstring(archive.read("word/styles.xml")).findall("w:style", ns):
-                level = style.find("w:pPr/w:outlineLvl", ns)
-                if level is not None:
-                    styles[style.attrib.get(f"{{{ns['w']}}}styleId")] = (
-                        int(level.attrib[f"{{{ns['w']}}}val"]) + 1
-                    )
+        styles = _docx_styles(archive)
         body = document.find("w:body", ns)
         if body is None:
             return []
@@ -62,46 +142,9 @@ def extract_docx(path, image_directory, document_key):
         for index, element in enumerate(body, 1):
             location = f"Block {index}"
             if element.tag == f"{{{ns['w']}}}p":
-                text = "".join(t.text or "" for t in element.findall(".//w:t", ns))
-                style = element.find("w:pPr/w:pStyle", ns)
-                style_id = style.attrib.get(f"{{{ns['w']}}}val", "") if style is not None else ""
-                level = styles.get(style_id)
-                if level is None:
-                    import re
-
-                    match = re.fullmatch(r"Heading([1-9])", style_id, re.I)
-                    level = int(match.group(1)) if match else None
-                if text.strip():
-                    add(
-                        text,
-                        "title" if level else "paragraph",
-                        location,
-                        **(
-                            dict(heading_level=level, heading_source="native_style")
-                            if level
-                            else {}
-                        ),
-                    )
+                _docx_paragraph(element, location, styles, add)
             elif element.tag == f"{{{ns['w']}}}tbl":
-                rows = [
-                    [
-                        "".join(t.text or "" for t in cell.findall(".//w:t", ns))
-                        for cell in row.findall("w:tc", ns)
-                    ]
-                    for row in element.findall("w:tr", ns)
-                ]
-                headers = rows[0] if rows else []
-                for row_index, row in enumerate(rows, 1):
-                    add(
-                        " | ".join(row),
-                        "table",
-                        f"{location}, row {row_index}",
-                        table_headers=headers,
-                        table_values=row,
-                        table_row=row_index,
-                        table_id=f"word-table:{index}",
-                        table_header_origin="source_first_row_unverified",
-                    )
+                _docx_table(element, index, location, add)
             for drawing in element.findall(".//a:blip", ns):
                 reference = drawing.attrib.get(f"{{{ns['r']}}}embed")
                 target = targets.get(reference)
@@ -120,6 +163,27 @@ def extract_docx(path, image_directory, document_key):
                 except (ValueError, OSError):
                     add("", "figure", location, visual_status="unsupported_embedded_image")
     return chunks
+
+
+def _slide_shape_text(shape):
+    """(text, kind) of a text box or table frame; None for a frame without a table."""
+    if shape.tag == f"{{{NS['p']}}}sp":
+        paragraphs = [
+            "".join(t.text or "" for t in p.findall(".//a:t", NS))
+            for p in shape.findall("p:txBody/a:p", NS)
+        ]
+        return "\n".join(p for p in paragraphs if p.strip()), "paragraph"
+    table = shape.find(".//a:tbl", NS)
+    if table is None:
+        return None
+    rows = [
+        [
+            " ".join(t.text or "" for t in cell.findall(".//a:t", NS))
+            for cell in row.findall("a:tc", NS)
+        ]
+        for row in table.findall("a:tr", NS)
+    ]
+    return "\n".join(" | ".join(row) for row in rows), "table"
 
 
 def extract_pptx(path, image_directory=None, document_key=None):
@@ -155,26 +219,11 @@ def extract_pptx(path, image_directory=None, document_key=None):
             if tree is None:
                 continue
             for shape in tree.iter():
-                if shape.tag == f"{{{NS['p']}}}sp":
-                    paragraphs = [
-                        "".join(t.text or "" for t in p.findall(".//a:t", NS))
-                        for p in shape.findall("p:txBody/a:p", NS)
-                    ]
-                    text = "\n".join(p for p in paragraphs if p.strip())
-                    kind = "paragraph"
-                elif shape.tag == f"{{{NS['p']}}}graphicFrame":
-                    table = shape.find(".//a:tbl", NS)
-                    if table is None:
+                if shape.tag in (f"{{{NS['p']}}}sp", f"{{{NS['p']}}}graphicFrame"):
+                    shape_text = _slide_shape_text(shape)
+                    if shape_text is None:
                         continue
-                    rows = [
-                        [
-                            " ".join(t.text or "" for t in cell.findall(".//a:t", NS))
-                            for cell in row.findall("a:tc", NS)
-                        ]
-                        for row in table.findall("a:tr", NS)
-                    ]
-                    text = "\n".join(" | ".join(row) for row in rows)
-                    kind = "table"
+                    text, kind = shape_text
                 elif shape.tag == f"{{{NS['p']}}}pic":
                     blip = shape.find(".//a:blip", NS)
                     target = (
@@ -342,8 +391,6 @@ def row_chunks(sheet_name, rows, sheet_number):
 
 
 def embedded_chunk(blob, directory, document_key, chunk_id, page_number, location, location_kind):
-    from .layout_extractor import save_embedded_image
-
     chunk = dict(
         chunk_id=chunk_id,
         text="",

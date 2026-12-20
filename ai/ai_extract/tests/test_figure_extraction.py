@@ -1,31 +1,20 @@
 """Figure caption and in-image OCR metadata preservation."""
 
 from pathlib import Path
-from types import SimpleNamespace as NS
 
 from PIL import Image
 from django.test import SimpleTestCase
 
-from ai.ai_extract.services.contract_pipeline_service import IndexResult
-
 
 class FigureExtractionTests(SimpleTestCase):
-    def test_skipped_pages_do_not_mark_successful_index_partial(self):
-        result = IndexResult.combine(
-            [IndexResult("SKIPPED"), IndexResult("COMPLETED", 1, point_ids=("x",))]
-        )
-        self.assertEqual(result.status, "COMPLETED")
-        self.assertEqual(result.point_ids, ("x",))
-
     def test_figure_image_to_text_preserves_caption_and_in_image_ocr(self):
-        from ai.ai_extract.services.layout_extractor import SuryaExtractor, extraction_metadata
+        from ai.ai_extract.services.layout_extractor import extraction_metadata, page_records
 
-        extractor = SuryaExtractor()
         # Isolated model-output fixture: an explicit source parent owns caption.
-        fig_region = NS(
+        fig_region = dict(
             region_id="fig:1", label="picture", bbox=[100, 100, 400, 300], confidence=0.95
         )
-        cap_region = NS(
+        cap_region = dict(
             region_id="cap:1",
             parent_region_id="fig:1",
             label="figure_caption",
@@ -40,15 +29,13 @@ class FigureExtractionTests(SimpleTestCase):
             ),
         ]
         img = Image.new("RGB", (1000, 1000), "white")
-        chunks, _ = extractor._chunks_from_surya_regions(
-            [fig_region, cap_region],
-            lines,
+        chunks = page_records(
+            dict(layout=[fig_region, cap_region], ocr_lines=lines),
             img,
             page_num=1,
             doc_id=1,
             image_path="page.png",
             image_url="/media/page.png",
-            start_chunk_id=1,
         )
         fig_chunk = next(c for c in chunks if c["layout_type"] == "figure")
         self.assertIn("[Hình 1. Sơ đồ mạch điều khiển]", fig_chunk["text"])
@@ -75,16 +62,14 @@ class FigureExtractionTests(SimpleTestCase):
         self.assertEqual(tree["leaves"][0]["structure_metadata"]["display_text"], fig_chunk["text"])
         self.assertEqual(meta["caption_text"], "Hình 1. Sơ đồ mạch điều khiển")
         self.assertEqual(meta["in_image_text"], ["Driver 1", "Port EtherCAT"])
-        del cap_region.parent_region_id
-        unlinked, _ = extractor._chunks_from_surya_regions(
-            [fig_region, cap_region],
-            lines,
+        del cap_region["parent_region_id"]
+        unlinked = page_records(
+            dict(layout=[fig_region, cap_region], ocr_lines=lines),
             img,
             page_num=1,
             doc_id=1,
             image_path="page.png",
             image_url="/media/page.png",
-            start_chunk_id=1,
         )
         figure = next(c for c in unlinked if c["layout_type"] == "figure")
         self.assertNotIn("caption_text", figure)

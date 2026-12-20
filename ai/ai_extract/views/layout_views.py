@@ -1,16 +1,16 @@
 """HTML and JSON adapters for the A3 extraction pipeline."""
 
+import json
 from functools import wraps
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 from django.http import Http404, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.http import require_POST, require_GET
-from ai.ai_extract.services import layout_service
+from ai.ai_extract.services import bulk_service, layout_service
 
 
 def page_errors(view):
-
     @wraps(view)
     def adapter(request, *args, **kwargs):
         try:
@@ -68,9 +68,6 @@ def api_extraction_status(request, contract_id):
 @login_required
 @page_errors
 def api_cancel_extraction(request, contract_id):
-    from django.core.exceptions import PermissionDenied
-    from ai.ai_extract.services import bulk_service
-
     try:
         found = bulk_service.cancel_extraction(request.user, contract_id)
     except PermissionDenied as error:
@@ -98,10 +95,6 @@ def bulk_payload(job):
 @login_required
 @page_errors
 def api_start_bulk(request):
-    import json
-    from django.core.exceptions import PermissionDenied
-    from ai.ai_extract.services import bulk_service
-
     try:
         body = json.loads(request.body or b"{}")
     except (ValueError, UnicodeDecodeError):
@@ -119,8 +112,6 @@ def api_start_bulk(request):
 @login_required
 @page_errors
 def api_bulk_status(request, job_id=None):
-    from ai.ai_extract.services import bulk_service
-
     if job_id is None:
         return JsonResponse(
             bulk_payload(bulk_service.active_job() or bulk_service.latest_job(request.user))
@@ -135,9 +126,6 @@ def api_bulk_status(request, job_id=None):
 @login_required
 @page_errors
 def api_cancel_bulk(request, job_id):
-    from django.core.exceptions import PermissionDenied
-    from ai.ai_extract.services import bulk_service
-
     try:
         job = bulk_service.cancel_job(request.user, job_id)
     except PermissionDenied as error:

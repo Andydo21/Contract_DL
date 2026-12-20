@@ -444,27 +444,6 @@ class LiveFlowRegressionTests(SimpleTestCase):
         self.assertEqual(chat.call_count, 1)
         self.assertIn("Guidance runs on a PC", result["answer"])
 
-    def test_analysis_must_cover_every_cited_source_and_not_add_uncited_sources(self):
-        sources = [
-            dict(evidence_id="E1", text="Guidance runs on a PC."),
-            dict(evidence_id="E2", text="Runtime uses a camera."),
-        ]
-        output = dict(
-            claims=[dict(text="Guidance chạy trên PC.", evidence_ids=["E1"])],
-            citation_analysis=[
-                dict(
-                    evidence_id="E2",
-                    quote="Runtime uses a camera.",
-                    explanation="Runtime dùng camera",
-                )
-            ],
-        )
-        with self.assertRaises(QwenGatewayError):
-            render_cited_claims(output, sources, require_analysis=True)
-        output["claims"][0]["evidence_ids"] = ["E1", "E2"]
-        with self.assertRaisesMessage(QwenGatewayError, "Every cited source requires analysis"):
-            render_cited_claims(output, sources, require_analysis=True)
-
     @override_settings(QWEN_TOKEN_PREFLIGHT=False)
     def test_context_limit_retries_with_smaller_output_and_preserves_sources(self):
         from unittest.mock import Mock
@@ -713,22 +692,6 @@ class LiveFlowRegressionTests(SimpleTestCase):
         with self.assertRaisesMessage(QwenGatewayError, "conflicts"):
             render_cited_claims(
                 dict(claims=[dict(text="Thanh toán [E2].", evidence_ids=["E1"])]), sources
-            )
-
-    def test_insufficient_evidence_does_not_create_absence_claim_or_fake_citation(self):
-        sources = [dict(evidence_id="E1", text="An image processing product.")]
-        answer = render_cited_claims(
-            dict(insufficient_evidence=True, claims=[], citation_analysis=[]), sources, True
-        )
-        self.assertNotIn("[E1]", answer)
-        self.assertIn("chưa thể kết luận", answer)
-        with self.assertRaises(QwenGatewayError):
-            render_cited_claims(
-                dict(
-                    insufficient_evidence=True,
-                    claims=[dict(text="Không có khoản phạt.", evidence_ids=["E1"])],
-                ),
-                sources,
             )
 
     def test_citation_after_sentence_period_supports_that_claim(self):

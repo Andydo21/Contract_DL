@@ -58,7 +58,7 @@ class OrientationTests(SimpleTestCase):
         self.assertLessEqual(max(sent.size), orientation.SEND_SIZE)
 
     def test_a_sideways_pdf_page_is_stored_and_read_upright(self):
-        from ai.ai_extract.services.layout_extractor import SuryaExtractor
+        from ai.ai_extract.services.layout_extractor import pdf_pages
 
         with (
             TemporaryDirectory() as directory,
@@ -71,19 +71,16 @@ class OrientationTests(SimpleTestCase):
             document.close()
             seen = {}
 
-            def read(extractor, **kwargs):
-                seen.update(page=kwargs["page_img"].size, sharp=extractor._visual_ocr_image.size)
-                return [dict(chunk_id=1, text="Điều 1", page_number=1)], 2
+            def read(page, sharp):
+                seen.update(page=page.size, sharp=sharp.size)
+                line = dict(text="Điều 1", bbox=[0, 0, 100, 20])
+                return dict(layout=[], ocr_lines=[line])
 
-            extractor = SuryaExtractor(load_models=False)
-            extractor.surya_layout_model = Mock()
             with (
                 found(270),
-                patch.object(
-                    SuryaExtractor, "_extract_logged_page", autospec=True, side_effect=read
-                ),
+                patch("ai.ai_extract.services.layout_extractor.read_page", side_effect=read),
             ):
-                records = extractor._extract_pdf_pure_surya_vision(str(path), 1)
+                [(_, records)] = pdf_pages(path, 1)
             with Image.open(Path(directory) / "extracted_images" / "pdf_page_1_p1.png") as stored:
                 self.assertGreater(seen["page"][1], seen["page"][0])
                 self.assertEqual(stored.size, seen["page"])

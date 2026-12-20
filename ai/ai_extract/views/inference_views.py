@@ -1,25 +1,184 @@
-"""Register the inference gateway's HTTP routes over the A3 model services."""
+"""Register the inference gateway's HTTP routes over the A3 model services.
+
+Model services are imported inside the routes (lazy: they load heavy GPU libraries, and tests patch them at
+their source module)."""
 
 import base64
+import importlib.util
 import io
+import json
+import logging
 import os
 import threading
-from ai.ai_extract.services.inference_runtime_service import gpu_stage
+from contextlib import nullcontext
+from pathlib import Path
+
+from ai.ai_extract.services.inference_runtime_service import (
+    TextModelRuntime,
+    configure_idle_model_cleanup,
+    gpu_stage,
+    model_inputs,
+    rerank_pairs,
+    rerank_passages,
+    run_batches,
+)
+
+logger = logging.getLogger(__name__)
+
+MAX_IMAGE_BASE64 = 16000000
+
+
+def _http_error(status, detail, headers=None):
+    from fastapi import HTTPException  # lazy: only the gateway container has fastapi
+
+    if headers:
+        return HTTPException(status, detail, headers=headers)
+    return HTTPException(status, detail)
+
+
+def _fail(error, log, unavailable, *, invalid=None, busy=None, with_message=False):
+    """The HTTP error for a failed route. ValueError maps to `invalid` and TimeoutError to `busy` when the route
+    has one (invalid detail None = the error text; busy = (detail, headers)); anything else is logged as 503."""
+    if invalid and isinstance(error, ValueError):
+        return _http_error(invalid[0], invalid[1] or str(error))
+    if busy and isinstance(error, TimeoutError):
+        return _http_error(503, busy[0], busy[1])
+    logger.exception(log)
+    detail = unavailable + type(error).__name__ + (f": {error}" if with_message else "")
+    return _http_error(503, detail)
+
+
+def _on_gpu(call, *args, autocast=False, **kwargs):
+    """Run a model call alone on the GPU stage, with the OCR backend released first."""
+    import torch  # lazy: heavy
+    from ai.ai_extract.services.surya_inference_service import release_surya_backend
+
+    cast = torch.autocast("cuda", dtype=torch.float16) if autocast else nullcontext()
+    with gpu_stage(), torch.inference_mode(), cast:
+        release_surya_backend()
+        return call(*args, **kwargs)
+
+
+def _decode_image(encoded, max_pixels, too_large, *, rgb=True):
+    from PIL import Image
+
+    image = Image.open(io.BytesIO(base64.b64decode(encoded, validate=True)))
+    if rgb:
+        image = image.convert("RGB")
+    if image.width * image.height > max_pixels:
+        raise ValueError(too_large)
+    return image
+
+
+def decode_visual_source(data):
+    """Optional sharper rendering of the same page; never a PDF text layer."""
+    encoded = data.get("high_resolution_image_base64")
+    if encoded is None:
+        return None
+    if not isinstance(encoded, str) or len(encoded) > 32000000:
+        raise ValueError("Invalid visual source image")
+    return _decode_image(encoded, 24000000, "Visual source image too large")
+
+
+def _check_gliner_units(units, batch_size):
+    if (
+        not isinstance(units, list)
+        or len(units) > batch_size
+        or any(
+            not isinstance(u, dict)
+            or not isinstance(u.get("id"), str)
+            or not isinstance(u.get("text"), str)
+            or not isinstance(u.get("group", ""), str)
+            for u in units
+        )
+        or len({u["id"] for u in units}) != len(units)
+    ):
+        raise ValueError("Invalid GLiNER source batch")
+
+
+def _check_table_request(encoded, source_cells, vietocr_scale):
+    if type(vietocr_scale) not in (int, float) or not 0.25 <= vietocr_scale <= 1:
+        raise ValueError("Invalid VietOCR scale")
+    if (
+        not isinstance(encoded, str)
+        or len(encoded) > MAX_IMAGE_BASE64
+        or not isinstance(source_cells, list)
+        or len(source_cells) > 2048
+        or any(
+            not isinstance(c, dict)
+            or not isinstance(c.get("text", ""), str)
+            or len(c.get("text", "")) > 32000
+            or any(
+                type(c.get(k, 1)) is not int or not 1 <= c.get(k, 1) <= 2048
+                for k in ("row", "column", "rowspan", "colspan")
+            )
+            for c in source_cells
+        )
+        or sum(len(c.get("text", "")) for c in source_cells) > 128000
+    ):
+        raise ValueError("Invalid table crop")
+
+
+def _check_rerank_request(pairs, query, passages):
+    valid_pairs = (
+        isinstance(pairs, list)
+        and 0 < len(pairs) <= 120
+        and all(
+            isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(t, str) for t in p)
+            for p in pairs
+        )
+    )
+    if (pairs is not None and not valid_pairs) or (
+        pairs is None
+        and (
+            not isinstance(query, str)
+            or (not isinstance(passages, list))
+            or (not 0 < len(passages) <= 30)
+            or any(not isinstance(p, str) for p in passages)
+        )
+    ):
+        raise _http_error(400, "Invalid reranking batch")
+
+
+def _tokenizer_request(data):
+    """Validated chat-template options and messages of a /rag/tokenize request."""
+    options = data.get("chat_template_kwargs") or {}
+    if not isinstance(options, dict) or set(options) - {"enable_thinking"}:
+        raise _http_error(400, "Unsupported chat template options")
+    messages = data.get("messages")
+    if (
+        not isinstance(messages, list)
+        or not messages
+        or any(
+            not isinstance(m, dict) or not isinstance(m.get("content"), (str, list))
+            for m in messages
+        )
+    ):
+        raise _http_error(400, "Invalid tokenizer messages")
+    if any(
+        isinstance(m["content"], list)
+        and any(not isinstance(p, dict) or p.get("type") != "text" for p in m["content"])
+        for m in messages
+    ):
+        raise _http_error(400, "Use the serving multimodal tokenizer for image requests")
+    return options, messages
+
+
+def _bge_vectors(tokenizer, network, texts):
+    import torch
+
+    batch = tokenizer(texts, padding=True, truncation=True, max_length=1024, return_tensors="pt")
+    vectors = torch.nn.functional.normalize(
+        network(**model_inputs(batch, network)).last_hidden_state[:, 0], p=2, dim=1
+    )
+    return vectors.cpu().float().tolist()
 
 
 def register_contract_rag(app):
-    from fastapi import HTTPException
     from ai.ai_extract.services.surya_inference_service import create_surya_predictor, surya_page
 
     ocr_lock = threading.Lock()
     models = {}
-    from ai.ai_extract.services.inference_runtime_service import (
-        TextModelRuntime,
-        model_inputs,
-        run_batches,
-        configure_idle_model_cleanup,
-    )
-
     runtime = TextModelRuntime()
 
     def release_idle_models():
@@ -40,58 +199,44 @@ def register_contract_rag(app):
         release_idle_models, float(os.getenv("RAG_IDLE_UNLOAD_SECONDS", "120"))
     )
 
+    def on_surya(call):
+        """Run call(predictor) alone on the GPU with the Surya predictor loaded and the text models parked."""
+        from ai.ai_extract.services.gliner_entity_service import unload as unload_gliner
+
+        with gpu_stage(), ocr_lock:
+            unload_gliner()
+            runtime.park()
+            if "surya" not in models:
+                models["surya"] = create_surya_predictor()
+            return call(models["surya"])
+
+    # --- GLiNER2 entity, identity, reference and heading routes ---
+
     @app.post("/rag/gliner_entities")
     def gliner_entities(data: dict):
         from ai.ai_extract.services import gliner_entity_service as service
 
         try:
             units = data.get("units")
-            if (
-                not isinstance(units, list)
-                or len(units) > service.ENTITY_SOURCE_BATCH_SIZE
-                or any(
-                    not isinstance(u, dict)
-                    or not isinstance(u.get("id"), str)
-                    or not isinstance(u.get("text"), str)
-                    or not isinstance(u.get("group", ""), str)
-                    for u in units
-                )
-                or len({u["id"] for u in units}) != len(units)
-            ):
-                raise ValueError("Invalid GLiNER source batch")
-            import torch
-
-            with gpu_stage(), torch.inference_mode(), torch.autocast("cuda", dtype=torch.float16):
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                release_surya_backend()
-                return service.infer_entities(units, contract=data.get("contract") is True)
+            _check_gliner_units(units, service.ENTITY_SOURCE_BATCH_SIZE)
+            return _on_gpu(
+                service.infer_entities, units, contract=data.get("contract") is True, autocast=True
+            )
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("GLiNER source extraction failed")
-            raise HTTPException(503, f"GLiNER unavailable: {type(error).__name__}") from error
+            raise _fail(error, "GLiNER source extraction failed", "GLiNER unavailable: ") from error
 
     @app.post("/rag/gliner2_passages")
     def gliner2_passages(data: dict):
         from ai.ai_extract.services.gliner_identity_classifier import infer_passage_links
 
         try:
-            import torch
-
-            with gpu_stage(), torch.inference_mode():
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                release_surya_backend()
-                return infer_passage_links(data.get("pairs"))
-        except ValueError as error:
-            raise HTTPException(400, "Invalid passage source pairs") from error
+            return _on_gpu(infer_passage_links, data.get("pairs"))
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("Passage review failed")
-            raise HTTPException(
-                503, "Passage review unavailable: " + type(error).__name__
+            raise _fail(
+                error,
+                "Passage review failed",
+                "Passage review unavailable: ",
+                invalid=(400, "Invalid passage source pairs"),
             ) from error
 
     @app.post("/rag/passage_mentions")
@@ -99,21 +244,13 @@ def register_contract_rag(app):
         from ai.ai_extract.services.passage_reference_service import infer_mentions
 
         try:
-            import torch
-
-            with gpu_stage(), torch.inference_mode():
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                release_surya_backend()
-                return infer_mentions(data.get("units"))
-        except ValueError as error:
-            raise HTTPException(400, "Invalid passage units") from error
+            return _on_gpu(infer_mentions, data.get("units"))
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("Passage mention inference failed")
-            raise HTTPException(
-                503, "Passage mentions unavailable: " + type(error).__name__
+            raise _fail(
+                error,
+                "Passage mention inference failed",
+                "Passage mentions unavailable: ",
+                invalid=(400, "Invalid passage units"),
             ) from error
 
     @app.post("/rag/contract_clauses")
@@ -121,22 +258,14 @@ def register_contract_rag(app):
         from ai.ai_extract.services.contract_clause_service import infer_contract_clauses
 
         try:
-            import torch
-
-            with gpu_stage(), torch.inference_mode():
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                release_surya_backend()
-                # gliner2-multi stays loaded: entity extraction and references read with it next.
-                return infer_contract_clauses(data.get("text"), data.get("units"))
-        except ValueError as error:
-            raise HTTPException(400, "Invalid contract text") from error
+            # gliner2-multi stays loaded: entity extraction and references read with it next.
+            return _on_gpu(infer_contract_clauses, data.get("text"), data.get("units"))
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("Contract clause inference failed")
-            raise HTTPException(
-                503, "Contract clauses unavailable: " + type(error).__name__
+            raise _fail(
+                error,
+                "Contract clause inference failed",
+                "Contract clauses unavailable: ",
+                invalid=(400, "Invalid contract text"),
             ) from error
 
     @app.post("/rag/heading_roles")
@@ -144,24 +273,15 @@ def register_contract_rag(app):
         from ai.ai_extract.services.document_structure_service import infer_roles
 
         try:
-            import torch
-
-            with gpu_stage(), torch.inference_mode():
-                # GLiNER2 stays loaded beside the text models; make_room frees them only when memory runs short.
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                release_surya_backend()
-                return infer_roles(data.get("units"), task=data.get("task", "role"))
-        except ValueError as error:
-            raise HTTPException(400, str(error)) from error
-        except TimeoutError as error:
-            raise HTTPException(503, "GPU stage busy; retry after the current page") from error
+            # GLiNER2 stays loaded beside the text models; make_room frees them only when memory runs short.
+            return _on_gpu(infer_roles, data.get("units"), task=data.get("task", "role"))
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("Heading role inference failed")
-            raise HTTPException(
-                503, "Heading roles unavailable: " + type(error).__name__
+            raise _fail(
+                error,
+                "Heading role inference failed",
+                "Heading roles unavailable: ",
+                invalid=(400, None),
+                busy=("GPU stage busy; retry after the current page", None),
             ) from error
 
     @app.post("/rag/gliner2_identity")
@@ -169,53 +289,35 @@ def register_contract_rag(app):
         from ai.ai_extract.services.gliner_identity_classifier import infer_pairs
 
         try:
-            import torch
-
-            with gpu_stage(), torch.inference_mode():
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                release_surya_backend()
-                return infer_pairs(data.get("pairs"))
-        except ValueError as error:
-            raise HTTPException(400, "Invalid identity sources") from error
-        except TimeoutError as error:
-            raise HTTPException(
-                503, "GPU stage busy; retry after the current page", headers={"Retry-After": "30"}
-            ) from error
+            return _on_gpu(infer_pairs, data.get("pairs"))
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("GLiNER2 identity inference failed")
-            raise HTTPException(503, f"GLiNER2 unavailable: {type(error).__name__}") from error
+            raise _fail(
+                error,
+                "GLiNER2 identity inference failed",
+                "GLiNER2 unavailable: ",
+                invalid=(400, "Invalid identity sources"),
+                busy=("GPU stage busy; retry after the current page", {"Retry-After": "30"}),
+            ) from error
 
     @app.post("/rag/gliner2_references")
     def gliner2_references(data: dict):
         from ai.ai_extract.services.gliner_entity_service import infer_reference_entities
 
         try:
-            import torch
-
-            with gpu_stage(), torch.inference_mode():
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                release_surya_backend()
-                return infer_reference_entities(data.get("blocks"), contract=data.get("contract") is True)
-        except ValueError as error:
-            raise HTTPException(400, "Invalid described reference sources or output") from error
-        except TimeoutError as error:
-            raise HTTPException(503, "GPU stage busy", headers={"Retry-After": "30"}) from error
+            return _on_gpu(
+                infer_reference_entities, data.get("blocks"), contract=data.get("contract") is True
+            )
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("GLiNER2 described reference inference failed")
-            raise HTTPException(
-                503, f"Described reference inference unavailable: {type(error).__name__}"
+            raise _fail(
+                error,
+                "GLiNER2 described reference inference failed",
+                "Described reference inference unavailable: ",
+                invalid=(400, "Invalid described reference sources or output"),
+                busy=("GPU stage busy", {"Retry-After": "30"}),
             ) from error
 
     @app.get("/rag/health")
     def health():
-        import importlib.util
-
         return dict(
             model_family="contract-a3",
             loaded=list(models) + list(runtime.models),
@@ -226,14 +328,14 @@ def register_contract_rag(app):
             },
         )
 
+    # --- text models: tokenizer, embeddings, reranker ---
+
     tokenizer_lock = threading.Lock()
     text_tokenizers = {}
 
     @app.post("/rag/tokenize")
     def tokenize(data: dict):
-        from pathlib import Path
-        import json
-        import os
+        from fastapi import HTTPException
 
         # One tokenizer per served model (runtime/models/tokenizers/<org>--<name>); the older single folder stays
         # as the fallback for the model it was saved for.
@@ -244,26 +346,8 @@ def register_contract_rag(app):
         try:
             manifest = json.loads((path / "tokenizer-manifest.json").read_text(encoding="utf-8"))
             if model != manifest["model"]:
-                raise HTTPException(400, "Tokenizer model mismatch")
-            options = data.get("chat_template_kwargs") or {}
-            if not isinstance(options, dict) or set(options) - {"enable_thinking"}:
-                raise HTTPException(400, "Unsupported chat template options")
-            messages = data.get("messages")
-            if (
-                not isinstance(messages, list)
-                or not messages
-                or any(
-                    not isinstance(m, dict) or not isinstance(m.get("content"), (str, list))
-                    for m in messages
-                )
-            ):
-                raise HTTPException(400, "Invalid tokenizer messages")
-            if any(
-                isinstance(m["content"], list)
-                and any(not isinstance(p, dict) or p.get("type") != "text" for p in m["content"])
-                for m in messages
-            ):
-                raise HTTPException(400, "Use the serving multimodal tokenizer for image requests")
+                raise _http_error(400, "Tokenizer model mismatch")
+            options, messages = _tokenizer_request(data)
             with tokenizer_lock:
                 from transformers import AutoTokenizer
 
@@ -282,7 +366,7 @@ def register_contract_rag(app):
         except HTTPException:
             raise
         except Exception as error:
-            raise HTTPException(
+            raise _http_error(
                 503, f"Text tokenizer unavailable: {type(error).__name__}"
             ) from error
 
@@ -293,19 +377,12 @@ def register_contract_rag(app):
         """Questions are a few short lines: a CPU copy of BGE-M3 embeds them without taking the GPU
         from OCR or the reranker, which each question otherwise unloaded and reloaded."""
         import torch
-        from ai.ai_extract.services.inference_runtime_service import TextModelRuntime
 
         with query_lock, torch.inference_mode():
             if "bge" not in query_runtime:
                 query_runtime["bge"] = TextModelRuntime(device="cpu")
             tokenizer, network = query_runtime["bge"].get("BAAI/bge-m3")
-            batch = tokenizer(
-                texts, padding=True, truncation=True, max_length=1024, return_tensors="pt"
-            )
-            vectors = torch.nn.functional.normalize(
-                network(**model_inputs(batch, network)).last_hidden_state[:, 0], p=2, dim=1
-            )
-            return vectors.float().tolist()
+            return _bge_vectors(tokenizer, network, texts)
 
     @app.post("/rag/embed")
     def embed(data: dict):
@@ -315,9 +392,9 @@ def register_contract_rag(app):
             or not 0 < len(texts) <= 32
             or any((not isinstance(t, str) or len(t) > 20000 for t in texts))
         ):
-            raise HTTPException(400, "Invalid embedding batch")
+            raise _http_error(400, "Invalid embedding batch")
         if data.get("purpose") not in (None, "query", "document"):
-            raise HTTPException(400, "Invalid embedding purpose")
+            raise _http_error(400, "Invalid embedding purpose")
         try:
             import torch
 
@@ -326,29 +403,17 @@ def register_contract_rag(app):
                 and os.getenv("RAG_QUERY_EMBED_DEVICE", "cpu") == "cpu"
             ):
                 return dict(model="BAAI/bge-m3", embeddings=embed_queries(texts), device="cpu")
-            with gpu_stage(), torch.inference_mode():
-                # GLiNER2 stays resident beside bge-m3; make_room frees it only when the GPU runs short.
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
-                release_surya_backend()
+            def embed_documents():
                 tokenizer, network = runtime.get("BAAI/bge-m3")
-
-                def encode(chunk):
-                    batch = tokenizer(
-                        chunk, padding=True, truncation=True, max_length=1024, return_tensors="pt"
-                    )
-                    vectors = torch.nn.functional.normalize(
-                        network(**model_inputs(batch, network)).last_hidden_state[:, 0], p=2, dim=1
-                    )
-                    return vectors.cpu().float().tolist()
-
+                encode = lambda chunk: _bge_vectors(tokenizer, network, chunk)
                 return dict(model="BAAI/bge-m3", embeddings=run_batches(texts, 8, encode, torch))
-        except Exception as error:
-            import logging
 
-            logging.getLogger(__name__).exception("BGE embedding failed")
-            raise HTTPException(
-                503, f"BGE embedding unavailable: {type(error).__name__}: {error}"
+            # GLiNER2 stays resident beside bge-m3; make_room frees it only when the GPU runs short.
+            return _on_gpu(embed_documents)
+        except Exception as error:
+            raise _fail(
+                error, "BGE embedding failed", "BGE embedding unavailable: ", with_message=True
             ) from error
 
     @app.post("/rag/rerank")
@@ -356,170 +421,84 @@ def register_contract_rag(app):
         passages = data.get("passages", [])
         query = data.get("query", "")
         pairs = data.get("pairs")
-        valid_pairs = (
-            isinstance(pairs, list)
-            and 0 < len(pairs) <= 120
-            and all(
-                isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(t, str) for t in p)
-                for p in pairs
+        _check_rerank_request(pairs, query, passages)
+
+        def score():
+            scores = (
+                rerank_pairs(runtime, pairs)
+                if pairs is not None
+                else rerank_passages(runtime, query, passages)
             )
-        )
-        if (pairs is not None and not valid_pairs) or (
-            pairs is None
-            and (
-                not isinstance(query, str)
-                or (not isinstance(passages, list))
-                or (not 0 < len(passages) <= 30)
-                or any(not isinstance(p, str) for p in passages)
-            )
-        ):
-            raise HTTPException(400, "Invalid reranking batch")
+            return dict(model="BAAI/bge-reranker-v2-m3", scores=scores)
+
         try:
-            import torch
-
-            with gpu_stage(), torch.inference_mode():
-                # GLiNER2 stays resident beside bge-m3; make_room frees it only when the GPU runs short.
-                from ai.ai_extract.services.surya_inference_service import release_surya_backend
-
-                release_surya_backend()
-                from ai.ai_extract.services.inference_runtime_service import (
-                    rerank_passages,
-                    rerank_pairs,
-                )
-
-                scores = (
-                    rerank_pairs(runtime, pairs)
-                    if pairs is not None
-                    else rerank_passages(runtime, query, passages)
-                )
-                return dict(model="BAAI/bge-reranker-v2-m3", scores=scores)
+            # GLiNER2 stays resident beside bge-m3; make_room frees it only when the GPU runs short.
+            return _on_gpu(score)
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("BGE reranking failed")
-            raise HTTPException(
-                503, f"BGE reranker unavailable: {type(error).__name__}: {error}"
+            raise _fail(
+                error, "BGE reranking failed", "BGE reranker unavailable: ", with_message=True
             ) from error
+
+    # --- OCR routes ---
 
     @app.post("/rag/table_cells")
     def table_cells(data: dict):
         """Bounded physical-cell OCR used before source persistence."""
         try:
-            from PIL import Image
             from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
             encoded = data.get("image_base64", "")
             source_cells = data.get("source_cells", [])
             vietocr_scale = data.get("vietocr_scale", 1.0)
-            if type(vietocr_scale) not in (int, float) or not 0.25 <= vietocr_scale <= 1:
-                raise ValueError("Invalid VietOCR scale")
-            if (
-                not isinstance(encoded, str)
-                or len(encoded) > 16000000
-                or not isinstance(source_cells, list)
-                or len(source_cells) > 2048
-                or any(
-                    not isinstance(c, dict)
-                    or not isinstance(c.get("text", ""), str)
-                    or len(c.get("text", "")) > 32000
-                    or any(
-                        type(c.get(k, 1)) is not int or not 1 <= c.get(k, 1) <= 2048
-                        for k in ("row", "column", "rowspan", "colspan")
-                    )
-                    for c in source_cells
-                )
-                or sum(len(c.get("text", "")) for c in source_cells) > 128000
-            ):
-                raise ValueError("Invalid table crop")
-            image = Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))).convert("RGB")
-            if image.width * image.height > 16000000:
-                raise ValueError("Table image too large")
-            with gpu_stage(), ocr_lock:
-                from ai.ai_extract.services.gliner_entity_service import unload as unload_gliner
+            _check_table_request(encoded, source_cells, vietocr_scale)
+            image = _decode_image(encoded, 16000000, "Table image too large")
 
-                unload_gliner()
-                runtime.park()
-                if "surya" not in models:
-                    models["surya"] = create_surya_predictor()
-                models["surya"].manager.begin_page()
+            def read(predictor):
+                predictor.manager.begin_page()
                 return recognize_physical_table(
-                    image, models["surya"], source_cells, vietocr_scale=float(vietocr_scale)
+                    image, predictor, source_cells, vietocr_scale=float(vietocr_scale)
                 )
-        except ValueError as error:
-            raise HTTPException(422, str(error)) from error
-        except Exception as error:
-            import logging
 
-            logging.getLogger(__name__).exception("Physical table OCR failed")
-            raise HTTPException(503, f"Table OCR unavailable: {type(error).__name__}") from error
+            return on_surya(read)
+        except ValueError as error:
+            raise _http_error(422, str(error)) from error
+        except Exception as error:
+            raise _fail(
+                error, "Physical table OCR failed", "Table OCR unavailable: "
+            ) from error
 
     @app.post("/rag/extract_page")
     def extract_page(data: dict):
         encoded = data.get("image_base64", "")
-        if not isinstance(encoded, str) or len(encoded) > 16000000:
-            raise HTTPException(400, "Invalid image")
+        if not isinstance(encoded, str) or len(encoded) > MAX_IMAGE_BASE64:
+            raise _http_error(400, "Invalid image")
         try:
-            from PIL import Image
-
-            image = Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))).convert("RGB")
+            image = _decode_image(encoded, 16000000, "Image too large")
             sharp = decode_visual_source(data)
-            if image.width * image.height > 16000000:
-                raise ValueError("Image too large")
             text_engine = data.get("text_engine", "surya")
-            with gpu_stage(), ocr_lock:
-                from ai.ai_extract.services.gliner_entity_service import unload as unload_gliner
-
-                unload_gliner()
-                runtime.park()
-                if "surya" not in models:
-                    models["surya"] = create_surya_predictor()
-                options = {} if sharp is None else dict(high_resolution_image=sharp)
-                if text_engine != "surya":
-                    options["text_engine"] = text_engine
-                return surya_page(image, models["surya"], **options)
+            options = {} if sharp is None else dict(high_resolution_image=sharp)
+            if text_engine != "surya":
+                options["text_engine"] = text_engine
+            return on_surya(lambda predictor: surya_page(image, predictor, **options))
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("Surya page inference failed")
-            raise HTTPException(
-                503, f"Page extraction unavailable: {type(error).__name__}"
+            raise _fail(
+                error, "Surya page inference failed", "Page extraction unavailable: "
             ) from error
 
     @app.post("/rag/page_orientation")
     def page_orientation(data: dict):
         encoded = data.get("image_base64", "")
-        if not isinstance(encoded, str) or not encoded or len(encoded) > 16000000:
-            raise HTTPException(400, "Invalid image")
+        if not isinstance(encoded, str) or not encoded or len(encoded) > MAX_IMAGE_BASE64:
+            raise _http_error(400, "Invalid image")
         try:
-            from PIL import Image
-
-            image = Image.open(io.BytesIO(base64.b64decode(encoded, validate=True)))
-            if image.width * image.height > 16000000:
-                raise ValueError("Image too large")
+            image = _decode_image(encoded, 16000000, "Image too large", rgb=False)
         except Exception as error:
-            raise HTTPException(400, f"Invalid image: {type(error).__name__}") from error
+            raise _http_error(400, f"Invalid image: {type(error).__name__}") from error
         try:
             from ai.ai_extract.services.ocr_service import infer
 
             return infer(image)
         except Exception as error:
-            import logging
-
-            logging.getLogger(__name__).exception("Page orientation failed")
-            raise HTTPException(
-                503, f"Page orientation unavailable: {type(error).__name__}"
+            raise _fail(
+                error, "Page orientation failed", "Page orientation unavailable: "
             ) from error
-
-def decode_visual_source(data):
-    """Optional sharper rendering of the same page; never a PDF text layer."""
-    from PIL import Image
-
-    encoded = data.get("high_resolution_image_base64")
-    if encoded is None:
-        return None
-    if not isinstance(encoded, str) or len(encoded) > 32000000:
-        raise ValueError("Invalid visual source image")
-    image = Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))).convert("RGB")
-    if image.width * image.height > 24000000:
-        raise ValueError("Visual source image too large")
-    return image

@@ -7,7 +7,9 @@ is linked once, on both sides' new trees. One job runs at a time: the GPU runtim
 The job's state is a JSON file the background process rewrites as it goes; the dashboard polls it."""
 
 import json
+import logging
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -16,8 +18,12 @@ import uuid
 from pathlib import Path
 
 from django.conf import settings
+from django.core.exceptions import PermissionDenied
 
+from ai.ai_extract.repositories import layout_repository
 from shared.ai_provider import current, using
+
+logger = logging.getLogger(__name__)
 
 MODES = ("rerun", "extract", "risk", "summary")
 TERMINAL = {"complete", "partial", "failed"}
@@ -152,9 +158,6 @@ def cancel_contract(contract_id):
 
 def cancel_job(user, job_id):
     """Cancel a waiting or running bulk job (owner or superuser). Marks waiting items skipped so no further items start."""
-    import signal
-    from django.core.exceptions import PermissionDenied
-
     job = read_job(job_id)
     if job.get("user_id") != user.pk and not user.is_superuser:
         raise PermissionDenied("Bạn không có quyền hủy job này")
@@ -181,9 +184,7 @@ def cancel_extraction(user, contract_id):
     """A manager stops a contract's extraction. Its waiting items are dropped; a job already running it gets a cancel
     file, which the process that started it reads (see active_job): the web cannot reach a pid in another container.
     Returns whether there was anything to cancel."""
-    from django.core.exceptions import PermissionDenied
     from contract.core.services.access_service import is_manager
-    from ai.ai_extract.repositories import layout_repository
 
     if not is_manager(user):
         raise PermissionDenied("Chỉ quản lí mới hủy được trích xuất")
@@ -209,9 +210,6 @@ def cancel_extraction(user, contract_id):
 
 def _stop_cancelled(job):
     """On the job's own host: stop a job someone cancelled (see cancel_extraction) and mark its unfinished runs failed."""
-    import signal
-    from ai.ai_extract.repositories import layout_repository
-
     marker = job_dir() / f"{job['id']}.cancel"
     if not marker.is_file():
         return False
@@ -244,20 +242,14 @@ def _cancelled(job_id, contract_id):
 
 def _clean_deleted(contract):
     """A contract deleted while its item ran: whatever the extraction wrote to the graph or vectors goes too."""
-    from ai.ai_extract.repositories import layout_repository
+    from .layout_service import delete_indexes  # lazy: layout_service imports this module back
 
     if contract is None or layout_repository.contract_exists(contract.pk):
         return False
-    from .layout_service import delete_indexes
-
     try:
         delete_indexes(contract.company_id, contract.pk)
     except Exception:
-        import logging
-
-        logging.getLogger(__name__).exception(
-            "Could not clean the index of deleted contract %s", contract.pk
-        )
+        logger.exception("Could not clean the index of deleted contract %s", contract.pk)
     return True
 
 
@@ -287,9 +279,7 @@ def latest_job(user):
 
 def start(user, contract_ids, mode, options=None):
     """Queue documents for one background job and start it. options: extraction options (force_ocr)."""
-    from django.core.exceptions import PermissionDenied
     from contract.core.services.access_service import is_manager
-    from ai.ai_extract.repositories import layout_repository
 
     if mode not in MODES:
         raise ValueError("mode must be rerun, extract, risk or summary")
@@ -351,8 +341,6 @@ def run_queue(poll_seconds=3, once=False):
 
 def extract_after_upload(user, contract_id):
     """Start extracting a document just uploaded; an account that may not run extraction leaves it for a manager."""
-    from django.core.exceptions import PermissionDenied
-
     if not getattr(settings, "AI_EXTRACT_ON_UPLOAD", True):
         return None
     try:
@@ -364,17 +352,12 @@ def extract_after_upload(user, contract_id):
 def analyze_after_extraction(user_id, contract):
     """A contract just extracted goes on to its missing summary and its risk analysis, with the model its extraction job was asked with. A law is
     not analysed; a version already analysed is left alone, because a new analysis deletes the old one and its reviews."""
-    from ai.ai_extract.repositories import layout_repository
     from .summary_service import resume_after_extraction
 
     try:
         resume_after_extraction(contract.latest_version)
     except Exception:
-        import logging
-
-        logging.getLogger(__name__).exception(
-            "Could not queue the summary of contract %s", contract.pk
-        )
+        logger.exception("Could not queue the summary of contract %s", contract.pk)
     try:
         if layout_repository.is_legal_contract(
             contract.pk
@@ -382,17 +365,40 @@ def analyze_after_extraction(user_id, contract):
             return None
         return start(layout_repository.user_by_id(user_id), [contract.pk], "risk")
     except Exception:  # the extraction succeeded whatever happens here; the page still has its button
-        import logging
-
-        logging.getLogger(__name__).exception(
-            "Could not queue the risk analysis of contract %s", contract.pk
-        )
+        logger.exception("Could not queue the risk analysis of contract %s", contract.pk)
         return None
+
+
+def _skip_gone_item(job_id, job, item):
+    """Mark the item skipped when it was cancelled or its contract deleted before its turn; True when it was."""
+    if not (
+        item["status"] == SKIPPED
+        or _cancelled(job_id, item["contract_id"])
+        or not layout_repository.contract_exists(item["contract_id"])
+    ):
+        return False
+    item.update(
+        status=SKIPPED, error=item.get("error") or "Hợp đồng đã bị xoá", finished_at=time.time()
+    )
+    return True
+
+
+def _close_job(job, failed):
+    """Final status of a job from its failed contracts, then hand the GPU to the next waiting job."""
+    processed = [i for i in job["items"] if i["status"] != SKIPPED]
+    job["status"] = (
+        "failed"
+        if processed and len(failed) == len(processed)
+        else "partial"
+        if failed
+        else "complete"
+    )
+    write_job(job)
+    active_job()  # the next job waiting in the queue
 
 
 def _run_staged_extract(job_id, job, contracts):
     """Run multi-document extraction stage-by-stage so each GPU model loads once per batch."""
-    from ai.ai_extract.repositories import layout_repository
     from .layout_service import LayoutExtractionService, finish_extraction_batch
 
     service = LayoutExtractionService()
@@ -402,16 +408,7 @@ def _run_staged_extract(job_id, job, contracts):
     # Phase 1: OCR all documents while Surya + VietOCR stay loaded on GPU.
     for item in job["items"]:
         contract = contracts.get(item["contract_id"])
-        if (
-            item["status"] == SKIPPED
-            or _cancelled(job_id, item["contract_id"])
-            or not layout_repository.contract_exists(item["contract_id"])
-        ):
-            item.update(
-                status=SKIPPED,
-                error=item.get("error") or "Hợp đồng đã bị xoá",
-                finished_at=time.time(),
-            )
+        if _skip_gone_item(job_id, job, item):
             done_count += 1
             job["done"] = done_count
             write_job(job)
@@ -480,16 +477,7 @@ def _run_staged_extract(job_id, job, contracts):
             done_count += 1
             job["done"] = done_count
             write_job(job)
-    processed = [i for i in job["items"] if i["status"] != SKIPPED]
-    job["status"] = (
-        "failed"
-        if processed and len(failed) == len(processed)
-        else "partial"
-        if failed
-        else "complete"
-    )
-    write_job(job)
-    active_job()
+    _close_job(job, failed)
     return job
 
 
@@ -499,16 +487,77 @@ def run_job(job_id):
         return _run_job(job_id)
 
 
+def _run_risk(job, item, contract, run):
+    from contract.contracts.services.contract_service import ContractService
+
+    if run is None:
+        raise ValueError("Hợp đồng chưa trích xuất xong; chưa thể phân tích rủi ro.")
+
+    def progress(stage, done, total):
+        item["progress"] = dict(stage=stage, done=done, total=total)
+        write_job(job)
+
+    ContractService().analyze_contract(
+        contract.pk, user=layout_repository.user_by_id(job["user_id"]), progress=progress
+    )
+
+
+def _run_summary(job, contract):
+    from .summary_service import SummarizeService, select_version
+
+    _, version = select_version(
+        layout_repository.user_by_id(job["user_id"]),
+        contract.pk,
+        job.get("options", {}).get("version_id"),
+    )
+    SummarizeService().summarize_version(version)
+
+
+def _run_rerun(job, index, contract, run):
+    """Rebuild the graph and dense index of an extracted document; returns the documents still waiting in the job."""
+    from .layout_service import rebuild_document_graph, rebuild_vector_indexes
+
+    # Documents later in this job that already have a graph link back to this one when they run.
+    waiting = {i["contract_id"] for i in job["items"][index + 1 :]} - {contract.pk}
+    rebuild_document_graph(layout_repository.run_with_contract(run.pk), deferred_contract_ids=waiting)
+    list(rebuild_vector_indexes(contract.latest_version.pk, dense_only=True))
+    return waiting
+
+
+def _run_extract(job, contract):
+    from .layout_service import LayoutExtractionService
+
+    run = LayoutExtractionService().extract_version(
+        contract.latest_version, **job.get("options", {})
+    )
+    if run.status != "COMPLETED":
+        raise RuntimeError(run.error_message or f"Extraction ended {run.status}")
+    # Queued before this item ends, so the page following it never sees a gap between the two.
+    if job["mode"] == "extract":
+        analyze_after_extraction(job["user_id"], contract)
+    return run
+
+
+def _run_item(job, item, index, contract, finished):
+    """Do one document's work for the job's mode; a rerun records its waiting documents in `finished`."""
+    if contract is None or contract.latest_version is None:
+        raise ValueError("Contract or version no longer exists")
+    run = layout_repository.latest_run(contract.latest_version, completed=True)
+    if job["mode"] == "risk":
+        _run_risk(job, item, contract, run)
+    elif job["mode"] == "summary":
+        _run_summary(job, contract)
+    elif job["mode"] == "rerun" and run is not None:
+        finished.append((run.pk, _run_rerun(job, index, contract, run)))
+    else:
+        run = _run_extract(job, contract)
+    item.update(status="complete", run_id=run.pk if run else None)
+
+
 def _run_job(job_id):
     """Process each document in order and record its outcome."""
-    from ai.ai_extract.repositories import layout_repository
     from .inference_runtime_service import PipelineProgress
-    from .layout_service import (
-        LayoutExtractionService,
-        rebuild_document_graph,
-        link_related_documents,
-        rebuild_vector_indexes,
-    )
+    from .layout_service import link_related_documents
 
     job = read_job(job_id)
     job.update(status="running", pid=os.getpid())
@@ -519,66 +568,14 @@ def _run_job(job_id):
     finished, failed = [], set()
     for index, item in enumerate(job["items"]):
         contract = contracts.get(item["contract_id"])
-        if (
-            item["status"] == SKIPPED
-            or _cancelled(job_id, item["contract_id"])
-            or not layout_repository.contract_exists(item["contract_id"])
-        ):
-            item.update(
-                status=SKIPPED,
-                error=item.get("error") or "Hợp đồng đã bị xoá",
-                finished_at=time.time(),
-            )
+        if _skip_gone_item(job_id, job, item):
             job["done"] = index + 1
             write_job(job)
             continue
         item.update(status="running", started_at=time.time())
         write_job(job)
         try:
-            if contract is None or contract.latest_version is None:
-                raise ValueError("Contract or version no longer exists")
-            run = layout_repository.latest_run(contract.latest_version, completed=True)
-            if job["mode"] == "risk":
-                if run is None:
-                    raise ValueError("Hợp đồng chưa trích xuất xong; chưa thể phân tích rủi ro.")
-                from contract.contracts.services.contract_service import ContractService
-
-                def progress(stage, done, total, item=item):
-                    item["progress"] = dict(stage=stage, done=done, total=total)
-                    write_job(job)
-
-                ContractService().analyze_contract(
-                    contract.pk,
-                    user=layout_repository.user_by_id(job["user_id"]),
-                    progress=progress,
-                )
-            elif job["mode"] == "summary":
-                from .summary_service import SummarizeService, select_version
-
-                _, version = select_version(
-                    layout_repository.user_by_id(job["user_id"]),
-                    contract.pk,
-                    job.get("options", {}).get("version_id"),
-                )
-                SummarizeService().summarize_version(version)
-            elif job["mode"] == "rerun" and run is not None:
-                # Documents later in this job that already have a graph link back to this one when they run.
-                waiting = {i["contract_id"] for i in job["items"][index + 1 :]} - {contract.pk}
-                rebuild_document_graph(
-                    layout_repository.run_with_contract(run.pk), deferred_contract_ids=waiting
-                )
-                list(rebuild_vector_indexes(contract.latest_version.pk, dense_only=True))
-                finished.append((run.pk, waiting))
-            else:
-                run = LayoutExtractionService().extract_version(
-                    contract.latest_version, **job.get("options", {})
-                )
-                if run.status != "COMPLETED":
-                    raise RuntimeError(run.error_message or f"Extraction ended {run.status}")
-                # Queued before this item ends, so the page following it never sees a gap between the two.
-                if job["mode"] == "extract":
-                    analyze_after_extraction(job["user_id"], contract)
-            item.update(status="complete", run_id=run.pk if run else None)
+            _run_item(job, item, index, contract, finished)
         except Exception as error:
             failed.add(item["contract_id"])
             item.update(status="failed", error=f"{type(error).__name__}: {str(error)[:300]}")
@@ -593,14 +590,5 @@ def _run_job(job_id):
         if waiting & failed:
             run = layout_repository.run_with_contract(run_id)
             link_related_documents(run, PipelineProgress(run.pk))
-    processed = [i for i in job["items"] if i["status"] != SKIPPED]
-    job["status"] = (
-        "failed"
-        if processed and len(failed) == len(processed)
-        else "partial"
-        if failed
-        else "complete"
-    )
-    write_job(job)
-    active_job()  # the next job waiting in the queue
+    _close_job(job, failed)
     return job

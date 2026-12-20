@@ -71,12 +71,12 @@ class A3ModelBoundaryTests(SimpleTestCase):
         run = PagePipelineTests().run_object()
         run.structure = self.tree()
         run.total_pages = 2
-        indexer = Mock()
-        indexer.index_dense.return_value = IndexResult("COMPLETED", 2)
+        index_dense = Mock()
+        index_dense.return_value = IndexResult("COMPLETED", 2)
         with (
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer",
-                return_value=indexer,
+                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                index_dense,
             ),
             patch(
                 "ai.ai_extract.services.contract_pipeline_service.request_qwen",
@@ -103,12 +103,12 @@ class A3ModelBoundaryTests(SimpleTestCase):
         run = PagePipelineTests().run_object()
         run.structure = self.tree()
         run.total_pages = 2
-        indexer = Mock()
-        indexer.index_dense.return_value = IndexResult("COMPLETED", 2)
+        index_dense = Mock()
+        index_dense.return_value = IndexResult("COMPLETED", 2)
         with (
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.PlanACollectionIndexer",
-                return_value=indexer,
+                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                index_dense,
             ),
             patch(
                 "ai.ai_extract.services.document_graph_service.sync_graph",

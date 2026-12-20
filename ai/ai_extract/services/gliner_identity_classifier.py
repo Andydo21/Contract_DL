@@ -15,7 +15,6 @@ import hashlib
 # calibrated on it.
 MODEL_ID = "fastino/gliner2-multi-v1"
 REVISION = "ce747d79a8e362d3dee0b0b26d1201f7f1a8615a"
-MODEL_PATH = "runtime/models/gliner2-multi-v1"
 SCHEMA = "gliner2-context-merge-v5-calibrated-margins"
 PASSAGE_REVIEW_SCHEMA = "gliner2-specific-passage-link-v1"
 PASSAGE_LINK_LABELS = {
@@ -50,6 +49,54 @@ def passage_pair_digest(pair):
     ).hexdigest()
 
 
+def _passage_decision(model, pair):
+    texts = [
+        "Passage A:\n" + a + "\n\nPassage B:\n" + b
+        for a, b in ((pair["source"], pair["target"]), (pair["target"], pair["source"]))
+    ]
+    if any(len(text.split()) > 1800 for text in texts):
+        return dict(
+            id=pair["id"],
+            pair_digest=passage_pair_digest(pair),
+            accepted=False,
+            reason="context_budget_exceeded",
+            scores=[],
+        )
+    raw = [
+        model.classify_text(
+            text,
+            {
+                "passage_link": dict(
+                    labels=PASSAGE_LINK_LABELS,
+                    multi_label=True,
+                    class_act="softmax",
+                    cls_threshold=0.0,
+                    top_k=4,
+                )
+            },
+            include_confidence=True,
+            max_len=2048,
+        )
+        for text in texts
+    ]
+    decision = dict(
+        id=pair["id"],
+        pair_digest=passage_pair_digest(pair),
+        scores=[
+            read_scores(value, task="passage_link", labels=PASSAGE_LINK_LABELS)
+            for value in raw
+        ],
+        raw_outputs=raw,
+    )
+    decision.update(accepted=passage_link_supported(decision))
+    decision["reason"] = (
+        "specific_subject_link"
+        if decision["accepted"]
+        else "no_consistent_specific_subject_support"
+    )
+    return decision
+
+
 def infer_passage_links(pairs, predictor=None):
     if (
         not isinstance(pairs, list)
@@ -66,56 +113,7 @@ def infer_passage_links(pairs, predictor=None):
         raise ValueError("Invalid passage review batch")
 
     def review(model):
-        decisions = []
-        for pair in pairs:
-            texts = [
-                "Passage A:\n" + a + "\n\nPassage B:\n" + b
-                for a, b in ((pair["source"], pair["target"]), (pair["target"], pair["source"]))
-            ]
-            if any(len(text.split()) > 1800 for text in texts):
-                decisions.append(
-                    dict(
-                        id=pair["id"],
-                        pair_digest=passage_pair_digest(pair),
-                        accepted=False,
-                        reason="context_budget_exceeded",
-                        scores=[],
-                    )
-                )
-                continue
-            raw = [
-                model.classify_text(
-                    text,
-                    {
-                        "passage_link": dict(
-                            labels=PASSAGE_LINK_LABELS,
-                            multi_label=True,
-                            class_act="softmax",
-                            cls_threshold=0.0,
-                            top_k=4,
-                        )
-                    },
-                    include_confidence=True,
-                    max_len=2048,
-                )
-                for text in texts
-            ]
-            decision = dict(
-                id=pair["id"],
-                pair_digest=passage_pair_digest(pair),
-                scores=[
-                    read_scores(value, task="passage_link", labels=PASSAGE_LINK_LABELS)
-                    for value in raw
-                ],
-                raw_outputs=raw,
-            )
-            decision.update(accepted=passage_link_supported(decision))
-            decision["reason"] = (
-                "specific_subject_link"
-                if decision["accepted"]
-                else "no_consistent_specific_subject_support"
-            )
-            decisions.append(decision)
+        decisions = [_passage_decision(model, pair) for pair in pairs]
         return dict(
             schema=PASSAGE_REVIEW_SCHEMA, model=MODEL_ID, revision=REVISION, decisions=decisions
         )
@@ -422,7 +420,6 @@ PREGRAPH_IDENTITY_SCHEMA = "generic-entity-local-compaction-v2-grounded-context"
 # A contract uses one name for one thing: its equal names join without GLiNER2, which on contract 1000312 called 42
 # pairs of equal names different ("Jupiter LLC"/"Jupiter LLC", "Bên Mua"/"Bên Mua"), every one wrong.
 CONTRACT_IDENTITY_SCHEMA = PREGRAPH_IDENTITY_SCHEMA + "-contract-equal-names"
-IDENTITY_TYPES = {"ENTITY"}
 # Differently written names ("Uy ban"/"Ủy ban", "Toà"/"Tòa"). Fusion of shared words and BGE proposes,
 # the reranker scores, and GLiNER2 may only refuse after reading both passages. Measured on Hộ tịch and
 # Trọng tài: rerank >= 9 merged 6 true pairs and no false one; 8 already joined "Hội đồng"~"Hiệp hội".
@@ -483,11 +480,10 @@ def renamed(side, name):
     )
 
 
-def resolve_identities(run, tree, request_model=None, propose_names=find_similar_names, contract=False):
-    request_model = request_model or request_identity_pairs
+def _mentions(run, tree, entities):
+    """One mention per entity: its name, the source passage around it and a canonical key of its own."""
     company = run.version.contract.company_id
     leaves = {l["chunk_id"]: l for l in tree["leaves"]}
-    entities = tree.get("knowledge_graph", {}).get("entities", [])
     mentions = []
     for entity in entities:
         entity["entity_type"] = "ENTITY"
@@ -544,66 +540,116 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
                 ),
             )
         )
-    nodes = {m["key"]: m for m in mentions}
-    pairs = {}
-    bindings = defaultdict(list)
+    return mentions
 
-    def add(left, right):
-        a, b = left, right
-        if a["key"] > b["key"]:
-            a, b = b, a
-        # Only identical model inputs share inference; every occurrence binding
-        # is retained even across pages/streams or registered documents.
-        sides = [dict(name=m["name"], context=m["context"], scope=m["scope"]) for m in (a, b)]
-        # "Bộ Tư pháp" against "bộ tư pháp": both passages carry one spelling, so GLiNER2 compares only the
-        # context, as for look-alike names. Shown as written, the two orders disagreed on 48 of 577 pairs.
-        if sides[1]["name"] != sides[0]["name"]:
-            sides[1] = renamed(sides[1], sides[0]["name"])
-        identity = hashlib.sha256(
-            json.dumps([a["kind"], sides], sort_keys=True, ensure_ascii=False).encode()
-        ).hexdigest()
-        pairs.setdefault(
-            identity, dict(id=identity, entity_type=a["kind"], left=sides[0], right=sides[1])
+
+def _pair(left, right, pairs, bindings):
+    a, b = left, right
+    if a["key"] > b["key"]:
+        a, b = b, a
+    # Only identical model inputs share inference; every occurrence binding
+    # is retained even across pages/streams or registered documents.
+    sides = [dict(name=m["name"], context=m["context"], scope=m["scope"]) for m in (a, b)]
+    # "Bộ Tư pháp" against "bộ tư pháp": both passages carry one spelling, so GLiNER2 compares only the
+    # context, as for look-alike names. Shown as written, the two orders disagreed on 48 of 577 pairs.
+    if sides[1]["name"] != sides[0]["name"]:
+        sides[1] = renamed(sides[1], sides[0]["name"])
+    identity = hashlib.sha256(
+        json.dumps([a["kind"], sides], sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
+    pairs.setdefault(
+        identity, dict(id=identity, entity_type=a["kind"], left=sides[0], right=sides[1])
+    )
+    bindings[identity].append((a["key"], b["key"]))
+    return identity
+
+
+def _ask(batch, request_model, run, pairs, verdicts):
+    for offset in range(0, len(batch), IDENTITY_BATCH):
+        part = batch[offset : offset + IDENTITY_BATCH]
+        response = request_model(part)
+        decisions = response.get("decisions", [])
+        if len(decisions) != len(part) or {d["id"] for d in decisions} != {
+            p["id"] for p in part
+        }:
+            raise ValueError("Incomplete pregraph identity response")
+        for row in decisions:
+            if row.get("status") not in {"same", "different", "unresolved"}:
+                raise ValueError("Invalid identity decision")
+            verdicts[row["id"]] = row
+        print(
+            json.dumps(
+                dict(
+                    event="pregraph_identity_batch",
+                    run_id=run.pk,
+                    model=MODEL_ID,
+                    completed_pairs=len(verdicts),
+                    total_pairs=len(pairs),
+                    accepted_same=sum(
+                        d["status"] == "same"
+                        and all(
+                            identity_context_available(pairs[i][side])
+                            for side in ("left", "right")
+                        )
+                        for i, d in verdicts.items()
+                    ),
+                )
+            ),
+            flush=True,
         )
-        bindings[identity].append((a["key"], b["key"]))
-        return identity
 
-    verdicts = {}
 
-    def ask(batch):
-        for offset in range(0, len(batch), IDENTITY_BATCH):
-            part = batch[offset : offset + IDENTITY_BATCH]
-            response = request_model(part)
-            decisions = response.get("decisions", [])
-            if len(decisions) != len(part) or {d["id"] for d in decisions} != {
-                p["id"] for p in part
-            }:
-                raise ValueError("Incomplete pregraph identity response")
-            for row in decisions:
-                if row.get("status") not in {"same", "different", "unresolved"}:
-                    raise ValueError("Invalid identity decision")
-                verdicts[row["id"]] = row
-            print(
-                json.dumps(
-                    dict(
-                        event="pregraph_identity_batch",
-                        run_id=run.pk,
-                        model=MODEL_ID,
-                        completed_pairs=len(verdicts),
-                        total_pairs=len(pairs),
-                        accepted_same=sum(
-                            d["status"] == "same"
-                            and all(
-                                identity_context_available(pairs[i][side])
-                                for side in ("left", "right")
-                            )
-                            for i, d in verdicts.items()
-                        ),
-                    )
-                ),
-                flush=True,
+def _find(parent, key):
+    while key != parent[key]:
+        parent[key] = parent[parent[key]]
+        key = parent[key]
+    return key
+
+
+def _names_in(nodes, parent, root):
+    return {identity_name_key(nodes[k]["group_name"]) for k in nodes if _find(parent, k) == root}
+
+
+def _assign(nodes, parent, bindings, contract):
+    """(assignments, groups): canonical key and link status of every mention, and the groups they form."""
+    components = defaultdict(list)
+    for key in nodes:
+        components[_find(parent, key)].append(nodes[key])
+    assignments = {}
+    groups = []
+    for members in components.values():
+        canonical = min(m["canonical_key"] for m in members)
+        linked = len(members) > 1
+        for mention in members:
+            assignments[mention["key"]] = dict(
+                canonical_key=canonical,
+                identity_resolution_status="model_linked"
+                if linked
+                else "unresolved"
+                if any(mention["key"] in pair for rows in bindings.values() for pair in rows)
+                else "separate",
+                identity_model=MODEL_ID,
+                identity_revision=REVISION,
+                identity_name_key=identity_name_key(mention["group_name"]),
+                identity_schema=CONTRACT_IDENTITY_SCHEMA if contract else PREGRAPH_IDENTITY_SCHEMA,
             )
+        groups.append(
+            dict(
+                canonical_key=canonical,
+                mention_keys=[m["key"] for m in members],
+                registered_identity=False,
+                name=members[0]["name"],
+            )
+        )
+    return assignments, groups
 
+
+def resolve_identities(run, tree, request_model=None, propose_names=find_similar_names, contract=False):
+    request_model = request_model or request_identity_pairs
+    entities = tree.get("knowledge_graph", {}).get("entities", [])
+    mentions = _mentions(run, tree, entities)
+    nodes = {m["key"]: m for m in mentions}
+    pairs, bindings, verdicts = {}, defaultdict(list), {}
     # Equal names only. A mention is compared with one member of each group found so far: when A
     # matches B and B matches C, GLiNER2 need not read A against C, and a long law repeats a name often.
     named = defaultdict(list)
@@ -618,10 +664,10 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
         for row in waiting:
             row["identity"] = None
             if row["tried"] < len(leaders[row["name"]]):
-                row["identity"] = add(row["mention"], leaders[row["name"]][row["tried"]])
+                row["identity"] = _pair(row["mention"], leaders[row["name"]][row["tried"]], pairs, bindings)
                 if row["identity"] not in verdicts:
                     asked[row["identity"]] = pairs[row["identity"]]
-        ask(list(asked.values()))
+        _ask(list(asked.values()), request_model, run, pairs, verdicts)
         unsettled = []
         promoted = set()
         for row in waiting:
@@ -680,20 +726,13 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
         )
         if identity not in verdicts:
             asked[identity] = pairs[identity]
-    ask(list(asked.values()))
+    _ask(list(asked.values()), request_model, run, pairs, verdicts)
     requests = list(pairs.values())
     parent = {key: key for key in nodes}
-
-    def root(key):
-        while key != parent[key]:
-            parent[key] = parent[parent[key]]
-            key = parent[key]
-        return key
-
     if contract:
         for group in named.values():
             for mention in group[1:]:
-                parent[root(mention["key"])] = root(group[0]["key"])
+                parent[_find(parent, mention["key"])] = _find(parent, group[0]["key"])
     prohibited = []
     positive = []
     rejections = []
@@ -742,53 +781,19 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
             if not decision_supported(row, "different"):
                 raise ValueError("Identity difference without valid model scores")
             prohibited.extend(bindings[identity])
-    def names(r):
-        return {identity_name_key(nodes[k]["group_name"]) for k in nodes if root(k) == r}
-
     for score, a, b, identity in sorted(positive, reverse=True):
-        ra, rb = root(a), root(b)
+        ra, rb = _find(parent, a), _find(parent, b)
         if ra == rb:
             continue
-        if any({root(x), root(y)} == {ra, rb} for x, y in prohibited):
+        if any({_find(parent, x), _find(parent, y)} == {ra, rb} for x, y in prohibited):
             rejections.append(dict(pair_id=identity, reason="contradictory_model_difference"))
             continue
         # No chains: "A"~"B" and "B"~"C" do not make "A"~"C"; every two names in a node need their own approval.
-        if any(x != y and frozenset((x, y)) not in approved for x in names(ra) for y in names(rb)):
+        if any(x != y and frozenset((x, y)) not in approved for x in _names_in(nodes, parent, ra) for y in _names_in(nodes, parent, rb)):
             rejections.append(dict(pair_id=identity, reason="look_alike_chain_not_approved"))
             continue
         parent[max(ra, rb)] = min(ra, rb)
-    components = defaultdict(list)
-    for key in nodes:
-        components[root(key)].append(nodes[key])
-    assignments = {}
-    groups = []
-    for members in components.values():
-        local = members
-        if not local:
-            continue
-        canonical = min(m["canonical_key"] for m in local)
-        linked = len(local) > 1
-        for mention in local:
-            assignments[mention["key"]] = dict(
-                canonical_key=canonical,
-                identity_resolution_status="model_linked"
-                if linked
-                else "unresolved"
-                if any(mention["key"] in pair for rows in bindings.values() for pair in rows)
-                else "separate",
-                identity_model=MODEL_ID,
-                identity_revision=REVISION,
-                identity_name_key=identity_name_key(mention["group_name"]),
-                identity_schema=CONTRACT_IDENTITY_SCHEMA if contract else PREGRAPH_IDENTITY_SCHEMA,
-            )
-        groups.append(
-            dict(
-                canonical_key=canonical,
-                mention_keys=[m["key"] for m in local],
-                registered_identity=False,
-                name=local[0]["name"],
-            )
-        )
+    assignments, groups = _assign(nodes, parent, bindings, contract)
     for entity in entities:
         if entity["key"] in assignments:
             entity.update(assignments[entity["key"]])
@@ -806,7 +811,7 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
         ),
         canonical_entities=len(groups),
         groups=groups,
-        source_mentions=[{k: v for k, v in m.items() if k != "embedding"} for m in mentions],
+        source_mentions=[dict(m) for m in mentions],
         pairs=requests,
         decisions=list(verdicts.values()),
         rejected=rejections,

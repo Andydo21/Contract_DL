@@ -1,11 +1,24 @@
 """Read extraction runs, page blocks and contract files; persist A3 extraction results."""
-from decimal import Decimal
-from ai.ai_extract.models import LayoutExtractionRun, LayoutExtractionPage, LayoutExtractionBlock
-from ai.legal_ai.repositories.contract_repository import visible_contracts
-from django.db import transaction
-from contextlib import contextmanager
-from threading import Event, Thread, local
+
 import logging
+from contextlib import contextmanager
+from decimal import Decimal
+from threading import Event, Thread, local
+
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.db.models import Q
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+
+from ai.ai_extract.models import (
+    LayoutExtractionRun,
+    LayoutExtractionPage,
+    LayoutExtractionBlock,
+    LegalDocument,
+    RetrievalSnapshot,
+)
+from ai.legal_ai.repositories.contract_repository import visible_contracts
+from contract.contracts.models import Contract, ContractContext
 
 WORKFLOW_LOCK_KEY = 1093870915
 WORKFLOW_HEARTBEAT_SECONDS = 20
@@ -19,7 +32,7 @@ def workflow_slot():
     Use a dedicated transaction, which also works behind transaction-pooling
     proxies; session advisory locks are unsafe with that pooling mode.
     """
-    from django.db import connections
+    from django.db import connections  # lazy: tests patch django.db.connections
 
     database = connections["default"]
     if database.vendor != "postgresql":
@@ -114,18 +127,12 @@ def latest_run(version, completed=False, *, status_only=False):
     rows = version.layout_extraction_runs
     if status_only:
         # Polling must not download the full OCR/model traces or old page trees.
-        from django.db.models.fields.json import KeyTransform, KeyTextTransform
-
         rows = rows.defer("structure").annotate(
             status_graph=KeyTransform("graph_index", "structure"),
             status_processing=KeyTransform("processing", "structure"),
             status_fingerprint=KeyTextTransform("source_fingerprint", "structure"),
         )
     return rows.filter(status="COMPLETED").first() if completed else rows.first()
-
-
-def pages(run):
-    return list(run.pages.all()) if run else []
 
 
 def page_for(run, page_number):
@@ -170,7 +177,7 @@ def ensure_write_connection():
     state = getattr(_workflow_state, "active", None)
     if state and state.get("error") is not None:
         raise RuntimeError("Workflow lease lost; refusing further writes") from state["error"]
-    from django.db import connections
+    from django.db import connections  # lazy: tests patch django.db.connections
 
     database = connections["default"]
     if database.vendor != "postgresql" or database.in_atomic_block:
@@ -194,9 +201,6 @@ def persist_rendered_page(run, page_number, image_path, width, height):
 
 @transaction.atomic
 def persist_pages(run, result, *, incremental=False, cumulative=True):
-    from ai.ai_extract.models import LayoutExtractionPage, LayoutExtractionBlock
-    from contract.contracts.models import ContractContext
-
     contexts = []
     new_records = []
     total_blocks = 0
@@ -281,8 +285,6 @@ def persist_pages(run, result, *, incremental=False, cumulative=True):
 
 def retire_old_page_contexts(run):
     """Remove obsolete page contexts only after a newer complete source exists."""
-    from contract.contracts.models import ContractContext
-
     if (
         run.status != "COMPLETED"
         or LayoutExtractionRun.objects.filter(
@@ -321,8 +323,6 @@ def latest_company_runs(company_id, exclude_contract_id=None):
 
 
 def completed_runs(version_id=None):
-    from django.db.models import Q
-
     rows = (
         LayoutExtractionRun.objects.filter(status="COMPLETED")
         .select_related("version__contract")
@@ -376,8 +376,6 @@ def graph_source_blocks(run, block_ids):
 
 
 def graph_reset_runs(contract):
-    from django.db.models.fields.json import KeyTextTransform
-
     return (
         LayoutExtractionRun.objects.filter(version__contract=contract)
         .select_related("version__contract")
@@ -388,8 +386,6 @@ def graph_reset_runs(contract):
 
 def contracts_by_ids(contract_ids):
     """The contracts of a bulk job, by id."""
-    from contract.contracts.models import Contract
-
     return {
         contract.pk: contract for contract in Contract.objects.filter(pk__in=list(contract_ids))
     }
@@ -397,14 +393,10 @@ def contracts_by_ids(contract_ids):
 
 def is_legal_contract(contract_id):
     """A document marked as a legal text; any other stored document is a contract."""
-    from ai.ai_extract.models import LegalDocument
-
     return LegalDocument.objects.filter(contract_id=contract_id).exists()
 
 
 def legal_contract_ids(contract_ids):
-    from ai.ai_extract.models import LegalDocument
-
     return set(
         LegalDocument.objects.filter(contract_id__in=list(contract_ids)).values_list(
             "contract_id", flat=True
@@ -417,8 +409,6 @@ def has_risk_analysis(version):
 
 
 def user_by_id(user_id):
-    from django.contrib.auth import get_user_model
-
     return get_user_model().objects.get(pk=user_id)
 
 
@@ -434,8 +424,6 @@ def pages_with_blocks(run, page_number=None):
 
 
 def mark_snapshots_dirty(**lookup):
-    from ai.ai_extract.models import RetrievalSnapshot
-
     return RetrievalSnapshot.objects.filter(**lookup).update(dirty=True)
 
 
@@ -465,6 +453,4 @@ def fail_running_runs(contract_ids, message):
 
 
 def contract_exists(contract_id):
-    from contract.contracts.models import Contract
-
     return Contract.objects.filter(pk=contract_id).exists()

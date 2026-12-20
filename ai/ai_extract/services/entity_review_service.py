@@ -50,6 +50,10 @@ def flat(name):
     return " ".join(str(name or "").split())
 
 
+def name_label(entity):
+    return flat(entity["name"]), entity.get("label") or "?"
+
+
 def parts(leaves):
     """Leaves in reading order, cut into parts of at most about PART_CHARS: [(text, source ids)]."""
     out, text, ids = [], [], set()
@@ -96,28 +100,29 @@ def review_entities(tree):
     try:
         for text, ids in parts(leaves):
             mine = [e for e in entities if e.get("source_id") in ids and flat(e.get("name"))]
-            names = list(dict.fromkeys((flat(e["name"]), e.get("label") or "?") for e in mine))
+            names = list(dict.fromkeys(name_label(e) for e in mine))
             if not names:
                 continue
             user = "VĂN BẢN:\n" + text + "\n\nỨNG VIÊN:\n" + "\n".join(f"{i}. {n} [{l}]" for i, (n, l) in enumerate(names))
             provider, answer = ask(user)
             providers.add(provider)
-            verdict = {}
+            verdict = {}  # keyed like the numbered candidates: one name can carry two labels
             for item in answer.get("items", []):
                 if isinstance(item.get("id"), int) and 0 <= item["id"] < len(names):
-                    verdict[names[item["id"]][0]] = item
-            by_name = {}
+                    verdict[names[item["id"]]] = item
+            by_key, by_name = {}, {}
             for entity in mine:
+                by_key.setdefault(name_label(entity), []).append(entity)
                 by_name.setdefault(flat(entity["name"]), []).append(entity)
-            for name, group in by_name.items():
-                item = verdict.get(name)
+            for pair, group in by_key.items():
+                item = verdict.get(pair)
                 if item is None:
                     continue  # a name the model skipped stays as gliner found it
                 if not item["keep"]:
                     dropped.update(id(e) for e in group)
                     continue
                 target = by_name.get(flat(item.get("refers_to")))
-                target_kept = target and target[0] is not group[0] and verdict.get(flat(item["refers_to"]), {}).get("keep")
+                target_kept = target and flat(item["refers_to"]) != pair[0] and verdict.get(name_label(target[0]), {}).get("keep")
                 for entity in group:
                     entity["reviewed"] = True
                     if item.get("role"):

@@ -342,6 +342,49 @@ def complete_cut_names(items, texts):
     return items
 
 
+def _entity_reads(pending, units, network):
+    """The windows cut into the runs one model call reads; a contract is read clause by clause."""
+    step = network.batch if isinstance(network, ContractSpans) else 8  # a contract reads more blocks at once
+    reads = [pending[i : i + step] for i in range(0, len(pending), step)]
+    if isinstance(network, ContractSpans):
+        # A contract is read clause by clause (the unit's group, set from the structure): read in fixed runs of
+        # blocks, "ÔNG PHAN VĂN Y" came out whole among the parties' introduction and cut among the signatures.
+        group_of = {u["id"]: u.get("group") for u in units}
+        groups = {}
+        for item in pending:
+            groups.setdefault(group_of[item[0]], []).append(item)
+        reads = [part for group in groups.values() for part in even_parts(group, step)]
+    return reads
+
+
+def _collect(batch, predictions, entities, threshold):
+    """Add the validated mentions of one batch to entities; the higher confidence wins a duplicate."""
+    for (target, text, spans), mentions in zip(batch, predictions):
+        for mention in validate_mentions(text, mentions, threshold):
+            span = next(
+                (s for s in spans if s[0] <= mention["start"] < mention["end"] <= s[1]),
+                None,
+            )
+            if span is None:
+                continue
+            low, high, source, offset = span
+            start, end = offset + mention["start"] - low, offset + mention["end"] - low
+            key = (source, start, end, mention["entity_type"])
+            entity = dict(
+                source_id=source,
+                start=start,
+                end=end,
+                name=mention["text"],
+                entity_type=mention["entity_type"],
+                label=mention["label"],
+                confidence=mention["score"],
+                origin="gliner_source_span",
+                review_status="unreviewed",
+            )
+            if key not in entities or entity["confidence"] > entities[key]["confidence"]:
+                entities[key] = entity
+
+
 def infer_entities(units, predictor=None, *, contract=False):
     started = time.perf_counter()
     threshold = CONTRACT_ENTITY_THRESHOLD if contract else float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5"))
@@ -360,17 +403,8 @@ def infer_entities(units, predictor=None, *, contract=False):
         return run_with_classifier(lambda model: infer_entities(units, Gliner2Spans(model)))
     entities = {}
     if pending:
+        reads = _entity_reads(pending, units, predictor)
         network = predictor
-        step = network.batch if isinstance(network, ContractSpans) else 8  # a contract reads more blocks at once
-        reads = [pending[i : i + step] for i in range(0, len(pending), step)]
-        if isinstance(network, ContractSpans):
-            # A contract is read clause by clause (the unit's group, set from the structure): read in fixed runs of
-            # blocks, "ÔNG PHAN VĂN Y" came out whole among the parties' introduction and cut among the signatures.
-            group_of = {u["id"]: u.get("group") for u in units}
-            groups = {}
-            for item in pending:
-                groups.setdefault(group_of[item[0]], []).append(item)
-            reads = [part for group in groups.values() for part in even_parts(group, step)]
         done = 0
         for batch in reads:
             done += len(batch)
@@ -389,30 +423,7 @@ def infer_entities(units, predictor=None, *, contract=False):
             )
             if len(predictions) != len(batch):
                 raise ValueError("GLiNER batch source coverage mismatch")
-            for (target, text, spans), mentions in zip(batch, predictions):
-                for mention in validate_mentions(text, mentions, threshold):
-                    span = next(
-                        (s for s in spans if s[0] <= mention["start"] < mention["end"] <= s[1]),
-                        None,
-                    )
-                    if span is None:
-                        continue
-                    low, high, source, offset = span
-                    start, end = offset + mention["start"] - low, offset + mention["end"] - low
-                    key = (source, start, end, mention["entity_type"])
-                    entity = dict(
-                        source_id=source,
-                        start=start,
-                        end=end,
-                        name=mention["text"],
-                        entity_type=mention["entity_type"],
-                        label=mention["label"],
-                        confidence=mention["score"],
-                        origin="gliner_source_span",
-                        review_status="unreviewed",
-                    )
-                    if key not in entities or entity["confidence"] > entities[key]["confidence"]:
-                        entities[key] = entity
+            _collect(batch, predictions, entities, threshold)
             print(
                 json.dumps(
                     dict(event="gliner_batch", windows_completed=done, windows_total=len(pending), entities=len(entities))
@@ -446,7 +457,7 @@ def infer_entities(units, predictor=None, *, contract=False):
 def _request_runtime(route, payload, timeout=600, *, expected_model=MODEL_ID):
     import requests
     from django.conf import settings
-    from .contract_pipeline_service import NGROK_HEADERS
+    from .layout_extractor import NGROK_HEADERS
 
     response = requests.post(
         settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/" + route,
@@ -475,14 +486,7 @@ def request_entities(units, contract=False):
     return result
 
 
-def extract_graph_entities(tree, request_model=None, contract=False):
-    if len({l["chunk_id"] for l in tree["leaves"]}) != len(tree["leaves"]):
-        raise ValueError("Duplicate entity source IDs")
-    readable = [l for l in tree["leaves"] if l.get("text", "").strip()]
-    excluded_layout = {l["chunk_id"] for l in readable if source_layout_excluded(l)}
-    excluded = {l["chunk_id"] for l in readable if not source_text_eligible(l)}
-    originals = {l["chunk_id"]: l["text"] for l in readable if l["chunk_id"] not in excluded}
-    units = [dict(id=i, text=text) for i, text in originals.items()]
+def _entity_batches(tree, units, readable, contract):
     batches = [units[i : i + ENTITY_SOURCE_BATCH_SIZE] for i in range(0, len(units), ENTITY_SOURCE_BATCH_SIZE)]
     if contract:
         # Each block goes with the clause it belongs to, and a request carries whole clauses; a page number is its
@@ -500,6 +504,53 @@ def extract_graph_entities(tree, request_model=None, contract=False):
                 if not batches or len(batches[-1]) + len(part) > ENTITY_SOURCE_BATCH_SIZE:
                     batches.append([])
                 batches[-1].extend(part)
+    return batches
+
+
+def _check_entity_batch(result, sources, contract):
+    """Raise ValueError unless the runtime answer is flat, grounded in the sources and scored."""
+    if result.get("relations") or result.get("relation_proposals"):
+        raise ValueError("NER-only extraction cannot accept semantic relation output")
+    for item in result.get("entities", []):
+        source = item.get("source_id")
+        start, end = item.get("start"), item.get("end")
+        if (
+            source not in sources
+            or not isinstance(start, int)
+            or isinstance(start, bool)
+            or not isinstance(end, int)
+            or isinstance(end, bool)
+            or not 0 <= start < end <= len(sources[source])
+            or item.get("name") != sources[source][start:end]
+            or item.get("entity_type") not in ENTITY_LABELS.values()
+            or not valid_score(
+                item.get("confidence"),
+                CONTRACT_ENTITY_THRESHOLD if contract else float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5")),
+            )
+        ):
+            raise ValueError("Ungrounded entity mention")
+    # The runtime must return a complete flat source response. Reject
+    # duplicate/overlapping proposals rather than hiding them here.
+    by_source = {}
+    for item in result.get("entities", []):
+        by_source.setdefault(item["source_id"], []).append(item)
+    for mentions in by_source.values():
+        ordered = sorted(mentions, key=lambda e: (e["start"], e["end"]))
+        if any(a["end"] > b["start"] for a, b in zip(ordered, ordered[1:])):
+            raise ValueError(
+                "Duplicate or overlapping entity occurrences in flat NER response"
+            )
+
+
+def extract_graph_entities(tree, request_model=None, contract=False):
+    if len({l["chunk_id"] for l in tree["leaves"]}) != len(tree["leaves"]):
+        raise ValueError("Duplicate entity source IDs")
+    readable = [l for l in tree["leaves"] if l.get("text", "").strip()]
+    excluded_layout = {l["chunk_id"] for l in readable if source_layout_excluded(l)}
+    excluded = {l["chunk_id"] for l in readable if not source_text_eligible(l)}
+    originals = {l["chunk_id"]: l["text"] for l in readable if l["chunk_id"] not in excluded}
+    units = [dict(id=i, text=text) for i, text in originals.items()]
+    batches = _entity_batches(tree, units, readable, contract)
     entities = {}
     errors = []
     metrics = []
@@ -508,37 +559,7 @@ def extract_graph_entities(tree, request_model=None, contract=False):
         sources = {u["id"]: u["text"] for u in batch}
         try:
             result = request_model(batch) if request_model else request_entities(batch, contract)
-            if result.get("relations") or result.get("relation_proposals"):
-                raise ValueError("NER-only extraction cannot accept semantic relation output")
-            for item in result.get("entities", []):
-                source = item.get("source_id")
-                start, end = item.get("start"), item.get("end")
-                if (
-                    source not in sources
-                    or not isinstance(start, int)
-                    or isinstance(start, bool)
-                    or not isinstance(end, int)
-                    or isinstance(end, bool)
-                    or not 0 <= start < end <= len(sources[source])
-                    or item.get("name") != sources[source][start:end]
-                    or item.get("entity_type") not in ENTITY_LABELS.values()
-                    or not valid_score(
-                        item.get("confidence"),
-                        CONTRACT_ENTITY_THRESHOLD if contract else float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5")),
-                    )
-                ):
-                    raise ValueError("Ungrounded entity mention")
-            # The runtime must return a complete flat source response. Reject
-            # duplicate/overlapping proposals rather than hiding them here.
-            by_source = {}
-            for item in result.get("entities", []):
-                by_source.setdefault(item["source_id"], []).append(item)
-            for mentions in by_source.values():
-                ordered = sorted(mentions, key=lambda e: (e["start"], e["end"]))
-                if any(a["end"] > b["start"] for a, b in zip(ordered, ordered[1:])):
-                    raise ValueError(
-                        "Duplicate or overlapping entity occurrences in flat NER response"
-                    )
+            _check_entity_batch(result, sources, contract)
             # Validate the whole batch before accepting any proposal.
             for item in result.get("entities", []):
                 key = mention_key(item)
@@ -732,6 +753,152 @@ def cjk_aware_splitter(default):
     return split
 
 
+def _identify(model, text, identities):
+    if text not in identities:
+        found = []
+        kind = None
+        for row in extract_json(model, text, REFERENCE_IDENTIFIER_SCHEMA, threshold=0.3).get(
+            "identifier", []
+        ):
+            kind = row.get("kind") or kind
+            number = (
+                str(row["number"]).strip("()[]*. ").upper() if row.get("number") else ""
+            )
+            if number:
+                found.append([kind, number])
+        if len(found) > 1:
+            entities = model.extract_entities(
+                text, REFERENCE_PART_LABELS, threshold=0.3, include_spans=True
+            ).get("entities", {})
+            parts = [
+                (e["start"], e["end"]) for e in entities.get(REFERENCE_PART_LABELS[1], [])
+            ]
+            if parts:
+                items = [
+                    set(re.findall(r"[0-9A-Z]+", e["text"].upper()))
+                    for e in entities.get(REFERENCE_PART_LABELS[0], [])
+                    if not any(a <= e["start"] and e["end"] <= b for a, b in parts)
+                ]
+                found = [f for f in found if any(f[1] in i for i in items)] or found[:1]
+        identities[text] = found or [[kind, None]]
+    return identities[text]
+
+
+def _reference_span(model, block, span, entity_type, identifiers, contract):
+    """The stored record of one span GLiNER2 found, or None when it is no reference."""
+    role = "label" if entity_type in REFERENCE_SELF_LABELS else "reference"
+    if role == "label":
+        kind = entity_type.split()[0]
+        identifiers = [[kind, n] for _, n in identifiers if n] or [[kind, None]]
+    item = dict(
+        block_id=block["id"],
+        start=span["start"],
+        end=span["end"],
+        text=span["text"],
+        kind=identifiers[0][0],
+        number=identifiers[0][1],
+        identifiers=identifiers,
+        confidence=float(span["confidence"]),
+        direction=None,
+        role=role,
+    )
+    if role == "label":
+        return item
+    if not item["number"] and (
+        entity_type in CONTRACT_REFERENCE_LABELS or item["confidence"] < REFERENCE_MENTION_THRESHOLD
+    ):
+        # The contract label also takes defined terms ("Giá Mua"); below MMAE's 0.4 only a numbered
+        # span counts ("mục 5.1" scored 0.29 as "reference to an earlier ... passage").
+        return None
+    if (
+        entity_type in CONTRACT_REFERENCE_LABELS
+        and item["number"]
+        and item["kind"] not in {"table", "figure", "equation", "footnote"}
+    ):
+        # The label names an Điều/khoản, so it cites a clause also when GLiNER2 gave no kind
+        # ("điều khoản 10.8", OCR's "Diều 6"); other labels keep their kind ("Phụ lục 4" is no clause).
+        item["kind"] = "clause"
+        item["identifiers"] = identifiers = [["clause", n] for _, n in identifiers if n]
+    if contract and item["number"] and "." in item["number"]:
+        # "mục 4.1" cites Điều 4 (the clause label) and its passage 4.1 (enrich_layout_references).
+        article = item["number"].split(".")[0]
+        item.update(part=item["number"], number=article,
+                    identifiers=[[k, article] for k, n in identifiers if n])
+    if not item["number"]:
+        raw = model.classify_text(
+            "Reference: " + span["text"] + "\nPassage: " + block["text"][:400],
+            {
+                "direction": dict(
+                    labels=REFERENCE_DIRECTIONS,
+                    multi_label=True,
+                    class_act="softmax",
+                    cls_threshold=0.0,
+                    top_k=2,
+                )
+            },
+            include_confidence=True,
+        )
+        votes = (
+            raw["direction"]
+            if isinstance(raw["direction"], list)
+            else [raw["direction"]]
+        )
+        item["direction"] = max(votes, key=lambda v: v["confidence"])["label"]
+    return item
+
+
+def _read_reference_spans(model, blocks, policy, contract):
+    identities = {}
+    spans = []
+    for block in blocks:
+        text = block["text"][:2000]
+        seen = set()
+        labels = policy["mention_labels"] + (
+            REFERENCE_SELF_LABELS if block.get("layout") in SELF_LABEL_LAYOUTS else []
+        )
+        found = model.extract_entities(
+            text,
+            labels,
+            threshold=CONTRACT_REFERENCE_THRESHOLD if contract else REFERENCE_MENTION_THRESHOLD,
+            include_spans=True,
+            include_confidence=True,
+        )
+        for entity_type, rows in found.get("entities", {}).items():
+            floor = CONTRACT_REFERENCE_THRESHOLD if contract else REFERENCE_MENTION_THRESHOLD
+            for span in rows:
+                key = (span.get("start"), span.get("end"))
+                if (
+                    span.get("confidence", 1.0) < floor
+                    or key in seen
+                    or type(key[0]) is not int
+                    or text[key[0] : key[1]] != span.get("text")
+                ):
+                    continue
+                seen.add(key)
+                identifiers = _identify(model, span["text"], identities)
+                item = _reference_span(model, block, span, entity_type, identifiers, contract)
+                if item:
+                    spans.append(item)
+    return dict(
+        model=policy["model"],
+        revision=policy["revision"],
+        schema=policy["schema"],
+        spans=spans,
+    )
+
+
+def _read_with_cjk_splitter(model, blocks, policy, contract):
+    processor = getattr(model, "processor", None)
+    default = getattr(processor, "word_splitter", None)
+    if default is None:
+        return _read_reference_spans(model, blocks, policy, contract)
+    processor.word_splitter = cjk_aware_splitter(default)
+    try:
+        return _read_reference_spans(model, blocks, policy, contract)
+    finally:
+        processor.word_splitter = default
+
+
 def infer_reference_entities(blocks, predictor=None, contract=False):
     """Runtime: GLiNER2 identifies reference expressions and item labels without linking."""
     from .gliner_identity_classifier import run_with_classifier
@@ -749,133 +916,6 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
         raise ValueError("Invalid reference source blocks")
     policy = layout_reference_policy(contract)
 
-    def read_spans(model):
-        identities = {}
-        spans = []
-
-        def identify(text):
-            if text not in identities:
-                found = []
-                kind = None
-                for row in extract_json(model, text, REFERENCE_IDENTIFIER_SCHEMA, threshold=0.3).get(
-                    "identifier", []
-                ):
-                    kind = row.get("kind") or kind
-                    number = (
-                        str(row["number"]).strip("()[]*. ").upper() if row.get("number") else ""
-                    )
-                    if number:
-                        found.append([kind, number])
-                if len(found) > 1:
-                    entities = model.extract_entities(
-                        text, REFERENCE_PART_LABELS, threshold=0.3, include_spans=True
-                    ).get("entities", {})
-                    parts = [
-                        (e["start"], e["end"]) for e in entities.get(REFERENCE_PART_LABELS[1], [])
-                    ]
-                    if parts:
-                        items = [
-                            set(re.findall(r"[0-9A-Z]+", e["text"].upper()))
-                            for e in entities.get(REFERENCE_PART_LABELS[0], [])
-                            if not any(a <= e["start"] and e["end"] <= b for a, b in parts)
-                        ]
-                        found = [f for f in found if any(f[1] in i for i in items)] or found[:1]
-                identities[text] = found or [[kind, None]]
-            return identities[text]
-
-        for block in blocks:
-            text = block["text"][:2000]
-            seen = set()
-            labels = policy["mention_labels"] + (
-                REFERENCE_SELF_LABELS if block.get("layout") in SELF_LABEL_LAYOUTS else []
-            )
-            found = model.extract_entities(
-                text,
-                labels,
-                threshold=CONTRACT_REFERENCE_THRESHOLD if contract else REFERENCE_MENTION_THRESHOLD,
-                include_spans=True,
-                include_confidence=True,
-            )
-            for entity_type, rows in found.get("entities", {}).items():
-                role = "label" if entity_type in REFERENCE_SELF_LABELS else "reference"
-                floor = CONTRACT_REFERENCE_THRESHOLD if contract else REFERENCE_MENTION_THRESHOLD
-                for span in rows:
-                    key = (span.get("start"), span.get("end"))
-                    if (
-                        span.get("confidence", 1.0) < floor
-                        or key in seen
-                        or type(key[0]) is not int
-                        or text[key[0] : key[1]] != span.get("text")
-                    ):
-                        continue
-                    seen.add(key)
-                    identifiers = identify(span["text"])
-                    if role == "label":
-                        kind = entity_type.split()[0]
-                        identifiers = [[kind, n] for _, n in identifiers if n] or [[kind, None]]
-                    item = dict(
-                        block_id=block["id"],
-                        start=key[0],
-                        end=key[1],
-                        text=span["text"],
-                        kind=identifiers[0][0],
-                        number=identifiers[0][1],
-                        identifiers=identifiers,
-                        confidence=float(span["confidence"]),
-                        direction=None,
-                        role=role,
-                    )
-                    if role == "label":
-                        spans.append(item)
-                        continue
-                    if not item["number"] and (
-                        entity_type in CONTRACT_REFERENCE_LABELS or item["confidence"] < REFERENCE_MENTION_THRESHOLD
-                    ):
-                        # The contract label also takes defined terms ("Giá Mua"); below MMAE's 0.4 only a numbered
-                        # span counts ("mục 5.1" scored 0.29 as "reference to an earlier ... passage").
-                        continue
-                    if (
-                        entity_type in CONTRACT_REFERENCE_LABELS
-                        and item["number"]
-                        and item["kind"] not in {"table", "figure", "equation", "footnote"}
-                    ):
-                        # The label names an Điều/khoản, so it cites a clause also when GLiNER2 gave no kind
-                        # ("điều khoản 10.8", OCR's "Diều 6"); other labels keep their kind ("Phụ lục 4" is no clause).
-                        item["kind"] = "clause"
-                        item["identifiers"] = identifiers = [["clause", n] for _, n in identifiers if n]
-                    if contract and item["number"] and "." in item["number"]:
-                        # "mục 4.1" cites Điều 4 (the clause label) and its passage 4.1 (enrich_layout_references).
-                        article = item["number"].split(".")[0]
-                        item.update(part=item["number"], number=article,
-                                    identifiers=[[k, article] for k, n in identifiers if n])
-                    if not item["number"]:
-                        raw = model.classify_text(
-                            "Reference: " + span["text"] + "\nPassage: " + text[:400],
-                            {
-                                "direction": dict(
-                                    labels=REFERENCE_DIRECTIONS,
-                                    multi_label=True,
-                                    class_act="softmax",
-                                    cls_threshold=0.0,
-                                    top_k=2,
-                                )
-                            },
-                            include_confidence=True,
-                        )
-                        votes = (
-                            raw["direction"]
-                            if isinstance(raw["direction"], list)
-                            else [raw["direction"]]
-                        )
-                        item["direction"] = max(votes, key=lambda v: v["confidence"])["label"]
-                    spans.append(item)
-        return dict(
-            model=policy["model"],
-            revision=policy["revision"],
-            schema=policy["schema"],
-            spans=spans,
-        )
-
     if not blocks:
         return dict(
             model=policy["model"],
@@ -884,18 +924,7 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
             spans=[],
         )
 
-    def read_all(model):
-        processor = getattr(model, "processor", None)
-        default = getattr(processor, "word_splitter", None)
-        if default is None:
-            return read_spans(model)
-        processor.word_splitter = cjk_aware_splitter(default)
-        try:
-            return read_spans(model)
-        finally:
-            processor.word_splitter = default
-
-    return run_with_classifier(read_all, predictor)
+    return run_with_classifier(lambda model: _read_with_cjk_splitter(model, blocks, policy, contract), predictor)
 
 
 def footnote_mark_spans(blocks):
@@ -941,22 +970,20 @@ def _reference_link(span, target, label, method):
     )
 
 
-def link_reference_entities(blocks, spans, embed=None):
-    """Link numbered mentions by exact (kind, number) and numberless mentions via BGE-M3 similarity."""
-    order = {b["id"]: i for i, b in enumerate(blocks)}
-    layout = {b["id"]: b.get("layout") for b in blocks}
-    texts = {b["id"]: b["text"][:2000] for b in blocks}
+def _register(registry, label_blocks, labelled, span, block):
+    registry.setdefault((span["kind"], span["number"]), []).append((block, span))
+    label_blocks.setdefault(block, span)
+    labelled.add(id(span))
+
+
+def _register_labels(spans, layout, texts):
+    """(registry, label_blocks, labelled): which block labels which (kind, number), found from where the spans sit."""
     by_block = {}
     for span in spans:
         by_block.setdefault(span["block_id"], []).append(span)
     registry = {}
     label_blocks = {}
     labelled = set()
-
-    def register(span, block):
-        registry.setdefault((span["kind"], span["number"]), []).append((block, span))
-        label_blocks.setdefault(block, span)
-        labelled.add(id(span))
 
     for block, items in by_block.items():
         items.sort(key=lambda s: s["start"])
@@ -972,17 +999,56 @@ def link_reference_entities(blocks, spans, embed=None):
         )
         if layout[block] in LABELLED_LAYOUTS and own:
             closing = [s for s in own if s["end"] >= len(texts[block].rstrip()) - 3]
-            register(
+            _register(
+                registry, label_blocks, labelled,
                 closing[-1] if layout[block] in ("formula", "equation") and closing else own[0],
                 block,
             )
         for span in numbered:
             if span["start"] <= 3 and span["kind"] in SELF_LABEL_KINDS and id(span) not in labelled:
-                register(span, block)
+                _register(registry, label_blocks, labelled, span, block)
         markers = [s for s in items if s["kind"] == "footnote" and s["number"]]
         if markers and markers[0]["start"] <= 3 and layout[block] not in ("table",):
             for span in markers:
-                register(span, block)
+                _register(registry, label_blocks, labelled, span, block)
+    return registry, label_blocks, labelled
+
+
+def _link_described(pending, order, texts, embed):
+    """Link numberless mentions to the label block whose text is closest in meaning."""
+    links = {}
+    if not pending:
+        return links
+    wanted = list(
+        dict.fromkeys(
+            [s["text"] for s, _ in pending] + [texts[b][:200] for _, c in pending for b, _ in c]
+        )
+    )
+    vectors = dict(zip(wanted, embed(wanted)))
+    for span, candidates in pending:
+        query = vectors[span["text"]]
+        position = order[span["block_id"]]
+        score = {
+            b: sum(x * y for x, y in zip(query, vectors[texts[b][:200]])) for b, _ in candidates
+        }
+        best = max(score.values())
+        target, label = min(
+            ((b, s) for b, s in candidates if score[b] >= best - REFERENCE_DESCRIPTION_MARGIN),
+            key=lambda t: abs(order[t[0]] - position),
+        )
+        links.setdefault(
+            (span["block_id"], target),
+            _reference_link(span, target, label, "described_similarity"),
+        )
+    return links
+
+
+def link_reference_entities(blocks, spans, embed=None):
+    """Link numbered mentions by exact (kind, number) and numberless mentions via BGE-M3 similarity."""
+    order = {b["id"]: i for i, b in enumerate(blocks)}
+    layout = {b["id"]: b.get("layout") for b in blocks}
+    texts = {b["id"]: b["text"][:2000] for b in blocks}
+    registry, label_blocks, labelled = _register_labels(spans, layout, texts)
 
     links = {}
     pending = []
@@ -1030,28 +1096,8 @@ def link_reference_entities(blocks, spans, embed=None):
         if candidates:
             pending.append((span, candidates))
 
-    if pending:
-        wanted = list(
-            dict.fromkeys(
-                [s["text"] for s, _ in pending] + [texts[b][:200] for _, c in pending for b, _ in c]
-            )
-        )
-        vectors = dict(zip(wanted, embed(wanted)))
-        for span, candidates in pending:
-            query = vectors[span["text"]]
-            position = order[span["block_id"]]
-            score = {
-                b: sum(x * y for x, y in zip(query, vectors[texts[b][:200]])) for b, _ in candidates
-            }
-            best = max(score.values())
-            target, label = min(
-                ((b, s) for b, s in candidates if score[b] >= best - REFERENCE_DESCRIPTION_MARGIN),
-                key=lambda t: abs(order[t[0]] - position),
-            )
-            links.setdefault(
-                (span["block_id"], target),
-                _reference_link(span, target, label, "described_similarity"),
-            )
+    for key, link in _link_described(pending, order, texts, embed).items():
+        links.setdefault(key, link)
     return list(links.values()), len(registry)
 
 
@@ -1072,6 +1118,50 @@ def request_reference_entities(blocks, contract=False):
             "Invalid reference entity response; restart A3 to load the reference linker"
         )
     return result
+
+
+def _clause_labels(tree, texts):
+    # A contract's clause headings are the targets of "Điều 8" / "Section 19": GLiNER2 reads references, not the heading
+    # that owns a number, so the number GLiNER2 already found for each clause (contract_clause_service) labels the
+    # block the clause starts with, under both kinds a model may give the reference.
+    from .contract_clause_service import _number_value
+
+    clause_labels = []
+    clause_blocks = {}
+    for clause in (tree.get("contract_clauses") or {}).get("clauses", []):
+        # The clause service stores the heading's words ("Điều 8"); a reference reads the number alone ("8").
+        value = _number_value(str(clause.get("number") or ""))
+        number = str(value) if value is not None else ""
+        first = next((i for i in clause.get("source_ids", []) if i in texts), None)
+        if number and first:
+            clause_blocks[first] = [i for i in clause["source_ids"] if i in texts]
+            end = min(len(texts[first]), 120)
+            clause_labels += [
+                dict(block_id=first, start=0, end=end, text=texts[first][:end], kind=kind, number=number,
+                     identifiers=[[kind, number]], confidence=None, direction=None, role="label")
+                for kind in ("clause", "section")
+            ]
+    return clause_labels, clause_blocks
+
+
+def _land_on_part(proposals, clause_blocks, texts):
+    # "mục 4.1" reached the heading of Điều IV; move it to the passage of that Điều opening with "4.1", if there is one.
+    landed = {}
+    for link in proposals:
+        part = link.pop("cited_part", None)
+        target = next(
+            (
+                i
+                for i in clause_blocks.get(link["to_id"], [])
+                if part and re.match(r"\s*" + re.escape(part) + r"(?![\d.]*\d)", texts[i])
+            ),
+            None,
+        )
+        if target and target != link["from_id"]:
+            end = min(len(texts[target]), 120)
+            link.update(to_id=target, to_quote=texts[target][:end], to_char_start=0, to_char_end=end)
+        landed.setdefault((link["from_id"], link["to_id"]), link)
+    return list(landed.values())
 
 
 def enrich_layout_references(tree, knowledge, request_model=None, embedding=None, clauses=False):
@@ -1101,27 +1191,8 @@ def enrich_layout_references(tree, knowledge, request_model=None, embedding=None
         scope="direct_source_references_without_creating_entities",
     )
     marks = footnote_mark_spans(blocks)
-    # A contract's clause headings are the targets of "Điều 8" / "Section 19": GLiNER2 reads references, not the heading
-    # that owns a number, so the number GLiNER2 already found for each clause (contract_clause_service) labels the
-    # block the clause starts with, under both kinds a model may give the reference.
-    from .contract_clause_service import _number_value
-
-    clause_labels = []
-    clause_blocks = {}
     texts = {b["id"]: b["text"] for b in blocks}
-    for clause in (tree.get("contract_clauses") or {}).get("clauses", []) if clauses else []:
-        # The clause service stores the heading's words ("Điều 8"); a reference reads the number alone ("8").
-        value = _number_value(str(clause.get("number") or ""))
-        number = str(value) if value is not None else ""
-        first = next((i for i in clause.get("source_ids", []) if i in texts), None)
-        if number and first:
-            clause_blocks[first] = [i for i in clause["source_ids"] if i in texts]
-            end = min(len(texts[first]), 120)
-            clause_labels += [
-                dict(block_id=first, start=0, end=end, text=texts[first][:end], kind=kind, number=number,
-                     identifiers=[[kind, number]], confidence=None, direction=None, role="label")
-                for kind in ("clause", "section")
-            ]
+    clause_labels, clause_blocks = _clause_labels(tree, texts) if clauses else ([], {})
     if clauses:
         report["clause_labels"] = len(clause_labels) // 2
     has_layout_targets = bool(marks) or any(
@@ -1140,9 +1211,9 @@ def enrich_layout_references(tree, knowledge, request_model=None, embedding=None
             ),
         )
     if embedding is None:
-        from .contract_pipeline_service import _BgeM3Embedding
+        from .contract_pipeline_service import HybridBackend  # lazy: imports this module
 
-        embedding = _BgeM3Embedding.embed_batch
+        embedding = HybridBackend().embedding
     result = request_model(blocks) if request_model else request_reference_entities(blocks, clauses)
     taken = {(m["block_id"], m["start"]) for m in marks}
     model_spans = [
@@ -1154,23 +1225,7 @@ def enrich_layout_references(tree, knowledge, request_model=None, embedding=None
         )
     ]
     proposals, labels = link_reference_entities(blocks, model_spans + marks + clause_labels, embedding)
-    # "mục 4.1" reached the heading of Điều IV; move it to the passage of that Điều opening with "4.1", if there is one.
-    landed = {}
-    for link in proposals:
-        part = link.pop("cited_part", None)
-        target = next(
-            (
-                i
-                for i in clause_blocks.get(link["to_id"], [])
-                if part and re.match(r"\s*" + re.escape(part) + r"(?![\d.]*\d)", texts[i])
-            ),
-            None,
-        )
-        if target and target != link["from_id"]:
-            end = min(len(texts[target]), 120)
-            link.update(to_id=target, to_quote=texts[target][:end], to_char_start=0, to_char_end=end)
-        landed.setdefault((link["from_id"], link["to_id"]), link)
-    proposals = list(landed.values())
+    proposals = _land_on_part(proposals, clause_blocks, texts)
     return dict(
         knowledge,
         source_relations=kept + proposals,

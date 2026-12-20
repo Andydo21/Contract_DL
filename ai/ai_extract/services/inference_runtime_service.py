@@ -1,15 +1,19 @@
 """Offline text-model cache shared by embedding and reranking HTTP routes."""
 
-import logging
-from threading import Event, Thread, Timer, Lock
-import os
-import time
+import atexit
 import json
+import logging
+import os
 import struct
+import subprocess
+import sys
+import time
 import weakref
-from pathlib import Path
 from contextlib import contextmanager
-from threading import RLock
+from pathlib import Path
+from threading import Event, Lock, RLock, Thread, Timer
+
+from django.conf import settings
 
 GPU_LOCK = RLock()
 _idle_lock = Lock()
@@ -75,8 +79,6 @@ class DockerLogStream:
     def write(self, text):
         if not text:
             return 0
-        import subprocess
-
         with self.lock:
             try:
                 if self.process is None or self.process.poll() is not None:
@@ -125,8 +127,6 @@ class DockerLogStream:
 
 def configure_gateway_logging():
     """Keep inference on the host GPU while Docker owns its operational console."""
-    import sys, atexit
-
     container = os.getenv("A3_DOCKER_LOG_CONTAINER", "")
     if not container or isinstance(sys.stderr, DockerLogStream):
         return
@@ -507,8 +507,6 @@ PAGE_SHARE = 70
 
 
 def progress_path(run_id):
-    from django.conf import settings
-
     folder = Path(settings.MEDIA_ROOT) / "progress"
     folder.mkdir(parents=True, exist_ok=True)
     return folder / f"run_{int(run_id)}.json"

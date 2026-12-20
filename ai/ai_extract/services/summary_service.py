@@ -286,7 +286,7 @@ class SummarizeService:
         ):
             raise SummaryBusy("Phiên bản này đang được tóm tắt, vui lòng đợi kết quả.", 409)
         # The claim's time identifies this run: a cancel, or a later run, changes it.
-        self.started_at = (
+        started_at = (
             (ContractSummaryRepository.run_status(version.id) or {}).get("run_status_at") if tracked else None
         )
         # Another view of the stored summary comes from the analysis of the model that wrote it.
@@ -299,9 +299,9 @@ class SummarizeService:
         )
         with ai_provider.using(provider):
             data, stored = self._run(
-                version, source, force, options, metadata, tracked, default_view
+                version, source, force, options, metadata, tracked, default_view, started_at
             )
-        if tracked and not self._live(version.id):
+        if tracked and not self._live(version.id, started_at):
             logger.info("[summarize] run for version %s was cancelled; its result is discarded", version.id)
             raise SummaryCancelled("Đã hủy tóm tắt.", 409)
         saved = stored is not None
@@ -338,7 +338,7 @@ class SummarizeService:
             **data,
         }
 
-    def _run(self, version, source, force, options, metadata, tracked, default_view):
+    def _run(self, version, source, force, options, metadata, tracked, default_view, started_at):
         """The result for this view, and the default view to store (None when nothing needs storing)."""
         files = {"file": (source["name"], source["data"])}
         try:
@@ -359,19 +359,19 @@ class SummarizeService:
         except (
             RuntimeError
         ) as error:  # the model or the service is down, not a problem with this file
-            if tracked and self._live(version.id):
+            if tracked and self._live(version.id, started_at):
                 ContractSummaryRepository.set_fallback(
                     version.id, self._preliminary(files), ai_provider.current()
                 )
                 set_status(version.id, "failed", str(error))
             raise
         except Exception as error:
-            if tracked and self._live(version.id):
+            if tracked and self._live(version.id, started_at):
                 set_status(version.id, "failed", str(error))
             raise
 
-    def _live(self, version_id):
-        started_at = getattr(self, "started_at", None)
+    @staticmethod
+    def _live(version_id, started_at):
         return started_at is None or ContractSummaryRepository.still_running(version_id, started_at)
 
     @staticmethod

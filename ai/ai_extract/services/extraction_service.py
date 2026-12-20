@@ -1,7 +1,9 @@
-"""Coordinate entity extraction and A3 clause extraction (summaries live in summary_service)."""
+"""Write GLiNER clauses into the Clause table (summaries live in summary_service)."""
 
+import requests
 from contract.contracts.models import ContractVersion
 from ai.ai_extract.repositories import clause_extract_data_repository as data_repository
+from ai.ai_extract.repositories import layout_repository
 
 
 class ClauseExtractService:
@@ -12,7 +14,7 @@ class ClauseExtractService:
 
     def extract_version(self, version: ContractVersion, re_extract: bool = False) -> dict:
         """Create clauses from the same source text that retrieval and Neo4j use."""
-        import requests
+        # lazy: the pipeline services import each other and tests patch them at their source
         from ai.ai_extract.services.contract_clause_service import prepare_contract_clauses
         from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService
 
@@ -27,8 +29,6 @@ class ClauseExtractService:
                 run = LayoutExtractionService().extract_version(version)
             else:
                 raise ValueError("No extracted source or file for this version.")
-        from ai.ai_extract.repositories import layout_repository
-
         published = bool(run and run.structure and run.structure.get("leaves"))
         if published:
             tree = run.structure
@@ -61,11 +61,7 @@ class ClauseExtractService:
 
                 run.structure["graph_index"] = sync_graph(run)
                 layout_repository.save_run(run, ["structure"])
-        if result[
-            "status"
-        ] != "complete" and not data_repository.exists_ai_extract_clauses_for_extract_version(
-            version
-        ):
+        if result["status"] != "complete" and not data_repository.exists_ai_extract_clauses_for_extract_version(version):
             raise ValueError("GLiNER found no contract clauses in this version.")
         return self._saved_result(version)
 

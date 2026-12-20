@@ -177,6 +177,9 @@ def _plain(text):
 
 
 SELF_WORDS = {"này", "this"}
+SELF = object()
+# "Điều 17 và Điều 18 của Luật Hộ tịch": the law may follow the number by a few words.
+OUTSIDE_LAW_GAP = 12
 
 
 def _article_part(mention):
@@ -236,9 +239,6 @@ def paragraph_leaf(leaf_ids, leaves, number):
         if opening and int(opening.group(1)) == number:
             return leaf_id
     return None
-
-
-SELF = object()
 
 
 def _cites_clause(mention, title, passage):
@@ -306,8 +306,6 @@ def _law_after(mention, laws):
     return min(following, key=lambda law: law["start"], default=None)
 
 
-# "Điều 17 và Điều 18 của Luật Hộ tịch": the law may follow the number by a few words.
-OUTSIDE_LAW_GAP = 12
 
 
 def _names_this_document(law, text):
@@ -317,15 +315,10 @@ def _names_this_document(law, text):
     )
 
 
-def link_references(tree, requester=None):
-    """Return validated passage links and what happened to the mentions that were not linked."""
+def _clause_index(clauses, leaves):
+    """(owners, body, numbered, units): the clauses each passage belongs to, their body passages and numbers."""
     from .contract_clause_service import _number_value
 
-    contract = tree.get("contract_clauses") or {}
-    if contract.get("status") != "complete":
-        return [], dict(status="not_applicable", accepted_reference_relations=0)
-    leaves = {leaf["chunk_id"]: leaf for leaf in tree.get("leaves", [])}
-    clauses = contract["clauses"]
     titles = {_plain(clause["title"]).rstrip(".") for clause in clauses}
     owners, body = {}, []
     for index, clause in enumerate(clauses):
@@ -342,50 +335,58 @@ def link_references(tree, requester=None):
         dict(id=leaf_id, text=leaves[leaf_id]["text"])
         for leaf_id in dict.fromkeys(i for rows in body for i in rows)
     ]
-    links, outside = {}, []
+    return owners, body, numbered, units
 
-    def add(source, mention, target, kind):
-        key = (source, target)
-        if key not in links:
-            links[key] = dict(
-                from_id=source,
-                to_id=target,
-                kind="references",
-                reference_type=kind,
-                from_quote=leaves[source]["text"],
-                to_quote=leaves[target]["text"],
-                from_char_start=mention["start"],
-                from_char_end=mention["end"],
-                mention=mention["text"],
-                matched_title=None,
-                relation_confidence=None,
-                rerank_logit=None,
-                endpoint_confidences=dict(head=mention["confidence"]),
-                score_semantics="mention_span_only",
-                origin=ORIGIN,
-                review_status="unreviewed",
-            )
 
-    citations = []
+def _link(leaves, source, mention, target, kind):
+    return dict(
+        from_id=source,
+        to_id=target,
+        kind="references",
+        reference_type=kind,
+        from_quote=leaves[source]["text"],
+        to_quote=leaves[target]["text"],
+        from_char_start=mention["start"],
+        from_char_end=mention["end"],
+        mention=mention["text"],
+        matched_title=None,
+        relation_confidence=None,
+        rerank_logit=None,
+        endpoint_confidences=dict(head=mention["confidence"]),
+        score_semantics="mention_span_only",
+        origin=ORIGIN,
+        review_status="unreviewed",
+    )
 
-    def cite(source, mention, law, articles, paragraphs):
-        # Kept for linking to other documents: a citation names its target by law and number, never by a
-        # passage of that document, so it survives when either document is extracted again.
-        citations.append(
-            dict(
-                source_id=source,
-                start=mention["start"],
-                end=mention["end"],
-                mention=mention["text"],
-                confidence=mention["confidence"],
-                law=law["text"] if law else None,
-                law_start=law["start"] if law else None,
-                law_end=law["end"] if law else None,
-                articles=list(articles),
-                paragraphs=list(paragraphs) if len(articles) <= 1 else [],
-            )
-        )
 
+def _citation(source, mention, law, articles, paragraphs):
+    # Kept for linking to other documents: a citation names its target by law and number, never by a
+    # passage of that document, so it survives when either document is extracted again.
+    return dict(
+        source_id=source,
+        start=mention["start"],
+        end=mention["end"],
+        mention=mention["text"],
+        confidence=mention["confidence"],
+        law=law["text"] if law else None,
+        law_start=law["start"] if law else None,
+        law_end=law["end"] if law else None,
+        articles=list(articles),
+        paragraphs=list(paragraphs) if len(articles) <= 1 else [],
+    )
+
+
+def link_references(tree, requester=None):
+    """Return validated passage links and what happened to the mentions that were not linked."""
+    from .contract_clause_service import _number_value
+
+    contract = tree.get("contract_clauses") or {}
+    if contract.get("status") != "complete":
+        return [], dict(status="not_applicable", accepted_reference_relations=0)
+    leaves = {leaf["chunk_id"]: leaf for leaf in tree.get("leaves", [])}
+    clauses = contract["clauses"]
+    owners, body, numbered, units = _clause_index(clauses, leaves)
+    links, outside, citations = {}, [], []
     for row in (requester or request_mentions)(units):
         source = row["id"]
         text = leaves[source]["text"]
@@ -400,7 +401,7 @@ def link_references(tree, requester=None):
             ):
                 continue
             if any(c.isalpha() for c in law["text"]) and not _article_part(law["text"]):
-                cite(source, dict(law, text=law["text"]), law, [], [])
+                citations.append(_citation(source, dict(law, text=law["text"]), law, [], []))
         for mention in row["mentions"]:
             numbers = cited_numbers(mention["text"])
             if numbers is SELF:
@@ -418,12 +419,14 @@ def link_references(tree, requester=None):
                 _is_outside(mention, row["laws"]) or OTHER_DOCUMENT.match(text, after)
             ):
                 outside.append(mention["text"])
-                cite(
-                    source,
-                    mention,
-                    _law_after(mention, row["laws"]) or _law_inside(mention, after, text),
-                    values,
-                    paragraphs,
+                citations.append(
+                    _citation(
+                        source,
+                        mention,
+                        _law_after(mention, row["laws"]) or _law_inside(mention, after, text),
+                        values,
+                        paragraphs,
+                    )
                 )
                 continue
             if not values:
@@ -448,7 +451,8 @@ def link_references(tree, requester=None):
                 ]
                 for target in [t for t in named if t] or [article]:
                     if target:
-                        add(source, mention, target, "references_clause_number")
+                        if (source, target) not in links:
+                            links[(source, target)] = _link(leaves, source, mention, target, "references_clause_number")
     return list(links.values()), dict(
         status="complete",
         schema=SCHEMA,
@@ -630,6 +634,47 @@ def links_between(source_run, cited, target_run):
     return edges
 
 
+def _outgoing_edges(run, candidates, deferred, reranker):
+    """(edges, unresolved laws): the passage links for what this document cites."""
+    edges, unresolved = [], []
+    # Outgoing: what this document cites.
+    own = citations(run)
+    matched = match_documents(
+        [c["law"] for c in own], candidates, reranker, year(run.version.contract.title), run
+    )
+    by_document = {}
+    for citation in own:
+        target = matched.get(citation["law"])
+        if target is None:
+            unresolved.append(citation["law"])
+        elif target.version.contract_id not in deferred:
+            by_document.setdefault(target.pk, (target, []))[1].append(citation)
+    for target, cited in by_document.values():
+        edges.extend(links_between(run, cited, target))
+    return edges, unresolved
+
+
+def _incoming_edges(run, others, candidates, reranker):
+    """The passage links for what the other documents cite of this one."""
+    edges = []
+    # Incoming: what the other documents cite of this one.
+    for other in others:
+        theirs = citations(other)
+        if not theirs:
+            continue
+        found = match_documents(
+            [c["law"] for c in theirs],
+            [run, *[o for o in candidates if o.pk != other.pk]],
+            reranker,
+            year(other.version.contract.title),
+            other,
+        )
+        cited = [c for c in theirs if found.get(c["law"]) is run]
+        if cited:
+            edges.extend(links_between(other, cited, run))
+    return edges
+
+
 def link_documents(run, reranker=None, writer=None, identity=None, deferred_contract_ids=()):
     """Rebuild every citation edge between run and the rest of the library, in both directions, and the
     same-name entities GLiNER2 confirms between them.
@@ -660,36 +705,8 @@ def link_documents(run, reranker=None, writer=None, identity=None, deferred_cont
     candidates = library(run)
     deferred = set(deferred_contract_ids)
     others = [o for o in candidates if o.version.contract_id not in deferred]
-    edges, unresolved = [], []
-    # Outgoing: what this document cites.
-    own = citations(run)
-    matched = match_documents(
-        [c["law"] for c in own], candidates, reranker, year(run.version.contract.title), run
-    )
-    by_document = {}
-    for citation in own:
-        target = matched.get(citation["law"])
-        if target is None:
-            unresolved.append(citation["law"])
-        elif target.version.contract_id not in deferred:
-            by_document.setdefault(target.pk, (target, []))[1].append(citation)
-    for target, cited in by_document.values():
-        edges.extend(links_between(run, cited, target))
-    # Incoming: what the other documents cite of this one.
-    for other in others:
-        theirs = citations(other)
-        if not theirs:
-            continue
-        found = match_documents(
-            [c["law"] for c in theirs],
-            [run, *[o for o in candidates if o.pk != other.pk]],
-            reranker,
-            year(other.version.contract.title),
-            other,
-        )
-        cited = [c for c in theirs if found.get(c["law"]) is run]
-        if cited:
-            edges.extend(links_between(other, cited, run))
+    edges, unresolved = _outgoing_edges(run, candidates, deferred, reranker)
+    edges.extend(_incoming_edges(run, others, candidates, reranker))
     # A passage naming one law twice ("Bộ luật dân sự ... Bộ luật dân sự") is one link.
     edges = list({(e["from_key"], e["to_key"]): e for e in edges}.values())
     key = graph_scope(run, run.structure)["key"]

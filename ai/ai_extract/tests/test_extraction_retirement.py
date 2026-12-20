@@ -1,12 +1,12 @@
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from django.test import SimpleTestCase, TestCase
 from contract.contracts.models import Company, Contract, ContractVersion, ContractContext
 from ai.ai_extract.models import LayoutExtractionRun, LayoutExtractionPage
 from ai.ai_extract.repositories.layout_repository import retire_old_page_contexts, persist_pages
 from ai.ai_extract.services.contract_pipeline_service import (
-    PlanACollectionIndexer,
     DENSE_COLLECTION,
+    prune_old_run_points,
 )
 
 
@@ -16,14 +16,13 @@ class VectorRetirementTests(SimpleTestCase):
     ):
         from ai.ai_extract.services.contract_pipeline_service import ENTITY_COLLECTION
 
-        indexer = self.indexer()
         run = self.run_object()
-        indexer.client.get_collections.return_value.collections.append(
+        self.client.get_collections.return_value.collections.append(
             SimpleNamespace(name=ENTITY_COLLECTION)
         )
         run.structure["graph_index"] = dict(status="ready")
-        result = indexer.prune_old_run_points(run)
-        request = indexer.client.delete.call_args_list[-1].kwargs
+        result = prune_old_run_points(run)
+        request = self.client.delete.call_args_list[-1].kwargs
         self.assertEqual(request["collection_name"], ENTITY_COLLECTION)
         self.assertEqual(result["entity"], "completed")
         conditions = request["points_selector"].must
@@ -32,13 +31,13 @@ class VectorRetirementTests(SimpleTestCase):
             dict(source_app="contract_dl", company_id=1, contract_id=2, version_id=3),
         )
         self.assertEqual(next(c.range.lte for c in conditions if c.key == "contract_dl_run_id"), 20)
-        indexer.client.delete.reset_mock()
+        self.client.delete.reset_mock()
         run.structure["graph_index"]["status"] = "unavailable"
-        indexer.prune_old_run_points(run)
+        prune_old_run_points(run)
         self.assertFalse(
             any(
                 c.kwargs["collection_name"] == ENTITY_COLLECTION
-                for c in indexer.client.delete.call_args_list
+                for c in self.client.delete.call_args_list
             )
         )
 
@@ -52,19 +51,21 @@ class VectorRetirementTests(SimpleTestCase):
             version=SimpleNamespace(contract=SimpleNamespace(pk=2, company_id=1)),
         )
 
-    def indexer(self):
-        indexer = PlanACollectionIndexer.__new__(PlanACollectionIndexer)
-        indexer.client = Mock()
-        indexer.client.get_collections.return_value = SimpleNamespace(
+    def setUp(self):
+        self.client = Mock()
+        self.client.get_collections.return_value = SimpleNamespace(
             collections=[SimpleNamespace(name=DENSE_COLLECTION)]
         )
-        return indexer
+        patcher = patch(
+            "ai.ai_extract.services.contract_pipeline_service.open_qdrant", return_value=self.client
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_only_older_vectors_in_the_exact_tenant_contract_version_are_deleted(self):
-        indexer = self.indexer()
         run = self.run_object()
-        self.assertEqual(indexer.prune_old_run_points(run), dict(dense="completed"))
-        request = indexer.client.delete.call_args_list[0].kwargs
+        self.assertEqual(prune_old_run_points(run), dict(dense="completed"))
+        request = self.client.delete.call_args_list[0].kwargs
         self.assertEqual(request["collection_name"], DENSE_COLLECTION)
         conditions = request["points_selector"].must
         self.assertEqual(
@@ -74,11 +75,10 @@ class VectorRetirementTests(SimpleTestCase):
         self.assertEqual(next(c.range.lt for c in conditions if c.key == "contract_dl_run_id"), 20)
 
     def test_retry_cleanup_preserves_current_leaf_vectors_and_excludes_other_runs(self):
-        indexer = self.indexer()
         run = self.run_object()
         run.structure["leaves"] = [dict(chunk_id="block:9", text="Current source")]
-        indexer.prune_old_run_points(run)
-        query = indexer.client.delete.call_args_list[1].kwargs["points_selector"]
+        prune_old_run_points(run)
+        query = self.client.delete.call_args_list[1].kwargs["points_selector"]
         self.assertEqual(
             next(c.match.value for c in query.must if c.key == "contract_dl_run_id"), 20
         )
@@ -89,15 +89,14 @@ class VectorRetirementTests(SimpleTestCase):
         )
 
     def test_failed_extraction_or_failed_branch_never_deletes_previous_vectors(self):
-        indexer = self.indexer()
         run = self.run_object()
         run.status = "FAILED"
-        indexer.prune_old_run_points(run)
-        indexer.client.delete.assert_not_called()
+        prune_old_run_points(run)
+        self.client.delete.assert_not_called()
         run.status = "COMPLETED"
         run.dense_index_status = "FAILED"
-        indexer.prune_old_run_points(run)
-        indexer.client.delete.assert_not_called()
+        prune_old_run_points(run)
+        self.client.delete.assert_not_called()
 
 
 class PageRetirementTests(TestCase):
