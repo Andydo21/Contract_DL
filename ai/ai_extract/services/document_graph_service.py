@@ -33,12 +33,7 @@ READING_STREAM_FIELDS = (
     "parent_reading_stream_id",
     "reading_document_position",
 )
-LEAF_FIELDS = READING_STREAM_FIELDS + (
-    "source_reading_stream_id",
-    "source_reading_stream_position",
-    "source_parent_reading_stream_id",
-    "layout_type",
-)
+LEAF_FIELDS = READING_STREAM_FIELDS + ("layout_type",)
 CONTEXT_NODE_FIELDS = (
     "page_number",
     "image_path",

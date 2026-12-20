@@ -535,7 +535,6 @@ def _mentions(run, tree, entities):
             region=source.get("bbox"),
             source_id=source["chunk_id"],
             reading_stream_id=source.get("reading_stream_id"),
-            source_reading_stream_id=source.get("source_reading_stream_id"),
             parent_stream_id=source.get("parent_reading_stream_id"),
             heading_path=source.get("heading_path", []),
             mention_start=position,
