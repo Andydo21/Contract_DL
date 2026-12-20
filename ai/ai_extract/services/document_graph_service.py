@@ -44,12 +44,6 @@ CONTEXT_NODE_FIELDS = (
 CONTEXT_EDGE_FIELDS = (
     "quote",
     "target_quote",
-    "confidence",
-    "reading_stream_id",
-    "from_char_start",
-    "from_char_end",
-    "to_char_start",
-    "to_char_end",
     "dense_similarity",
     "rerank_logit",
     "retrieval_rank",
@@ -58,15 +52,7 @@ CONTEXT_EDGE_FIELDS = (
     "mention",
 )
 # Fields whose value 0 is meaningful and must still be delivered.
-CONTEXT_ZERO_FIELDS = {
-    "from_char_start",
-    "from_char_end",
-    "to_char_start",
-    "to_char_end",
-    "dense_similarity",
-    "rerank_logit",
-    "retrieval_rank",
-}
+CONTEXT_ZERO_FIELDS = {"dense_similarity", "rerank_logit", "retrieval_rank"}
 # Such a neighbour must also be relevant to the question: sharing a party, a name, a page position
 # or a topic does not connect two passages by itself. "cá nhân" names one concept in a law, not one
 # person, and links dozens of articles. Any other link to it admits it directly.

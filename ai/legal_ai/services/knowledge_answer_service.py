@@ -875,12 +875,6 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=""):
                     "origin",
                     "quote",
                     "target_quote",
-                    "confidence",
-                    "reading_stream_id",
-                    "from_char_start",
-                    "from_char_end",
-                    "to_char_start",
-                    "to_char_end",
                     "relation_semantics",
                     "score_semantics",
                     "dense_similarity",
@@ -889,16 +883,7 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=""):
                     "mention",
                 )
                 if edge.get(key)
-                or key
-                in {
-                    "from_char_start",
-                    "from_char_end",
-                    "to_char_start",
-                    "to_char_end",
-                    "dense_similarity",
-                    "rerank_logit",
-                    "retrieval_rank",
-                }
+                or key in {"dense_similarity", "rerank_logit", "retrieval_rank"}
                 and edge.get(key) is not None
             }
             if edge.get("review_status"):
