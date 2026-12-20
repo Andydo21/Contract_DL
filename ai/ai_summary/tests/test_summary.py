@@ -535,7 +535,7 @@ class ServerChoiceTests(unittest.TestCase):
         with patch.dict(os.environ, self.ENV, clear=True):
             with self.serving(own=['Qwen/Qwen3-8B-AWQ']), \
                     patch('ai.ai_summary.services.llm_service.requests.post', return_value=reply) as sent, \
-                    self.assertLogs('ai.ai_summary.services.llm_service', 'WARNING'):
+                    self.assertLogs(llm.logger, 'WARNING'):
                 data = llm.chat_json('s', 'u', {}, 10)
         self.assertEqual((data['term'], data['parties'], sent.call_count), ('12 tháng', [{'name': 'Công ty "Bình Minh"'}], 1))
 
@@ -554,7 +554,7 @@ class ServerChoiceTests(unittest.TestCase):
         with patch.dict(os.environ, self.ENV, clear=True):
             with self.serving(own=['Qwen/Qwen3-8B-AWQ']), \
                     patch('ai.ai_summary.services.llm_service.requests.post', side_effect=post):
-                with self.assertRaises(llm.LLMError) as raised, self.assertLogs('ai.ai_summary.services.llm_service', 'WARNING'):
+                with self.assertRaises(llm.LLMError) as raised, self.assertLogs(llm.logger, 'WARNING'):
                     llm.chat_json('s', 'u', {}, 10)
         self.assertEqual(str(raised.exception), 'summary model request failed: HTTP 404')
         self.assertNotIn('own.test', str(raised.exception))
