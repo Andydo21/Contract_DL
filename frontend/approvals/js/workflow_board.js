@@ -234,7 +234,7 @@ function renderWorkflows() {
                         ${w.contract_title ? `
                             <div class="contract-code-title" style="font-size: 12.5px; font-weight: 600; color: #083492; margin-top: 4px;">
                                 <i class="fa-solid fa-file-contract"></i> Contract: 
-                                <a href="http://localhost:8000/contracts/${w.contract_id}/" style="color: inherit; text-decoration: underline;" title="Xem chi tiết hợp đồng">
+                                <a href="/contracts/${w.contract_id}/" style="color: inherit; text-decoration: underline;" title="Xem chi tiết hợp đồng">
                                     ${w.contract_title} ${w.contract_code ? `(${w.contract_code})` : ''}
                                 </a>
                             </div>

@@ -18,8 +18,8 @@ HEADING_KINDS = {"section", "article", "chapter", "clause", "point", "appendix",
 # ========================================================================================
 
 
-# Được gọi bởi: build_document_structure, _streams, _seed_headings, _leads_to_heading,
-#   continue_outline_numbers, apply_heading_hierarchy, process_hierarchical_chunks,
+# Được gọi bởi: _source_kind, _streams, _seed_headings, _leads_to_heading, continue_outline_numbers,
+#   _names_open_heading, apply_heading_hierarchy, process_hierarchical_chunks,
 #   gliner_entity_service.source_layout_excluded, layout_extractor.page_records,
 #   layout_service.extract_page_tables, surya_inference_service._figure_roots,
 #   surya_inference_service._layout_ocr_page, surya_inference_service._page_text_boxes,
@@ -46,7 +46,7 @@ def normalize_layout(label):
     }.get(key, key or "paragraph")
 
 
-# Được gọi bởi: build_document_structure
+# Được gọi bởi: _source_leaves
 def _segments(line, maximum):
     """Cắt dòng dài ở chỗ hết câu hoặc hết từ.
 
@@ -185,6 +185,7 @@ def annotate_page_content(records):
     return rows
 
 
+# Được gọi bởi: build_document_structure
 def _source_kind(source):
     """Loại khối, chữ và thông tin kèm theo của một khối nguồn; khối chỉ để hiển thị thì không có chữ."""
     metadata = {
@@ -202,6 +203,7 @@ def _source_kind(source):
     return kind, content, metadata
 
 
+# Được gọi bởi: build_document_structure
 def _region_node(kind, content, metadata, ancestors, ordinal):
     """Tạo node cho một vùng của Surya (bảng, hình, đầu/chân trang) nằm trong vùng cha của nó."""
     return dict(
@@ -216,6 +218,7 @@ def _region_node(kind, content, metadata, ancestors, ordinal):
     )
 
 
+# Được gọi bởi: _supplied_heading
 def _supplied_level(source, metadata):
     """Cấp tiêu đề mà mô hình hoặc tệp gốc cho sẵn, từ 1 tới 12; None nếu không có."""
     level = metadata.get(
@@ -227,6 +230,7 @@ def _supplied_level(source, metadata):
     return level if type(level) is int and 1 <= level <= 12 else None
 
 
+# Được gọi bởi: build_document_structure
 def _supplied_heading(source, content, metadata, stack, ordinal):
     """Tạo node tiêu đề và mở nó trong stack; tiêu đề cùng cấp hoặc thấp hơn đang mở thì đóng lại."""
     supplied = _supplied_level(source, metadata)
@@ -260,6 +264,7 @@ def _supplied_heading(source, content, metadata, stack, ordinal):
     return node
 
 
+# Được gọi bởi: build_document_structure
 def _source_leaves(source, kind, content, metadata, owner_stack, atomic, child_chars):
     """Cắt chữ của một khối thành các đoạn và gắn vào mục đang mở.
 
@@ -299,6 +304,8 @@ def _source_leaves(source, kind, content, metadata, owner_stack, atomic, child_c
     return leaves
 
 
+# Được gọi bởi: structure_for_version, analyze_document_structure,
+#   contract_pipeline_service._leaves_to_index
 def build_document_structure(records, title="Document", child_chars=900):
     """Dựng cây mục từ các khối chữ.
 
@@ -836,7 +843,7 @@ def _place_leaf(leaf, stack, node_id):
     )
 
 
-# Được gọi bởi: _heading_node, section_level, apply_heading_hierarchy
+# Được gọi bởi: _heading_node, section_level, _names_open_heading, apply_heading_hierarchy
 def outline_marker(title):
     """Từ đứng trước số của tiêu đề, như "mục" trong "Mục 2".
 
@@ -850,7 +857,7 @@ def outline_marker(title):
     return ""
 
 
-# Được gọi bởi: apply_heading_hierarchy
+# Được gọi bởi: _open_heading_node
 def _heading_node(found, level, depth, parent_id, ordinal):
     """Tạo một node tiêu đề trong cây mục."""
     kind, title = found[0], found[1]
@@ -892,7 +899,7 @@ def _reparent_region(leaf, owner, nodes, kept_ids, placed, open_id):
     )
 
 
-# Được gọi bởi: apply_heading_hierarchy
+# Được gọi bởi: _open_heading_node
 def section_level(title, stack, base):
     """Cấp của một mục so với các mục đang mở.
 
@@ -981,6 +988,7 @@ def detach_heading_lines(tree, lines):
         clause.update(source_ids=ids, content=content)
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _is_article_text(leaf, found, stack, last_item, article_text, leads_to_heading):
     """Dòng được đoán là tiêu đề nhưng thật ra là chữ của điều đang mở.
 
@@ -998,6 +1006,7 @@ def _is_article_text(leaf, found, stack, last_item, article_text, leads_to_headi
     return found[0] in ("part", "chapter", "section") and not (article_text and leads_to_heading)
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _names_open_heading(leaf, found, next_is_name, leads_to_heading):
     """Dòng ngắn đứng ngay sau một tiêu đề có phải là tên của tiêu đề đó không.
 
@@ -1021,6 +1030,7 @@ def _names_open_heading(leaf, found, next_is_name, leads_to_heading):
     )
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _open_heading_node(found, stack, rank, ordinal):
     """Tạo node cho tiêu đề mới và mở nó trong stack; đóng các tiêu đề đang mở cùng bậc hoặc thấp hơn."""
     kind = found[0]
@@ -1034,6 +1044,7 @@ def _open_heading_node(found, stack, rank, ordinal):
     return node
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _set_node_depths(kept, nodes):
     """Tính lại độ sâu của các node giữ lại sau khi chúng đổi mục cha."""
     for node in kept:
@@ -1046,6 +1057,7 @@ def _set_node_depths(kept, nodes):
         node["level"] = depth
 
 
+# Được gọi bởi: layout_service._stage_headings
 def apply_heading_hierarchy(tree, headings, rank):
     """Dựng lại cây mục theo các tiêu đề tìm được: phần, chương, mục, điều.
 

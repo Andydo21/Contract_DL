@@ -68,8 +68,8 @@ LABOR_ARTICLE_21 = [
 ]
 
 
-# Được gọi bởi: insights_service.preliminary, insights_service.suggest, summary_service._verify,
-#   summary_service.analyze
+# Được gọi bởi: insights_service.preliminary, insights_service.suggest,
+#   summary_service._fill_from_source, summary_service.analyze
 def is_labor_contract(title, text):
     """Kiểm tra có phải hợp đồng lao động không, dựa vào tên và nội dung."""
     return bool(tolerant_search(LABOR_CONTRACT, title or '') or

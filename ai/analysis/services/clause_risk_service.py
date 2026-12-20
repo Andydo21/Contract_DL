@@ -181,13 +181,13 @@ OVERALL_SCHEMA = dict(
 
 # Được gọi bởi: retrieve_batch, referenced_provisions, rules_block, clause_brief, law_quoted,
 #   grounded, attribute, review_clause, contract_text, overall_brief, finding, summary_text,
-#   analyze_clauses
+#   _review_each_clause, _wide_risks, _check_whole_contract, _wide_finding, analyze_clauses
 def plain(text):
     """Gộp mọi khoảng trắng và xuống dòng thành một dấu cách."""
     return " ".join((text or "").split())
 
 
-# Được gọi bởi: review_clause, analyze_clauses
+# Được gọi bởi: review_clause, _check_whole_contract, analyze_clauses
 def call(ask, instruction, brief, schema, tokens):
     """Gọi Qwen một lần, ghi thời gian và kết quả ra log."""
     # Timed so a slow analysis shows whether the model, a key's rate limit wait or the search is the cause.
@@ -227,7 +227,7 @@ def law_label(law):
     return " — ".join(part for part in (title, document) if part) + status
 
 
-# Được gọi bởi: analyze_clauses
+# Được gọi bởi: _review_each_clause
 def retrieve_batch(batch, title, search, references=None):
     """Tìm luật cho một nhóm điều khoản: mỗi điều khoản là một câu hỏi, nhận lại các điều luật liên quan nhất.
 
@@ -566,7 +566,7 @@ def attribute(risk, laws):
     return dict(risk, law_ids=[f"L{holders[0]}"]), [laws[holders[0] - 1]]
 
 
-# Được gọi bởi: analyze_clauses, evaluate.run
+# Được gọi bởi: _review_each_clause, evaluate.run
 def review_clause(clause, by_id, laws, contract_title, parties, ask, rules=()):
     """Phân tích một điều khoản: Qwen nêu rủi ro, rồi đối chiếu câu trích với hợp đồng và luật; không khớp thì loại.
 
@@ -616,7 +616,7 @@ def review_clause(clause, by_id, laws, contract_title, parties, ask, rules=()):
 # ========================================================================================
 
 
-# Được gọi bởi: analyze_clauses
+# Được gọi bởi: _check_whole_contract
 def contract_text(title, clauses, ids=None):
     """Ghép các điều khoản được chọn, hoặc cả hợp đồng, thành một văn bản.
 
@@ -657,7 +657,7 @@ def overall_brief(contract_title, parties, clauses, reviews, rules=()):
     return "\n".join(lines)
 
 
-# Được gọi bởi: analyze_clauses
+# Được gọi bởi: _wide_finding, analyze_clauses
 def finding(risk, clause_title, quote=None, laws=(), clause_titles=(), codes=(), suggestion=False):
     """Đóng gói một rủi ro thành dữ liệu để lưu và hiển thị.
 
@@ -712,6 +712,7 @@ def summary_text(overall, findings, rejected, unresolved):
 # ========================================================================================
 
 
+# Được gọi bởi: _review_each_clause, _check_whole_contract, analyze_clauses
 def _model_failures():
     """Các lỗi khi mô hình trả lời hỏng: chỉ bỏ câu hỏi đó, không dừng cả lượt phân tích."""
     from ai.ai_extract.services.contract_pipeline_service import (
@@ -722,6 +723,7 @@ def _model_failures():
     return (QwenContextLimitError, QwenIncompleteAnswerError, ValueError, KeyError, TypeError)
 
 
+# Được gọi bởi: analyze_clauses
 def _review_each_clause(
     reviewed, by_id, contract_title, parties, ask, search, progress, rules, references
 ):
@@ -748,6 +750,7 @@ def _review_each_clause(
     return reviews, unresolved
 
 
+# Được gọi bởi: analyze_clauses
 def _wide_risks(risks, by_id):
     """Chọn các rủi ro chung nối từ hai điều khoản trở lên; trả về [(rủi ro, mã các điều khoản)].
 
@@ -762,6 +765,7 @@ def _wide_risks(risks, by_id):
     return wide
 
 
+# Được gọi bởi: analyze_clauses
 def _check_whole_contract(summary, wide, contract_title, numbered, ask):
     """Hỏi lại mô hình nhận định chung và từng rủi ro chung có đúng với hợp đồng không.
 
@@ -807,6 +811,7 @@ def _check_whole_contract(summary, wide, contract_title, numbered, ask):
     return summary, verdicts
 
 
+# Được gọi bởi: analyze_clauses
 def _wide_finding(risk, ids, by_id, supported, codes):
     """Đóng gói một rủi ro chung; mức không nặng hơn rủi ro có căn cứ luật của các điều khoản nó nối.
 
@@ -824,6 +829,7 @@ def _wide_finding(risk, ids, by_id, supported, codes):
     )
 
 
+# Được gọi bởi: review_version
 def analyze_clauses(
     clauses, contract_title, parties, ask, search, progress=None, rules=(), references=None
 ):

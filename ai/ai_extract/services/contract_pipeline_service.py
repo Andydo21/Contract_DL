@@ -2292,14 +2292,14 @@ class QwenServerError(QwenGatewayError):
 
 
 # Được gọi bởi: _shrink_after_length, ai_service_client.rebuild,
-#   clause_risk_service.analyze_clauses, risk_review_service.analyze_contract,
+#   clause_risk_service._model_failures, risk_review_service.analyze_contract,
 #   knowledge_answer_service._failure_diagnostics
 class QwenIncompleteAnswerError(QwenGatewayError):
     """Câu trả lời của Qwen bị cắt giữa chừng vì hết giới hạn độ dài."""
 
 
 # Được gọi bởi: _preflight, _shrink_after_400, _shrink_after_length, ai_service_client.rebuild,
-#   ai_internal_views.error_body, clause_risk_service.analyze_clauses,
+#   ai_internal_views.error_body, clause_risk_service._model_failures,
 #   risk_review_service.analyze_contract, knowledge_answer_service._failure_diagnostics,
 #   knowledge_answer_service.request_answer_with_context_retry
 class QwenContextLimitError(QwenGatewayError):

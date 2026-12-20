@@ -40,27 +40,16 @@ class AdminBase(TestCase):
 
 class AccessControlTests(AdminBase):
     def test_anonymous_gets_401_on_every_admin_api(self):
-        for url in (reverse('api_admin_stats'), reverse('api_admin_toggle_ocr')):
-            self.assertEqual(self.client.get(url).status_code, 401)
+        self.assertEqual(self.client.get(reverse('api_admin_stats')).status_code, 401)
         self.assertEqual(self.client.post(self.delete_url(self.target.id)).status_code, 401)
         self.assertEqual(self.client.post(self.retry_url(self.target.id)).status_code, 401)
 
     def test_staff_gets_403_on_every_admin_api(self):
         self.client.force_login(self.staff)
         self.assertEqual(self.client.get(reverse('api_admin_stats')).status_code, 403)
-        self.assertEqual(self.client.get(reverse('api_admin_toggle_ocr')).status_code, 403)
         self.assertEqual(self.client.post(self.delete_url(self.target.id)).status_code, 403)
         self.assertEqual(self.client.post(self.retry_url(self.target.id)).status_code, 403)
         self.assertTrue(User.objects.filter(id=self.target.id).exists())
-
-    def test_non_admin_cannot_toggle_ocr(self):
-        self.client.force_login(self.staff)
-        before = os.environ.get('SKIP_OCR')
-        response = self.client.post(reverse('api_admin_toggle_ocr'), json.dumps({'skip_ocr': True}),
-                                    content_type='application/json')
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(os.environ.get('SKIP_OCR'), before)
-        self.assertFalse(AuditLog.objects.exists())
 
     def test_user_without_role_is_not_manager(self):
         norole = User.objects.create_user('norole', password='x', company=self.company)
@@ -76,7 +65,7 @@ class AccessControlTests(AdminBase):
     def test_dashboard_is_for_administrators_not_managers(self):
         self.client.force_login(self.manager)
         for name in ('admin_dashboard', 'api_admin_stats', 'api_admin_export_logs', 'api_admin_create_user',
-                     'api_admin_toggle_ocr', 'api_admin_legal_documents', 'api_admin_create_legal'):
+                     'api_admin_legal_documents', 'api_admin_create_legal'):
             self.assertEqual(self.client.get(reverse(name)).status_code, 403, name)
         self.assertEqual(self.client.post(reverse('api_admin_update_user', args=[self.target.id])).status_code, 403)
         self.assertNotContains(self.client.get('/identity/'), '/admin-dashboard/')
@@ -104,7 +93,7 @@ class StatsTests(AdminBase):
         response = self.client.get(reverse('api_admin_stats'))
         self.assertEqual(response.status_code, 200)
         body = response.json()
-        self.assertEqual(set(body), {'stats', 'health', 'logs', 'logs_pagination', 'users', 'skip_ocr'})
+        self.assertEqual(set(body), {'stats', 'health', 'logs', 'logs_pagination', 'users'})
         self.assertEqual(body['stats']['total_users'], User.objects.count())
         self.assertEqual(body['stats']['total_companies'], 2)
         self.assertEqual(body['stats']['total_contracts'], 0)
@@ -193,14 +182,6 @@ class StatsTests(AdminBase):
         self.client.force_login(self.admin)
         log = self.client.get(reverse('api_admin_stats')).json()['logs'][0]
         self.assertEqual((log['user'], log['ip_address'], log['contract_code']), ('System', 'N/A', None))
-
-    def test_stats_reports_skip_ocr_flag_from_environment(self, req):
-        req.get.return_value = fake_response(200)
-        self.client.force_login(self.admin)
-        with patch.dict(os.environ, {'SKIP_OCR': 'yes'}):
-            self.assertTrue(self.client.get(reverse('api_admin_stats')).json()['skip_ocr'])
-        with patch.dict(os.environ, {'SKIP_OCR': 'False'}):
-            self.assertFalse(self.client.get(reverse('api_admin_stats')).json()['skip_ocr'])
 
 
 class DeleteUserTests(AdminBase):
@@ -293,53 +274,6 @@ class RetryUserTests(AdminBase):
 
     def test_retry_with_malformed_json_returns_400(self):
         self.assertEqual(self.retry('{bad').status_code, 400)
-
-
-class ToggleOcrTests(AdminBase):
-    def setUp(self):
-        super().setUp()
-        self.url = reverse('api_admin_toggle_ocr')
-        self.client.force_login(self.admin)
-
-    def post(self, body, **extra):
-        return self.client.post(self.url, json.dumps(body), content_type='application/json', **extra)
-
-    def test_get_reports_current_flag(self):
-        with patch.dict(os.environ, {'SKIP_OCR': 'true'}):
-            self.assertEqual(self.client.get(self.url).json(), {'skip_ocr': True})
-        with patch.dict(os.environ, {'SKIP_OCR': '0'}):
-            self.assertEqual(self.client.get(self.url).json(), {'skip_ocr': False})
-
-    def test_post_true_sets_env_and_writes_audit_log(self):
-        response = self.post({'skip_ocr': True}, REMOTE_ADDR='9.9.9.9')
-        self.assertEqual(response.json(), {'status': 'success', 'skip_ocr': True})
-        self.assertEqual(os.environ['SKIP_OCR'], 'True')
-        log = AuditLog.objects.get(action__startswith='Changed system OCR')
-        self.assertEqual(log.user, self.admin)
-        self.assertEqual(log.ip_address, '9.9.9.9')
-        self.assertIn('SKIP_OCR=True', log.action)
-
-    def test_post_false_turns_flag_off(self):
-        self.post({'skip_ocr': False})
-        self.assertEqual(os.environ['SKIP_OCR'], 'False')
-        self.assertTrue(AuditLog.objects.filter(action__contains='SKIP_OCR=False').exists())
-
-    def test_post_without_value_defaults_to_skipping_ocr(self):
-        self.assertTrue(self.post({}).json()['skip_ocr'])
-
-    def test_unsupported_method_returns_405(self):
-        self.assertEqual(service.admin_toggle_ocr(self.manager, 'PUT', {}, {}).status, 405)
-
-    # REAL BUG: the string "false" is truthy, so posting {"skip_ocr": "false"} sets SKIP_OCR=True.
-    # admin_toggle_ocr does not coerce string booleans.
-    def test_string_false_does_not_enable_skip_ocr(self):
-        self.post({'skip_ocr': 'false'})
-        self.assertEqual(os.environ['SKIP_OCR'], 'False')
-
-    def test_non_object_json_returns_400_and_changes_nothing(self):
-        response = self.client.post(self.url, '[1,2]', content_type='application/json')
-        self.assertEqual(response.status_code, 400)
-        self.assertFalse(AuditLog.objects.exists())
 
 
 class TagAdminTests(AdminBase):

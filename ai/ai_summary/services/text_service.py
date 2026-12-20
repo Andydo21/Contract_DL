@@ -65,8 +65,8 @@ def sentences(text):
     return [s.strip() for s in re.split(r'(?<=[.;])\s+|\n', joined) if s.strip()]
 
 
-# Được gọi bởi: stated_term, insights_service.preliminary, summary_service._source_context,
-#   summary_service._verify, summary_service.analyze, summary_service.prepare,
+# Được gọi bởi: stated_term, insights_service.preliminary, summary_service._fill_from_source,
+#   summary_service._source_context, summary_service.analyze, summary_service.prepare,
 #   summary_service.sections_by_label, make_dataset.labels_for
 def split_sections(text, fallback_size=2500):
     """Split on Điều/Article headings; S0 is the preamble with title and parties."""
@@ -101,7 +101,7 @@ def party_slots(source, most):
     return len(letters) if 2 <= len(letters) <= most else most
 
 
-# Được gọi bởi: summary_service._verify
+# Được gọi bởi: summary_service._check_parties
 def party_details(source, names):
     """Tìm mã số thuế và người đại diện của từng bên.
 
@@ -262,7 +262,8 @@ EFFECTIVE = re.compile(r'hiệu lực|effective', re.I)
 
 
 # Được gọi bởi: effective_dates, signing_effective_date, insights_service._first_date,
-#   insights_service.key_dates, summary_service._verify, summary_service.render
+#   insights_service.key_dates, summary_service._check_effective_date, summary_service._not_a_term,
+#   summary_service.render
 def dates_in(text):
     """Tìm mọi ngày tháng trong đoạn chữ.
 
@@ -270,7 +271,7 @@ def dates_in(text):
     return [((int(m[1] or m[4]), int(m[2] or m[5]), int(m[3] or m[6])), m.group(0)) for m in DATE_PARTS.finditer(text)]
 
 
-# Được gọi bởi: summary_service._verify
+# Được gọi bởi: summary_service._check_effective_date
 def effective_dates(source):
     """Tìm ngày có hiệu lực, và xem hợp đồng có tính hiệu lực từ ngày ký không.
 
@@ -283,7 +284,7 @@ def effective_dates(source):
 SIGNED_ON = re.compile(r'ngày ký(?:[ \t]+(?:kết[ \t]+)?hợp đồng(?:[ \t]+này)?)?[ \t]*(?:là|:|,)?[ \t]*(?=\S)', re.I)
 
 
-# Được gọi bởi: summary_service._verify
+# Được gọi bởi: summary_service._check_effective_date
 def signing_effective_date(source):
     """The date written right after "ngày ký" in a sentence about when the contract takes effect ("có hiệu lực kể
     từ ngày ký 10/03/2026"), as ((day, month, year), text); None when no such date is written. A date further on in
@@ -318,7 +319,7 @@ TERM_SENTENCE = re.compile(r'thời hạn (?:của )?hợp đồng|thời gian (
 TERM_HEADING = re.compile(r'thời hạn(?! (?:thanh toán|bảo hành|giao hàng|bảo mật))|thời gian (?:thực hiện|thi công)|\bterm\b|duration', re.I)
 
 
-# Được gọi bởi: insights_service.preliminary, insights_service.suggest, summary_service._verify
+# Được gọi bởi: insights_service.preliminary, insights_service.suggest, summary_service._check_term
 def stated_term(source):
     """'180 ngày kể từ ngày bàn giao mặt bằng' from the sentence that states the contract's duration, or ''."""
     for sentence in sentences(source):
@@ -389,9 +390,9 @@ def stated_amounts(sections, mentioned, skip=None, limit=5):
     return found[:limit]
 
 
-# Được gọi bởi: stated_amounts, unsupported_numbers, summary_service._verify,
-#   summary_service._without_repeats, summary_service.analyze, summary_service.compare,
-#   make_dataset.generate
+# Được gọi bởi: stated_amounts, unsupported_numbers, summary_service._drop_items_listed_elsewhere,
+#   summary_service._verify, summary_service._without_repeats, summary_service.analyze,
+#   summary_service.compare, make_dataset.generate
 def number_tokens(text):
     """Lấy các số trong chữ, viết về cùng một dạng để so sánh.
 
@@ -399,7 +400,7 @@ def number_tokens(text):
     return {re.sub(r'[.,]', '', token).lstrip('0') or '0' for token in NUMBER.findall(text or '')}
 
 
-# Được gọi bởi: summary_service._verify, make_dataset.generate
+# Được gọi bởi: summary_service._numbers_in_source, make_dataset.generate
 def unsupported_numbers(text, source_numbers):
     """Các số có trong đoạn chữ nhưng không có trong hợp đồng."""
     return sorted(number_tokens(text) - source_numbers)
@@ -435,7 +436,7 @@ def stated_amendments(sections, limit=5):
 INSURANCE_SENTENCE = re.compile(r'bảo hiểm (?:xã hội|y tế|thất nghiệp)|\bBH(?:XH|YT|TN)\b', re.I)
 
 
-# Được gọi bởi: summary_service._verify
+# Được gọi bởi: summary_service._fill_from_source
 def stated_insurance(source):
     """Tìm câu nói về bảo hiểm xã hội.
 
@@ -449,7 +450,7 @@ def stated_insurance(source):
 TERMINATION_HEADING = re.compile(r'chấm dứt|thanh lý hợp đồng|termination', re.I)
 
 
-# Được gọi bởi: summary_service._verify
+# Được gọi bởi: summary_service._fill_from_source
 def stated_termination(sections, limit=3):
     """Chép các câu trong điều khoản về chấm dứt hợp đồng.
 

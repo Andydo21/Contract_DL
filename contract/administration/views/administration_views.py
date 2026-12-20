@@ -49,11 +49,6 @@ def api_admin_delete_user(request, user_id):
 def api_admin_retry_user(request, user_id):
     return respond(request, administration_service.admin_retry_user(user_id, user=request.user, data=_body(request), authorization_headers=_get_headers(request)))
 
-@api_admin_required
-@service_errors
-def api_admin_toggle_ocr(request):
-    return respond(request, administration_service.admin_toggle_ocr(user=request.user, method=request.method, data=_body(request), metadata=request.META))
-
 
 @ensure_csrf_cookie  # the page's switches post with the token from this cookie
 @api_admin_required

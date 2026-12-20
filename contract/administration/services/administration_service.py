@@ -22,10 +22,7 @@ def admin_stats(query):
         latency = 0.0
         try:
             start_time = time.time()
-            if name == 'MCP Server':
-                r = _req.post(url, json={'jsonrpc': '2.0', 'method': 'ping', 'id': 1}, timeout=2)
-            else:
-                r = _req.get(url, timeout=2)
+            r = _req.get(url, timeout=2)
             latency = round((time.time() - start_time) * 1000, 1)
             if r.status_code < 500:
                 status = 'ONLINE'
@@ -51,7 +48,7 @@ def admin_stats(query):
                            'role_id': u.role_id, 'role_name': u.role.role_name if u.role else 'Staff',
                            'status': u.status, 'is_active': u.is_active, 'is_staff': u.is_staff,
                            'is_superuser': u.is_superuser, 'block_number': u.sign_block, 'tx_hash': u.sign_tx})
-    return ServiceResult({'stats': {'total_users': total_users, 'total_companies': total_companies, 'total_contracts': total_contracts}, 'health': health_results, 'logs': logs_data, 'logs_pagination': {'page': page, 'total_logs': total_logs, 'limit': limit, 'total_pages': (total_logs + limit - 1) // limit if total_logs > 0 else 1}, 'users': users_data, 'skip_ocr': _os.environ.get('SKIP_OCR', 'False').lower() in ('true', '1', 'yes')})
+    return ServiceResult({'stats': {'total_users': total_users, 'total_companies': total_companies, 'total_contracts': total_contracts}, 'health': health_results, 'logs': logs_data, 'logs_pagination': {'page': page, 'total_logs': total_logs, 'limit': limit, 'total_pages': (total_logs + limit - 1) // limit if total_logs > 0 else 1}, 'users': users_data})
 
 def admin_export_logs_rows(query):
     """Return audit log rows filtered by optional ?q= for CSV export."""
@@ -188,25 +185,6 @@ def admin_retry_user(user_id, user, data, authorization_headers):
         return ServiceResult({'error': 'User not found'}, status=404)
     except Exception as e:
         return ServiceResult({'error': str(e)}, status=500)
-
-def admin_toggle_ocr(user, method, data, metadata):
-    """GET or POST → view or toggle dynamic OCR engine setting."""
-    if method == 'GET':
-        skip_ocr = _os.environ.get('SKIP_OCR', 'False').lower() in ('true', '1', 'yes')
-        return ServiceResult({'skip_ocr': skip_ocr})
-    elif method == 'POST':
-        try:
-            skip_ocr = data.get('skip_ocr', True)
-            if isinstance(skip_ocr, str):  # form posts send 'true' / 'false' as text
-                skip_ocr = skip_ocr.strip().lower() in ('true', '1', 'yes', 'on')
-            skip_ocr = bool(skip_ocr)
-            _os.environ['SKIP_OCR'] = 'True' if skip_ocr else 'False'
-            data_repository.create_audit_log_for_admin_toggle_ocr(metadata, skip_ocr, user)
-            return ServiceResult({'status': 'success', 'skip_ocr': skip_ocr})
-        except Exception as e:
-            return ServiceResult({'error': str(e)}, status=500)
-    return ServiceResult({'error': 'Method not allowed'}, status=405)
-
 
 def _may_switch_legal(user, document):
     """Public law is shared by every company, so only the system administrator switches it; a manager switches the

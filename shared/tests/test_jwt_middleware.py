@@ -1,5 +1,4 @@
 import datetime
-import sys
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -10,7 +9,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 from shared import jwt_middleware
 from shared.jwt_middleware import (
     ALGORITHM, SECRET_KEY, JWTMiddleware, JWTUserMiddleware, decode_token, extract_bearer,
-    fastapi_jwt_required, generate_token, get_auth_header, get_system_auth_header, get_user_auth_header,
+    generate_token, get_auth_header, get_system_auth_header, get_user_auth_header,
 )
 
 
@@ -72,42 +71,6 @@ class TokenHelperTests(SimpleTestCase):
     def test_user_header_without_role_defaults_to_user(self):
         user = SimpleNamespace(pk=9, username='carol', role=None, company_id=None, is_superuser=False)
         self.assertEqual(decode_token(get_user_auth_header(user)['Authorization'][7:])['role'], 'USER')
-
-
-class FakeHTTPException(Exception):
-    def __init__(self, status_code, detail=None):
-        super().__init__(detail)
-        self.status_code, self.detail = status_code, detail
-
-
-class FastApiDependencyTests(SimpleTestCase):
-    """fastapi is not installed in the web project, so a stand-in module supplies HTTPException."""
-
-    def setUp(self):
-        patcher = patch.dict(sys.modules, {'fastapi': SimpleNamespace(HTTPException=FakeHTTPException)})
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def status_of(self, header):
-        with self.assertRaises(FakeHTTPException) as caught:
-            fastapi_jwt_required(header)
-        return caught.exception.status_code, caught.exception.detail
-
-    def test_valid_bearer_returns_the_payload(self):
-        self.assertEqual(fastapi_jwt_required(f'Bearer {make_token()}')['username'], 'alice')
-
-    def test_missing_or_malformed_header_is_401(self):
-        for header in (None, '', 'Token abc'):
-            with self.subTest(header=header):
-                self.assertEqual(self.status_of(header)[0], 401)
-
-    def test_expired_token_is_401_with_clear_message(self):
-        self.assertEqual(self.status_of(f'Bearer {make_token(minutes=-1)}'), (401, 'Token has expired.'))
-
-    def test_invalid_token_is_401(self):
-        status, detail = self.status_of('Bearer nonsense')
-        self.assertEqual(status, 401)
-        self.assertTrue(detail.startswith('Invalid token'))
 
 
 class MiddlewareTests(SimpleTestCase):

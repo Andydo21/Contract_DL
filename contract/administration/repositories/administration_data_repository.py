@@ -47,10 +47,6 @@ def save_user_for_admin_retry_user(user):
     return user.save()
 
 
-def create_audit_log_for_admin_toggle_ocr(metadata, skip_ocr, user):
-    return AuditLog.objects.create(user=user, action=f'Changed system OCR configuration: SKIP_OCR={skip_ocr}', ip_address=metadata.get('REMOTE_ADDR'))
-
-
 def create_audit_log_for_admin_switch_legal(metadata, document, user):
     return AuditLog.objects.create(user=user, contract=document.contract, ip_address=metadata.get('REMOTE_ADDR'),
                                    action=f'Legal text {document.number}: status set to "{document.status}"')

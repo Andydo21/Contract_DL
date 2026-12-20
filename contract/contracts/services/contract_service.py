@@ -112,12 +112,68 @@ class ContractService:
     def contract_summary(c):
         return {'id': c.id, 'contract_code': c.contract_code, 'title': c.title, 'contract_type': c.contract_type, 'start_date': c.start_date.isoformat() if c.start_date else None, 'end_date': c.end_date.isoformat() if c.end_date else None, 'contract_value': float(c.contract_value) if c.contract_value is not None else None, 'status': c.status, 'created_at': c.created_at.isoformat()}
 
+    @staticmethod
+    def _clauses_shown(version):
+        """Điều khoản của một phiên bản, kèm thực thể, vị trí trên trang và liên kết sang điều khoản khác."""
+        places = data_repository.clause_places_for_get_contract_details(version)
+        clauses = []
+        for cl in data_repository.clauses_with_entities(version):
+            entities = [{'id': ee.id, 'entity_type': ee.entity_type, 'entity_value': ee.entity_value, 'role': ee.role,
+                         'confidence_score': float(ee.confidence_score)} for ee in cl.ai_extract_entities.all()]
+            place = places[cl.clause_title].pop(0) if places.get(cl.clause_title) else ([], [], [], [], '')
+            source_pages, regions, links, blocks, number = place
+            if number and not any((e['entity_value'] or '').strip().lower() == number.lower() for e in entities):
+                entities.insert(0, {'id': None, 'entity_type': 'CLAUSE_HEADING', 'entity_value': number,
+                                    'role': 'Nhãn điều khoản (GLiNER2)', 'confidence_score': 1.0})
+            clauses.append({'id': cl.id, 'title': cl.clause_title, 'clause_type': cl.clause_type,
+                            'content': cl.clause_content, 'entities': entities, 'source_pages': source_pages,
+                            'regions': regions, 'links': links, 'blocks': blocks})
+        ids = {}
+        for clause in clauses:
+            ids.setdefault(clause['title'], clause['id'])
+        for clause in clauses:
+            for link in clause['links']:
+                if 'target_title' in link:
+                    link['target_id'] = ids.get(link['target_title'])
+        return clauses
+
+    @staticmethod
+    def _analysis_shown(version):
+        """Lần phân tích rủi ro mới nhất và các rủi ro của nó; (None, []) khi chưa phân tích."""
+        analysis = data_repository.first_ai_analyses_for_get_contract_details(version)
+        # Only a real AI run is an analysis: opening the page records nothing.
+        if not analysis or analysis.model_name == 'N/A':
+            return None, []
+        shown = {'id': analysis.id, 'model_name': analysis.model_name, 'overall_score': float(analysis.overall_score),
+                 'risk_level': analysis.risk_level, 'summary': analysis.summary,
+                 'created_at': analysis.created_at.isoformat()}
+        findings = [{'id': f.id, 'clause_id': f.clause.id if f.clause else None,
+                     'clause_title': f.clause.clause_title if f.clause else '',
+                     'risk_name': f.proposed_name or f.rule.rule_name,
+                     'rule_code': f.rule.rule_code if f.rule else '', 'rule_name': f.rule.rule_name if f.rule else '',
+                     'risk_level': f.risk_level, 'explanation': f.explanation, 'recommendation': f.recommendation,
+                     'disadvantaged_party': f.disadvantaged_party, 'is_suggestion': f.is_suggestion}
+                    for f in data_repository.findings_of_analysis(analysis)]
+        # Legal risks first, then the drafting suggestions under their own heading.
+        return shown, sorted(findings, key=lambda f: f['is_suggestion'])
+
+    @staticmethod
+    def _workflow_id(contract, version):
+        """Mã quy trình duyệt của phiên bản; None khi chưa có hoặc dịch vụ quy trình không trả lời."""
+        from contract.approvals.services.workflow_service import WorkflowService
+        try:
+            status = WorkflowService().get_workflow_status(contract.id, version_id=version.id)
+            return (status or {}).get('workflow_id') or None
+        except Exception as error:
+            # The page still opens without the workflow service; the log says why the approval button is missing.
+            logger.warning('Workflow status of contract %s unavailable: %s', contract.id, error)
+            return None
+
     def get_contract_details(self, contract_id, version_id=None):
         """Everything the detail page shows for one version (the latest when version_id is not given).
 
         None when the contract does not exist or version_id is not one of its versions: the caller answers 404 rather
         than silently showing another version. Reading the page never writes anything."""
-        from contract.approvals.services.workflow_service import WorkflowService
         c = self.contract_repo.get_contract(contract_id)
         if not c:
             return None
@@ -148,49 +204,12 @@ class ContractService:
         if version is None:  # a contract that never got a version (older data): the page shows it empty
             return details
         latest_file = data_repository.first_files_for_get_contract_details(version)
-        # Only a real AI run is an analysis: opening the page records nothing.
-        latest_analysis = data_repository.first_ai_analyses_for_get_contract_details(version)
-        if latest_analysis is not None and latest_analysis.model_name == 'N/A':
-            latest_analysis = None
-        places = data_repository.clause_places_for_get_contract_details(version)
-        clauses_data = [{'id': cl.id, 'title': cl.clause_title, 'clause_type': cl.clause_type, 'content': cl.clause_content,
-                         'entities': [{'id': ee.id, 'entity_type': ee.entity_type, 'entity_value': ee.entity_value, 'role': ee.role,
-                                       'confidence_score': float(ee.confidence_score)} for ee in cl.ai_extract_entities.all()],
-                         }
-                        for cl in data_repository.clauses_with_entities(version)]
-        for clause in clauses_data:
-            clause['source_pages'], clause['regions'], clause['links'], clause['blocks'], clause_number = (
-                places[clause['title']].pop(0) if places.get(clause['title']) else ([], [], [], [], '')
-            )
-            if clause_number and not any(
-                (e.get('entity_value') or '').strip().lower() == clause_number.lower()
-                for e in clause['entities']
-            ):
-                clause['entities'].insert(0, {
-                    'id': None,
-                    'entity_type': 'CLAUSE_HEADING',
-                    'entity_value': clause_number,
-                    'role': 'Nhãn điều khoản (GLiNER2)',
-                    'confidence_score': 1.0,
-                })
-        ids = {}
-        for clause in clauses_data:
-            ids.setdefault(clause['title'], clause['id'])
-        for clause in clauses_data:
-            for link in clause['links']:
-                if 'target_title' in link:
-                    link['target_id'] = ids.get(link['target_title'])
+        clauses_data = self._clauses_shown(version)
         reviews_data = [{'id': r.id, 'comment': r.note, 'final_risk_level': r.decision,
                          'reviewer': r.user.username if r.user else 'Legal Expert',
                          'reviewed_at': r.reviewed_at.isoformat() if r.reviewed_at else ''}
                         for r in data_repository.reviews_of_version(version)]
-        analysis_data = None
-        findings_data = []
-        if latest_analysis:
-            analysis_data = {'id': latest_analysis.id, 'model_name': latest_analysis.model_name, 'overall_score': float(latest_analysis.overall_score), 'risk_level': latest_analysis.risk_level, 'summary': latest_analysis.summary, 'created_at': latest_analysis.created_at.isoformat()}
-            findings_data = [{'id': f.id, 'clause_id': f.clause.id if f.clause else None, 'clause_title': f.clause.clause_title if f.clause else '', 'risk_name': f.proposed_name or f.rule.rule_name, 'rule_code': f.rule.rule_code if f.rule else '', 'rule_name': f.rule.rule_name if f.rule else '', 'risk_level': f.risk_level, 'explanation': f.explanation, 'recommendation': f.recommendation, 'disadvantaged_party': f.disadvantaged_party, 'is_suggestion': f.is_suggestion} for f in data_repository.findings_of_analysis(latest_analysis)]
-            # Legal risks first, then the drafting suggestions under their own heading.
-            findings_data.sort(key=lambda f: f['is_suggestion'])
+        analysis_data, findings_data = self._analysis_shown(version)
         from contract.core.services.stored_file_service import document_text
         raw_content = '\n\n'.join(ctx.content for ctx in data_repository.order_by_contexts_for_get_contract_details(version))
         if not raw_content:
@@ -199,21 +218,12 @@ class ContractService:
             raw_content = '\n\n'.join([f"--- {cl['title']} ---\n{cl['content']}" for cl in clauses_data])
         summary_obj = data_repository.first_contract_summary_for_get_contract_details(version)
         summary_data = {'id': summary_obj.id, 'summary': summary_obj.summary, 'model_id': summary_obj.model_id, 'created_at': summary_obj.created_at.isoformat(), 'updated_at': summary_obj.updated_at.isoformat()} if summary_obj else None
-        has_workflow = False
-        workflow_id = None
-        try:
-            wf_status = WorkflowService().get_workflow_status(c.id, version_id=version.id)
-            if wf_status and wf_status.get('workflow_id'):
-                has_workflow = True
-                workflow_id = wf_status.get('workflow_id')
-        except Exception as error:
-            # The page still opens without the workflow service; the log says why the approval button is missing.
-            logger.warning('Workflow status of contract %s unavailable: %s', c.id, error)
+        workflow_id = self._workflow_id(c, version)
         return dict(details, file_path=f'/api/contracts/{c.id}/download-pdf/?version_id={version.id}', raw_content=raw_content,
                     clauses=clauses_data, analysis=analysis_data, findings=findings_data, reviews=reviews_data,
                     active_version_id=version.id, active_version_number=version.version_number,
                     active_version_change_summary=version_note(version.change_summary), ai_summary=summary_data,
-                    has_workflow=has_workflow, workflow_id=workflow_id)
+                    has_workflow=workflow_id is not None, workflow_id=workflow_id)
 
     def create_and_analyze_contract(self, code, title, contract_type, start_date, end_date, contract_value, file_obj=None, raw_content=None, company=None, summarize=None, after_create=None):
         """Create the contract, its first version and its stored document together, or none of them.
@@ -312,7 +322,6 @@ class ContractService:
         extractor.extract_version(version, re_extract=True)
 
     def _run_ai_analysis_via_api(self, contract, version, user=None, progress=None):
-        from django.conf import settings
         if not data_repository.exists_ai_extract_clauses_for_run_ai_analysis_via_api(version):
             self.extract_clauses_from_a3(version)
         clauses = list(data_repository.all_ai_extract_clauses_for_get_contract_details(version))

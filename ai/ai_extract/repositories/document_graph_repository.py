@@ -649,6 +649,7 @@ CONTEXT_EDGES_QUERY = """
 """
 
 
+# Được gọi bởi: document_graph_service._context_graph
 def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
     """Đọc các cạnh nối với những đoạn đang dùng làm căn cứ.
 
@@ -685,6 +686,7 @@ def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
 EDGE_PATTERN = "MATCH (a:A3Node {snapshot_key:$key})-[r]->(b:A3Node {snapshot_key:$key}) WHERE "
 
 
+# Được gọi bởi: _read_view
 def _on_page(alias):
     """Điều kiện Cypher: node này nằm trên trang đang xem.
 
@@ -700,6 +702,7 @@ def _on_page(alias):
     )))"""
 
 
+# Được gọi bởi: _read_view
 def _count_edges(tx, condition, params):
     """Đếm số cạnh theo từng loại."""
     rows = tx.run(
@@ -709,6 +712,7 @@ def _count_edges(tx, condition, params):
     return {row["kind"]: row["count"] for row in rows}
 
 
+# Được gọi bởi: _read_view
 def _edges_for_view(tx, condition, params, fetch_limit):
     """Lấy một trang các cạnh, xen kẽ các loại để loại nhiều cạnh không chiếm hết chỗ.
 
@@ -728,6 +732,7 @@ def _edges_for_view(tx, condition, params, fetch_limit):
     return list(tx.run(query, fetch_limit=fetch_limit, **params))
 
 
+# Được gọi bởi: visualization
 def _read_view(tx, scope, kinds, page, offset, limit, focus):
     """Đọc số đếm và các cạnh của phần đồ thị đang xem, trong một giao dịch."""
     snapshot = tx.run(
@@ -789,6 +794,7 @@ def _read_view(tx, scope, kinds, page, offset, limit, focus):
     )
 
 
+# Được gọi bởi: document_graph_service._stored_graph
 def visualization(scope, kinds, page=None, offset=0, limit=60, focus=None):
     """Đọc một phần đồ thị để vẽ lên giao diện.
 

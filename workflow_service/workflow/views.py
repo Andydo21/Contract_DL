@@ -1,6 +1,6 @@
 import json
 from django.http import JsonResponse as DjangoJsonResponse
-from .services import WorkflowService, KeyManagementService
+from .services import WorkflowService, KeyManagementService, _step_to_dict
 from .repositories import WorkflowRepository
 
 def JsonResponse(data, status=200, **kwargs):
@@ -321,28 +321,6 @@ def delete_dependency_view(request, dependency_id):
 
 
 # ─── helpers ──────────────────────────────────
-
-def _step_to_dict(st):
-    approvals_list = []
-    approvals = WorkflowRepository.step_approvals(st)
-    for app in approvals:
-        approvals_list.append({
-            "user_id": app.user_id,
-            "status": app.status,
-            "comment": app.comment,
-            "approved_at": app.approved_at.isoformat() if app.approved_at else None,
-        })
-    comment = None
-    if approvals:
-        comment = approvals[-1].comment
-    return {
-        "id": st.id, "step_order": st.step_order, "step_name": st.step_name,
-        "role_id": st.role_id, "status": st.status,
-        "completed_at": st.completed_at.isoformat() if st.completed_at else None,
-        "comment": comment,
-        "approvals": approvals_list,
-    }
-
 
 def _key_to_dict(k):
     return {

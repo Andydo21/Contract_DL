@@ -399,7 +399,7 @@
                         <div class="wf-title-group">
                             <h2>{{ workflow.workflow_name }}</h2>
                             {% if contract %}
-                                <a href="http://localhost:8000/contracts/{{ contract.id }}/" class="contract-meta-link">
+                                <a href="/contracts/{{ contract.id }}/" class="contract-meta-link">
                                     <i class="fa-solid fa-file-contract"></i> {{ contract.title }} {% if contract.contract_code %}({{ contract.contract_code }}){% endif %} - Phiên bản {{ version_number }}
                                 </a>
                             {% endif %}

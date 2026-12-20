@@ -5,12 +5,6 @@ Single source of truth — mounted into every container via Docker volume.
 Django services: register JWTMiddleware (and optionally JWTUserMiddleware for main web) in settings.MIDDLEWARE:
     'shared.jwt_middleware.JWTMiddleware'
     'shared.jwt_middleware.JWTUserMiddleware'
-
-FastAPI services: use fastapi_jwt_required as a Depends() dependency:
-    from shared.jwt_middleware import fastapi_jwt_required
-    @app.post("/endpoint")
-    def endpoint(payload: dict = Depends(fastapi_jwt_required)):
-        ...
 """
 
 import os
@@ -60,109 +54,89 @@ class JWTMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
+        """Gắn người dùng vào request theo token; dịch vụ phụ không có token thì thử phiên đăng nhập của web."""
         from django.apps import apps
 
-        token = extract_bearer(request.headers.get("Authorization", ""))
-        if not token:
-            token = request.COOKIES.get("jwt_token") or request.COOKIES.get("access_token")
-
-        user_attached = False
-
-        if token:
-            try:
-                payload = decode_token(token)
-                request.jwt_payload      = payload
-                # The system identity is user 0, so a missing ID must not be tested by truthiness.
-                request.jwt_user_id      = payload.get("user_id", payload.get("id"))
-                request.jwt_username     = payload.get("username", "")
-                request.jwt_role         = payload.get("role", "USER")
-                request.jwt_company_id   = payload.get("company_id")
-                request.jwt_is_superuser = payload.get("is_superuser", False)
-                # Cookie authentication must retain CSRF protection.
-                request._dont_enforce_csrf_checks = bool(extract_bearer(request.headers.get('Authorization', '')))
-
-                if apps.is_installed("contract.contracts"):
-                    from django.contrib.auth import get_user_model
-                    from contract.accounts.repositories.user_repository import UserRepository
-                    User = get_user_model()
-                    try:
-                        user = UserRepository.get_by_id(request.jwt_user_id)
-                        request._jwt_user = user
-                        request.user = user
-                        user_attached = True
-                    except User.DoesNotExist:
-                        pass
-                else:
-                    class LightweightRole:
-                        def __init__(self, name):
-                            self.role_name = name
-                        def __str__(self):
-                            return self.role_name
-
-                    class LightweightUser:
-                        def __init__(self, uid, username, role_name, company_id, is_superuser=False):
-                            self.id = uid
-                            self.pk = uid
-                            self.username = username
-                            self.is_authenticated = True
-                            self.is_anonymous = False
-                            self.is_superuser = is_superuser
-                            self.company_id = company_id
-                            self.role = LightweightRole(role_name or "USER")
-
-                    request.user = LightweightUser(
-                        uid=request.jwt_user_id,
-                        username=request.jwt_username,
-                        role_name=request.jwt_role,
-                        company_id=request.jwt_company_id,
-                        is_superuser=request.jwt_is_superuser
-                    )
-                    user_attached = True
-            except Exception:
-                pass
-
-        # Fallback to sessionid cookie lookup if user is not attached yet
-        if not user_attached and not apps.is_installed("contract.contracts"):
-            session_key = request.COOKIES.get("sessionid")
-            if session_key:
-                try:
-                    from shared.session_repository import session_data, session_user
-                    session_raw = session_data(session_key)
-                    if session_raw:
-                        from django.contrib.sessions.backends.db import SessionStore
-                        s_data = SessionStore().decode(session_raw)
-                        uid = s_data.get('_auth_user_id')
-                        if uid:
-                            u_row = session_user(uid)
-                            if u_row:
-                                u_id, u_name, r_name, c_id, is_sup = u_row
-                                class LightweightRole:
-                                    def __init__(self, name):
-                                        self.role_name = name
-                                    def __str__(self):
-                                        return self.role_name
-
-                                class LightweightUser:
-                                    def __init__(self, uid, username, role_name, company_id, is_superuser=False):
-                                        self.id = uid
-                                        self.pk = uid
-                                        self.username = username
-                                        self.is_authenticated = True
-                                        self.is_anonymous = False
-                                        self.is_superuser = is_superuser
-                                        self.company_id = company_id
-                                        self.role = LightweightRole(role_name or "USER")
-
-                                request.user = LightweightUser(u_id, u_name, r_name, c_id, is_sup)
-                                request.jwt_user_id = u_id
-                                request.jwt_username = u_name
-                                request.jwt_role = r_name
-                                request.jwt_company_id = c_id
-                                request.jwt_is_superuser = is_sup
-                except Exception:
-                    pass
-
+        main_web = apps.is_installed("contract.contracts")
+        if not _attach_token_user(request, main_web) and not main_web:
+            _attach_session_user(request)
         return self.get_response(request)
+
+
+class LightweightRole:
+    """Vai trò chỉ có tên, dùng ở dịch vụ không có bảng vai trò."""
+
+    def __init__(self, name):
+        self.role_name = name
+
+    def __str__(self):
+        return self.role_name
+
+
+class LightweightUser:
+    """Người dùng dựng từ token hoặc phiên đăng nhập, dùng ở dịch vụ không có bảng người dùng."""
+
+    is_authenticated = True
+    is_anonymous = False
+
+    def __init__(self, uid, username, role_name, company_id, is_superuser=False):
+        self.id = self.pk = uid
+        self.username = username
+        self.is_superuser = is_superuser
+        self.company_id = company_id
+        self.role = LightweightRole(role_name or "USER")
+
+
+def _attach_token_user(request, main_web):
+    """Đọc token trong header hoặc cookie rồi gắn người dùng; trả về đã gắn được hay chưa."""
+    bearer = extract_bearer(request.headers.get("Authorization", ""))
+    token = bearer or request.COOKIES.get("jwt_token") or request.COOKIES.get("access_token")
+    if not token:
+        return False
+    try:
+        payload = decode_token(token)
+        request.jwt_payload      = payload
+        # The system identity is user 0, so a missing ID must not be tested by truthiness.
+        request.jwt_user_id      = payload.get("user_id", payload.get("id"))
+        request.jwt_username     = payload.get("username", "")
+        request.jwt_role         = payload.get("role", "USER")
+        request.jwt_company_id   = payload.get("company_id")
+        request.jwt_is_superuser = payload.get("is_superuser", False)
+        # Cookie authentication must retain CSRF protection.
+        request._dont_enforce_csrf_checks = bool(bearer)
+        if main_web:
+            from contract.accounts.repositories.user_repository import UserRepository
+            request.user = request._jwt_user = UserRepository.get_by_id(request.jwt_user_id)
+        else:
+            request.user = LightweightUser(request.jwt_user_id, request.jwt_username, request.jwt_role,
+                                           request.jwt_company_id, request.jwt_is_superuser)
+        return True
+    except Exception:  # expired or forged token, or a user deleted since: the request stays anonymous
+        return False
+
+
+def _attach_session_user(request):
+    """Gắn người dùng theo phiên đăng nhập của web chính (cookie sessionid)."""
+    session_key = request.COOKIES.get("sessionid")
+    if not session_key:
+        return
+    try:
+        from django.contrib.sessions.backends.db import SessionStore
+        from shared.session_repository import session_data, session_user
+
+        stored = session_data(session_key)
+        user_id = SessionStore().decode(stored).get('_auth_user_id') if stored else None
+        found = session_user(user_id) if user_id else None
+        if found:
+            uid, username, role, company_id, is_superuser = found
+            request.user = LightweightUser(uid, username, role, company_id, is_superuser)
+            request.jwt_user_id = uid
+            request.jwt_username = username
+            request.jwt_role = role
+            request.jwt_company_id = company_id
+            request.jwt_is_superuser = is_superuser
+    except Exception:  # an unreadable session means not signed in
+        pass
 
 
 class JWTUserMiddleware:
@@ -179,32 +153,6 @@ class JWTUserMiddleware:
         if hasattr(request, "_jwt_user"):
             request.user = request._jwt_user
         return self.get_response(request)
-
-
-try:
-    from fastapi import Header
-except ImportError:
-    Header = None
-
-
-# ── FastAPI dependency ─────────────────────────────────────────────────────────
-
-def fastapi_jwt_required(authorization: str = Header(None) if Header else None):
-    """
-    FastAPI dependency for JWT validation.
-    Extracts Bearer token from incoming Authorization header and returns decoded payload.
-    """
-    from fastapi import HTTPException
-    # Note: Header(None) is handled inside route definitions, but we fetch it here
-    token = extract_bearer(authorization or "")
-    if not token:
-        raise HTTPException(status_code=401, detail="Authorization header missing or invalid.")
-    try:
-        return decode_token(token)
-    except pyjwt.ExpiredSignatureError:
-        raise HTTPException(status_code=401, detail="Token has expired.")
-    except pyjwt.InvalidTokenError as e:
-        raise HTTPException(status_code=401, detail=f"Invalid token: {e}")
 
 
 # ── Token generation helpers for inter-service communication ────────────────────

@@ -444,7 +444,7 @@ def _merge(parts):
 # ========================================================================================
 
 
-# Được gọi bởi: _verify
+# Được gọi bởi: _check_value, _not_a_term
 def _source_context(value, source):
     """Tìm điều khoản và câu gốc chứa một giá trị.
 
@@ -458,7 +458,7 @@ def _source_context(value, source):
     return ''
 
 
-# Được gọi bởi: _without_repeats, _verify, _similar, compare
+# Được gọi bởi: _without_repeats, _check_parties, _drop_restated_risks, _similar, compare
 def _words(text):
     """Tập các từ có trong đoạn chữ."""
     return set(re.findall(r'\w+', text.lower()))
@@ -467,11 +467,15 @@ def _words(text):
 INJECTED = 'là câu lệnh gửi AI chèn trong văn bản, không phải điều khoản'
 
 
+# Được gọi bởi: _numbers_in_source, _without_repeats, _check_value, _check_term,
+#   _check_effective_date, _check_parties, _take_party_detail, _check_list, _fill_from_source,
+#   _drop_restated_risks, _verify
 def _reject(rejected, field, text, reason, numbers=()):
     """Ghi lại một giá trị bị loại cùng lý do, để hiển thị cho người xem."""
     rejected.append(dict(field=field, text=text, numbers=list(numbers), reason=reason))
 
 
+# Được gọi bởi: _check_parties, _check_list, _verify
 def _numbers_in_source(field, text, source_numbers, rejected):
     """Mọi con số trong giá trị đều có trong hợp đồng; nếu không thì ghi vào phần bị loại."""
     missing = unsupported_numbers(text, source_numbers)
@@ -480,6 +484,7 @@ def _numbers_in_source(field, text, source_numbers, rejected):
     return not missing
 
 
+# Được gọi bởi: _check_list
 def _without_repeats(items, field, rejected):
     """Bỏ mục lặp lại trong một danh sách.
 
@@ -495,6 +500,7 @@ def _without_repeats(items, field, rejected):
     return kept
 
 
+# Được gọi bởi: _verify
 def _check_value(merged, source, rejected):
     """Bỏ giá trị hợp đồng khi nó không phải số tiền hoặc chỉ là phần vốn góp của một bên."""
     value = merged['value'].strip()
@@ -510,6 +516,7 @@ def _check_value(merged, source, rejected):
     merged['value'] = ''
 
 
+# Được gọi bởi: _check_term
 def _not_a_term(merged, source):
     """Vì sao giá trị ở ô thời hạn không phải thời hạn hợp đồng; '' nếu nó đúng là thời hạn.
 
@@ -531,6 +538,7 @@ def _not_a_term(merged, source):
     return ''
 
 
+# Được gọi bởi: _verify
 def _check_term(merged, source, rejected):
     """Bỏ thời hạn sai; trống thì lấy từ câu nói về thời hạn trong hợp đồng."""
     if reason := _not_a_term(merged, source):
@@ -541,6 +549,7 @@ def _check_term(merged, source, rejected):
     merged['term'] = re.sub(r'^thời hạn(?: của)?(?: hợp đồng)?(?: là)?\s*', '', merged['term'], flags=re.I)
 
 
+# Được gọi bởi: _verify
 def _check_effective_date(merged, source, rejected):
     """Lấy ngày hiệu lực theo điều khoản hiệu lực trong hợp đồng khi mô hình trả ngày khác.
 
@@ -562,6 +571,7 @@ def _check_effective_date(merged, source, rejected):
     merged['_prob']['effective_date'] = None  # taken from the source, not the model
 
 
+# Được gọi bởi: _verify
 def _check_parties(merged, source, source_numbers, rejected):
     """Bỏ bên có tên không có trong hợp đồng; lấy mã số thuế và người đại diện từ phần thông tin của từng bên.
 
@@ -586,6 +596,7 @@ def _check_parties(merged, source, source_numbers, rejected):
             _take_party_detail(party, field, found[field], source, rejected)
 
 
+# Được gọi bởi: _check_parties
 def _take_party_detail(party, field, stated, source, rejected):
     """Thay người đại diện hoặc mã số thuế của một bên bằng giá trị đọc được trong hợp đồng."""
     claimed = ' '.join(HONORIFIC.sub('', party[field]).lower().split())
@@ -603,11 +614,13 @@ def _take_party_detail(party, field, stated, source, rejected):
     party[field] = ' '.join(party[field].split()) if longer else stated
 
 
+# Được gọi bởi: _move_misfiled_items, _drop_items_listed_elsewhere
 def _plain_text(item):
     """Chữ của một mục, viết thường và gộp khoảng trắng, để so hai mục có giống nhau không."""
     return ' '.join(item['text'].lower().split())
 
 
+# Được gọi bởi: _verify
 def _move_misfiled_items(merged):
     """Chuyển mục mô hình xếp nhầm danh sách: cách chấm dứt nằm trong phần phạt, phụ cấp nằm trong phần thanh toán."""
     moved = [i for i in merged['penalties'] if TERMINATION.search(i['text']) and not PENALTY.search(i['text'])]
@@ -622,6 +635,7 @@ def _move_misfiled_items(merged):
         merged['benefits'] += [i for i in moved if _plain_text(i) not in listed]
 
 
+# Được gọi bởi: _verify
 def _check_list(merged, field, section_ids, source_numbers, rejected):
     """Bỏ các mục sai của một danh sách: số không có trong hợp đồng, lệnh gửi AI, sai chủ đề, lặp lại."""
     kept = []
@@ -644,6 +658,7 @@ def _check_list(merged, field, section_ids, source_numbers, rejected):
     merged[field] = _without_repeats(kept, field, rejected)
 
 
+# Được gọi bởi: _verify
 def _drop_items_listed_elsewhere(merged):
     """Bỏ mục đã có ở danh sách khác nói rõ hơn."""
     # One clause listed twice (a deduction under both payment and penalties): it stays where it says the most.
@@ -657,6 +672,7 @@ def _drop_items_listed_elsewhere(merged):
         merged['payment'] = [i for i in merged['payment'] if not (number_tokens(i['text']) and number_tokens(i['text']) <= stated)]
 
 
+# Được gọi bởi: _verify
 def _fill_from_source(merged, source, rejected):
     """Lấy câu bảo hiểm và điều khoản chấm dứt từ hợp đồng khi mô hình bỏ sót.
 
@@ -672,6 +688,7 @@ def _fill_from_source(merged, source, rejected):
         merged['termination'] = stated_termination(split_sections(source))
 
 
+# Được gọi bởi: _verify
 def _drop_restated_risks(merged, rejected):
     """Bỏ rủi ro chỉ nhắc lại điều khoản đã liệt kê."""
     listed = [_words(item['text']) for field in ('payment', 'obligations', 'penalties', 'termination')
@@ -686,6 +703,7 @@ def _drop_restated_risks(merged, rejected):
     merged['risks'] = kept
 
 
+# Được gọi bởi: analyze
 def _verify(merged, source, section_ids):
     """Đối chiếu bản tóm tắt với hợp đồng: bỏ giá trị có số không có trong hợp đồng và trích dẫn sai điều khoản.
 

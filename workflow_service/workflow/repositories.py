@@ -241,10 +241,6 @@ class KeyManagementRepository:
         return key
 
     @staticmethod
-    def create_signature(**fields):
-        return DigitalSignature.objects.create(**fields)
-
-    @staticmethod
     def list_signatures(step_id=None, user_id=None):
         qs = DigitalSignature.objects.select_related('key').order_by('-signed_at')
         if step_id:
