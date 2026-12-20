@@ -109,13 +109,7 @@ def validate_passage_links(links, from_field="from_id", to_field="to_id"):
 # kinds, titles and positions; every reader takes the words from PostgreSQL by those ids, so no second plaintext copy
 # of a contract sits in the graph store.
 NODE_TEXT_FIELDS = ("text", "content", "in_image_text_json", "summary_description", "caption_text")
-EDGE_TEXT_FIELDS = (
-    "quote",
-    "target_quote",
-    "scope_quote",
-    "condition_quotes",
-    "qualification_quote",
-)
+EDGE_TEXT_FIELDS = ("quote", "target_quote")
 
 
 # Được gọi bởi: replace_snapshot
@@ -190,13 +184,12 @@ def _write_snapshot(tx, scope, nodes, edges):
             f"CREATE (a)-[r:{kind}]->(b) SET r.predicate=row.predicate, "
             "r.quote=row.quote, r.source_leaf_id=row.source_leaf_id, r.origin=row.origin, "
             "r.target_quote=row.target_quote, r.threshold=row.threshold, r.review_status=row.review_status, "
-            "r.polarity=row.polarity, r.modality=row.modality, r.condition_quotes=row.condition_quotes, "
-            "r.scope_quote=row.scope_quote, r.qualification_quote=row.qualification_quote, r.confidence=row.confidence, "
-            "r.qualification_validation=row.qualification_validation, r.relation_review_json=row.relation_review_json, r.reading_stream_id=row.reading_stream_id, "
+            "r.confidence=row.confidence, "
+            "r.relation_review_json=row.relation_review_json, r.reading_stream_id=row.reading_stream_id, "
             "r.occurrence_key=row.occurrence_key, r.target_source_leaf_id=row.target_source_leaf_id, r.from_char_start=row.from_char_start, "
             "r.from_char_end=row.from_char_end, r.to_char_start=row.to_char_start, r.to_char_end=row.to_char_end, "
             "r.dense_similarity=row.dense_similarity, r.rerank_logit=row.rerank_logit, r.retrieval_rank=row.retrieval_rank, "
-            "r.relation_semantics=row.relation_semantics, r.score_semantics=row.score_semantics, r.reference_type=row.reference_type, r.mention=row.mention, r.matched_title=row.matched_title, r.link_method=row.link_method",
+            "r.relation_semantics=row.relation_semantics, r.score_semantics=row.score_semantics, r.reference_type=row.reference_type, r.mention=row.mention, r.link_method=row.link_method",
             rows=rows,
             key=scope["key"],
         ).consume()

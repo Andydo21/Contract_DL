@@ -45,14 +45,7 @@ CONTEXT_EDGE_FIELDS = (
     "quote",
     "target_quote",
     "confidence",
-    "polarity",
-    "modality",
-    "condition_quotes",
-    "scope_quote",
-    "qualification_quote",
-    "relation_review_json",
     "reading_stream_id",
-    "occurrence_key",
     "from_char_start",
     "from_char_end",
     "to_char_start",
@@ -63,7 +56,6 @@ CONTEXT_EDGE_FIELDS = (
     "relation_semantics",
     "score_semantics",
     "mention",
-    "matched_title",
 )
 # Fields whose value 0 is meaningful and must still be delivered.
 CONTEXT_ZERO_FIELDS = {
@@ -1226,7 +1218,6 @@ def _source_relation_edges(knowledge, entities, leaf_ids, edge):
                 confidence=link.get("confidence"),
                 reference_type=link.get("reference_type", ""),
                 mention=link.get("mention"),
-                matched_title=link.get("matched_title"),
                 rerank_logit=link.get("rerank_logit"),
                 endpoint_confidences_json=json.dumps(link.get("endpoint_confidences", {})),
                 score_semantics=link.get("score_semantics", "legacy_model_score"),

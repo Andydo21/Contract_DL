@@ -447,10 +447,6 @@ def answer_source_pods(sources, graph, *, include_spatial=False):
                     "type",
                     "predicate",
                     "review_status",
-                    "polarity",
-                    "modality",
-                    "condition_quotes",
-                    "qualification_quote",
                     "relation_semantics",
                     "score_semantics",
                     "dense_similarity",
@@ -459,7 +455,6 @@ def answer_source_pods(sources, graph, *, include_spatial=False):
                     "role",
                     "direction_semantics",
                     "mention",
-                    "matched_title",
                 )
                 if edge.get(k) is not None
             },
@@ -481,7 +476,7 @@ def answer_source_pods(sources, graph, *, include_spatial=False):
             link["support_sources"] = support
         # Verbatim evidence already appears once in the source body. Point back
         # to it instead of repeating entire tables as quote/scope metadata.
-        for key in ("quote", "scope_quote", "target_quote"):
+        for key in ("quote", "target_quote"):
             value = edge.get(key)
             if value and not any(value in s.get("text", "") for s in sources):
                 link[key] = value
@@ -879,11 +874,6 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=""):
                     "predicate",
                     "origin",
                     "quote",
-                    "polarity",
-                    "modality",
-                    "condition_quotes",
-                    "scope_quote",
-                    "qualification_quote",
                     "target_quote",
                     "confidence",
                     "reading_stream_id",
@@ -897,7 +887,6 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=""):
                     "rerank_logit",
                     "retrieval_rank",
                     "mention",
-                    "matched_title",
                 )
                 if edge.get(key)
                 or key

@@ -311,13 +311,11 @@ class KnowledgeAnswerChecks(SimpleTestCase):
                     to_id=2,
                     type="REFERENCES",
                     mention="Điều 2",
-                    matched_title="Điều 2. Thanh toán",
                 )
             ],
         )
         rendered = render_source_pods(answer_source_pods(sources, graph))
         self.assertIn('"mention":"Điều 2"', rendered)
-        self.assertIn('"matched_title":"Điều 2. Thanh toán"', rendered)
 
     def test_position_link_says_it_is_only_a_position(self):
         from ai.legal_ai.services.knowledge_answer_service import (

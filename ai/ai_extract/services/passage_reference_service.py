@@ -424,7 +424,6 @@ def _link(leaves, source, mention, target, kind):
         from_char_start=mention["start"],
         from_char_end=mention["end"],
         mention=mention["text"],
-        matched_title=None,
         relation_confidence=None,
         rerank_logit=None,
         endpoint_confidences=dict(head=mention["confidence"]),
