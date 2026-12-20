@@ -27,6 +27,11 @@ CONTRACT_KNOWLEDGE_INSTRUCTION = (
 )
 
 
+# ========================================================================================
+# LUỒNG 1: hỏi về hợp đồng, dùng cả hợp đồng và kho tài liệu
+# ========================================================================================
+
+
 def _contract_review_sources(version, tree, title, query=None):
     from ai.ai_extract.services.contract_clause_service import source_text
 
@@ -87,6 +92,11 @@ def answer_with_knowledge(receipt, corpus="knowledge"):
     return dict(result, contract_id=version.contract_id, version_id=version.pk)
 
 
+# ========================================================================================
+# LUỒNG 2: so hợp đồng với luật
+# ========================================================================================
+
+
 def compare_with_law(receipt):
     """Worker entry. Qwen reads the contract and plans the questions; retrieval and the checked answer are the usual ones."""
     from ai.ai_extract.services.contract_clause_service import source_text
@@ -129,6 +139,11 @@ def compare_with_law(receipt):
         contract=dict(sources=sources, instruction=COMPARE_INSTRUCTION),
     )
     return dict(result, contract_id=version.contract_id, version_id=version.pk)
+
+
+# ========================================================================================
+# LUỒNG 3: tìm trong nội dung một hợp đồng
+# ========================================================================================
 
 
 def search_contract(user, contract_id, data, existing_receipt=None):

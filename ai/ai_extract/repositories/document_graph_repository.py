@@ -12,6 +12,11 @@ _driver_settings = None
 _driver_lock = Lock()
 
 
+# ========================================================================================
+# KẾT NỐI Neo4j
+# ========================================================================================
+
+
 def close_driver():
     """Đóng kết nối Neo4j."""
     global _driver, _driver_settings
@@ -52,6 +57,11 @@ def connection():
         driver = _driver
     with driver.session(database=getattr(settings, "NEO4J_DATABASE", "neo4j")) as session:
         yield session
+
+
+# ========================================================================================
+# GHI: kiểm tra rồi thay đồ thị của một tài liệu
+# ========================================================================================
 
 
 def passage_pair_rejection(source_id, target_id, quote, target_quote, pairs, targets):
@@ -219,55 +229,43 @@ def replace_snapshot(scope, nodes, edges):
         session.execute_write(lambda tx: _write_snapshot(tx, scope, nodes, edges))
 
 
-def contract_outline(scope):
-    """Dàn ý hợp đồng từ đồ thị: điều khoản, các bên, thực thể, liên kết.
+def replace_cross_document_links(snapshot_key, edges):
+    """Thay các cạnh trích dẫn giữa tài liệu này với tài liệu khác.
 
-    Clause order, parties, entities and passage links of one exact snapshot."""
-
-    def read(tx):
-        snapshot = tx.run(
-            """MATCH (s:A3Snapshot {key:$scope.key})
-            WHERE s.company_id=$scope.company_id AND s.contract_id=$scope.contract_id
-              AND s.version_id=$scope.version_id AND s.run_id=$scope.run_id AND s.fingerprint=$scope.fingerprint
-            RETURN s.key AS key""",
-            scope=scope,
-        ).single()
-        if not snapshot:
-            return dict(clauses=[], parties=[], related_passages=[], references=[])
-        clauses = tx.run(
-            """MATCH (c:A3Node {snapshot_key:$key,category:'contract_clause'})
-            OPTIONAL MATCH (c)-[:HAS_EVIDENCE]->(e:A3Node {snapshot_key:$key,category:'evidence'})
-            OPTIONAL MATCH (e)-[:MENTIONS]->(m:A3Node {snapshot_key:$key,category:'entity'})
-            WITH c,collect(DISTINCT e.leaf_id) AS leaf_ids,collect(DISTINCT m.name) AS entities
-            OPTIONAL MATCH (b:A3Node {snapshot_key:$key,category:'layout_block'})-[:CONTAINS]->(c)
-            WITH c,leaf_ids,entities,collect(DISTINCT b.key) AS blocks
-            RETURN c.ordinal AS ordinal,c.title AS title,leaf_ids,entities,blocks ORDER BY ordinal""",
-            key=scope["key"],
-        ).data()
-        parties = tx.run(
-            """MATCH (p:A3Node {snapshot_key:$key,is_party:true})
-            RETURN p.role AS role,p.name AS name ORDER BY p.key""",
-            key=scope["key"],
-        ).data()
-        passages = tx.run(
-            """MATCH (a:A3Node {snapshot_key:$key})-[:RELATED_PASSAGE]->(b:A3Node {snapshot_key:$key})
-            RETURN a.leaf_id AS left,b.leaf_id AS right""",
-            key=scope["key"],
-        ).data()
-        references = tx.run(
-            """MATCH (a:A3Node {snapshot_key:$key,category:'evidence'})-[:REFERENCES]->(b:A3Node {snapshot_key:$key,category:'evidence'})
-            RETURN a.leaf_id AS left,b.leaf_id AS right""",
-            key=scope["key"],
-        ).data()
-        return dict(
-            clauses=clauses,
-            parties=parties,
-            related_passages=[(row["left"], row["right"]) for row in passages],
-            references=[(row["left"], row["right"]) for row in references],
+    Citation edges between two documents' snapshots. Every such edge touching this snapshot, in either
+    direction, is replaced: the caller rebuilds both directions from the citations each document keeps."""
+    rows = [
+        dict(
+            e,
+            articles=[int(a) for a in e.get("articles", [])],
+            paragraphs=[int(p) for p in e.get("paragraphs", [])],
         )
+        for e in edges
+    ]
+
+    def write(tx):
+        tx.run(
+            "MATCH (:A3Node {snapshot_key:$key})-[r:REFERENCES {cross_document:true}]-() DELETE r",
+            key=snapshot_key,
+        ).consume()
+        row = tx.run(
+            "UNWIND $rows AS row MATCH (a:A3Node {key:row.from_key}), (b:A3Node {key:row.to_key}) "
+            "CREATE (a)-[r:REFERENCES]->(b) SET r.cross_document=true, r.origin='gliner2_cross_document_citation', "
+            "r.review_status='unreviewed', r.predicate='references', r.mention=row.mention, r.law=row.law, "
+            "r.articles=row.articles, r.paragraphs=row.paragraphs, r.reference_type=row.reference_type, "
+            "r.source_leaf_id=row.source_leaf_id, r.target_source_leaf_id=row.target_source_leaf_id, "
+            "r.from_run=row.from_run, r.to_run=row.to_run RETURN count(r) AS written",
+            rows=rows,
+        ).single()
+        return row["written"] if row else 0
 
     with connection() as session:
-        return session.execute_read(read)
+        return session.execute_write(write)
+
+
+# ========================================================================================
+# XOÁ đồ thị
+# ========================================================================================
 
 
 def reset_contract_graph(company_id, contract_id, known_keys=(), strict=True):
@@ -348,40 +346,6 @@ def reset_contract_graph(company_id, contract_id, known_keys=(), strict=True):
         return session.execute_write(write)
 
 
-def replace_cross_document_links(snapshot_key, edges):
-    """Thay các cạnh trích dẫn giữa tài liệu này với tài liệu khác.
-
-    Citation edges between two documents' snapshots. Every such edge touching this snapshot, in either
-    direction, is replaced: the caller rebuilds both directions from the citations each document keeps."""
-    rows = [
-        dict(
-            e,
-            articles=[int(a) for a in e.get("articles", [])],
-            paragraphs=[int(p) for p in e.get("paragraphs", [])],
-        )
-        for e in edges
-    ]
-
-    def write(tx):
-        tx.run(
-            "MATCH (:A3Node {snapshot_key:$key})-[r:REFERENCES {cross_document:true}]-() DELETE r",
-            key=snapshot_key,
-        ).consume()
-        row = tx.run(
-            "UNWIND $rows AS row MATCH (a:A3Node {key:row.from_key}), (b:A3Node {key:row.to_key}) "
-            "CREATE (a)-[r:REFERENCES]->(b) SET r.cross_document=true, r.origin='gliner2_cross_document_citation', "
-            "r.review_status='unreviewed', r.predicate='references', r.mention=row.mention, r.law=row.law, "
-            "r.articles=row.articles, r.paragraphs=row.paragraphs, r.reference_type=row.reference_type, "
-            "r.source_leaf_id=row.source_leaf_id, r.target_source_leaf_id=row.target_source_leaf_id, "
-            "r.from_run=row.from_run, r.to_run=row.to_run RETURN count(r) AS written",
-            rows=rows,
-        ).single()
-        return row["written"] if row else 0
-
-    with connection() as session:
-        return session.execute_write(write)
-
-
 def prune_old_runs(scope):
     """Chỉ giữ đồ thị hoàn tất mới nhất của phiên bản.
 
@@ -428,6 +392,11 @@ def prune_old_runs(scope):
         return session.execute_write(write)
 
 
+# ========================================================================================
+# ĐỌC đồ thị
+# ========================================================================================
+
+
 def identity_status(scope):
     """Trạng thái gộp thực thể trùng tên của đồ thị đã lưu."""
     with connection() as session:
@@ -444,6 +413,57 @@ def identity_status(scope):
         if result.get("result"):
             result["result"] = json.loads(result["result"])
         return result
+
+
+def contract_outline(scope):
+    """Dàn ý hợp đồng từ đồ thị: điều khoản, các bên, thực thể, liên kết.
+
+    Clause order, parties, entities and passage links of one exact snapshot."""
+
+    def read(tx):
+        snapshot = tx.run(
+            """MATCH (s:A3Snapshot {key:$scope.key})
+            WHERE s.company_id=$scope.company_id AND s.contract_id=$scope.contract_id
+              AND s.version_id=$scope.version_id AND s.run_id=$scope.run_id AND s.fingerprint=$scope.fingerprint
+            RETURN s.key AS key""",
+            scope=scope,
+        ).single()
+        if not snapshot:
+            return dict(clauses=[], parties=[], related_passages=[], references=[])
+        clauses = tx.run(
+            """MATCH (c:A3Node {snapshot_key:$key,category:'contract_clause'})
+            OPTIONAL MATCH (c)-[:HAS_EVIDENCE]->(e:A3Node {snapshot_key:$key,category:'evidence'})
+            OPTIONAL MATCH (e)-[:MENTIONS]->(m:A3Node {snapshot_key:$key,category:'entity'})
+            WITH c,collect(DISTINCT e.leaf_id) AS leaf_ids,collect(DISTINCT m.name) AS entities
+            OPTIONAL MATCH (b:A3Node {snapshot_key:$key,category:'layout_block'})-[:CONTAINS]->(c)
+            WITH c,leaf_ids,entities,collect(DISTINCT b.key) AS blocks
+            RETURN c.ordinal AS ordinal,c.title AS title,leaf_ids,entities,blocks ORDER BY ordinal""",
+            key=scope["key"],
+        ).data()
+        parties = tx.run(
+            """MATCH (p:A3Node {snapshot_key:$key,is_party:true})
+            RETURN p.role AS role,p.name AS name ORDER BY p.key""",
+            key=scope["key"],
+        ).data()
+        passages = tx.run(
+            """MATCH (a:A3Node {snapshot_key:$key})-[:RELATED_PASSAGE]->(b:A3Node {snapshot_key:$key})
+            RETURN a.leaf_id AS left,b.leaf_id AS right""",
+            key=scope["key"],
+        ).data()
+        references = tx.run(
+            """MATCH (a:A3Node {snapshot_key:$key,category:'evidence'})-[:REFERENCES]->(b:A3Node {snapshot_key:$key,category:'evidence'})
+            RETURN a.leaf_id AS left,b.leaf_id AS right""",
+            key=scope["key"],
+        ).data()
+        return dict(
+            clauses=clauses,
+            parties=parties,
+            related_passages=[(row["left"], row["right"]) for row in passages],
+            references=[(row["left"], row["right"]) for row in references],
+        )
+
+    with connection() as session:
+        return session.execute_read(read)
 
 
 def neighbors(scope, seed_ids, limit=None):

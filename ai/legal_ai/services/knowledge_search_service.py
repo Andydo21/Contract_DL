@@ -24,6 +24,11 @@ from .search_evidence_service import (
 )
 
 
+# ========================================================================================
+# CHỈ MỤC: lấy và làm mới
+# ========================================================================================
+
+
 def refresh_snapshot(version):
     """Build the source tree in the service; repository persists its index atomically."""
     from django.db import transaction
@@ -109,11 +114,9 @@ class SearchBackend(HybridBackend):
                     self.embeddings[(query,)] = [vector]
 
 
-def rerank_query(query, focused):
-    """The part being answered leads; the whole request follows so a passage about another subject
-    still ranks lower. Led by the whole request, "where is it filed" ranked the competent-authority
-    article 22nd behind the documents article; led by the part, 13th."""
-    return query if focused == query else f"{focused}\nPart of the request: {query}"
+# ========================================================================================
+# MỞ RỘNG: đoạn ở tài liệu khác và toàn văn điều khoản
+# ========================================================================================
 
 
 # Passages from other documents a question may add through a seed: at most this many after the reranker,
@@ -259,6 +262,18 @@ def whole_clauses(sources, runs):
         if source.get("neural_logit", float("-inf")) > merged.get("neural_logit", float("-inf")):
             merged["neural_logit"] = source["neural_logit"]
     return [grouped[key] for key in order]
+
+
+# ========================================================================================
+# CẢ LUỒNG: tìm trong kho rồi chấm lại điểm
+# ========================================================================================
+
+
+def rerank_query(query, focused):
+    """The part being answered leads; the whole request follows so a passage about another subject
+    still ranks lower. Led by the whole request, "where is it filed" ranked the competent-authority
+    article 22nd behind the documents article; led by the part, 13th."""
+    return query if focused == query else f"{focused}\nPart of the request: {query}"
 
 
 def collect_questions(queries, collect):

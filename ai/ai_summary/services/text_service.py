@@ -35,12 +35,16 @@ NUMBER = re.compile(r'\d+(?:[.,]\d+)*')
 PARTY_LETTER = re.compile(r'\b[Bb][Êê][Nn][ \t]+([A-ZĐ])\b')
 
 
-def party_slots(source, most):
-    """How many parties the contract names by letter (Bên A, Bên B, Bên C), between 2 and most; most when it uses
-    other names (Bên bán, Bên mua). The model filled every free slot: a two-party labour contract came back with its
-    two parties written twice (10/12), and those repeats were a sixth of the answer."""
-    letters = set(PARTY_LETTER.findall(source))
-    return len(letters) if 2 <= len(letters) <= most else most
+# ========================================================================================
+# CHUẨN HOÁ và chia mục văn bản
+# ========================================================================================
+
+
+def normalize(text):
+    """NFC plus collapsed spacing; OCR output often mixes decomposed accents and stray blanks."""
+    text = unicodedata.normalize('NFC', text or '').replace('\r\n', '\n').replace('\r', '\n')
+    text = re.sub(r'[ \t ]+', ' ', text)
+    return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
 def sentences(text):
@@ -51,13 +55,6 @@ def sentences(text):
     joined = re.sub(r'(?<![.;:!?\n])\n(?=(.))', lambda m: ' ' if m[1] == '(' or m[1].isdigit() or m[1].islower() else '\n',
                     text or '')
     return [s.strip() for s in re.split(r'(?<=[.;])\s+|\n', joined) if s.strip()]
-
-
-def normalize(text):
-    """NFC plus collapsed spacing; OCR output often mixes decomposed accents and stray blanks."""
-    text = unicodedata.normalize('NFC', text or '').replace('\r\n', '\n').replace('\r', '\n')
-    text = re.sub(r'[ \t ]+', ' ', text)
-    return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
 def split_sections(text, fallback_size=2500):
@@ -84,6 +81,121 @@ def split_sections(text, fallback_size=2500):
     return sections
 
 
+def party_slots(source, most):
+    """How many parties the contract names by letter (Bên A, Bên B, Bên C), between 2 and most; most when it uses
+    other names (Bên bán, Bên mua). The model filled every free slot: a two-party labour contract came back with its
+    two parties written twice (10/12), and those repeats were a sixth of the answer."""
+    letters = set(PARTY_LETTER.findall(source))
+    return len(letters) if 2 <= len(letters) <= most else most
+
+
+def party_details(source, names):
+    """Tax code and representative read from the source block of each party.
+
+    A party's block runs from a mention of its name to the next mention of another party (or 800 characters).
+    Values outside the block belong to someone else and are never attributed. The first mention whose block holds a
+    tax code or a representative is used: the name often appears earlier, in the recitals ("Căn cứ Nội quy lao
+    động của Công ty X"), far from the party's own details.
+    """
+    def pattern(name):
+        # Any whitespace between the words: OCR and PDF text break names across lines.
+        return r'\s+'.join(map(re.escape, name.split()))
+
+    mentions = {name: [m.start() for m in re.finditer(pattern(name), source, re.I)] if name.strip() else [] for name in names}
+    details = {}
+    for name, starts in mentions.items():
+        if not starts:
+            details[name] = None
+            continue
+        others = [p for other, found in mentions.items() if other != name for p in found]
+        blocks = [(start, source[start:min([p for p in others if p > start] + [start + 800])]) for start in starts]
+        start, block = next(((s, b) for s, b in blocks if TAX_CODE.search(b) or REPRESENTATIVE.search(b)), blocks[0])
+        tax = TAX_CODE.search(block)
+        rep = REPRESENTATIVE.search(block)
+        person = rep and (rep.group(1) or rep.group(2))
+        # The labour contract template names the person first: "Ông/Bà: X / Chức vụ: ... / Đại diện cho: <company>".
+        if not person and (before := REPRESENTING.search(source[max(0, start - 400):start])):
+            person = before.group(1)
+        details[name] = dict(tax_code=tax.group(1) if tax else '',
+                             representative=TEMPLATE_HONORIFIC.sub('', TITLE_AFTER_NAME.sub('', person)).strip(' .;,') if person else '')
+    return details
+
+
+# ========================================================================================
+# CHIA PHẦN vừa sức đọc của mô hình
+# ========================================================================================
+
+
+def split_long(sections, max_chars):
+    """Sections cut into parts of at most max_chars, at a line or sentence end when there is one. A part keeps its
+    section's id, so citations still point to the clause; the parts after the first repeat the clause's heading."""
+    parts = []
+    for section in sections:
+        text, number = section['text'], 0
+        lead = text.splitlines()[0] if HEADING.match(text) else ''
+        lead = f'{lead}\n' if lead and len(lead) < max_chars // 3 else ''
+        while True:
+            prefix = lead if number else ''
+            room = max_chars - len(prefix)
+            if len(text) <= room:
+                parts.append(dict(section, text=prefix + text, part=number))
+                break
+            # Not in the first half: a part should not be needlessly short.
+            ends = [m.end() for m in re.finditer(r'\n|[.;]\s', text[:room]) if m.end() > room // 2]
+            cut = ends[-1] if ends else text.rfind(' ', 1, room) + 1 or room
+            parts.append(dict(section, text=prefix + text[:cut].rstrip(), part=number))
+            text, number = text[cut:].lstrip(), number + 1
+    return parts
+
+
+def _pack(sections, max_chars):
+    chunks, current, size = [], [], 0
+    for section in sections:
+        if current and size + len(section['text']) > max_chars:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(section)
+        size += len(section['text'])
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def chunk_sections(sections, max_chars, max_chunks):
+    """Group sections (long ones in parts, see split_long) into chunks; over the cap, keep the preamble and priority
+    sections first. unsent_sections tells what was left out."""
+    parts = split_long(sections, max_chars)
+    ranked = sorted(range(len(parts)), key=lambda i: (parts[i]['id'] != 'S0', not PRIORITY.search(parts[i]['text'][:300]),
+                                                      -len(PRIORITY.findall(parts[i]['text']))))
+    keep, used = set(), 0
+    for i in ranked:
+        if used + len(parts[i]['text']) <= max_chars * max_chunks:
+            keep.add(i)
+            used += len(parts[i]['text'])
+    while True:
+        chunks = _pack([part for i, part in enumerate(parts) if i in keep], max_chars)
+        if len(chunks) <= max_chunks:
+            return chunks
+        # Whole parts leave gaps when packed; shed the lowest-ranked one and repack.
+        keep.discard(next(i for i in reversed(ranked) if i in keep))
+
+
+def unsent_sections(sections, chunks, max_chars):
+    """[{'id', 'label', 'partial'}] for the sections the chunks do not hold in full."""
+    sent = {(s['id'], s['part']) for chunk in chunks for s in chunk}
+    found = []
+    for section in sections:
+        held = [(p['id'], p['part']) in sent for p in split_long([section], max_chars)]
+        if not all(held):
+            found.append(dict(id=section['id'], label=section['label'], partial=any(held)))
+    return found
+
+
+# ========================================================================================
+# GIÁ TRỊ ĐỌC NGUYÊN VĂN từ hợp đồng
+# ========================================================================================
+
+
 def _unique(values, limit=12):
     seen, result = set(), []
     for value in values:
@@ -106,6 +218,11 @@ def extract_facts(text):
         durations=_unique(DURATION.findall(text)),
         percents=_unique(PERCENT.findall(text)),
     )
+
+
+# ========================================================================================
+# NGÀY và thời hạn
+# ========================================================================================
 
 
 DATE_PARTS = re.compile(r'\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})\b|(?:ngày[ \t]+)?\b(\d{1,2})[ \t]+tháng[ \t]+(\d{1,2})[ \t]+năm[ \t]+(\d{4})', re.I)
@@ -141,121 +258,8 @@ def signing_effective_date(source):
     return None
 
 
-def party_details(source, names):
-    """Tax code and representative read from the source block of each party.
-
-    A party's block runs from a mention of its name to the next mention of another party (or 800 characters).
-    Values outside the block belong to someone else and are never attributed. The first mention whose block holds a
-    tax code or a representative is used: the name often appears earlier, in the recitals ("Căn cứ Nội quy lao
-    động của Công ty X"), far from the party's own details.
-    """
-    def pattern(name):
-        # Any whitespace between the words: OCR and PDF text break names across lines.
-        return r'\s+'.join(map(re.escape, name.split()))
-
-    mentions = {name: [m.start() for m in re.finditer(pattern(name), source, re.I)] if name.strip() else [] for name in names}
-    details = {}
-    for name, starts in mentions.items():
-        if not starts:
-            details[name] = None
-            continue
-        others = [p for other, found in mentions.items() if other != name for p in found]
-        blocks = [(start, source[start:min([p for p in others if p > start] + [start + 800])]) for start in starts]
-        start, block = next(((s, b) for s, b in blocks if TAX_CODE.search(b) or REPRESENTATIVE.search(b)), blocks[0])
-        tax = TAX_CODE.search(block)
-        rep = REPRESENTATIVE.search(block)
-        person = rep and (rep.group(1) or rep.group(2))
-        # The labour contract template names the person first: "Ông/Bà: X / Chức vụ: ... / Đại diện cho: <company>".
-        if not person and (before := REPRESENTING.search(source[max(0, start - 400):start])):
-            person = before.group(1)
-        details[name] = dict(tax_code=tax.group(1) if tax else '',
-                             representative=TEMPLATE_HONORIFIC.sub('', TITLE_AFTER_NAME.sub('', person)).strip(' .;,') if person else '')
-    return details
-
-
-def split_long(sections, max_chars):
-    """Sections cut into parts of at most max_chars, at a line or sentence end when there is one. A part keeps its
-    section's id, so citations still point to the clause; the parts after the first repeat the clause's heading."""
-    parts = []
-    for section in sections:
-        text, number = section['text'], 0
-        lead = text.splitlines()[0] if HEADING.match(text) else ''
-        lead = f'{lead}\n' if lead and len(lead) < max_chars // 3 else ''
-        while True:
-            prefix = lead if number else ''
-            room = max_chars - len(prefix)
-            if len(text) <= room:
-                parts.append(dict(section, text=prefix + text, part=number))
-                break
-            # Not in the first half: a part should not be needlessly short.
-            ends = [m.end() for m in re.finditer(r'\n|[.;]\s', text[:room]) if m.end() > room // 2]
-            cut = ends[-1] if ends else text.rfind(' ', 1, room) + 1 or room
-            parts.append(dict(section, text=prefix + text[:cut].rstrip(), part=number))
-            text, number = text[cut:].lstrip(), number + 1
-    return parts
-
-
-def chunk_sections(sections, max_chars, max_chunks):
-    """Group sections (long ones in parts, see split_long) into chunks; over the cap, keep the preamble and priority
-    sections first. unsent_sections tells what was left out."""
-    parts = split_long(sections, max_chars)
-    ranked = sorted(range(len(parts)), key=lambda i: (parts[i]['id'] != 'S0', not PRIORITY.search(parts[i]['text'][:300]),
-                                                      -len(PRIORITY.findall(parts[i]['text']))))
-    keep, used = set(), 0
-    for i in ranked:
-        if used + len(parts[i]['text']) <= max_chars * max_chunks:
-            keep.add(i)
-            used += len(parts[i]['text'])
-    while True:
-        chunks = _pack([part for i, part in enumerate(parts) if i in keep], max_chars)
-        if len(chunks) <= max_chunks:
-            return chunks
-        # Whole parts leave gaps when packed; shed the lowest-ranked one and repack.
-        keep.discard(next(i for i in reversed(ranked) if i in keep))
-
-
-def unsent_sections(sections, chunks, max_chars):
-    """[{'id', 'label', 'partial'}] for the sections the chunks do not hold in full."""
-    sent = {(s['id'], s['part']) for chunk in chunks for s in chunk}
-    found = []
-    for section in sections:
-        held = [(p['id'], p['part']) in sent for p in split_long([section], max_chars)]
-        if not all(held):
-            found.append(dict(id=section['id'], label=section['label'], partial=any(held)))
-    return found
-
-
-def _pack(sections, max_chars):
-    chunks, current, size = [], [], 0
-    for section in sections:
-        if current and size + len(section['text']) > max_chars:
-            chunks.append(current)
-            current, size = [], 0
-        current.append(section)
-        size += len(section['text'])
-    if current:
-        chunks.append(current)
-    return chunks
-
-
-AMOUNT = re.compile(r'(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)[ \t]*(tỷ|triệu|nghìn|ngàn)?', re.I)
-SCALE = {'tỷ': 10 ** 9, 'triệu': 10 ** 6, 'nghìn': 10 ** 3, 'ngàn': 10 ** 3}
 DURATION_PARTS = re.compile(r'(\d+)[ \t]*(ngày|tháng|năm|tuần|days?|months?|years?)', re.I)
 UNITS = {'day': 'ngày', 'days': 'ngày', 'month': 'tháng', 'months': 'tháng', 'year': 'năm', 'years': 'năm'}
-
-
-def amount_in(text):
-    """First money-sized amount in text: '12.500.000 đ' -> 12500000, '1,5 tỷ' -> 1500000000; None if absent."""
-    for match in AMOUNT.finditer(text or ''):
-        digits, scale = match.group(1), SCALE.get((match.group(2) or '').lower(), 1)
-        if re.fullmatch(r'\d{1,3}(?:[.,]\d{3})+', digits):
-            value = int(re.sub(r'[.,]', '', digits))
-        else:
-            value = float(digits.replace(',', '.'))
-        value *= scale
-        if value >= 1000:
-            return int(value)
-    return None
 
 
 def durations_in(text):
@@ -288,10 +292,31 @@ def stated_term(source):
     return ''
 
 
-# "phí dịch vụ ... được điều chỉnh thành 52.000.000 đồng/tháng": a later change of a term the contract states.
-AMENDMENT = re.compile(r'(?:điều chỉnh|sửa đổi|thay đổi|gia hạn|bổ sung)\b[^.;\n]{0,80}?\bthành\b|'
-                       r'\b(?:is|are|shall be) (?:amended|changed|extended|increased|reduced) to\b', re.I)
-APPENDIX_LINE = re.compile(r'^\s*(?:phụ lục|appendix|annex|amendment)\b', re.I)
+# ========================================================================================
+# TIỀN và con số
+# ========================================================================================
+
+
+AMOUNT = re.compile(r'(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)[ \t]*(tỷ|triệu|nghìn|ngàn)?', re.I)
+SCALE = {'tỷ': 10 ** 9, 'triệu': 10 ** 6, 'nghìn': 10 ** 3, 'ngàn': 10 ** 3}
+
+
+def money(value):
+    return f'{value:,}'.replace(',', '.')
+
+
+def amount_in(text):
+    """First money-sized amount in text: '12.500.000 đ' -> 12500000, '1,5 tỷ' -> 1500000000; None if absent."""
+    for match in AMOUNT.finditer(text or ''):
+        digits, scale = match.group(1), SCALE.get((match.group(2) or '').lower(), 1)
+        if re.fullmatch(r'\d{1,3}(?:[.,]\d{3})+', digits):
+            value = int(re.sub(r'[.,]', '', digits))
+        else:
+            value = float(digits.replace(',', '.'))
+        value *= scale
+        if value >= 1000:
+            return int(value)
+    return None
 
 
 CURRENCY_FIRST = re.compile(r'\b(?:USD|EUR|VND|US\$)[ \t]*\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?', re.I)
@@ -311,6 +336,26 @@ def stated_amounts(sections, mentioned, skip=None, limit=5):
             if any(not number_tokens(a) <= mentioned for a in amounts):
                 found.append(dict(text=sentence.strip().rstrip('.;'), section=section['id']))
     return found[:limit]
+
+
+def number_tokens(text):
+    """Numbers without grouping separators or leading zeros: '1.500.000' -> '1500000', '03' -> '3'."""
+    return {re.sub(r'[.,]', '', token).lstrip('0') or '0' for token in NUMBER.findall(text or '')}
+
+
+def unsupported_numbers(text, source_numbers):
+    return sorted(number_tokens(text) - source_numbers)
+
+
+# ========================================================================================
+# CÁC CÂU được nêu rõ: sửa đổi, bảo hiểm, chấm dứt
+# ========================================================================================
+
+
+# "phí dịch vụ ... được điều chỉnh thành 52.000.000 đồng/tháng": a later change of a term the contract states.
+AMENDMENT = re.compile(r'(?:điều chỉnh|sửa đổi|thay đổi|gia hạn|bổ sung)\b[^.;\n]{0,80}?\bthành\b|'
+                       r'\b(?:is|are|shall be) (?:amended|changed|extended|increased|reduced) to\b', re.I)
+APPENDIX_LINE = re.compile(r'^\s*(?:phụ lục|appendix|annex|amendment)\b', re.I)
 
 
 def stated_amendments(sections, limit=5):
@@ -349,16 +394,3 @@ def stated_termination(sections, limit=3):
             sentences = [s.strip().rstrip('.;') for s in re.split(r'(?<=[.;])\s+', body) if s.strip()]
             return [dict(text=s, section=section['id']) for s in sentences[:limit]]
     return []
-
-
-def money(value):
-    return f'{value:,}'.replace(',', '.')
-
-
-def number_tokens(text):
-    """Numbers without grouping separators or leading zeros: '1.500.000' -> '1500000', '03' -> '3'."""
-    return {re.sub(r'[.,]', '', token).lstrip('0') or '0' for token in NUMBER.findall(text or '')}
-
-
-def unsupported_numbers(text, source_numbers):
-    return sorted(number_tokens(text) - source_numbers)

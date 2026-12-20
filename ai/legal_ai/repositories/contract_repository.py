@@ -6,6 +6,25 @@ from ai.ai_extract.models import LayoutExtractionRun
 from django.urls import reverse
 
 
+# ========================================================================================
+# HỢP ĐỒNG và văn bản luật người dùng được xem
+# ========================================================================================
+
+
+def visible_contracts(user):
+    if not user.is_authenticated:
+        return Contract.objects.none()
+    if user.is_superuser:
+        return Contract.objects.all()
+    if not user.company_id:
+        return Contract.objects.none()
+    return Contract.objects.filter(company_id=user.company_id)
+
+
+def get_visible_contract(user, contract_id):
+    return visible_contracts(user).get(pk=contract_id)
+
+
 def legal_contracts(user):
     """Readable legal texts. A document repealed in full is never evidence; one not yet in force counts from its start date."""
     from datetime import date
@@ -60,8 +79,13 @@ def get_visible_version(user, version_id):
     return ContractVersion.objects.filter(contract__in=visible_contracts(user)).get(pk=version_id)
 
 
-def version_sources(version):
-    return source_records(version)
+def contract_version(contract, version_id=None):
+    return contract.versions.get(pk=version_id) if version_id else contract.latest_version
+
+
+# ========================================================================================
+# ĐOẠN NGUỒN của một phiên bản
+# ========================================================================================
 
 
 def completed_extraction_run(version):
@@ -69,51 +93,6 @@ def completed_extraction_run(version):
     if cached is not None:
         return next((run for run in cached if run.status == "COMPLETED"), None)
     return version.layout_extraction_runs.filter(status="COMPLETED").first()
-
-
-def provision_references(user, version_ids=(), run_ids=()):
-    """{run id: dict(version, relations, clauses, links)} for the latest completed extraction of each legal version named
-    and for the runs named (targets of cross-document citations), limited to legal texts the user may read. Only the
-    reference parts of the stored tree are read: a code's tree runs to tens of megabytes."""
-    from django.db.models import Max
-
-    readable = ContractVersion.objects.filter(contract__in=legal_contracts(user)).select_related(
-        "contract"
-    )
-    completed = LayoutExtractionRun.objects.filter(status="COMPLETED", version__in=readable)
-    latest = (
-        completed.filter(version_id__in=list(version_ids))
-        .values("version_id")
-        .annotate(last=Max("pk"))
-        .values_list("last", flat=True)
-    )
-    rows = completed.filter(pk__in=[*latest, *run_ids]).values(
-        "pk",
-        "version_id",
-        "structure__knowledge_graph__source_relations",
-        "structure__contract_clauses__clauses",
-        "structure__cross_document_links__links",
-    )
-    versions = {v.pk: v for v in readable.filter(pk__in={row["version_id"] for row in rows})}
-    found = {}
-    for row in rows:
-        found[row["pk"]] = dict(
-            version=versions[row["version_id"]],
-            relations=row["structure__knowledge_graph__source_relations"] or [],
-            clauses=row["structure__contract_clauses__clauses"] or [],
-            links=row["structure__cross_document_links__links"] or [],
-        )
-    return found
-
-
-def visible_contracts(user):
-    if not user.is_authenticated:
-        return Contract.objects.none()
-    if user.is_superuser:
-        return Contract.objects.all()
-    if not user.company_id:
-        return Contract.objects.none()
-    return Contract.objects.filter(company_id=user.company_id)
 
 
 def source_records(version):
@@ -195,12 +174,48 @@ def source_records(version):
     return records
 
 
-def get_visible_contract(user, contract_id):
-    return visible_contracts(user).get(pk=contract_id)
+def version_sources(version):
+    return source_records(version)
 
 
-def contract_version(contract, version_id=None):
-    return contract.versions.get(pk=version_id) if version_id else contract.latest_version
+def provision_references(user, version_ids=(), run_ids=()):
+    """{run id: dict(version, relations, clauses, links)} for the latest completed extraction of each legal version named
+    and for the runs named (targets of cross-document citations), limited to legal texts the user may read. Only the
+    reference parts of the stored tree are read: a code's tree runs to tens of megabytes."""
+    from django.db.models import Max
+
+    readable = ContractVersion.objects.filter(contract__in=legal_contracts(user)).select_related(
+        "contract"
+    )
+    completed = LayoutExtractionRun.objects.filter(status="COMPLETED", version__in=readable)
+    latest = (
+        completed.filter(version_id__in=list(version_ids))
+        .values("version_id")
+        .annotate(last=Max("pk"))
+        .values_list("last", flat=True)
+    )
+    rows = completed.filter(pk__in=[*latest, *run_ids]).values(
+        "pk",
+        "version_id",
+        "structure__knowledge_graph__source_relations",
+        "structure__contract_clauses__clauses",
+        "structure__cross_document_links__links",
+    )
+    versions = {v.pk: v for v in readable.filter(pk__in={row["version_id"] for row in rows})}
+    found = {}
+    for row in rows:
+        found[row["pk"]] = dict(
+            version=versions[row["version_id"]],
+            relations=row["structure__knowledge_graph__source_relations"] or [],
+            clauses=row["structure__contract_clauses__clauses"] or [],
+            links=row["structure__cross_document_links__links"] or [],
+        )
+    return found
+
+
+# ========================================================================================
+# CHỈ MỤC tìm kiếm đã lưu
+# ========================================================================================
 
 
 # Derived retrieval data stays in the repository; source facts remain in A3.

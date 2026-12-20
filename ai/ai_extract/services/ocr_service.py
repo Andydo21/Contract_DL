@@ -8,10 +8,14 @@ import os
 import re
 import threading
 
-# ------------------------------------------------------------------ Language detection (fastText lid.176)
 _lang_lock = threading.Lock()
 _lang_model = []
 LETTER = re.compile(r"[^\W\d_]")
+
+
+# ========================================================================================
+# NHẬN DIỆN NGÔN NGỮ (fastText lid.176)
+# ========================================================================================
 
 
 def _load_language():
@@ -44,7 +48,11 @@ def language(text):
     return labels[0].removeprefix("__label__")
 
 
-# ------------------------------------------------------------------ Page orientation (docTR MobileNetV3)
+# ========================================================================================
+# XOAY TRANG CHO THẲNG (docTR MobileNetV3)
+# ========================================================================================
+
+
 MODEL_ID = "doctr-mobilenet_v3_small_page_orientation-8e60325c"
 MIN_CONFIDENCE = 0.9
 # The model looks at the page at 512 pixels; a smaller copy is enough to send.
@@ -142,7 +150,11 @@ def upright(image, *companions):
     return (*turned, angle)
 
 
-# ------------------------------------------------------------------ Vietnamese text OCR (Surya detect + VietOCR)
+# ========================================================================================
+# ĐỌC CHỮ TIẾNG VIỆT (Surya tìm dòng, VietOCR đọc)
+# ========================================================================================
+
+
 _vietocr_lock = threading.Lock()
 _vietocr_models = {}
 LINE_BATCH = 64
@@ -197,27 +209,6 @@ def unload():
 
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
-
-
-def lines_in_blocks(lines, blocks, width):
-    """Xếp từng dòng chữ vào khối chứa nó.
-
-    Give each detected line to one block and order that block's lines for reading."""
-    margin, row = max(4, width // 300), max(8, width // 124)
-    used, grouped = set(), []
-    for x0, y0, x1, y1 in blocks:
-        inside = [
-            (index, line)
-            for index, line in enumerate(lines)
-            if index not in used
-            and x0 - margin <= (line[0] + line[2]) / 2 <= x1 + margin
-            and y0 - margin <= (line[1] + line[3]) / 2 <= y1 + margin
-        ]
-        used.update(index for index, _ in inside)
-        inside.sort(key=lambda item: (round(item[1][1] / row), item[1][0]))
-        # A block with no detected line is still read whole rather than dropped.
-        grouped.append([line for _, line in inside] or [[x0, y0, x1, y1]])
-    return grouped
 
 
 def restore_vietocr_quotes(text):
@@ -289,6 +280,27 @@ def read_lines(image, split=None, models=None):
         for box, text, p in zip(boxes, read, probability)
         if text.strip()
     ]
+
+
+def lines_in_blocks(lines, blocks, width):
+    """Xếp từng dòng chữ vào khối chứa nó.
+
+    Give each detected line to one block and order that block's lines for reading."""
+    margin, row = max(4, width // 300), max(8, width // 124)
+    used, grouped = set(), []
+    for x0, y0, x1, y1 in blocks:
+        inside = [
+            (index, line)
+            for index, line in enumerate(lines)
+            if index not in used
+            and x0 - margin <= (line[0] + line[2]) / 2 <= x1 + margin
+            and y0 - margin <= (line[1] + line[3]) / 2 <= y1 + margin
+        ]
+        used.update(index for index, _ in inside)
+        inside.sort(key=lambda item: (round(item[1][1] / row), item[1][0]))
+        # A block with no detected line is still read whole rather than dropped.
+        grouped.append([line for _, line in inside] or [[x0, y0, x1, y1]])
+    return grouped
 
 
 def split_at_cell_edges(lines, blocks):

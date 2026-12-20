@@ -23,6 +23,11 @@ _idle_cleanup = None
 _idle_seconds = 120.0
 
 
+# ========================================================================================
+# TỰ DỌN: giải phóng mô hình khi không ai dùng
+# ========================================================================================
+
+
 def configure_idle_model_cleanup(callback, seconds=120):
     """Cài đặt tự giải phóng mô hình sau một lúc không dùng.
 
@@ -70,6 +75,11 @@ def _schedule_idle_cleanup():
         timer.daemon = True
         _idle_timer = timer
         timer.start()
+
+
+# ========================================================================================
+# NHẬT KÝ: chuyển log của máy GPU vào Docker
+# ========================================================================================
 
 
 class DockerLogStream:
@@ -151,6 +161,64 @@ def configure_gateway_logging():
             ):
                 handler.setStream(stream)
     atexit.register(stream.close)
+
+
+# ========================================================================================
+# BỘ NHỚ GPU: xếp hàng, nạp và giữ mô hình
+# ========================================================================================
+
+
+# A GPU request waits its turn instead of being refused after 5 s and retried after 2, 4, 8 … s:
+# the backoff left the GPU idle between a finished page and the next retry. The wait stays below the
+# clients' 120 s read timeout; a request still waiting then is refused and its client retries.
+GPU_QUEUE_SECONDS = float(os.getenv("GPU_QUEUE_SECONDS", "100"))
+
+
+@contextmanager
+def gpu_stage(timeout=None):
+    """Xếp hàng dùng GPU; chờ quá lâu thì từ chối.
+
+    Queue GPU work for a bounded time; refuse a request that waited longer than its client would."""
+    if not GPU_LOCK.acquire(timeout=GPU_QUEUE_SECONDS if timeout is None else timeout):
+        raise TimeoutError("GPU stage busy; retry after the current page")
+    _invalidate_idle_timer()
+    try:
+        yield
+    finally:
+        try:
+            _schedule_idle_cleanup()
+        finally:
+            GPU_LOCK.release()
+
+
+# fp16 weights of bge-m3, its reranker and both GLiNER checkpoints are each at most about 1.1 GB.
+MODEL_BYTES = int(1.2e9)
+# Room left for one request's activations (embedding and rerank batches, GLiNER2 windows).
+ACTIVATION_BYTES = int(1e9)
+_cuda_runtimes = weakref.WeakSet()
+
+
+def make_room(name=None, weights=0):
+    """Giải phóng bộ nhớ GPU khi cần chỗ cho mô hình mới.
+
+    Free CUDA for `weights` more bytes plus activations, and only when the GPU lacks it.
+
+    A rerun alternates bge-m3, the reranker and GLiNER2 hundreds of times; evicting the others on every switch
+    reloaded bge-m3 17 and the reranker 27 times for one law (evidence/perf). They now stay resident together
+    and are evicted only when free memory runs short (or OCR calls TextModelRuntime.park())."""
+    import torch
+
+    if not torch.cuda.is_available():
+        return
+    torch.cuda.empty_cache()
+    if torch.cuda.mem_get_info()[0] >= weights + ACTIVATION_BYTES:
+        return
+    if name != "gliner2":
+        from .gliner_identity_classifier import release_classifier
+
+        release_classifier()
+    for text_runtime in list(_cuda_runtimes):
+        text_runtime._park_text(except_name=name)
 
 
 def stream_checkpoint(factory, location, options, device, torch):
@@ -248,59 +316,6 @@ def stream_checkpoint(factory, location, options, device, torch):
         flush=True,
     )
     return network
-
-
-# A GPU request waits its turn instead of being refused after 5 s and retried after 2, 4, 8 … s:
-# the backoff left the GPU idle between a finished page and the next retry. The wait stays below the
-# clients' 120 s read timeout; a request still waiting then is refused and its client retries.
-GPU_QUEUE_SECONDS = float(os.getenv("GPU_QUEUE_SECONDS", "100"))
-
-
-@contextmanager
-def gpu_stage(timeout=None):
-    """Xếp hàng dùng GPU; chờ quá lâu thì từ chối.
-
-    Queue GPU work for a bounded time; refuse a request that waited longer than its client would."""
-    if not GPU_LOCK.acquire(timeout=GPU_QUEUE_SECONDS if timeout is None else timeout):
-        raise TimeoutError("GPU stage busy; retry after the current page")
-    _invalidate_idle_timer()
-    try:
-        yield
-    finally:
-        try:
-            _schedule_idle_cleanup()
-        finally:
-            GPU_LOCK.release()
-
-
-# fp16 weights of bge-m3, its reranker and both GLiNER checkpoints are each at most about 1.1 GB.
-MODEL_BYTES = int(1.2e9)
-# Room left for one request's activations (embedding and rerank batches, GLiNER2 windows).
-ACTIVATION_BYTES = int(1e9)
-_cuda_runtimes = weakref.WeakSet()
-
-
-def make_room(name=None, weights=0):
-    """Giải phóng bộ nhớ GPU khi cần chỗ cho mô hình mới.
-
-    Free CUDA for `weights` more bytes plus activations, and only when the GPU lacks it.
-
-    A rerun alternates bge-m3, the reranker and GLiNER2 hundreds of times; evicting the others on every switch
-    reloaded bge-m3 17 and the reranker 27 times for one law (evidence/perf). They now stay resident together
-    and are evicted only when free memory runs short (or OCR calls TextModelRuntime.park())."""
-    import torch
-
-    if not torch.cuda.is_available():
-        return
-    torch.cuda.empty_cache()
-    if torch.cuda.mem_get_info()[0] >= weights + ACTIVATION_BYTES:
-        return
-    if name != "gliner2":
-        from .gliner_identity_classifier import release_classifier
-
-        release_classifier()
-    for text_runtime in list(_cuda_runtimes):
-        text_runtime._park_text(except_name=name)
 
 
 class TextModelRuntime:
@@ -453,29 +468,16 @@ class TextModelRuntime:
         )
 
 
+# ========================================================================================
+# CHẠY MÔ HÌNH theo lô và chấm điểm liên quan
+# ========================================================================================
+
+
 def model_inputs(batch, network):
     """Đưa dữ liệu vào cùng thiết bị với mô hình.
 
     Tokenizer tensors and weights must use the same device."""
     return {key: tensor.to(network.device) for key, tensor in batch.items()}
-
-
-def rerank_pairs(runtime, pairs):
-    """Chấm điểm nhiều cặp câu hỏi - đoạn văn.
-
-    Mixed questions share a bounded GPU batch with OOM backoff."""
-    import torch
-
-    with gpu_stage(), torch.inference_mode():
-        tokenizer, network = runtime.get("BAAI/bge-reranker-v2-m3", True)
-
-        def score(chunk):
-            inputs = tokenizer(
-                chunk, padding=True, truncation=True, max_length=1024, return_tensors="pt"
-            )
-            return network(**model_inputs(inputs, network)).logits.view(-1).cpu().float().tolist()
-
-        return run_batches(pairs, 4, score, torch)
 
 
 def run_batches(items, batch_size, operation, torch):
@@ -496,6 +498,29 @@ def run_batches(items, batch_size, operation, torch):
         result.extend(values)
         offset += len(chunk)
     return result
+
+
+def rerank_pairs(runtime, pairs):
+    """Chấm điểm nhiều cặp câu hỏi - đoạn văn.
+
+    Mixed questions share a bounded GPU batch with OOM backoff."""
+    import torch
+
+    with gpu_stage(), torch.inference_mode():
+        tokenizer, network = runtime.get("BAAI/bge-reranker-v2-m3", True)
+
+        def score(chunk):
+            inputs = tokenizer(
+                chunk, padding=True, truncation=True, max_length=1024, return_tensors="pt"
+            )
+            return network(**model_inputs(inputs, network)).logits.view(-1).cpu().float().tolist()
+
+        return run_batches(pairs, 4, score, torch)
+
+
+# ========================================================================================
+# TIẾN ĐỘ TRÍCH XUẤT cho thanh phần trăm trên giao diện
+# ========================================================================================
 
 
 logger = logging.getLogger("ai_extract.pipeline")

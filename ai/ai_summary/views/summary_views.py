@@ -20,6 +20,11 @@ from contract.core.views.access import api_login_required
 logger = logging.getLogger('ai_summary')
 
 
+# ========================================================================================
+# DÙNG CHUNG: lỗi, đọc yêu cầu, giới hạn
+# ========================================================================================
+
+
 class RequestError(Exception):
     def __init__(self, message, status):
         super().__init__(message)
@@ -81,6 +86,11 @@ def source_info(document):
     return {k: v for k, v in document.items() if k != 'text'}
 
 
+# ========================================================================================
+# API nhận văn bản (JSON)
+# ========================================================================================
+
+
 @require_POST
 @api_login_required
 @summary_api
@@ -111,6 +121,11 @@ def prepare_contract(request):
     payload = SummarizeRequest(**json_body(request))
     request_guard.check(request.user, texts=[payload.text], model_call=False)
     return JsonResponse(services.prepare(payload.text))
+
+
+# ========================================================================================
+# API nhận tệp tải lên
+# ========================================================================================
 
 
 @require_POST
@@ -156,6 +171,11 @@ def compare_files(request):
     result = services.compare(old['text'], new['text'], form_flag(request, 'force'), request.POST.get('model') or None,
                               options.length, options.explain_terms)
     return JsonResponse({**result, 'old_source': source_info(old), 'new_source': source_info(new)})
+
+
+# ========================================================================================
+# TÌNH TRẠNG dịch vụ
+# ========================================================================================
 
 
 @require_GET

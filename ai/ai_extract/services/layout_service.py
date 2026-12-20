@@ -52,6 +52,11 @@ INCOMPLETE_MESSAGES = (
 )
 
 
+# ========================================================================================
+# MÀN HÌNH: xem trang đã trích xuất và tiến độ
+# ========================================================================================
+
+
 def image_url(path):
     """Đường dẫn web của một ảnh."""
     return f"/{settings.MEDIA_URL.strip('/')}/{path.lstrip('/')}" if path else ""
@@ -105,40 +110,6 @@ def inspect_page(
     )
 
 
-def delete_contract_indexes(contract):
-    """Xoá đồ thị và vector trước khi xoá hợp đồng.
-
-    Before a contract is deleted: drop its knowledge graph (Neo4j) and its vectors (Qdrant), so nothing of it
-    can still be retrieved. It does not wait for a background extraction: only this contract's nodes and points are
-    removed, and an extraction of this same contract cleans up after itself (bulk_service). Raises when a store is
-    unreachable."""
-    from .document_graph_service import graph_scope
-
-    keys = [
-        graph_scope(run, dict(source_fingerprint=run.reset_source_fingerprint))["key"]
-        for run in layout_repository.graph_reset_runs(contract)
-        if run.reset_source_fingerprint
-    ]
-    return delete_indexes(contract.company_id, contract.pk, keys)
-
-
-# Alias kept for soft-delete/purge callers ported from Hung's CRUD branch.
-purge_contract_index = delete_contract_indexes
-
-
-def delete_indexes(company_id, contract_id, keys=()):
-    """Xoá đồ thị và vector của một hợp đồng.
-
-    Drop a contract's graph and vectors; the whole-graph check runs only while no extraction holds the GPU slot."""
-    from .contract_pipeline_service import delete_contract_points
-    from ai.ai_extract.repositories.document_graph_repository import reset_contract_graph
-
-    with layout_repository.workflow_slot() as idle:
-        graph = reset_contract_graph(company_id, contract_id, keys, strict=idle)
-        vectors = delete_contract_points(company_id, contract_id)
-    return dict(graph=graph, vectors=vectors)
-
-
 def get_extraction_status(user, contract_id):
     """Trạng thái và tiến độ trích xuất, để giao diện hỏi định kỳ."""
     from . import bulk_service
@@ -178,6 +149,74 @@ def get_extraction_status(user, contract_id):
     )
 
 
+# ========================================================================================
+# XOÁ: dọn đồ thị, vector của hợp đồng bị xoá hoặc lần chạy cũ
+# ========================================================================================
+
+
+def delete_contract_indexes(contract):
+    """Xoá đồ thị và vector trước khi xoá hợp đồng.
+
+    Before a contract is deleted: drop its knowledge graph (Neo4j) and its vectors (Qdrant), so nothing of it
+    can still be retrieved. It does not wait for a background extraction: only this contract's nodes and points are
+    removed, and an extraction of this same contract cleans up after itself (bulk_service). Raises when a store is
+    unreachable."""
+    from .document_graph_service import graph_scope
+
+    keys = [
+        graph_scope(run, dict(source_fingerprint=run.reset_source_fingerprint))["key"]
+        for run in layout_repository.graph_reset_runs(contract)
+        if run.reset_source_fingerprint
+    ]
+    return delete_indexes(contract.company_id, contract.pk, keys)
+
+
+# Alias kept for soft-delete/purge callers ported from Hung's CRUD branch.
+purge_contract_index = delete_contract_indexes
+
+
+def delete_indexes(company_id, contract_id, keys=()):
+    """Xoá đồ thị và vector của một hợp đồng.
+
+    Drop a contract's graph and vectors; the whole-graph check runs only while no extraction holds the GPU slot."""
+    from .contract_pipeline_service import delete_contract_points
+    from ai.ai_extract.repositories.document_graph_repository import reset_contract_graph
+
+    with layout_repository.workflow_slot() as idle:
+        graph = reset_contract_graph(company_id, contract_id, keys, strict=idle)
+        vectors = delete_contract_points(company_id, contract_id)
+    return dict(graph=graph, vectors=vectors)
+
+
+def cleanup_old_run_data(run):
+    """Dọn vector và văn bản của các lần trích xuất cũ.
+
+    Retire derived indexes through the pipeline, preserving original run history."""
+    from .contract_pipeline_service import prune_old_run_points
+
+    if getattr(run, "status", None) != "COMPLETED":
+        return dict(status="skipped")
+    result = {}
+    try:
+        result["page_contexts_deleted"] = layout_repository.retire_old_page_contexts(run)
+        result["vectors"] = prune_old_run_points(run)
+        result["status"] = (
+            "completed"
+            if all(v in {"completed", "skipped", "not_created"} for v in result["vectors"].values())
+            else "partial"
+        )
+    except Exception as error:
+        result.update(status="failed", error_type=type(error).__name__)
+    run.structure.setdefault("processing", {})["artifact_cleanup"] = result
+    layout_repository.save_run(run, ["structure"])
+    return result
+
+
+# ========================================================================================
+# CHẠY LẠI mà không đọc lại tệp
+# ========================================================================================
+
+
 def rebuild_vector_indexes(version_id=None, *, dense_only=False):
     """Tạo lại vector cho lần trích xuất mới nhất của mỗi phiên bản."""
     seen = set()
@@ -187,6 +226,27 @@ def rebuild_vector_indexes(version_id=None, *, dense_only=False):
         seen.add(run.version_id)
         LayoutExtractionService()._index_plan_a_collections(run, dense_only=dense_only)
         yield run
+
+
+def link_other_documents(run, progress, deferred_contract_ids=()):
+    """Nối trích dẫn giữa tài liệu này và các văn bản khác.
+
+    Citation edges to and from the other documents; a failure leaves this document's own graph intact.
+    deferred_contract_ids: documents later in the same bulk rerun, which link back to this one when they run."""
+    if not getattr(settings, "A3_CROSS_DOCUMENT_LINKS_ENABLED", True):
+        return
+    from .passage_reference_service import link_documents
+
+    with progress.stage("cross_document_links") as details:
+        try:
+            details.update(link_documents(run, deferred_contract_ids=deferred_contract_ids))
+        except Exception as error:
+            logger.exception("Cross-document citation linking failed for run %s", run.id)
+            run.structure["cross_document_links"] = dict(
+                status="unavailable", error_type=type(error).__name__, links=[]
+            )
+            details.update(status="unavailable", error_type=type(error).__name__)
+        layout_repository.save_run(run, ["structure"])
 
 
 def enrich_entity_graph(run, deferred_contract_ids=()):
@@ -233,25 +293,10 @@ def enrich_entity_graph(run, deferred_contract_ids=()):
     return run
 
 
-def link_other_documents(run, progress, deferred_contract_ids=()):
-    """Nối trích dẫn giữa tài liệu này và các văn bản khác.
-
-    Citation edges to and from the other documents; a failure leaves this document's own graph intact.
-    deferred_contract_ids: documents later in the same bulk rerun, which link back to this one when they run."""
-    if not getattr(settings, "A3_CROSS_DOCUMENT_LINKS_ENABLED", True):
-        return
-    from .passage_reference_service import link_documents
-
-    with progress.stage("cross_document_links") as details:
-        try:
-            details.update(link_documents(run, deferred_contract_ids=deferred_contract_ids))
-        except Exception as error:
-            logger.exception("Cross-document citation linking failed for run %s", run.id)
-            run.structure["cross_document_links"] = dict(
-                status="unavailable", error_type=type(error).__name__, links=[]
-            )
-            details.update(status="unavailable", error_type=type(error).__name__)
-        layout_repository.save_run(run, ["structure"])
+# ========================================================================================
+# BƯỚC ĐỌC BẢNG: đọc lại các bảng trên trang
+# cắt ảnh bảng -> máy GPU đọc ô -> kiểm tra lưới -> thay chữ của khối
+# ========================================================================================
 
 
 TABLE_MARKUP_KEYS = (
@@ -302,6 +347,54 @@ def _table_crop(page, block, metadata, root):
             raise ValueError("Empty table crop")
         crop = image.crop(box).convert("RGB")
     return path, box, (width, height), crop
+
+
+def validate_table_cells(result, image_size):
+    """Kiểm tra lưới ô: không hở, không chồng, không tràn ra ngoài.
+
+    Reject holes, duplicate anchors, overlap and coordinates outside the crop."""
+    rows = result["table_rows"]
+    cells = result["table_cells"]
+    review = result["table_structure_review"]
+    if result.get("table_structure_status") != "cell_aware" or not rows or not rows[0]:
+        raise ValueError("Incomplete physical table")
+    height = len(rows)
+    width = len(rows[0])
+    if (
+        height > 200
+        or width > 64
+        or height * width > 2048
+        or len(cells) > 2048
+        or review["rows"] != height
+        or review["columns"] != width
+        or any(len(row) != width or any(not isinstance(text, str) for text in row) for row in rows)
+    ):
+        raise ValueError("Invalid physical table dimensions")
+    occupied = set()
+    for cell in cells:
+        r, c, rs, cs = (cell[k] for k in ("row", "column", "rowspan", "colspan"))
+        if (
+            any(type(v) is not int or v < 1 for v in (r, c, rs, cs))
+            or r + rs - 1 > height
+            or c + cs - 1 > width
+        ):
+            raise ValueError("Invalid physical table span")
+        if rows[r - 1][c - 1] != cell.get("text"):
+            raise ValueError("Cell text is not aligned to grid")
+        bounds = cell["bbox"]
+        if (
+            len(bounds) != 4
+            or any(not math.isfinite(float(v)) for v in bounds)
+            or not 0 <= bounds[0] < bounds[2] <= image_size[0]
+            or not 0 <= bounds[1] < bounds[3] <= image_size[1]
+        ):
+            raise ValueError("Invalid physical cell bbox")
+        slots = {(a, b) for a in range(r, r + rs) for b in range(c, c + cs)}
+        if occupied & slots:
+            raise ValueError("Duplicate or overlapping physical cells")
+        occupied.update(slots)
+    if len(occupied) != height * width:
+        raise ValueError("Physical grid contains holes")
 
 
 def _read_table_cells(metadata, crop):
@@ -417,52 +510,363 @@ def extract_page_tables(page, progress):
     return counts
 
 
-def validate_table_cells(result, image_size):
-    """Kiểm tra lưới ô: không hở, không chồng, không tràn ra ngoài.
+# ========================================================================================
+# PHÂN TÍCH CẢ TÀI LIỆU, sau khi đọc xong mọi trang
+# các hàm _stage_* được analyze_document gọi lần lượt
+# ========================================================================================
 
-    Reject holes, duplicate anchors, overlap and coordinates outside the crop."""
-    rows = result["table_rows"]
-    cells = result["table_cells"]
-    review = result["table_structure_review"]
-    if result.get("table_structure_status") != "cell_aware" or not rows or not rows[0]:
-        raise ValueError("Incomplete physical table")
-    height = len(rows)
-    width = len(rows[0])
-    if (
-        height > 200
-        or width > 64
-        or height * width > 2048
-        or len(cells) > 2048
-        or review["rows"] != height
-        or review["columns"] != width
-        or any(len(row) != width or any(not isinstance(text, str) for text in row) for row in rows)
-    ):
-        raise ValueError("Invalid physical table dimensions")
-    occupied = set()
-    for cell in cells:
-        r, c, rs, cs = (cell[k] for k in ("row", "column", "rowspan", "colspan"))
+
+def get_reusable_stages(previous, tree):
+    """Dùng lại kết quả của bước không thay đổi khi chạy lại.
+
+    A rerun keeps a stage's stored output while the source text, the stage's schema and every earlier stage are
+    unchanged: rerunning after one stage changed redid the whole graph (about 40 minutes for 9 laws). Only a tree
+    whose earlier pipeline finished counts; the first stage that runs again makes every later one run too."""
+    previous = previous or {}
+    finished = (previous.get("pregraph_analysis") or {}).get(
+        "status"
+    ) == "complete" and previous.get("source_fingerprint") == tree.get("source_fingerprint")
+    state = dict(changed=not finished)
+
+    def reuse(stored, current_schema):
         if (
-            any(type(v) is not int or v < 1 for v in (r, c, rs, cs))
-            or r + rs - 1 > height
-            or c + cs - 1 > width
+            state["changed"]
+            or not stored
+            or stored.get("schema") != current_schema
+            or stored.get("status") not in ("complete", "empty")
         ):
-            raise ValueError("Invalid physical table span")
-        if rows[r - 1][c - 1] != cell.get("text"):
-            raise ValueError("Cell text is not aligned to grid")
-        bounds = cell["bbox"]
-        if (
-            len(bounds) != 4
-            or any(not math.isfinite(float(v)) for v in bounds)
-            or not 0 <= bounds[0] < bounds[2] <= image_size[0]
-            or not 0 <= bounds[1] < bounds[3] <= image_size[1]
-        ):
-            raise ValueError("Invalid physical cell bbox")
-        slots = {(a, b) for a in range(r, r + rs) for b in range(c, c + cs)}
-        if occupied & slots:
-            raise ValueError("Duplicate or overlapping physical cells")
-        occupied.update(slots)
-    if len(occupied) != height * width:
-        raise ValueError("Physical grid contains holes")
+            state["changed"] = True
+            return None
+        return deepcopy(stored)
+
+    return previous, reuse
+
+
+def _stage_reading(run, progress):
+    """Bước chuẩn bị thứ tự đọc của tài liệu."""
+    from .document_structure_service import prepare_reading
+
+    tree = run.structure
+    with progress.stage("pregraph_source_reading", pages=run.total_pages) as details:
+        prepare_reading(run)
+        if tree["reading_analysis"]["status"] != "complete":
+            raise RuntimeError(
+                "Surya source reading preparation incomplete before graph publication"
+            )
+        details.update(
+            status=tree["reading_analysis"]["status"],
+            sources=len(tree["reading_analysis"]["source_ids"]),
+            source_order_preserved=True,
+            new_reading_edges=0,
+            provider="surya_source",
+            semantic_review="disabled",
+        )
+        layout_repository.save_run(run, ["structure"])
+
+
+def _stage_entities(run, progress, reuse, stored_graph):
+    """Bước tìm thực thể trong toàn tài liệu.
+
+    Every document gets its entities, stored per clause (replace_clause_entities). Laws link to one another
+    through the state bodies and legal terms they share; a contract links to no other document. Returns legal."""
+    from .gliner_entity_service import extract_graph_entities, ENTITY_SCHEMA, CONTRACT_ENTITY_SCHEMA
+    from ai.ai_extract.repositories.extraction_repository import is_legal_document
+
+    tree = run.structure
+    with progress.stage(
+        "whole_document_entities", pages=run.total_pages, provider="gliner"
+    ) as details:
+        legal = is_legal_document(run.version)
+        contract = not legal
+        knowledge = reuse(stored_graph, CONTRACT_ENTITY_SCHEMA if contract else ENTITY_SCHEMA)
+        details.update(reused=knowledge is not None)
+        knowledge = knowledge or extract_graph_entities(tree, contract=contract)
+        if knowledge["status"] not in {"complete", "empty"}:
+            raise RuntimeError(
+                "Whole-document entity extraction incomplete: " + str(knowledge["errors"])
+            )
+        tree["knowledge_graph"] = knowledge
+        details.update(
+            status=knowledge["status"],
+            entities=len(knowledge["entities"]),
+            sources_completed=len(knowledge["source_coverage"]["completed_ids"]),
+        )
+        layout_repository.save_run(run, ["structure"])
+    return legal
+
+
+def _stage_identity(run, progress, reuse, previous, contract):
+    """Bước gộp hoặc tách các thực thể trùng tên."""
+    from .gliner_identity_classifier import (
+        resolve_identities,
+        MODEL_ID as IDENTITY_MODEL,
+        PREGRAPH_IDENTITY_SCHEMA,
+        CONTRACT_IDENTITY_SCHEMA,
+        SCHEMA as CLASSIFIER_SCHEMA,
+    )
+
+    tree = run.structure
+    with progress.stage(
+        "pregraph_identity", pages=run.total_pages, model=IDENTITY_MODEL
+    ) as details:
+        stored = previous.get("identity_resolution") or {}
+        result = reuse(
+            stored if stored.get("classifier_schema") == CLASSIFIER_SCHEMA else None,
+            CONTRACT_IDENTITY_SCHEMA if contract else PREGRAPH_IDENTITY_SCHEMA,
+        )
+        details.update(reused=result is not None)
+        if result is None:
+            result = resolve_identities(run, tree, contract=contract)
+        else:
+            tree["identity_resolution"] = result
+        details.update(
+            status=result["status"],
+            mentions=result["mentions"],
+            linked=result["linked"],
+            unresolved=result["unresolved"],
+            canonical_entities=result["canonical_entities"],
+        )
+        layout_repository.save_run(run, ["structure"])
+
+
+def _review_entities(run):
+    """Bước LLM duyệt thực thể rồi đánh dấu tên quá phổ biến.
+
+    LLM review of entity candidates, then mark names too common to link; saved with the run."""
+    from .contract_clause_service import mark_common_names
+    from .entity_review_service import review_entities
+
+    if settings.A3_ENTITY_REVIEW_ENABLED:
+        review_entities(run.structure)
+    mark_common_names(run.structure)
+    layout_repository.save_run(run, ["structure"])
+
+
+def extract_clauses_stage(run, progress, previous=None):
+    """Bước tách điều khoản và duyệt thực thể.
+
+    Run GLiNER2 clause extraction and the LLM entity review for one run (usable standalone in batch Phase 2)."""
+    from .contract_clause_service import prepare_contract_clauses, SCHEMA as CLAUSE_SCHEMA
+
+    tree = run.structure
+    previous, reuse = get_reusable_stages(previous, tree)
+    with progress.stage("contract_clauses", pages=run.total_pages, provider="gliner") as details:
+        try:
+            clauses = reuse(previous.get("contract_clauses"), CLAUSE_SCHEMA)
+            details.update(reused=clauses is not None)
+            if clauses is None:
+                clauses = prepare_contract_clauses(tree, run.version)
+            else:
+                tree["contract_clauses"] = clauses
+        except Exception as error:
+            logger.exception("Contract clause extraction failed for run %s", run.id)
+            clauses = tree["contract_clauses"] = dict(
+                status="unavailable", clauses=[], parties=[], error_type=type(error).__name__
+            )
+        details.update(
+            status=clauses["status"],
+            clauses=len(clauses["clauses"]),
+            parties=len(clauses["parties"]),
+        )
+        _review_entities(run)
+    return clauses
+
+
+def _refresh_clause_entities(run, clauses, details):
+    """Cập nhật thực thể của từng điều khoản trong database."""
+    from ai.ai_extract.repositories.extraction_repository import replace_clause_entities
+
+    entities = (run.structure.get("knowledge_graph") or {}).get("entities", [])
+    details.update(clause_entities=replace_clause_entities(run.version, clauses["clauses"], entities))
+
+
+def _stage_headings(run, progress, reuse, previous):
+    """Bước tìm tiêu đề phần, chương, mục và dựng lại cây mục.
+
+    Parts, chapters and sections from multilingual GLiNER2, articles from the clause split; a failure keeps
+    the tree as the layout built it."""
+    from ai.ai_extract.repositories.extraction_repository import update_clause_contents
+    from .document_structure_service import RANK, find_headings, SCHEMA as HEADING_SCHEMA
+    from .document_structure_service import apply_heading_hierarchy
+
+    tree = run.structure
+    with progress.stage("heading_hierarchy", pages=run.total_pages, provider="gliner2") as details:
+        stored = reuse(previous.get("heading_hierarchy"), HEADING_SCHEMA)
+        details.update(reused=stored is not None)
+        tree.pop("heading_hierarchy", None)
+        clauses = tree.get("contract_clauses") or {}
+        if stored is not None:
+            # The copied tree already holds these headings; refresh clause entities when entities changed.
+            tree["heading_hierarchy"] = stored
+            if clauses.get("status") == "complete":
+                _refresh_clause_entities(run, clauses, details)
+            details.update(status="complete")
+        else:
+            try:
+                headings = find_headings(tree)
+                apply_heading_hierarchy(tree, headings, RANK)
+                details.update(
+                    status="complete", headings=dict(Counter(h[0] for h in headings.values()))
+                )
+                clauses = tree.get("contract_clauses") or {}
+                if clauses.get("status") == "complete":
+                    # The stored clauses were written before the heading lines left the articles' ends.
+                    details.update(
+                        clause_rows_updated=update_clause_contents(run.version, clauses["clauses"])
+                    )
+                    _refresh_clause_entities(run, clauses, details)
+                tree["heading_hierarchy"] = dict(schema=HEADING_SCHEMA, status="complete")
+            except Exception as error:
+                logger.exception("Heading hierarchy failed for run %s", run.id)
+                details.update(status="unavailable", error_type=type(error).__name__)
+        layout_repository.save_run(run, ["structure"])
+
+
+def _stage_layout_references(run, progress, reuse, stored_graph, legal):
+    """Bước nối tham chiếu tới bảng, hình, chú thích.
+
+    Table, figure, footnote and numberless references via GLiNER2 label-matching v7; clause numbers are linked
+    in the next stage. A failure keeps the document."""
+    from .gliner_entity_service import (
+        enrich_layout_references,
+        CONTRACT_LAYOUT_REFERENCE_SCHEMA,
+        LAYOUT_REFERENCE_SCHEMA,
+    )
+
+    tree = run.structure
+    with progress.stage("layout_references", pages=run.total_pages, provider="gliner2") as details:
+        knowledge = tree.get("knowledge_graph") or {}
+        # A contract's own schema also re-reads one stored before its clause headings were reference targets.
+        stored = reuse(
+            stored_graph.get("layout_references"),
+            LAYOUT_REFERENCE_SCHEMA if legal else CONTRACT_LAYOUT_REFERENCE_SCHEMA,
+        )
+        details.update(reused=stored is not None)
+        try:
+            result = (
+                dict(
+                    document_relations=stored,
+                    source_relations=deepcopy(stored_graph.get("source_relations", [])),
+                )
+                if stored is not None
+                else enrich_layout_references(tree, knowledge, clauses=not legal)
+            )
+            report = result["document_relations"]
+            tree["knowledge_graph"] = dict(
+                knowledge, source_relations=result["source_relations"], layout_references=report
+            )
+        except Exception as error:
+            logger.exception("Layout references failed for run %s", run.id)
+            report = dict(
+                status="unavailable",
+                error_type=type(error).__name__,
+                accepted_reference_relations=0,
+            )
+            tree["knowledge_graph"] = dict(knowledge, layout_references=report)
+        details.update(status=report["status"], references=report["accepted_reference_relations"])
+        layout_repository.save_run(run, ["structure"])
+
+
+def _stage_document_references(run, progress, reuse, stored_graph, legal):
+    """Bước nối tham chiếu "khoản 2 Điều 5" tới điều khoản trong tài liệu."""
+    from .passage_reference_service import (
+        attach_document_references,
+        SCHEMA as REFERENCE_SCHEMA,
+    )
+
+    tree = run.structure
+    with progress.stage(
+        "document_references", pages=run.total_pages, provider="gliner2"
+    ) as details:
+        references = reuse(stored_graph.get("document_relations"), REFERENCE_SCHEMA) if legal else None
+        details.update(reused=references is not None)
+        if references is None:
+            references = attach_document_references(tree, legal=legal)
+        else:
+            tree["knowledge_graph"]["document_relations"] = references
+        details.update(
+            status=references["status"], references=references["accepted_reference_relations"]
+        )
+        layout_repository.save_run(run, ["structure"])
+
+
+def build_related_passages(run, progress, previous=None):
+    """Tìm và lưu các đoạn có nội dung liên quan với nhau."""
+    from .document_graph_service import infer_related_passages
+
+    with progress.stage("related_passages", pages=run.total_pages, provider="bge") as details:
+        try:
+            run.structure["related_passages"] = infer_related_passages(
+                run.structure,
+                candidate_limit=getattr(settings, "A3_RELATED_PASSAGE_CANDIDATES", 5),
+                link_limit=getattr(settings, "A3_RELATED_PASSAGE_LIMIT", 2),
+                min_logit=getattr(settings, "A3_RELATED_PASSAGE_MIN_LOGIT", 0.0),
+                previous=previous,
+            )
+        except Exception as error:
+            run.structure["related_passages"] = dict(
+                status="unavailable",
+                links=[],
+                error_type=type(error).__name__,
+                semantics="content_similarity_navigation_only",
+            )
+        details.update(
+            status=run.structure["related_passages"]["status"],
+            links=len(run.structure["related_passages"]["links"]),
+        )
+    proof = run.structure.get("pregraph_analysis")
+    if proof is not None and "related_passages" not in proof["stages"]:
+        proof["stages"].append("related_passages")
+    layout_repository.save_run(run, ["structure"])
+
+
+def analyze_document(
+    run, progress, *, defer_related_passages=False, previous=None, skip_clauses=False
+):
+    """Phân tích cả tài liệu theo thứ tự: thực thể, trùng tên, điều khoản, tiêu đề, tham chiếu."""
+    from .document_graph_service import PREGRAPH_PIPELINE_SCHEMA
+
+    tree = run.structure
+    if not tree.get("source_fingerprint"):
+        raise ValueError("Original whole-document source fingerprint is required")
+    previous, reuse = get_reusable_stages(previous, tree)
+    stored_graph = previous.get("knowledge_graph") or {}
+    tree["graph_index"] = dict(status="analysis_pending")
+    tree["entity_index"] = dict(status="DISABLED", points=0, reason="entity_embeddings_removed")
+    for key in ("pregraph_analysis", "identity_resolution", "knowledge_graph", "related_passages"):
+        tree.pop(key, None)
+    _stage_reading(run, progress)
+    legal = _stage_entities(run, progress, reuse, stored_graph)
+    _stage_identity(run, progress, reuse, previous, contract=not legal)
+    if not skip_clauses:
+        extract_clauses_stage(run, progress, previous=previous)
+    elif not legal:
+        _review_entities(run)
+    _stage_headings(run, progress, reuse, previous)
+    _stage_layout_references(run, progress, reuse, stored_graph, legal)
+    _stage_document_references(run, progress, reuse, stored_graph, legal)
+    related = getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True)
+    if related and not defer_related_passages:
+        build_related_passages(run, progress, previous.get("related_passages"))
+    elif not related:
+        tree["related_passages"] = dict(status="disabled", links=[])
+    tree["pregraph_analysis"] = dict(
+        schema=PREGRAPH_PIPELINE_SCHEMA,
+        status="complete",
+        source_fingerprint=tree["source_fingerprint"],
+        stages=["surya_source_reading"]
+        + ["whole_document_entities", "same_name_context_identity"]
+        + ["contract_clauses", "layout_references", "document_references"]
+        + (["related_passages"] if related and not defer_related_passages else []),
+        disabled_stages=[],
+        graph_used_as_analysis_input=False,
+    )
+    return tree
+
+
+# ========================================================================================
+# CẢ LUỒNG TRÍCH XUẤT: từng trang -> phân tích -> vector -> đồ thị
+# ========================================================================================
 
 
 def _ocr_gaps(records):
@@ -497,6 +901,39 @@ def _disable_graphs(run):
     run.structure["visual_graph"] = dict(
         status="disabled", images=[], objects=[], relations=[], text_links=[]
     )
+
+
+def _index_dense_stage(run, session):
+    """Bước tạo vector, rồi nối các đoạn liên quan nếu chưa có."""
+    run.dense_index_status = "RUNNING"
+    session._save_progress("indexing_dense")
+    with session.progress.stage(
+        "dense_index", pages=run.total_pages, chunks=len(run.structure.get("leaves", []))
+    ) as details:
+        dense = LayoutExtractionService.index_dense(run)
+        dense.apply_to(run)
+        details.update(status=dense.status, points=dense.indexed_count)
+    if (
+        getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True)
+        and "related_passages" not in run.structure
+    ):
+        build_related_passages(run, session.progress)
+
+
+def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
+    """Bước đưa đồ thị vào Neo4j và kết thúc lần trích xuất."""
+    session.page_states = (run.structure.get("processing") or {}).get("pages", [])
+    session.expected_pages = (run.structure.get("processing") or {}).get("pages_total")
+    session._save_progress("publishing_graph")
+    with session.progress.stage(
+        "neo4j_final",
+        pages=run.total_pages,
+        chunks=len(run.structure.get("leaves", [])),
+        structure_review={},
+    ) as details:
+        run.structure["graph_index"] = sync_graph(run)
+        details.update(status=run.structure["graph_index"]["status"])
+    session.finalize_graph(link_cross_documents=link_cross_documents)
 
 
 class PageExtractionSession:
@@ -817,129 +1254,6 @@ class PageExtractionSession:
                 refresh_snapshot(run.version)
 
 
-def cleanup_old_run_data(run):
-    """Dọn vector và văn bản của các lần trích xuất cũ.
-
-    Retire derived indexes through the pipeline, preserving original run history."""
-    from .contract_pipeline_service import prune_old_run_points
-
-    if getattr(run, "status", None) != "COMPLETED":
-        return dict(status="skipped")
-    result = {}
-    try:
-        result["page_contexts_deleted"] = layout_repository.retire_old_page_contexts(run)
-        result["vectors"] = prune_old_run_points(run)
-        result["status"] = (
-            "completed"
-            if all(v in {"completed", "skipped", "not_created"} for v in result["vectors"].values())
-            else "partial"
-        )
-    except Exception as error:
-        result.update(status="failed", error_type=type(error).__name__)
-    run.structure.setdefault("processing", {})["artifact_cleanup"] = result
-    layout_repository.save_run(run, ["structure"])
-    return result
-
-
-def build_related_passages(run, progress, previous=None):
-    """Tìm và lưu các đoạn có nội dung liên quan với nhau."""
-    from .document_graph_service import infer_related_passages
-
-    with progress.stage("related_passages", pages=run.total_pages, provider="bge") as details:
-        try:
-            run.structure["related_passages"] = infer_related_passages(
-                run.structure,
-                candidate_limit=getattr(settings, "A3_RELATED_PASSAGE_CANDIDATES", 5),
-                link_limit=getattr(settings, "A3_RELATED_PASSAGE_LIMIT", 2),
-                min_logit=getattr(settings, "A3_RELATED_PASSAGE_MIN_LOGIT", 0.0),
-                previous=previous,
-            )
-        except Exception as error:
-            run.structure["related_passages"] = dict(
-                status="unavailable",
-                links=[],
-                error_type=type(error).__name__,
-                semantics="content_similarity_navigation_only",
-            )
-        details.update(
-            status=run.structure["related_passages"]["status"],
-            links=len(run.structure["related_passages"]["links"]),
-        )
-    proof = run.structure.get("pregraph_analysis")
-    if proof is not None and "related_passages" not in proof["stages"]:
-        proof["stages"].append("related_passages")
-    layout_repository.save_run(run, ["structure"])
-
-
-def get_reusable_stages(previous, tree):
-    """Dùng lại kết quả của bước không thay đổi khi chạy lại.
-
-    A rerun keeps a stage's stored output while the source text, the stage's schema and every earlier stage are
-    unchanged: rerunning after one stage changed redid the whole graph (about 40 minutes for 9 laws). Only a tree
-    whose earlier pipeline finished counts; the first stage that runs again makes every later one run too."""
-    previous = previous or {}
-    finished = (previous.get("pregraph_analysis") or {}).get(
-        "status"
-    ) == "complete" and previous.get("source_fingerprint") == tree.get("source_fingerprint")
-    state = dict(changed=not finished)
-
-    def reuse(stored, current_schema):
-        if (
-            state["changed"]
-            or not stored
-            or stored.get("schema") != current_schema
-            or stored.get("status") not in ("complete", "empty")
-        ):
-            state["changed"] = True
-            return None
-        return deepcopy(stored)
-
-    return previous, reuse
-
-
-def _review_entities(run):
-    """Bước LLM duyệt thực thể rồi đánh dấu tên quá phổ biến.
-
-    LLM review of entity candidates, then mark names too common to link; saved with the run."""
-    from .contract_clause_service import mark_common_names
-    from .entity_review_service import review_entities
-
-    if settings.A3_ENTITY_REVIEW_ENABLED:
-        review_entities(run.structure)
-    mark_common_names(run.structure)
-    layout_repository.save_run(run, ["structure"])
-
-
-def extract_clauses_stage(run, progress, previous=None):
-    """Bước tách điều khoản và duyệt thực thể.
-
-    Run GLiNER2 clause extraction and the LLM entity review for one run (usable standalone in batch Phase 2)."""
-    from .contract_clause_service import prepare_contract_clauses, SCHEMA as CLAUSE_SCHEMA
-
-    tree = run.structure
-    previous, reuse = get_reusable_stages(previous, tree)
-    with progress.stage("contract_clauses", pages=run.total_pages, provider="gliner") as details:
-        try:
-            clauses = reuse(previous.get("contract_clauses"), CLAUSE_SCHEMA)
-            details.update(reused=clauses is not None)
-            if clauses is None:
-                clauses = prepare_contract_clauses(tree, run.version)
-            else:
-                tree["contract_clauses"] = clauses
-        except Exception as error:
-            logger.exception("Contract clause extraction failed for run %s", run.id)
-            clauses = tree["contract_clauses"] = dict(
-                status="unavailable", clauses=[], parties=[], error_type=type(error).__name__
-            )
-        details.update(
-            status=clauses["status"],
-            clauses=len(clauses["clauses"]),
-            parties=len(clauses["parties"]),
-        )
-        _review_entities(run)
-    return clauses
-
-
 def finish_extraction_batch(runs, *, on_phase=None):
     """Làm các bước sau khi đọc chữ cho cả lô, lần lượt từng pha.
 
@@ -996,285 +1310,3 @@ def finish_extraction_batch(runs, *, on_phase=None):
                 layout_repository.save_run(run, ["status", "error_message", "completed_at"])
         active = survivors
     return errors
-
-
-def _index_dense_stage(run, session):
-    """Bước tạo vector, rồi nối các đoạn liên quan nếu chưa có."""
-    run.dense_index_status = "RUNNING"
-    session._save_progress("indexing_dense")
-    with session.progress.stage(
-        "dense_index", pages=run.total_pages, chunks=len(run.structure.get("leaves", []))
-    ) as details:
-        dense = LayoutExtractionService.index_dense(run)
-        dense.apply_to(run)
-        details.update(status=dense.status, points=dense.indexed_count)
-    if (
-        getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True)
-        and "related_passages" not in run.structure
-    ):
-        build_related_passages(run, session.progress)
-
-
-def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
-    """Bước đưa đồ thị vào Neo4j và kết thúc lần trích xuất."""
-    session.page_states = (run.structure.get("processing") or {}).get("pages", [])
-    session.expected_pages = (run.structure.get("processing") or {}).get("pages_total")
-    session._save_progress("publishing_graph")
-    with session.progress.stage(
-        "neo4j_final",
-        pages=run.total_pages,
-        chunks=len(run.structure.get("leaves", [])),
-        structure_review={},
-    ) as details:
-        run.structure["graph_index"] = sync_graph(run)
-        details.update(status=run.structure["graph_index"]["status"])
-    session.finalize_graph(link_cross_documents=link_cross_documents)
-
-
-def _stage_reading(run, progress):
-    """Bước chuẩn bị thứ tự đọc của tài liệu."""
-    from .document_structure_service import prepare_reading
-
-    tree = run.structure
-    with progress.stage("pregraph_source_reading", pages=run.total_pages) as details:
-        prepare_reading(run)
-        if tree["reading_analysis"]["status"] != "complete":
-            raise RuntimeError(
-                "Surya source reading preparation incomplete before graph publication"
-            )
-        details.update(
-            status=tree["reading_analysis"]["status"],
-            sources=len(tree["reading_analysis"]["source_ids"]),
-            source_order_preserved=True,
-            new_reading_edges=0,
-            provider="surya_source",
-            semantic_review="disabled",
-        )
-        layout_repository.save_run(run, ["structure"])
-
-
-def _stage_entities(run, progress, reuse, stored_graph):
-    """Bước tìm thực thể trong toàn tài liệu.
-
-    Every document gets its entities, stored per clause (replace_clause_entities). Laws link to one another
-    through the state bodies and legal terms they share; a contract links to no other document. Returns legal."""
-    from .gliner_entity_service import extract_graph_entities, ENTITY_SCHEMA, CONTRACT_ENTITY_SCHEMA
-    from ai.ai_extract.repositories.extraction_repository import is_legal_document
-
-    tree = run.structure
-    with progress.stage(
-        "whole_document_entities", pages=run.total_pages, provider="gliner"
-    ) as details:
-        legal = is_legal_document(run.version)
-        contract = not legal
-        knowledge = reuse(stored_graph, CONTRACT_ENTITY_SCHEMA if contract else ENTITY_SCHEMA)
-        details.update(reused=knowledge is not None)
-        knowledge = knowledge or extract_graph_entities(tree, contract=contract)
-        if knowledge["status"] not in {"complete", "empty"}:
-            raise RuntimeError(
-                "Whole-document entity extraction incomplete: " + str(knowledge["errors"])
-            )
-        tree["knowledge_graph"] = knowledge
-        details.update(
-            status=knowledge["status"],
-            entities=len(knowledge["entities"]),
-            sources_completed=len(knowledge["source_coverage"]["completed_ids"]),
-        )
-        layout_repository.save_run(run, ["structure"])
-    return legal
-
-
-def _stage_identity(run, progress, reuse, previous, contract):
-    """Bước gộp hoặc tách các thực thể trùng tên."""
-    from .gliner_identity_classifier import (
-        resolve_identities,
-        MODEL_ID as IDENTITY_MODEL,
-        PREGRAPH_IDENTITY_SCHEMA,
-        CONTRACT_IDENTITY_SCHEMA,
-        SCHEMA as CLASSIFIER_SCHEMA,
-    )
-
-    tree = run.structure
-    with progress.stage(
-        "pregraph_identity", pages=run.total_pages, model=IDENTITY_MODEL
-    ) as details:
-        stored = previous.get("identity_resolution") or {}
-        result = reuse(
-            stored if stored.get("classifier_schema") == CLASSIFIER_SCHEMA else None,
-            CONTRACT_IDENTITY_SCHEMA if contract else PREGRAPH_IDENTITY_SCHEMA,
-        )
-        details.update(reused=result is not None)
-        if result is None:
-            result = resolve_identities(run, tree, contract=contract)
-        else:
-            tree["identity_resolution"] = result
-        details.update(
-            status=result["status"],
-            mentions=result["mentions"],
-            linked=result["linked"],
-            unresolved=result["unresolved"],
-            canonical_entities=result["canonical_entities"],
-        )
-        layout_repository.save_run(run, ["structure"])
-
-
-def _refresh_clause_entities(run, clauses, details):
-    """Cập nhật thực thể của từng điều khoản trong database."""
-    from ai.ai_extract.repositories.extraction_repository import replace_clause_entities
-
-    entities = (run.structure.get("knowledge_graph") or {}).get("entities", [])
-    details.update(clause_entities=replace_clause_entities(run.version, clauses["clauses"], entities))
-
-
-def _stage_headings(run, progress, reuse, previous):
-    """Bước tìm tiêu đề phần, chương, mục và dựng lại cây mục.
-
-    Parts, chapters and sections from multilingual GLiNER2, articles from the clause split; a failure keeps
-    the tree as the layout built it."""
-    from ai.ai_extract.repositories.extraction_repository import update_clause_contents
-    from .document_structure_service import RANK, find_headings, SCHEMA as HEADING_SCHEMA
-    from .document_structure_service import apply_heading_hierarchy
-
-    tree = run.structure
-    with progress.stage("heading_hierarchy", pages=run.total_pages, provider="gliner2") as details:
-        stored = reuse(previous.get("heading_hierarchy"), HEADING_SCHEMA)
-        details.update(reused=stored is not None)
-        tree.pop("heading_hierarchy", None)
-        clauses = tree.get("contract_clauses") or {}
-        if stored is not None:
-            # The copied tree already holds these headings; refresh clause entities when entities changed.
-            tree["heading_hierarchy"] = stored
-            if clauses.get("status") == "complete":
-                _refresh_clause_entities(run, clauses, details)
-            details.update(status="complete")
-        else:
-            try:
-                headings = find_headings(tree)
-                apply_heading_hierarchy(tree, headings, RANK)
-                details.update(
-                    status="complete", headings=dict(Counter(h[0] for h in headings.values()))
-                )
-                clauses = tree.get("contract_clauses") or {}
-                if clauses.get("status") == "complete":
-                    # The stored clauses were written before the heading lines left the articles' ends.
-                    details.update(
-                        clause_rows_updated=update_clause_contents(run.version, clauses["clauses"])
-                    )
-                    _refresh_clause_entities(run, clauses, details)
-                tree["heading_hierarchy"] = dict(schema=HEADING_SCHEMA, status="complete")
-            except Exception as error:
-                logger.exception("Heading hierarchy failed for run %s", run.id)
-                details.update(status="unavailable", error_type=type(error).__name__)
-        layout_repository.save_run(run, ["structure"])
-
-
-def _stage_layout_references(run, progress, reuse, stored_graph, legal):
-    """Bước nối tham chiếu tới bảng, hình, chú thích.
-
-    Table, figure, footnote and numberless references via GLiNER2 label-matching v7; clause numbers are linked
-    in the next stage. A failure keeps the document."""
-    from .gliner_entity_service import (
-        enrich_layout_references,
-        CONTRACT_LAYOUT_REFERENCE_SCHEMA,
-        LAYOUT_REFERENCE_SCHEMA,
-    )
-
-    tree = run.structure
-    with progress.stage("layout_references", pages=run.total_pages, provider="gliner2") as details:
-        knowledge = tree.get("knowledge_graph") or {}
-        # A contract's own schema also re-reads one stored before its clause headings were reference targets.
-        stored = reuse(
-            stored_graph.get("layout_references"),
-            LAYOUT_REFERENCE_SCHEMA if legal else CONTRACT_LAYOUT_REFERENCE_SCHEMA,
-        )
-        details.update(reused=stored is not None)
-        try:
-            result = (
-                dict(
-                    document_relations=stored,
-                    source_relations=deepcopy(stored_graph.get("source_relations", [])),
-                )
-                if stored is not None
-                else enrich_layout_references(tree, knowledge, clauses=not legal)
-            )
-            report = result["document_relations"]
-            tree["knowledge_graph"] = dict(
-                knowledge, source_relations=result["source_relations"], layout_references=report
-            )
-        except Exception as error:
-            logger.exception("Layout references failed for run %s", run.id)
-            report = dict(
-                status="unavailable",
-                error_type=type(error).__name__,
-                accepted_reference_relations=0,
-            )
-            tree["knowledge_graph"] = dict(knowledge, layout_references=report)
-        details.update(status=report["status"], references=report["accepted_reference_relations"])
-        layout_repository.save_run(run, ["structure"])
-
-
-def _stage_document_references(run, progress, reuse, stored_graph, legal):
-    """Bước nối tham chiếu "khoản 2 Điều 5" tới điều khoản trong tài liệu."""
-    from .passage_reference_service import (
-        attach_document_references,
-        SCHEMA as REFERENCE_SCHEMA,
-    )
-
-    tree = run.structure
-    with progress.stage(
-        "document_references", pages=run.total_pages, provider="gliner2"
-    ) as details:
-        references = reuse(stored_graph.get("document_relations"), REFERENCE_SCHEMA) if legal else None
-        details.update(reused=references is not None)
-        if references is None:
-            references = attach_document_references(tree, legal=legal)
-        else:
-            tree["knowledge_graph"]["document_relations"] = references
-        details.update(
-            status=references["status"], references=references["accepted_reference_relations"]
-        )
-        layout_repository.save_run(run, ["structure"])
-
-
-def analyze_document(
-    run, progress, *, defer_related_passages=False, previous=None, skip_clauses=False
-):
-    """Phân tích cả tài liệu theo thứ tự: thực thể, trùng tên, điều khoản, tiêu đề, tham chiếu."""
-    from .document_graph_service import PREGRAPH_PIPELINE_SCHEMA
-
-    tree = run.structure
-    if not tree.get("source_fingerprint"):
-        raise ValueError("Original whole-document source fingerprint is required")
-    previous, reuse = get_reusable_stages(previous, tree)
-    stored_graph = previous.get("knowledge_graph") or {}
-    tree["graph_index"] = dict(status="analysis_pending")
-    tree["entity_index"] = dict(status="DISABLED", points=0, reason="entity_embeddings_removed")
-    for key in ("pregraph_analysis", "identity_resolution", "knowledge_graph", "related_passages"):
-        tree.pop(key, None)
-    _stage_reading(run, progress)
-    legal = _stage_entities(run, progress, reuse, stored_graph)
-    _stage_identity(run, progress, reuse, previous, contract=not legal)
-    if not skip_clauses:
-        extract_clauses_stage(run, progress, previous=previous)
-    elif not legal:
-        _review_entities(run)
-    _stage_headings(run, progress, reuse, previous)
-    _stage_layout_references(run, progress, reuse, stored_graph, legal)
-    _stage_document_references(run, progress, reuse, stored_graph, legal)
-    related = getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True)
-    if related and not defer_related_passages:
-        build_related_passages(run, progress, previous.get("related_passages"))
-    elif not related:
-        tree["related_passages"] = dict(status="disabled", links=[])
-    tree["pregraph_analysis"] = dict(
-        schema=PREGRAPH_PIPELINE_SCHEMA,
-        status="complete",
-        source_fingerprint=tree["source_fingerprint"],
-        stages=["surya_source_reading"]
-        + ["whole_document_entities", "same_name_context_identity"]
-        + ["contract_clauses", "layout_references", "document_references"]
-        + (["related_passages"] if related and not defer_related_passages else []),
-        disabled_stages=[],
-        graph_used_as_analysis_input=False,
-    )
-    return tree

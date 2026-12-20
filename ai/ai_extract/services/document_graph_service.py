@@ -131,7 +131,10 @@ LAYOUT_KIND_NAMES = {
 }
 
 
-# ============================================================ Related passages (retrieval links)
+# ========================================================================================
+# LUỒNG 1: nối các đoạn có nội dung liên quan
+# tìm đoạn gần nghĩa -> reranker chấm -> chọn cặp mạnh -> GLiNER2 xét lại
+# ========================================================================================
 
 
 def _check_retrieval_policy(candidate_limit, link_limit, min_logit):
@@ -407,7 +410,9 @@ def infer_related_passages(
     )
 
 
-# ============================================================ Pre-graph proof
+# ========================================================================================
+# LUỒNG 2, bước 1: kiểm tra tài liệu đã phân tích xong chưa
+# ========================================================================================
 
 
 def validate_prepared(tree):
@@ -449,7 +454,9 @@ def validate_prepared(tree):
             raise ValueError("Different entity names cannot share a compacted graph node")
 
 
-# ============================================================ Layout geometry
+# ========================================================================================
+# LUỒNG 2, bước 2: vị trí các khối trên trang (trái, trên, gần)
+# ========================================================================================
 
 
 def valid_bbox(box):
@@ -630,7 +637,9 @@ def figure_caption_candidates(leaves):
     return result
 
 
-# ============================================================ Layout nodes and edges (blocks, tables, reading order)
+# ========================================================================================
+# LUỒNG 2, bước 3: node và cạnh của khối chữ, bảng, thứ tự đọc
+# ========================================================================================
 
 
 def _add_once(created, node, identity, **props):
@@ -903,7 +912,9 @@ def append_layout_edges(tree, node, edge):
     _spatial_edges(spatial_groups, edge)
 
 
-# ============================================================ Snapshot projection
+# ========================================================================================
+# LUỒNG 2, bước 4: dựng toàn bộ node và cạnh của tài liệu
+# ========================================================================================
 
 
 def graph_scope(run, tree):
@@ -1325,7 +1336,9 @@ def projection(run, tree):
     return scope, nodes, edges
 
 
-# ============================================================ Publication
+# ========================================================================================
+# LUỒNG 2, bước 5: ghi đồ thị vào Neo4j
+# ========================================================================================
 
 
 def _identity_scope(identity):
@@ -1419,7 +1432,9 @@ def cleanup_old_run_graphs(run):
         return dict(status="failed", error_type=type(error).__name__)
 
 
-# ============================================================ Reading the graph back for question answering
+# ========================================================================================
+# LUỒNG 3: đọc đồ thị để trả lời câu hỏi
+# ========================================================================================
 
 
 def _edge_identity(edge):
@@ -1676,7 +1691,9 @@ def expand_graph(run, tree, seeds):
         return tree, dict(state="unavailable", candidates=0, error_type=type(exc).__name__)
 
 
-# ============================================================ Graph and structure payloads for the UI
+# ========================================================================================
+# LUỒNG 4: dữ liệu đồ thị, cây mục, trang cho giao diện
+# ========================================================================================
 
 
 def source_text(node, leaves):

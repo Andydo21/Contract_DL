@@ -85,6 +85,11 @@ STORED_KEYS = (
 )
 
 
+# ========================================================================================
+# DÙNG CHUNG: thư mục ảnh trang
+# ========================================================================================
+
+
 def image_directory():
     """Thư mục lưu ảnh trang."""
     directory = Path(settings.MEDIA_ROOT) / "extracted_images"
@@ -92,7 +97,9 @@ def image_directory():
     return directory
 
 
-# --- Reading one page with Surya ---
+# ========================================================================================
+# BƯỚC 1: đọc một trang bằng Surya (máy GPU hoặc tại chỗ)
+# ========================================================================================
 
 
 @functools.lru_cache(maxsize=1)
@@ -113,6 +120,13 @@ def check_surya():
         raise RuntimeError(
             "AI Extract Surya layout model is unavailable; extraction was not completed."
         ) from error
+
+
+def _png_base64(image):
+    """Đổi ảnh thành chuỗi PNG để gửi qua mạng."""
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG")
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def read_page(image, sharp=None):
@@ -156,76 +170,9 @@ def read_page(image, sharp=None):
     return data
 
 
-def _png_base64(image):
-    """Đổi ảnh thành chuỗi PNG để gửi qua mạng."""
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG")
-    return base64.b64encode(buffer.getvalue()).decode("ascii")
-
-
-# --- Surya regions -> records ---
-
-
-def page_records(page, image, page_num, doc_id, image_path, image_url, first_id=1):
-    """Đổi kết quả Surya của một trang thành các bản ghi.
-
-    One record per Surya region, in Surya's order; text is never regrouped by proximity."""
-    regions = [SimpleNamespace(**region) for region in page["layout"]]
-    if any(not getattr(region, "region_id", None) for region in regions):
-        raise ValueError("Surya regions require source IDs; refresh the legacy OCR cache.")
-    by_region, unbound = _group_lines_by_region(regions, page["ocr_lines"])
-    caption_regions = [
-        r
-        for r in regions
-        if normalize_layout(getattr(r, "label", ""))
-        in {"figure_caption", "caption", "table_caption"}
-    ]
-    found = []  # (layout type, text, bbox, confidence, metadata)
-    for region in regions:
-        kind = normalize_layout(region.label)
-        metadata = _region_metadata(region, len(found))
-        if kind == "figure":
-            text = _figure_text(region, by_region, caption_regions, page_num, metadata)
-        else:
-            text = "\n".join(by_region.get(region.region_id, []))
-        found.append((kind, text, region.bbox, getattr(region, "confidence", 0), metadata))
-    # A line bound to no region stays a record of its own, marked unresolved, rather than joining another paragraph.
-    for line in unbound:
-        metadata = dict(ocr_status="completed", reading_order_unresolved=True)
-        found.append(("paragraph", line["text"], line["bbox"], line.get("score", 0), metadata))
-
-    records = []
-    for number, (kind, text, bbox, confidence, metadata) in enumerate(found, first_id):
-        metadata.setdefault("text_source", "surya_ocr")
-        normalized = [
-            round(v / (image.width if i % 2 == 0 else image.height) * 1000, 4)
-            for i, v in enumerate(bbox)
-        ]
-        crop_url = (
-            _save_region_crop(image_path, normalized, f"crop_doc{doc_id}_p{page_num}_b{number}.png")
-            if kind in {"figure", "table"}
-            else ""
-        )
-        records.append(
-            dict(
-                chunk_id=number,
-                layout_type=kind,
-                text=text,
-                bbox=normalized,
-                page_number=page_num,
-                has_image=bool(crop_url),
-                image_url=crop_url or image_url,
-                confidence=confidence,
-                fallback_triggered=False,
-                fallback_model=None,
-                vector_dim=None,
-                vector_sample=[],
-                layout_source="surya_layout",
-                chunk_policy="surya_layout_region",
-                **metadata,
-            )
-        )
-    return records
+# ========================================================================================
+# BƯỚC 2: đổi kết quả Surya thành các bản ghi khối chữ
+# ========================================================================================
 
 
 def _group_lines_by_region(regions, lines):
@@ -342,7 +289,71 @@ def _save_region_crop(page_image_path, bbox_norm, crop_filename):
         return ""
 
 
-# --- Pages of a document ---
+def page_records(page, image, page_num, doc_id, image_path, image_url, first_id=1):
+    """Đổi kết quả Surya của một trang thành các bản ghi.
+
+    One record per Surya region, in Surya's order; text is never regrouped by proximity."""
+    regions = [SimpleNamespace(**region) for region in page["layout"]]
+    if any(not getattr(region, "region_id", None) for region in regions):
+        raise ValueError("Surya regions require source IDs; refresh the legacy OCR cache.")
+    by_region, unbound = _group_lines_by_region(regions, page["ocr_lines"])
+    caption_regions = [
+        r
+        for r in regions
+        if normalize_layout(getattr(r, "label", ""))
+        in {"figure_caption", "caption", "table_caption"}
+    ]
+    found = []  # (layout type, text, bbox, confidence, metadata)
+    for region in regions:
+        kind = normalize_layout(region.label)
+        metadata = _region_metadata(region, len(found))
+        if kind == "figure":
+            text = _figure_text(region, by_region, caption_regions, page_num, metadata)
+        else:
+            text = "\n".join(by_region.get(region.region_id, []))
+        found.append((kind, text, region.bbox, getattr(region, "confidence", 0), metadata))
+    # A line bound to no region stays a record of its own, marked unresolved, rather than joining another paragraph.
+    for line in unbound:
+        metadata = dict(ocr_status="completed", reading_order_unresolved=True)
+        found.append(("paragraph", line["text"], line["bbox"], line.get("score", 0), metadata))
+
+    records = []
+    for number, (kind, text, bbox, confidence, metadata) in enumerate(found, first_id):
+        metadata.setdefault("text_source", "surya_ocr")
+        normalized = [
+            round(v / (image.width if i % 2 == 0 else image.height) * 1000, 4)
+            for i, v in enumerate(bbox)
+        ]
+        crop_url = (
+            _save_region_crop(image_path, normalized, f"crop_doc{doc_id}_p{page_num}_b{number}.png")
+            if kind in {"figure", "table"}
+            else ""
+        )
+        records.append(
+            dict(
+                chunk_id=number,
+                layout_type=kind,
+                text=text,
+                bbox=normalized,
+                page_number=page_num,
+                has_image=bool(crop_url),
+                image_url=crop_url or image_url,
+                confidence=confidence,
+                fallback_triggered=False,
+                fallback_model=None,
+                vector_dim=None,
+                vector_sample=[],
+                layout_source="surya_layout",
+                chunk_policy="surya_layout_region",
+                **metadata,
+            )
+        )
+    return records
+
+
+# ========================================================================================
+# CẢ LUỒNG: đọc từng trang theo loại tệp (PDF, ảnh, văn bản)
+# ========================================================================================
 
 
 def _read_page_logged(image, sharp, page_num, total_pages, doc_id, image_path, first_id=1):
@@ -500,6 +511,11 @@ def document_records(path, category, doc_id, on_page_image=None, on_page_error=N
     for record in process_hierarchical_chunks(records, doc_title=path.name):
         by_page.setdefault(int(record.get("page_number") or 1), []).append(record)
     yield from sorted(by_page.items())
+
+
+# ========================================================================================
+# KHI LƯU: chọn thông tin của khối để ghi vào database
+# ========================================================================================
 
 
 def extraction_metadata(record, media_root):

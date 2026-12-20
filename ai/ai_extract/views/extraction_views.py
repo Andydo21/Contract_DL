@@ -12,6 +12,11 @@ from ai.ai_extract.services import extraction_service, summary_service
 logger = logging.getLogger("ai_extract")
 
 
+# ========================================================================================
+# DÙNG CHUNG: bọc API và đọc JSON
+# ========================================================================================
+
+
 def extraction_api(method):
     """Bọc API: kiểm tra đăng nhập và đổi lỗi thành JSON."""
 
@@ -50,6 +55,11 @@ def body(request):
     return value
 
 
+# ========================================================================================
+# API TÓM TẮT của hợp đồng
+# ========================================================================================
+
+
 @extraction_api("POST")
 def api_summarize_contract(request, contract_id):
     """API tóm tắt hợp đồng."""
@@ -69,37 +79,11 @@ def api_get_summary(request, contract_id):
 
 
 @extraction_api("GET")
-def api_summary_lab_contract(request, contract_id):
-    """API phòng thử: nội dung một hợp đồng để thử tóm tắt."""
-    return summary_service.summary_lab_contract(request.user, contract_id)
-
-
-@extraction_api("POST")
-def api_summary_lab_text(request):
-    """API phòng thử: tóm tắt một đoạn văn bản."""
-    return summary_service.summary_lab_text(request.user, body(request))
-
-
-@extraction_api("GET")
 def api_summary_changes(request, contract_id):
     """API so thay đổi với phiên bản khác."""
     return summary_service.changes_from_previous(
         request.user, contract_id, request.GET.get("version_id"), request.GET.get("against")
     )
-
-
-@extraction_api("GET")
-def api_summary_suggest(request, contract_id):
-    """API gợi ý mã, tên, ngày, giá trị hợp đồng đọc từ chính tài liệu."""
-    return summary_service.metadata_suggestions(
-        request.user, contract_id, request.GET.get("version_id")
-    )
-
-
-@extraction_api("GET")
-def api_summary_overview(request):
-    """API tình trạng tóm tắt của các hợp đồng."""
-    return summary_service.summary_overview(request.user)
 
 
 @extraction_api("GET")
@@ -136,10 +120,41 @@ def api_summary_export(request, contract_id):
     return response
 
 
+@extraction_api("GET")
+def api_summary_overview(request):
+    """API tình trạng tóm tắt của các hợp đồng."""
+    return summary_service.summary_overview(request.user)
+
+
+@extraction_api("GET")
+def api_summary_suggest(request, contract_id):
+    """API gợi ý mã, tên, ngày, giá trị hợp đồng đọc từ chính tài liệu."""
+    return summary_service.metadata_suggestions(
+        request.user, contract_id, request.GET.get("version_id")
+    )
+
+
+# ========================================================================================
+# API PHÒNG THỬ TÓM TẮT
+# ========================================================================================
+
+
+@extraction_api("GET")
+def api_summary_lab_contract(request, contract_id):
+    """API phòng thử: nội dung một hợp đồng để thử tóm tắt."""
+    return summary_service.summary_lab_contract(request.user, contract_id)
+
+
 @extraction_api("POST")
 def api_summary_lab_read(request):
     """API phòng thử: đọc chữ từ tệp hoặc văn bản gửi lên."""
     return summary_service.summary_lab_read(request.user, request.FILES.get("file"), request.POST.get("text"))
+
+
+@extraction_api("POST")
+def api_summary_lab_text(request):
+    """API phòng thử: tóm tắt một đoạn văn bản."""
+    return summary_service.summary_lab_text(request.user, body(request))
 
 
 @extraction_api("POST")
@@ -148,13 +163,13 @@ def api_summary_lab_file(request):
     return summary_service.summary_lab_file(request.user, request.FILES.get("file"), request.POST)
 
 
-@extraction_api("GET")
-def api_summary_lab_health(request):
-    """API tình trạng dịch vụ tóm tắt."""
-    return summary_service.summary_lab_health(request.user)
-
-
 @extraction_api("POST")
 def api_summary_lab_compare(request):
     """API phòng thử: so thay đổi giữa hai phiên bản hoặc hai văn bản."""
     return summary_service.summary_lab_compare(request.user, body(request))
+
+
+@extraction_api("GET")
+def api_summary_lab_health(request):
+    """API tình trạng dịch vụ tóm tắt."""
+    return summary_service.summary_lab_health(request.user)

@@ -24,6 +24,11 @@ GARBLED_RATIO = 0.02
 DOCX_SKIPPED = {'del', 'moveFrom', 'Fallback', 'pPr', 'rPr', 'instrText', 'delText'}
 
 
+# ========================================================================================
+# DÙNG CHUNG
+# ========================================================================================
+
+
 class ReadError(ValueError):
     """The file cannot be turned into text; the message is shown to the user as is."""
 
@@ -32,43 +37,9 @@ def ocr_available():
     return shutil.which('tesseract') is not None
 
 
-def read(data: bytes, filename: str = '') -> dict:
-    """{'text', 'kind', 'pages', 'ocr_pages', 'unreadable_pages', 'chars', 'warnings'} for one file."""
-    if not data:
-        raise ReadError('File rỗng.')
-    if len(data) > MAX_BYTES:
-        raise ReadError(f'File lớn hơn {MAX_BYTES // 1024 // 1024} MB.')
-    extension = Path(filename).suffix.lower()
-    # The content decides the format: stored names may carry another extension or none.
-    if data.startswith(b'%PDF'):
-        result = _pdf(data)
-    elif data.startswith(b'PK') and _is_docx(data):
-        result = _docx(data)
-    elif data.startswith(b'\xd0\xcf\x11\xe0') or extension == '.doc':
-        raise ReadError('File Word cũ (.doc) chưa được hỗ trợ; hãy lưu lại thành .docx hoặc PDF rồi tải lên.')
-    else:
-        result = _txt(data)
-    result['text'] = result['text'].strip()
-    result['chars'] = len(result['text'])
-    if result['kind'] != 'pdf' and looks_garbled(result['text']):
-        result['warnings'].append('Văn bản có vẻ dùng bảng mã cũ (TCVN3/VNI) nên chữ có thể sai; nên chuyển sang Unicode.')
-    if not result['text']:
-        raise ReadError('Không đọc được chữ nào từ file' + (
-            ' (PDF dạng ảnh scan và máy chủ chưa cài OCR).' if result['unreadable_pages'] else '.'))
-    return result
-
-
 def _result(kind, text, pages=None, ocr_pages=(), unreadable_pages=(), warnings=()):
     return dict(text=text, kind=kind, pages=pages, ocr_pages=list(ocr_pages),
                 unreadable_pages=list(unreadable_pages), warnings=list(warnings))
-
-
-def _is_docx(data):
-    try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            return 'word/document.xml' in archive.namelist()
-    except zipfile.BadZipFile:
-        return False
 
 
 def looks_garbled(text):
@@ -80,18 +51,30 @@ def looks_garbled(text):
     return odd >= 5 and odd / len(visible) >= GARBLED_RATIO
 
 
-def _pdf(data):
-    import pymupdf
+# ========================================================================================
+# ĐỌC PDF (lớp chữ, hoặc OCR nếu chữ hỏng)
+# ========================================================================================
 
-    with _PDF_LOCK:  # MuPDF is not thread-safe and the web server handles requests in threads
-        try:
-            document = pymupdf.open(stream=data, filetype='pdf')
-        except Exception as error:
-            raise ReadError(f'PDF hỏng hoặc không mở được: {error}') from error
-        try:
-            return _read_pdf(document)
-        finally:
-            document.close()
+
+def _ocr_page(page):
+    try:
+        textpage = page.get_textpage_ocr(language=OCR_LANGUAGES, dpi=OCR_DPI, full=True)
+        return page.get_text('text', textpage=textpage, sort=True)
+    except Exception as error:
+        logger.warning('OCR failed on page %s: %s', page.number + 1, error)
+        return ''
+
+
+def _ranges(numbers):
+    """[1, 2, 3, 7] -> '1-3, 7'."""
+    spans, start = [], None
+    for index, number in enumerate(numbers):
+        if start is None:
+            start = number
+        if index + 1 == len(numbers) or numbers[index + 1] != number + 1:
+            spans.append(f'{start}-{number}' if number != start else str(number))
+            start = None
+    return ', '.join(spans)
 
 
 def _read_pdf(document):
@@ -130,13 +113,31 @@ def _read_pdf(document):
     return _result('pdf', '\n\n'.join(t for t in texts if t), document.page_count, ocr_pages, unreadable, warnings)
 
 
-def _ocr_page(page):
+def _pdf(data):
+    import pymupdf
+
+    with _PDF_LOCK:  # MuPDF is not thread-safe and the web server handles requests in threads
+        try:
+            document = pymupdf.open(stream=data, filetype='pdf')
+        except Exception as error:
+            raise ReadError(f'PDF hỏng hoặc không mở được: {error}') from error
+        try:
+            return _read_pdf(document)
+        finally:
+            document.close()
+
+
+# ========================================================================================
+# ĐỌC WORD và văn bản thuần
+# ========================================================================================
+
+
+def _is_docx(data):
     try:
-        textpage = page.get_textpage_ocr(language=OCR_LANGUAGES, dpi=OCR_DPI, full=True)
-        return page.get_text('text', textpage=textpage, sort=True)
-    except Exception as error:
-        logger.warning('OCR failed on page %s: %s', page.number + 1, error)
-        return ''
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return 'word/document.xml' in archive.namelist()
+    except zipfile.BadZipFile:
+        return False
 
 
 def _xml_text(element):
@@ -171,6 +172,18 @@ def _docx_blocks(parent):
     return lines
 
 
+def _children(element, *tags):
+    """Direct children with these tags, looking through content-control wrappers."""
+    found = []
+    for child in element:
+        tag = child.tag.rsplit('}', 1)[-1] if isinstance(child.tag, str) else ''
+        if tag in ('sdt', 'sdtContent') and tag in tags:
+            found += _children(child, *tags)
+        elif tag in tags:
+            found.append(child)
+    return found
+
+
 def _docx_table(table):
     lines = []
     for row in _children(table, 'tr', 'sdt', 'sdtContent'):
@@ -182,18 +195,6 @@ def _docx_table(table):
         if cells:
             lines.append(' | '.join(cells))
     return lines
-
-
-def _children(element, *tags):
-    """Direct children with these tags, looking through content-control wrappers."""
-    found = []
-    for child in element:
-        tag = child.tag.rsplit('}', 1)[-1] if isinstance(child.tag, str) else ''
-        if tag in ('sdt', 'sdtContent') and tag in tags:
-            found += _children(child, *tags)
-        elif tag in tags:
-            found.append(child)
-    return found
 
 
 def _docx(data):
@@ -217,13 +218,32 @@ def _txt(data):
     return _result('txt', data.decode('cp1258', errors='replace'), warnings=['File text không phải UTF-8; đã đọc theo bảng mã Windows-1258.'])
 
 
-def _ranges(numbers):
-    """[1, 2, 3, 7] -> '1-3, 7'."""
-    spans, start = [], None
-    for index, number in enumerate(numbers):
-        if start is None:
-            start = number
-        if index + 1 == len(numbers) or numbers[index + 1] != number + 1:
-            spans.append(f'{start}-{number}' if number != start else str(number))
-            start = None
-    return ', '.join(spans)
+# ========================================================================================
+# CỬA CHUNG: chọn cách đọc theo loại tệp
+# ========================================================================================
+
+
+def read(data: bytes, filename: str = '') -> dict:
+    """{'text', 'kind', 'pages', 'ocr_pages', 'unreadable_pages', 'chars', 'warnings'} for one file."""
+    if not data:
+        raise ReadError('File rỗng.')
+    if len(data) > MAX_BYTES:
+        raise ReadError(f'File lớn hơn {MAX_BYTES // 1024 // 1024} MB.')
+    extension = Path(filename).suffix.lower()
+    # The content decides the format: stored names may carry another extension or none.
+    if data.startswith(b'%PDF'):
+        result = _pdf(data)
+    elif data.startswith(b'PK') and _is_docx(data):
+        result = _docx(data)
+    elif data.startswith(b'\xd0\xcf\x11\xe0') or extension == '.doc':
+        raise ReadError('File Word cũ (.doc) chưa được hỗ trợ; hãy lưu lại thành .docx hoặc PDF rồi tải lên.')
+    else:
+        result = _txt(data)
+    result['text'] = result['text'].strip()
+    result['chars'] = len(result['text'])
+    if result['kind'] != 'pdf' and looks_garbled(result['text']):
+        result['warnings'].append('Văn bản có vẻ dùng bảng mã cũ (TCVN3/VNI) nên chữ có thể sai; nên chuyển sang Unicode.')
+    if not result['text']:
+        raise ReadError('Không đọc được chữ nào từ file' + (
+            ' (PDF dạng ảnh scan và máy chủ chưa cài OCR).' if result['unreadable_pages'] else '.'))
+    return result

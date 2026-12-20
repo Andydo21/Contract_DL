@@ -134,29 +134,9 @@ CLAUSE_SCHEMA = dict(
 )
 
 
-def clause_schema(law_count, related_ids):
-    """CLAUSE_SCHEMA with the ids this brief supplies as the only values: guided decoding then cannot cite a
-    document code or a clause the brief does not hold."""
-
-    def ids(values, kind):
-        return (
-            dict(type="array", items=dict(type=kind, enum=values))
-            if values
-            else dict(type="array", maxItems=0)
-        )
-
-    risk = dict(
-        RISK_SCHEMA,
-        properties=dict(
-            RISK_SCHEMA["properties"],
-            law_ids=ids([f"L{i}" for i in range(1, law_count + 1)], "string"),
-            related_clause_ids=ids(sorted(related_ids), "integer"),
-        ),
-    )
-    return dict(
-        CLAUSE_SCHEMA,
-        properties=dict(CLAUSE_SCHEMA["properties"], risks=dict(type="array", items=risk)),
-    )
+# ========================================================================================
+# DÙNG CHUNG: gọi Qwen và gọn chữ
+# ========================================================================================
 
 
 # The reason comes first: the model writes its reading, then decides (a verdict written first is a guess).
@@ -225,6 +205,11 @@ def call(ask, instruction, brief, schema, tokens):
             clean = {k: v for k, v in result.items() if k != "qwen_outputs"} if isinstance(result, dict) else result
             pretty = json.dumps(clean, ensure_ascii=False, indent=2) if isinstance(clean, (dict, list)) else str(clean)
             logger.info("[RISK OUTPUT %s via %s]\n%s", step, current(), pretty[:3500])
+
+
+# ========================================================================================
+# BƯỚC 1: tìm điều luật cho từng điều khoản
+# ========================================================================================
 
 
 def law_label(law):
@@ -359,6 +344,71 @@ def referenced_provisions(seeds, index):
     return added
 
 
+def reference_reader(user):
+    """references(provisions) for analyze_clauses: each document's reference parts are read once per analysis."""
+    from threading import Lock
+    from ai.legal_ai.repositories import contract_repository, knowledge_repository
+
+    by_version, by_run, lock = {}, {}, Lock()
+
+    def index(version_id=None, run_id=None):
+        with lock:
+            if version_id is not None and version_id not in by_version:
+                for run, entry in contract_repository.provision_references(
+                    user, version_ids=[version_id]
+                ).items():
+                    by_run[run] = by_version[version_id] = described(entry)
+                by_version.setdefault(version_id, None)
+            if run_id is not None and run_id not in by_run:
+                for run, entry in contract_repository.provision_references(
+                    user, run_ids=[run_id]
+                ).items():
+                    by_run[run] = described(entry)
+                by_run.setdefault(run_id, None)
+            return by_version.get(version_id) if version_id is not None else by_run.get(run_id)
+
+    def described(entry):
+        version = entry["version"]
+        stated = knowledge_repository.legal_fields([version]).get(version.pk, {})
+        return dict(
+            entry,
+            document=f"{version.contract.contract_code} — {version.contract.title}",
+            status=stated.get("legal_note") or stated.get("legal_status", ""),
+        )
+
+    return lambda provisions: referenced_provisions(provisions, index)
+
+
+# ========================================================================================
+# BƯỚC 2: Qwen xét từng điều khoản, rồi kiểm tra trích dẫn
+# ========================================================================================
+
+
+def clause_schema(law_count, related_ids):
+    """CLAUSE_SCHEMA with the ids this brief supplies as the only values: guided decoding then cannot cite a
+    document code or a clause the brief does not hold."""
+
+    def ids(values, kind):
+        return (
+            dict(type="array", items=dict(type=kind, enum=values))
+            if values
+            else dict(type="array", maxItems=0)
+        )
+
+    risk = dict(
+        RISK_SCHEMA,
+        properties=dict(
+            RISK_SCHEMA["properties"],
+            law_ids=ids([f"L{i}" for i in range(1, law_count + 1)], "string"),
+            related_clause_ids=ids(sorted(related_ids), "integer"),
+        ),
+    )
+    return dict(
+        CLAUSE_SCHEMA,
+        properties=dict(CLAUSE_SCHEMA["properties"], risks=dict(type="array", items=risk)),
+    )
+
+
 def related_clauses(clause, by_id):
     """Clauses of the same contract a clause refers to, sits with or is linked to, with why."""
     reasons = {}
@@ -371,6 +421,21 @@ def related_clauses(clause, by_id):
             if other in by_id and other != clause["id"]:
                 reasons.setdefault(other, why)
     return [(by_id[other], why) for other, why in reasons.items()]
+
+
+def rules_block(rules):
+    """The system's risk rules, set by an administrator; each risk is filed under one of them or under OTHER."""
+    if not rules:
+        return ["", "## Danh mục rủi ro của hệ thống", f"(trống — dùng {OTHER_RULE})"]
+    return (
+        ["", "## Danh mục rủi ro của hệ thống (chọn rule_code cho mỗi rủi ro)"]
+        + [
+            f"- {rule['code']}: {rule['name']} (mức {rule['severity']})"
+            + (f" — {plain(rule['description'])}" if rule.get("description") else "")
+            for rule in rules
+        ]
+        + [f"- {OTHER_RULE}: rủi ro không thuộc mục nào ở trên"]
+    )
 
 
 def clause_brief(contract_title, parties, clause, related, laws, rules=()):
@@ -419,6 +484,21 @@ def clause_brief(contract_title, parties, clause, related, laws, rules=()):
             lines.append(f"Vị trí: {law['heading']}")
         lines += [law["text"].strip()[:LAW_CHARS], ""]
     return "\n".join(lines)
+
+
+def law_quoted(quote, cited):
+    """The check copied words that are in a provision the risk cites: the law says what the risk relies on. A model
+    may join two sentences of a provision and skip the one between, so each copied sentence is found on its own."""
+    import re
+
+    quote = plain(quote).casefold()
+    texts = [plain(law["text"]).casefold() for law in cited]
+    sentences = [s.strip(" .;:") for s in re.split(r"(?<=[.;:])\s+", quote) if s.strip(" .;:")]
+    return (
+        len(quote) >= LAW_QUOTE_CHARS
+        and bool(sentences)
+        and all(any(sentence in text for text in texts) for sentence in sentences)
+    )
 
 
 def grounded(risk, clause, law_ids, related_ids):
@@ -491,19 +571,9 @@ def review_clause(clause, by_id, laws, contract_title, parties, ask, rules=()):
     return "", confirmed, rejected
 
 
-def law_quoted(quote, cited):
-    """The check copied words that are in a provision the risk cites: the law says what the risk relies on. A model
-    may join two sentences of a provision and skip the one between, so each copied sentence is found on its own."""
-    import re
-
-    quote = plain(quote).casefold()
-    texts = [plain(law["text"]).casefold() for law in cited]
-    sentences = [s.strip(" .;:") for s in re.split(r"(?<=[.;:])\s+", quote) if s.strip(" .;:")]
-    return (
-        len(quote) >= LAW_QUOTE_CHARS
-        and bool(sentences)
-        and all(any(sentence in text for text in texts) for sentence in sentences)
-    )
+# ========================================================================================
+# BƯỚC 3: xét cả hợp đồng và viết kết quả
+# ========================================================================================
 
 
 def contract_text(title, clauses, ids=None):
@@ -540,21 +610,6 @@ def overall_brief(contract_title, parties, clauses, reviews, rules=()):
                 f"- Rủi ro đã xác nhận ({risk['risk_level']}): {risk['category']} — {plain(risk['explanation'])[:240]}"
             )
     return "\n".join(lines)
-
-
-def rules_block(rules):
-    """The system's risk rules, set by an administrator; each risk is filed under one of them or under OTHER."""
-    if not rules:
-        return ["", "## Danh mục rủi ro của hệ thống", f"(trống — dùng {OTHER_RULE})"]
-    return (
-        ["", "## Danh mục rủi ro của hệ thống (chọn rule_code cho mỗi rủi ro)"]
-        + [
-            f"- {rule['code']}: {rule['name']} (mức {rule['severity']})"
-            + (f" — {plain(rule['description'])}" if rule.get("description") else "")
-            for rule in rules
-        ]
-        + [f"- {OTHER_RULE}: rủi ro không thuộc mục nào ở trên"]
-    )
 
 
 def finding(risk, clause_title, quote=None, laws=(), clause_titles=(), codes=(), suggestion=False):
@@ -600,6 +655,11 @@ def summary_text(overall, findings, rejected, unresolved):
     if unresolved:
         text += f" Chưa phân tích được: {', '.join(unresolved)}; không nên coi các điều khoản này là an toàn."
     return text.strip() + " Đây là kết quả hỗ trợ từ mô hình, cần người có chuyên môn xem lại."
+
+
+# ========================================================================================
+# CẢ LUỒNG: phân tích rủi ro một phiên bản
+# ========================================================================================
 
 
 def analyze_clauses(
@@ -821,38 +881,3 @@ def review_version(version, user, progress=None):
         rules,
         references=reference_reader(user),
     )
-
-
-def reference_reader(user):
-    """references(provisions) for analyze_clauses: each document's reference parts are read once per analysis."""
-    from threading import Lock
-    from ai.legal_ai.repositories import contract_repository, knowledge_repository
-
-    by_version, by_run, lock = {}, {}, Lock()
-
-    def index(version_id=None, run_id=None):
-        with lock:
-            if version_id is not None and version_id not in by_version:
-                for run, entry in contract_repository.provision_references(
-                    user, version_ids=[version_id]
-                ).items():
-                    by_run[run] = by_version[version_id] = described(entry)
-                by_version.setdefault(version_id, None)
-            if run_id is not None and run_id not in by_run:
-                for run, entry in contract_repository.provision_references(
-                    user, run_ids=[run_id]
-                ).items():
-                    by_run[run] = described(entry)
-                by_run.setdefault(run_id, None)
-            return by_version.get(version_id) if version_id is not None else by_run.get(run_id)
-
-    def described(entry):
-        version = entry["version"]
-        stated = knowledge_repository.legal_fields([version]).get(version.pk, {})
-        return dict(
-            entry,
-            document=f"{version.contract.contract_code} — {version.contract.title}",
-            status=stated.get("legal_note") or stated.get("legal_status", ""),
-        )
-
-    return lambda provisions: referenced_provisions(provisions, index)

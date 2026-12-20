@@ -173,6 +173,11 @@ VERIFY_SCHEMA = dict(
 )
 
 
+# ========================================================================================
+# BƯỚC 1: đọc hợp đồng từ đồ thị
+# ========================================================================================
+
+
 class RiskReviewUnavailable(ValueError):
     """The contract has no current graph to read; the message is safe to show."""
 
@@ -248,6 +253,11 @@ def contract_from_graph(version):
         for row in outline["clauses"]
     ]
     return clauses, outline["parties"]
+
+
+# ========================================================================================
+# BƯỚC 2: hỏi từng câu trong danh sách kiểm tra
+# ========================================================================================
 
 
 def _plain(text):
@@ -379,6 +389,11 @@ def run_check(check, contract, by_id, laws, ask):
         else:
             rejected += 1
     return findings, rejected
+
+
+# ========================================================================================
+# CẢ LUỒNG: phân tích hợp đồng theo danh sách
+# ========================================================================================
 
 
 def _summary(findings, rejected, unresolved):

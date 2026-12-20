@@ -17,6 +17,11 @@ LABOR_ROLES = ((re.compile(r'^\W*nguoi\s*su\s*dung\s*lao\s*dong\W*[:：]'), 'Ng�
                (re.compile(r'^\W*nguoi\s*lao\s*dong\W*[:：]'), 'Người lao động'))
 
 
+# ========================================================================================
+# CÁC MỐC NGÀY của hợp đồng
+# ========================================================================================
+
+
 def _date(parts):
     try:
         return date(parts[2], parts[1], parts[0])
@@ -66,6 +71,11 @@ def key_dates(structured, source):
     return items
 
 
+# ========================================================================================
+# THÔNG TIN SƠ BỘ khi mô hình không chạy được
+# ========================================================================================
+
+
 def _labor_parties(source):
     found = []
     for line in source.splitlines():
@@ -95,11 +105,21 @@ def preliminary(text):
     return '\n'.join(lines)
 
 
+# ========================================================================================
+# GỢI Ý điền form tải lên
+# ========================================================================================
+
+
 def _contract_type(title):
     """'HỢP ĐÔNG LAO ĐỘNG' -> 'Lao động', by position because OCR may have damaged the first words."""
     words = title.split()
     start = 2 if legal.fold(' '.join(words[:2])).replace(' ', '') == 'hopdong' else 1 if legal.fold(' '.join(words[:1])) == 'contract' else 0
     return ' '.join(words[start:]).capitalize()
+
+
+def _sentence_with(source, part):
+    """The sentence of source that contains part (a regex match or a copied phrase), or part itself."""
+    return next((s.strip() for s in sentences(source) if part.strip() and part.strip() in s), part.strip())
 
 
 def suggest(text):
@@ -132,8 +152,3 @@ def suggest(text):
                 contract_type=_contract_type(title),
                 contract_value=value, start_date=start.isoformat() if start else '', end_date=end.isoformat() if end else '',
                 sources={name: text[:300] for name, text in sources.items() if text})
-
-
-def _sentence_with(source, part):
-    """The sentence of source that contains part (a regex match or a copied phrase), or part itself."""
-    return next((s.strip() for s in sentences(source) if part.strip() and part.strip() in s), part.strip())

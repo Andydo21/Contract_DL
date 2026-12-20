@@ -13,17 +13,9 @@ from .errors import KnowledgeError
 logger = logging.getLogger(__name__)
 
 
-def update_progress(receipt, stage, **details):
-    """Persist a small phase marker; final results include advisory review notes."""
-    if not hasattr(receipt, "_progress_started"):
-        receipt._progress_started = time.perf_counter()
-    receipt.result["progress"] = dict(
-        stage=stage,
-        elapsed_ms=round((time.perf_counter() - receipt._progress_started) * 1000),
-        updated_at=timezone.now().isoformat(),
-        **details,
-    )
-    knowledge_repository.save_search(receipt, "result")
+# ========================================================================================
+# GỬI câu hỏi vào hàng đợi
+# ========================================================================================
 
 
 def access_snapshot(user):
@@ -40,55 +32,6 @@ def reserve_search(user, query, version=None, generated=False, scope="version"):
         if recent >= 30 or (generated and (generated_recent >= 6 or pending >= 3)):
             return None
         return knowledge_repository.create_search(user, query.strip(), version, generated, scope)
-
-
-def finish_search(log, data):
-    citations = data.get("citations", data.get("results", []))
-    log.result = dict(
-        progress=log.result.get("progress", {}),
-        access=access_snapshot(log.user),
-        answer=data.get("answer", ""),
-        generation_status=data.get("generation_status"),
-        quality_gate=data.get("quality_gate"),
-        coverage=data.get("context_coverage"),
-        qwen_outputs=data.get("qwen_outputs", []),
-        answer_text=data.get("answer_text"),
-        answer_source_ids=data.get("answer_source_ids", []),
-        answer_quotes=data.get("answer_quotes", []),
-        answer_notes=data.get("answer_notes", []),
-        citation_check=data.get("citation_check"),
-        generation_diagnostics=data.get("generation_diagnostics"),
-        generation_calls=data.get("retrieval_trace", {}).get(
-            "generation_calls", data.get("generation_calls", [])
-        ),
-        sources=[
-            dict(c, sha256=hashlib.sha256(c.get("text", "").encode("utf-8")).hexdigest())
-            for c in citations
-        ],
-        model=current_model_id() if log.generated else None,
-        prompt_policy="contract-evidence-v1",
-        embedding_model="BAAI/bge-m3",
-        reranker_model="BAAI/bge-reranker-v2-m3",
-        retrieval_policy="equal-baseline-v2",
-        recorded_at=timezone.now().isoformat(),
-        model_revision_verified=False,
-    )
-    log.status = "FINALIZING" if getattr(log, "_defer_completion", False) else "COMPLETED"
-    knowledge_repository.save_search(log, "result", "status")
-
-
-def read_job(user, search_id):
-    from contract.core.services.access_service import is_manager
-
-    receipt = knowledge_repository.get_visible_search(user, search_id)
-    if receipt.user_id != user.pk and not is_manager(user):
-        raise KnowledgeError("Không có quyền xem lịch sử này.", 403)
-    return dict(
-        success=True,
-        search_id=receipt.pk,
-        status=receipt.status,
-        result=receipt.result if receipt.status != "QUEUED" else {},
-    )
 
 
 def enqueue_comparison(user, data):
@@ -184,26 +127,57 @@ def enqueue_search(user, data):
     return dict(success=True, search_id=receipt.pk, status="QUEUED")
 
 
-def available_sources(user, version_id):
-    version = contract_repository.get_visible_version(user, version_id)
-    return dict(
-        success=True,
-        sources=[
-            dict(chunk_id=r["chunk_id"], text=r["text"][:180], source_location=r["source_location"])
-            for r in contract_repository.version_sources(version)
-        ],
+# ========================================================================================
+# WORKER xử lý câu hỏi ở nền
+# ========================================================================================
+
+
+def update_progress(receipt, stage, **details):
+    """Persist a small phase marker; final results include advisory review notes."""
+    if not hasattr(receipt, "_progress_started"):
+        receipt._progress_started = time.perf_counter()
+    receipt.result["progress"] = dict(
+        stage=stage,
+        elapsed_ms=round((time.perf_counter() - receipt._progress_started) * 1000),
+        updated_at=timezone.now().isoformat(),
+        **details,
     )
+    knowledge_repository.save_search(receipt, "result")
 
 
-def process_next_job(search):
-    with transaction.atomic():
-        receipt = knowledge_repository.next_queued_search()
-        if not receipt:
-            return False
-        receipt.status = "RUNNING"
-        knowledge_repository.save_search(receipt, "status")
-    with using((receipt.result.get("request") or {}).get("provider")):
-        return _process_job(receipt, search)
+def finish_search(log, data):
+    citations = data.get("citations", data.get("results", []))
+    log.result = dict(
+        progress=log.result.get("progress", {}),
+        access=access_snapshot(log.user),
+        answer=data.get("answer", ""),
+        generation_status=data.get("generation_status"),
+        quality_gate=data.get("quality_gate"),
+        coverage=data.get("context_coverage"),
+        qwen_outputs=data.get("qwen_outputs", []),
+        answer_text=data.get("answer_text"),
+        answer_source_ids=data.get("answer_source_ids", []),
+        answer_quotes=data.get("answer_quotes", []),
+        answer_notes=data.get("answer_notes", []),
+        citation_check=data.get("citation_check"),
+        generation_diagnostics=data.get("generation_diagnostics"),
+        generation_calls=data.get("retrieval_trace", {}).get(
+            "generation_calls", data.get("generation_calls", [])
+        ),
+        sources=[
+            dict(c, sha256=hashlib.sha256(c.get("text", "").encode("utf-8")).hexdigest())
+            for c in citations
+        ],
+        model=current_model_id() if log.generated else None,
+        prompt_policy="contract-evidence-v1",
+        embedding_model="BAAI/bge-m3",
+        reranker_model="BAAI/bge-reranker-v2-m3",
+        retrieval_policy="equal-baseline-v2",
+        recorded_at=timezone.now().isoformat(),
+        model_revision_verified=False,
+    )
+    log.status = "FINALIZING" if getattr(log, "_defer_completion", False) else "COMPLETED"
+    knowledge_repository.save_search(log, "result", "status")
 
 
 def _process_job(receipt, search):
@@ -261,5 +235,46 @@ def _process_job(receipt, search):
     return True
 
 
+def process_next_job(search):
+    with transaction.atomic():
+        receipt = knowledge_repository.next_queued_search()
+        if not receipt:
+            return False
+        receipt.status = "RUNNING"
+        knowledge_repository.save_search(receipt, "status")
+    with using((receipt.result.get("request") or {}).get("provider")):
+        return _process_job(receipt, search)
+
+
 def recover_stale_jobs():
     return knowledge_repository.fail_stale_searches()
+
+
+# ========================================================================================
+# ĐỌC kết quả và nguồn
+# ========================================================================================
+
+
+def read_job(user, search_id):
+    from contract.core.services.access_service import is_manager
+
+    receipt = knowledge_repository.get_visible_search(user, search_id)
+    if receipt.user_id != user.pk and not is_manager(user):
+        raise KnowledgeError("Không có quyền xem lịch sử này.", 403)
+    return dict(
+        success=True,
+        search_id=receipt.pk,
+        status=receipt.status,
+        result=receipt.result if receipt.status != "QUEUED" else {},
+    )
+
+
+def available_sources(user, version_id):
+    version = contract_repository.get_visible_version(user, version_id)
+    return dict(
+        success=True,
+        sources=[
+            dict(chunk_id=r["chunk_id"], text=r["text"][:180], source_location=r["source_location"])
+            for r in contract_repository.version_sources(version)
+        ],
+    )

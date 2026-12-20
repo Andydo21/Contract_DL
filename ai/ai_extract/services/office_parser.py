@@ -18,6 +18,11 @@ NS = {
 }
 
 
+# ========================================================================================
+# DÙNG CHUNG: ảnh nhúng trong tệp
+# ========================================================================================
+
+
 def save_embedded_image(blob, directory, document_key):
     """Kiểm tra rồi lưu ảnh nhúng trong tệp Office."""
     if len(blob) > 30 * 1024 * 1024:
@@ -41,6 +46,36 @@ def save_embedded_image(blob, directory, document_key):
     path = directory / name
     path.write_bytes(blob)
     return path
+
+
+def embedded_chunk(blob, directory, document_key, chunk_id, page_number, location, location_kind):
+    """Tạo một đoạn cho ảnh nhúng trong tệp Office."""
+    chunk = dict(
+        chunk_id=chunk_id,
+        text="",
+        layout_type="figure",
+        page_number=page_number,
+        bbox=[],
+        source_location=location,
+        location_kind=location_kind,
+        has_image=False,
+        extractor_version="native_office_v2",
+    )
+    try:
+        path = save_embedded_image(blob, directory, document_key)
+        chunk.update(
+            image_path="extracted_images/" + path.name,
+            has_image=True,
+            visual_status="original_embedded_image",
+        )
+    except (ValueError, OSError):
+        chunk["visual_status"] = "unsupported_embedded_image"
+    return chunk
+
+
+# ========================================================================================
+# ĐỌC WORD
+# ========================================================================================
 
 
 DOCX_NS = dict(NS, w="http://schemas.openxmlformats.org/wordprocessingml/2006/main")
@@ -174,6 +209,11 @@ def extract_docx(path, image_directory, document_key):
     return chunks
 
 
+# ========================================================================================
+# ĐỌC POWERPOINT
+# ========================================================================================
+
+
 def _slide_shape_text(shape):
     """Chữ của một khung trong slide.
 
@@ -276,6 +316,61 @@ def extract_pptx(path, image_directory=None, document_key=None):
     return chunks
 
 
+# ========================================================================================
+# ĐỌC EXCEL, CSV
+# ========================================================================================
+
+
+def column_name(number):
+    """Đổi số cột thành chữ như Excel (1 thành A, 27 thành AA)."""
+    name = ""
+    while number:
+        number, mod = divmod(number - 1, 26)
+        name = chr(65 + mod) + name
+    return name
+
+
+def row_chunks(sheet_name, rows, sheet_number):
+    """Đổi mỗi hàng của sheet thành một đoạn, kèm tiêu đề cột."""
+    first = next((i for i, row in enumerate(rows) if any(str(c).strip() for c in row)), None)
+    if first is None:
+        return []
+    headers = [str(c) for c in rows[first]]
+    result = []
+    for index in range(first, len(rows)):
+        row = rows[index]
+        if not any(str(c).strip() for c in row):
+            continue
+        cells = {f"{column_name(col)}{index + 1}": str(value) for col, value in enumerate(row, 1)}
+        text = "; ".join(
+            f"{headers[col - 1] if col <= len(headers) and headers[col - 1] else column_name(col)}: {value}"
+            for col, value in enumerate(row, 1)
+            if str(value).strip()
+        )
+        result.append(
+            dict(
+                chunk_id=len(result) + 1,
+                layout_type="table",
+                text=f"[Sheet: {sheet_name} | Row: {index + 1}]\n{text}",
+                sheet_name=sheet_name,
+                table_id=f"sheet:{sheet_number}",
+                table_headers=headers,
+                table_row=index + 1,
+                table_values=[str(value) for value in row],
+                table_header_origin="source_first_row_unverified",
+                cell_values=cells,
+                bbox=[],
+                has_image=False,
+                image_url=None,
+                page_number=sheet_number,
+                source_location=f"Sheet {sheet_name}, row {index + 1}",
+                location_kind="sheet_row",
+                extractor_version="native_office_v1",
+            )
+        )
+    return result
+
+
 def extract_spreadsheet(path, image_directory=None, document_key=None):
     """Đọc các sheet của tệp Excel hoặc CSV."""
     suffix = Path(path).suffix.lower()
@@ -353,78 +448,3 @@ def extract_spreadsheet(path, image_directory=None, document_key=None):
         values.close()
         formulas.close()
     return chunks
-
-
-def column_name(number):
-    """Đổi số cột thành chữ như Excel (1 thành A, 27 thành AA)."""
-    name = ""
-    while number:
-        number, mod = divmod(number - 1, 26)
-        name = chr(65 + mod) + name
-    return name
-
-
-def row_chunks(sheet_name, rows, sheet_number):
-    """Đổi mỗi hàng của sheet thành một đoạn, kèm tiêu đề cột."""
-    first = next((i for i, row in enumerate(rows) if any(str(c).strip() for c in row)), None)
-    if first is None:
-        return []
-    headers = [str(c) for c in rows[first]]
-    result = []
-    for index in range(first, len(rows)):
-        row = rows[index]
-        if not any(str(c).strip() for c in row):
-            continue
-        cells = {f"{column_name(col)}{index + 1}": str(value) for col, value in enumerate(row, 1)}
-        text = "; ".join(
-            f"{headers[col - 1] if col <= len(headers) and headers[col - 1] else column_name(col)}: {value}"
-            for col, value in enumerate(row, 1)
-            if str(value).strip()
-        )
-        result.append(
-            dict(
-                chunk_id=len(result) + 1,
-                layout_type="table",
-                text=f"[Sheet: {sheet_name} | Row: {index + 1}]\n{text}",
-                sheet_name=sheet_name,
-                table_id=f"sheet:{sheet_number}",
-                table_headers=headers,
-                table_row=index + 1,
-                table_values=[str(value) for value in row],
-                table_header_origin="source_first_row_unverified",
-                cell_values=cells,
-                bbox=[],
-                has_image=False,
-                image_url=None,
-                page_number=sheet_number,
-                source_location=f"Sheet {sheet_name}, row {index + 1}",
-                location_kind="sheet_row",
-                extractor_version="native_office_v1",
-            )
-        )
-    return result
-
-
-def embedded_chunk(blob, directory, document_key, chunk_id, page_number, location, location_kind):
-    """Tạo một đoạn cho ảnh nhúng trong tệp Office."""
-    chunk = dict(
-        chunk_id=chunk_id,
-        text="",
-        layout_type="figure",
-        page_number=page_number,
-        bbox=[],
-        source_location=location,
-        location_kind=location_kind,
-        has_image=False,
-        extractor_version="native_office_v2",
-    )
-    try:
-        path = save_embedded_image(blob, directory, document_key)
-        chunk.update(
-            image_path="extracted_images/" + path.name,
-            has_image=True,
-            visual_status="original_embedded_image",
-        )
-    except (ValueError, OSError):
-        chunk["visual_status"] = "unsupported_embedded_image"
-    return chunk

@@ -8,6 +8,11 @@ from ai.ai_extract.models import LegalDocument
 from contract.contracts.models import KnowledgeSearchLog
 
 
+# ========================================================================================
+# LƯỢT HỎI: tạo, lưu, lấy lượt chờ
+# ========================================================================================
+
+
 def lock_user(user):
     return get_user_model().objects.select_for_update().get(pk=user.pk)
 
@@ -85,6 +90,11 @@ def fail_stale_searches():
     ).update(status="FAILED")
 
 
+# ========================================================================================
+# ĐỌC thông tin văn bản luật
+# ========================================================================================
+
+
 def legal_note(document):
     if document.status == LegalDocument.UPLOADED:
         return "Tài liệu do người dùng tải lên; hiệu lực chưa được xác minh."
@@ -122,6 +132,41 @@ def legal_document_for(contract):
     return LegalDocument.objects.filter(contract=contract).first()
 
 
+def legal_document_by_id(document_id):
+    return LegalDocument.objects.select_related("contract").filter(pk=document_id).first()
+
+
+def legal_documents_for_admin(user):
+    """The legal texts an administrator sees: all of them for the system administrator, otherwise the public ones and
+    the company's own."""
+    rows = LegalDocument.objects.select_related("contract").order_by("pk")
+    if user.is_superuser:
+        return list(rows)
+    return list(
+        rows.filter(Q(public=True) | Q(contract__company_id=user.company_id))
+        if user.company_id
+        else rows.filter(public=True)
+    )
+
+
+def legal_applied(document):
+    """Whether search and risk analysis read this text now (the same rule as contract_repository.legal_contracts)."""
+    from datetime import date
+
+    if document.status in (*LegalDocument.IN_FORCE, LegalDocument.UPLOADED):
+        return True
+    return (
+        document.status == LegalDocument.NOT_YET_IN_FORCE
+        and bool(document.effective_on)
+        and document.effective_on <= date.today()
+    )
+
+
+# ========================================================================================
+# SỬA thông tin văn bản luật: đánh dấu, bật, tắt
+# ========================================================================================
+
+
 def mark_legal(contract, **fields):
     """The row is the mark. Without published details the document counts as an unverified upload."""
     document, _ = LegalDocument.objects.update_or_create(
@@ -148,19 +193,6 @@ def update_legal(document, **fields):
     return document
 
 
-def legal_applied(document):
-    """Whether search and risk analysis read this text now (the same rule as contract_repository.legal_contracts)."""
-    from datetime import date
-
-    if document.status in (*LegalDocument.IN_FORCE, LegalDocument.UPLOADED):
-        return True
-    return (
-        document.status == LegalDocument.NOT_YET_IN_FORCE
-        and bool(document.effective_on)
-        and document.effective_on <= date.today()
-    )
-
-
 def switch_legal(document, on):
     """Turn a legal text off (kept in store, never read as law) or on again (back to the status it had before).
     Answers whether anything changed: a text already off, or one that was not turned off, is left as it is."""
@@ -176,23 +208,6 @@ def switch_legal(document, on):
     else:
         update_legal(document, status=LegalDocument.REPEALED, status_before_off=document.status)
     return True
-
-
-def legal_documents_for_admin(user):
-    """The legal texts an administrator sees: all of them for the system administrator, otherwise the public ones and
-    the company's own."""
-    rows = LegalDocument.objects.select_related("contract").order_by("pk")
-    if user.is_superuser:
-        return list(rows)
-    return list(
-        rows.filter(Q(public=True) | Q(contract__company_id=user.company_id))
-        if user.company_id
-        else rows.filter(public=True)
-    )
-
-
-def legal_document_by_id(document_id):
-    return LegalDocument.objects.select_related("contract").filter(pk=document_id).first()
 
 
 def unmark_legal(contract):

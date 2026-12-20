@@ -27,6 +27,11 @@ logger = logging.getLogger(__name__)
 MAX_IMAGE_BASE64 = 16000000
 
 
+# ========================================================================================
+# DÙNG CHUNG: lỗi HTTP và xếp hàng GPU
+# ========================================================================================
+
+
 def _http_error(status, detail, headers=None):
     """Tạo lỗi HTTP của máy GPU."""
     from fastapi import HTTPException  # lazy: only the gateway container has fastapi
@@ -61,6 +66,11 @@ def _on_gpu(call, *args, autocast=False, **kwargs):
     with gpu_stage(), torch.inference_mode(), cast:
         release_surya_backend()
         return call(*args, **kwargs)
+
+
+# ========================================================================================
+# KIỂM TRA yêu cầu gửi tới máy GPU
+# ========================================================================================
 
 
 def _decode_image(encoded, max_pixels, too_large, *, rgb=True):
@@ -174,6 +184,11 @@ def _tokenizer_request(data):
     ):
         raise _http_error(400, "Use the serving multimodal tokenizer for image requests")
     return options, messages
+
+
+# ========================================================================================
+# KHAI BÁO các API /rag/...
+# ========================================================================================
 
 
 def _bge_vectors(tokenizer, network, texts):

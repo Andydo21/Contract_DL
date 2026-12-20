@@ -75,6 +75,11 @@ ENTITY_LABELS = dict.fromkeys(
 )
 
 
+# ========================================================================================
+# DÙNG CHUNG: khối chữ nào được dùng
+# ========================================================================================
+
+
 def source_layout_excluded(leaf):
     """Khối này là đầu trang, chân trang nên không tạo liên kết nhắc tới.
 
@@ -107,48 +112,9 @@ def source_retrieval_eligible(leaf):
     )
 
 
-def valid_score(value, threshold):
-    """Điểm tin cậy có hợp lệ và đạt ngưỡng không."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-        and threshold <= value <= 1
-    )
-
-
-def mention_key(item):
-    """Mã nhận diện một lần nhắc tới thực thể, theo vị trí và loại."""
-    return hashlib.sha256(
-        json.dumps(
-            [item["source_id"], item["start"], item["end"], item["entity_type"]], ensure_ascii=False
-        ).encode()
-    ).hexdigest()
-
-
-def text_windows(text, words_per_window=160, overlap=24):
-    """Cắt văn bản dài thành các cửa sổ chồng lên nhau.
-
-    Keep exact character offsets; overlap protects entities at window boundaries."""
-    if not 0 <= overlap < words_per_window:
-        raise ValueError("Invalid entity window overlap")
-    tokens = list(re.finditer(r"\S+", text))
-    start = 0
-    while start < len(tokens):
-        stop = min(len(tokens), start + words_per_window)
-        a, b = tokens[start].start(), tokens[stop - 1].end()
-        yield a, text[a:b]
-        if stop == len(tokens):
-            break
-        start = stop - overlap
-
-
-def unload():
-    """Gỡ GLiNER2 khỏi bộ nhớ.
-
-    Release the resident GLiNER2 model (gliner2-multi-v1)."""
-    release_gliner25()
-    return dict(model=MODEL_ID, loaded=False)
+# ========================================================================================
+# DÙNG CHUNG: nạp, giữ và gỡ mô hình GLiNER2
+# ========================================================================================
 
 
 class Gliner2Spans:
@@ -274,6 +240,66 @@ def release_gliner25():
         torch.cuda.empty_cache()
 
 
+def unload():
+    """Gỡ GLiNER2 khỏi bộ nhớ.
+
+    Release the resident GLiNER2 model (gliner2-multi-v1)."""
+    release_gliner25()
+    return dict(model=MODEL_ID, loaded=False)
+
+
+# ========================================================================================
+# LUỒNG 1a: tìm thực thể, phần chạy trên máy GPU
+# cắt cửa sổ -> mô hình đọc -> kiểm tra khớp chữ gốc -> bỏ chồng nhau
+# ========================================================================================
+
+
+def valid_score(value, threshold):
+    """Điểm tin cậy có hợp lệ và đạt ngưỡng không."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and threshold <= value <= 1
+    )
+
+
+def text_windows(text, words_per_window=160, overlap=24):
+    """Cắt văn bản dài thành các cửa sổ chồng lên nhau.
+
+    Keep exact character offsets; overlap protects entities at window boundaries."""
+    if not 0 <= overlap < words_per_window:
+        raise ValueError("Invalid entity window overlap")
+    tokens = list(re.finditer(r"\S+", text))
+    start = 0
+    while start < len(tokens):
+        stop = min(len(tokens), start + words_per_window)
+        a, b = tokens[start].start(), tokens[stop - 1].end()
+        yield a, text[a:b]
+        if stop == len(tokens):
+            break
+        start = stop - overlap
+
+
+def mention_key(item):
+    """Mã nhận diện một lần nhắc tới thực thể, theo vị trí và loại."""
+    return hashlib.sha256(
+        json.dumps(
+            [item["source_id"], item["start"], item["end"], item["entity_type"]], ensure_ascii=False
+        ).encode()
+    ).hexdigest()
+
+
+def even_parts(items, most):
+    """Chia danh sách thành các phần gần bằng nhau.
+
+    items cut into the fewest parts of at most `most`, all of about the same size: 42 blocks give 21 + 21, not
+    32 + 10, so that no block is read with almost nothing around it."""
+    count = -(-len(items) // most)
+    size = -(-len(items) // count) if items else 0
+    return [items[i : i + size] for i in range(0, len(items), size)] if items else []
+
+
 def validate_mentions(text, mentions, threshold=0.65):
     """Chỉ giữ thực thể khớp đúng chữ trong văn bản gốc.
 
@@ -330,43 +356,6 @@ def flat_source_entities(items):
             selected.append(item)
         result.extend(sorted(selected, key=lambda e: (e["start"], e["end"])))
     return result
-
-
-def even_parts(items, most):
-    """Chia danh sách thành các phần gần bằng nhau.
-
-    items cut into the fewest parts of at most `most`, all of about the same size: 42 blocks give 21 + 21, not
-    32 + 10, so that no block is read with almost nothing around it."""
-    count = -(-len(items) // most)
-    size = -(-len(items) // count) if items else 0
-    return [items[i : i + size] for i in range(0, len(items), size)] if items else []
-
-
-def complete_cut_names(items, texts):
-    """Sửa tên bị đọc thiếu, dựa vào chỗ khác đọc đủ tên đó.
-
-    A mention the model read shorter than it read the same name elsewhere in the document is given that reading:
-    "ÔNG PHAN VĂN Y" came out "PHAN VĂN" while "Ông PHAN VĂN Y" came out whole. Only when the source text goes on with
-    exactly the rest of that longer name, as a whole word, and the extension overlaps no other mention."""
-    longer = {}
-    for item in items:
-        longer.setdefault(item["entity_type"], set()).add(item["name"])
-    taken = {}
-    for item in items:
-        taken.setdefault(item["source_id"], []).append(item)
-    for item in items:
-        text = texts.get(item["source_id"], "")
-        for name in sorted(longer[item["entity_type"]], key=len, reverse=True):
-            end = item["start"] + len(name)
-            if (
-                len(name) > len(item["name"])
-                and text[item["start"] : end].casefold() == name.casefold()
-                and not text[end : end + 1].isalnum()
-                and not any(o is not item and item["end"] < o["end"] and o["start"] < end for o in taken[item["source_id"]])
-            ):
-                item.update(end=end, name=text[item["start"] : end])
-                break
-    return items
 
 
 def infer_entities(units, predictor=None, *, contract=False):
@@ -464,6 +453,12 @@ def infer_entities(units, predictor=None, *, contract=False):
     )
 
 
+# ========================================================================================
+# LUỒNG 1b: tìm thực thể, phần chạy ở web
+# gửi từng lô sang máy GPU -> kiểm tra kết quả -> sửa tên bị đọc thiếu
+# ========================================================================================
+
+
 def _request_runtime(route, payload, timeout=600, *, expected_model=MODEL_ID):
     """Gọi một API của máy GPU và kiểm tra đúng mô hình."""
     import requests
@@ -533,6 +528,33 @@ def _check_entity_batch(result, sources, contract):
             raise ValueError(
                 "Duplicate or overlapping entity occurrences in flat NER response"
             )
+
+
+def complete_cut_names(items, texts):
+    """Sửa tên bị đọc thiếu, dựa vào chỗ khác đọc đủ tên đó.
+
+    A mention the model read shorter than it read the same name elsewhere in the document is given that reading:
+    "ÔNG PHAN VĂN Y" came out "PHAN VĂN" while "Ông PHAN VĂN Y" came out whole. Only when the source text goes on with
+    exactly the rest of that longer name, as a whole word, and the extension overlaps no other mention."""
+    longer = {}
+    for item in items:
+        longer.setdefault(item["entity_type"], set()).add(item["name"])
+    taken = {}
+    for item in items:
+        taken.setdefault(item["source_id"], []).append(item)
+    for item in items:
+        text = texts.get(item["source_id"], "")
+        for name in sorted(longer[item["entity_type"]], key=len, reverse=True):
+            end = item["start"] + len(name)
+            if (
+                len(name) > len(item["name"])
+                and text[item["start"] : end].casefold() == name.casefold()
+                and not text[end : end + 1].isalnum()
+                and not any(o is not item and item["end"] < o["end"] and o["start"] < end for o in taken[item["source_id"]])
+            ):
+                item.update(end=end, name=text[item["start"] : end])
+                break
+    return items
 
 
 def extract_graph_entities(tree, request_model=None, contract=False):
@@ -647,10 +669,12 @@ def extract_graph_entities(tree, request_model=None, contract=False):
     )
 
 
-# ---------------------------------------------------------------------------
-# Layout-grounded reference linker v7 (GLiNER2 label identification + exact
-# label/number matching; numberless mentions become REFERENCES_UNCERTAIN).
-# ---------------------------------------------------------------------------
+# ========================================================================================
+# LUỒNG 2a: nối tham chiếu tới bảng, hình, mục, phần chạy trên máy GPU
+# tìm cụm tham chiếu và nhãn ("Bảng 3") trong từng khối
+# ========================================================================================
+
+
 # Its own origin: clause references (passage_reference_service) use gliner2_described_relation, and each linker
 # replaces only the links it made itself.
 LAYOUT_REFERENCE_ORIGIN = "gliner2_layout_reference"
@@ -944,6 +968,32 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
     return run_with_classifier(read, predictor)
 
 
+# ========================================================================================
+# LUỒNG 2b: nối tham chiếu tới bảng, hình, mục, phần chạy ở web
+# có số thì nối đúng số; không có số thì ghi là REFERENCES_UNCERTAIN
+# ========================================================================================
+
+
+def request_reference_entities(blocks, contract=False):
+    """Nhờ máy GPU tìm các cụm tham chiếu."""
+    policy = layout_reference_policy(contract)
+    result = _request_runtime(
+        "gliner2_references",
+        dict(blocks=blocks, contract=contract),
+        expected_model=policy["model"],
+        timeout=(5, 600),
+    )
+    if (
+        result.get("schema") != policy["schema"]
+        or result.get("revision") != policy["revision"]
+        or not isinstance(result.get("spans"), list)
+    ):
+        raise ValueError(
+            "Invalid reference entity response; restart A3 to load the reference linker"
+        )
+    return result
+
+
 def footnote_mark_spans(blocks):
     """Tìm dấu chú thích như "*1".
 
@@ -967,27 +1017,29 @@ def footnote_mark_spans(blocks):
     ]
 
 
-def _reference_link(span, target, label, method):
-    """Tạo một liên kết từ chỗ tham chiếu tới đích."""
-    return dict(
-        from_id=span["block_id"],
-        to_id=target,
-        kind="references",
-        reference_type="references_" + str(label["kind"] or "item"),
-        from_quote=span["text"],
-        to_quote=label["text"],
-        from_char_start=span["start"],
-        from_char_end=span["end"],
-        to_char_start=label["start"],
-        to_char_end=label["end"],
-        link_method=method,
-        relation_confidence=None,
-        endpoint_confidences=dict(head=span["confidence"], tail=label["confidence"]),
-        score_semantics="endpoint_spans_only",
-        origin=LAYOUT_REFERENCE_ORIGIN,
-        review_status="unreviewed",
-        **({"cited_part": span["part"]} if span.get("part") else {}),
-    )
+def _clause_labels(tree, texts):
+    """Nhãn số của từng điều khoản, để "Điều 8" nối được tới đúng điều."""
+    # A contract's clause headings are the targets of "Điều 8" / "Section 19": GLiNER2 reads references, not the heading
+    # that owns a number, so the number GLiNER2 already found for each clause (contract_clause_service) labels the
+    # block the clause starts with, under both kinds a model may give the reference.
+    from .contract_clause_service import _number_value
+
+    clause_labels = []
+    clause_blocks = {}
+    for clause in (tree.get("contract_clauses") or {}).get("clauses", []):
+        # The clause service stores the heading's words ("Điều 8"); a reference reads the number alone ("8").
+        value = _number_value(str(clause.get("number") or ""))
+        number = str(value) if value is not None else ""
+        first = next((i for i in clause.get("source_ids", []) if i in texts), None)
+        if number and first:
+            clause_blocks[first] = [i for i in clause["source_ids"] if i in texts]
+            end = min(len(texts[first]), 120)
+            clause_labels += [
+                dict(block_id=first, start=0, end=end, text=texts[first][:end], kind=kind, number=number,
+                     identifiers=[[kind, number]], confidence=None, direction=None, role="label")
+                for kind in ("clause", "section")
+            ]
+    return clause_labels, clause_blocks
 
 
 def _register_labels(spans, layout, texts):
@@ -1031,6 +1083,29 @@ def _register_labels(spans, layout, texts):
         registry.setdefault((span["kind"], span["number"]), []).append((block, span))
         label_blocks.setdefault(block, span)
     return registry, label_blocks, labelled
+
+
+def _reference_link(span, target, label, method):
+    """Tạo một liên kết từ chỗ tham chiếu tới đích."""
+    return dict(
+        from_id=span["block_id"],
+        to_id=target,
+        kind="references",
+        reference_type="references_" + str(label["kind"] or "item"),
+        from_quote=span["text"],
+        to_quote=label["text"],
+        from_char_start=span["start"],
+        from_char_end=span["end"],
+        to_char_start=label["start"],
+        to_char_end=label["end"],
+        link_method=method,
+        relation_confidence=None,
+        endpoint_confidences=dict(head=span["confidence"], tail=label["confidence"]),
+        score_semantics="endpoint_spans_only",
+        origin=LAYOUT_REFERENCE_ORIGIN,
+        review_status="unreviewed",
+        **({"cited_part": span["part"]} if span.get("part") else {}),
+    )
 
 
 def link_reference_entities(blocks, spans, embed=None):
@@ -1112,51 +1187,6 @@ def link_reference_entities(blocks, spans, embed=None):
             _reference_link(span, target, label, "described_similarity"),
         )
     return list(links.values()), len(registry)
-
-
-def request_reference_entities(blocks, contract=False):
-    """Nhờ máy GPU tìm các cụm tham chiếu."""
-    policy = layout_reference_policy(contract)
-    result = _request_runtime(
-        "gliner2_references",
-        dict(blocks=blocks, contract=contract),
-        expected_model=policy["model"],
-        timeout=(5, 600),
-    )
-    if (
-        result.get("schema") != policy["schema"]
-        or result.get("revision") != policy["revision"]
-        or not isinstance(result.get("spans"), list)
-    ):
-        raise ValueError(
-            "Invalid reference entity response; restart A3 to load the reference linker"
-        )
-    return result
-
-
-def _clause_labels(tree, texts):
-    """Nhãn số của từng điều khoản, để "Điều 8" nối được tới đúng điều."""
-    # A contract's clause headings are the targets of "Điều 8" / "Section 19": GLiNER2 reads references, not the heading
-    # that owns a number, so the number GLiNER2 already found for each clause (contract_clause_service) labels the
-    # block the clause starts with, under both kinds a model may give the reference.
-    from .contract_clause_service import _number_value
-
-    clause_labels = []
-    clause_blocks = {}
-    for clause in (tree.get("contract_clauses") or {}).get("clauses", []):
-        # The clause service stores the heading's words ("Điều 8"); a reference reads the number alone ("8").
-        value = _number_value(str(clause.get("number") or ""))
-        number = str(value) if value is not None else ""
-        first = next((i for i in clause.get("source_ids", []) if i in texts), None)
-        if number and first:
-            clause_blocks[first] = [i for i in clause["source_ids"] if i in texts]
-            end = min(len(texts[first]), 120)
-            clause_labels += [
-                dict(block_id=first, start=0, end=end, text=texts[first][:end], kind=kind, number=number,
-                     identifiers=[[kind, number]], confidence=None, direction=None, role="label")
-                for kind in ("clause", "section")
-            ]
-    return clause_labels, clause_blocks
 
 
 def enrich_layout_references(tree, knowledge, request_model=None, embedding=None, clauses=False):

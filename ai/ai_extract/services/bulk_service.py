@@ -30,6 +30,11 @@ TERMINAL = {"complete", "partial", "failed"}
 SKIPPED = "cancelled"
 
 
+# ========================================================================================
+# TỆP JOB: đọc, ghi, liệt kê
+# ========================================================================================
+
+
 def job_dir():
     """Thư mục lưu các tệp job."""
     path = Path(settings.MEDIA_ROOT) / "bulk_jobs"
@@ -65,6 +70,28 @@ def write_job(job):
     os.replace(temporary, path)
 
 
+def jobs():
+    """Mọi job, cũ nhất trước.
+
+    Every job file, oldest first."""
+    rows = [json.loads(path.read_text(encoding="utf-8")) for path in job_dir().glob("*.json")]
+    return sorted(rows, key=lambda job: job.get("created_at", 0))
+
+
+def latest_job(user):
+    """Job gần nhất mà người dùng được xem."""
+    for path in sorted(job_dir().glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        job = json.loads(path.read_text(encoding="utf-8"))
+        if job.get("user_id") == user.pk or user.is_superuser:
+            return job
+    return None
+
+
+# ========================================================================================
+# HÀNG ĐỢI: tạo job, mở tiến trình, lấy job kế tiếp
+# ========================================================================================
+
+
 def alive(pid):
     """Tiến trình này còn chạy không."""
     try:
@@ -74,14 +101,6 @@ def alive(pid):
     return True
 
 
-def jobs():
-    """Mọi job, cũ nhất trước.
-
-    Every job file, oldest first."""
-    rows = [json.loads(path.read_text(encoding="utf-8")) for path in job_dir().glob("*.json")]
-    return sorted(rows, key=lambda job: job.get("created_at", 0))
-
-
 def runs_jobs():
     """Tiến trình này có nhiệm vụ chạy job không.
 
@@ -89,6 +108,23 @@ def runs_jobs():
     from .ai_service_client import delegated
 
     return not delegated()
+
+
+def launch(job):
+    """Mở một tiến trình riêng để chạy job."""
+    job["status"] = "queued"
+    write_job(job)
+    log = open(job_dir() / f"{job['id']}.log", "ab")
+    process = subprocess.Popen(
+        [sys.executable, "manage.py", "bulk_documents", "--job", job["id"]],
+        cwd=str(settings.BASE_DIR),
+        stdout=log,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+    job["pid"], job["host"] = process.pid, socket.gethostname()
+    write_job(job)
+    return job
 
 
 def active_job():
@@ -121,6 +157,116 @@ def active_job():
     return None
 
 
+def start(user, contract_ids, mode, options=None):
+    """Tạo job mới cho các tài liệu và đưa vào hàng đợi.
+
+    Queue documents for one background job and start it. options: extraction options (force_ocr)."""
+    from contract.core.services.access_service import is_manager
+
+    if mode not in MODES:
+        raise ValueError("mode must be rerun, extract, risk or summary")
+    # Extraction rewrites documents; a risk analysis or a summary only reads one the user may see.
+    if mode not in ("risk", "summary") and not is_manager(user):
+        raise PermissionDenied("Only a document manager may run bulk extraction")
+    if (
+        not isinstance(contract_ids, list)
+        or not contract_ids
+        or len(contract_ids) > 200
+        or any(type(i) is not int or i <= 0 for i in contract_ids)
+    ):
+        raise ValueError("contract_ids must be a list of 1 to 200 positive integers")
+    unique_ids = list(dict.fromkeys(contract_ids))
+    if mode in ("extract", "rerun") and len(unique_ids) > 1:
+        if any(not layout_repository.is_legal_contract(cid) for cid in unique_ids):
+            raise ValueError("Trích xuất hàng loạt chỉ áp dụng cho văn bản pháp luật")
+    items = []
+    for contract_id in unique_ids:
+        contract = layout_repository.contract_for(user, contract_id)
+        if not contract.latest_version:
+            raise ValueError(f"Contract {contract_id} has no version")
+        items.append(
+            dict(
+                contract_id=contract.pk,
+                title=contract.title,
+                status="waiting",
+                run_id=None,
+                error=None,
+            )
+        )
+    job = dict(
+        id=uuid.uuid4().hex,
+        mode=mode,
+        user_id=user.pk,
+        status="waiting",
+        items=items,
+        done=0,
+        created_at=time.time(),
+        error=None,
+        pid=None,
+        options=dict(options or {}),
+        provider=current(),
+    )
+    write_job(job)
+    # One job at a time: the GPU runtime serves one document anyway. A new job waits for the one running.
+    running = active_job()
+    return read_job(job["id"]) if running is None or running["id"] != job["id"] else running
+
+
+def run_queue(poll_seconds=3, once=False):
+    """Vòng lặp lấy job chờ ra chạy, dùng trong container AI.
+
+    The AI service's job loop: start the oldest waiting job whenever none runs (see active_job)."""
+    while True:
+        active_job()
+        if once:
+            return
+        time.sleep(poll_seconds)
+
+
+# ========================================================================================
+# TỰ ĐỘNG: xếp job sau khi tải lên và sau khi trích xuất
+# ========================================================================================
+
+
+def extract_after_upload(user, contract_id):
+    """Tự trích xuất tài liệu vừa tải lên.
+
+    Start extracting a document just uploaded; an account that may not run extraction leaves it for a manager."""
+    if not getattr(settings, "AI_EXTRACT_ON_UPLOAD", True):
+        return None
+    try:
+        return start(user, [contract_id], "extract")
+    except (PermissionDenied, ValueError):
+        return None
+
+
+def analyze_after_extraction(user_id, contract):
+    """Trích xuất xong thì tự chạy tiếp tóm tắt và phân tích rủi ro.
+
+    A contract just extracted goes on to its missing summary and its risk analysis, with the model its extraction job was asked with. A law is
+    not analysed; a version already analysed is left alone, because a new analysis deletes the old one and its reviews."""
+    from .summary_service import resume_after_extraction
+
+    try:
+        resume_after_extraction(contract.latest_version)
+    except Exception:
+        logger.exception("Could not queue the summary of contract %s", contract.pk)
+    try:
+        if layout_repository.is_legal_contract(
+            contract.pk
+        ) or layout_repository.has_risk_analysis(contract.latest_version):
+            return None
+        return start(layout_repository.user_by_id(user_id), [contract.pk], "risk")
+    except Exception:  # the extraction succeeded whatever happens here; the page still has its button
+        logger.exception("Could not queue the risk analysis of contract %s", contract.pk)
+        return None
+
+
+# ========================================================================================
+# TRA CỨU: hợp đồng này đang ở đâu trong hàng đợi
+# ========================================================================================
+
+
 def waiting_contract(contract_id):
     """Hợp đồng này còn nằm trong job chưa xong không.
 
@@ -148,6 +294,11 @@ def risk_job(contract_id):
             status=status, progress=item.get("progress"), error=item.get("error") or job.get("error")
         )
     return None
+
+
+# ========================================================================================
+# HUỶ: huỷ job, huỷ trích xuất, dọn hợp đồng đã xoá
+# ========================================================================================
 
 
 def cancel_contract(contract_id):
@@ -280,130 +431,9 @@ def _clean_deleted(contract):
     return True
 
 
-def launch(job):
-    """Mở một tiến trình riêng để chạy job."""
-    job["status"] = "queued"
-    write_job(job)
-    log = open(job_dir() / f"{job['id']}.log", "ab")
-    process = subprocess.Popen(
-        [sys.executable, "manage.py", "bulk_documents", "--job", job["id"]],
-        cwd=str(settings.BASE_DIR),
-        stdout=log,
-        stderr=subprocess.STDOUT,
-        start_new_session=True,
-    )
-    job["pid"], job["host"] = process.pid, socket.gethostname()
-    write_job(job)
-    return job
-
-
-def latest_job(user):
-    """Job gần nhất mà người dùng được xem."""
-    for path in sorted(job_dir().glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-        job = json.loads(path.read_text(encoding="utf-8"))
-        if job.get("user_id") == user.pk or user.is_superuser:
-            return job
-    return None
-
-
-def start(user, contract_ids, mode, options=None):
-    """Tạo job mới cho các tài liệu và đưa vào hàng đợi.
-
-    Queue documents for one background job and start it. options: extraction options (force_ocr)."""
-    from contract.core.services.access_service import is_manager
-
-    if mode not in MODES:
-        raise ValueError("mode must be rerun, extract, risk or summary")
-    # Extraction rewrites documents; a risk analysis or a summary only reads one the user may see.
-    if mode not in ("risk", "summary") and not is_manager(user):
-        raise PermissionDenied("Only a document manager may run bulk extraction")
-    if (
-        not isinstance(contract_ids, list)
-        or not contract_ids
-        or len(contract_ids) > 200
-        or any(type(i) is not int or i <= 0 for i in contract_ids)
-    ):
-        raise ValueError("contract_ids must be a list of 1 to 200 positive integers")
-    unique_ids = list(dict.fromkeys(contract_ids))
-    if mode in ("extract", "rerun") and len(unique_ids) > 1:
-        if any(not layout_repository.is_legal_contract(cid) for cid in unique_ids):
-            raise ValueError("Trích xuất hàng loạt chỉ áp dụng cho văn bản pháp luật")
-    items = []
-    for contract_id in unique_ids:
-        contract = layout_repository.contract_for(user, contract_id)
-        if not contract.latest_version:
-            raise ValueError(f"Contract {contract_id} has no version")
-        items.append(
-            dict(
-                contract_id=contract.pk,
-                title=contract.title,
-                status="waiting",
-                run_id=None,
-                error=None,
-            )
-        )
-    job = dict(
-        id=uuid.uuid4().hex,
-        mode=mode,
-        user_id=user.pk,
-        status="waiting",
-        items=items,
-        done=0,
-        created_at=time.time(),
-        error=None,
-        pid=None,
-        options=dict(options or {}),
-        provider=current(),
-    )
-    write_job(job)
-    # One job at a time: the GPU runtime serves one document anyway. A new job waits for the one running.
-    running = active_job()
-    return read_job(job["id"]) if running is None or running["id"] != job["id"] else running
-
-
-def run_queue(poll_seconds=3, once=False):
-    """Vòng lặp lấy job chờ ra chạy, dùng trong container AI.
-
-    The AI service's job loop: start the oldest waiting job whenever none runs (see active_job)."""
-    while True:
-        active_job()
-        if once:
-            return
-        time.sleep(poll_seconds)
-
-
-def extract_after_upload(user, contract_id):
-    """Tự trích xuất tài liệu vừa tải lên.
-
-    Start extracting a document just uploaded; an account that may not run extraction leaves it for a manager."""
-    if not getattr(settings, "AI_EXTRACT_ON_UPLOAD", True):
-        return None
-    try:
-        return start(user, [contract_id], "extract")
-    except (PermissionDenied, ValueError):
-        return None
-
-
-def analyze_after_extraction(user_id, contract):
-    """Trích xuất xong thì tự chạy tiếp tóm tắt và phân tích rủi ro.
-
-    A contract just extracted goes on to its missing summary and its risk analysis, with the model its extraction job was asked with. A law is
-    not analysed; a version already analysed is left alone, because a new analysis deletes the old one and its reviews."""
-    from .summary_service import resume_after_extraction
-
-    try:
-        resume_after_extraction(contract.latest_version)
-    except Exception:
-        logger.exception("Could not queue the summary of contract %s", contract.pk)
-    try:
-        if layout_repository.is_legal_contract(
-            contract.pk
-        ) or layout_repository.has_risk_analysis(contract.latest_version):
-            return None
-        return start(layout_repository.user_by_id(user_id), [contract.pk], "risk")
-    except Exception:  # the extraction succeeded whatever happens here; the page still has its button
-        logger.exception("Could not queue the risk analysis of contract %s", contract.pk)
-        return None
+# ========================================================================================
+# CHẠY JOB: xử lý lần lượt từng tài liệu
+# ========================================================================================
 
 
 def _skip_gone_item(job_id, job, item):
@@ -436,6 +466,80 @@ def _close_job(job, failed):
     )
     write_job(job)
     active_job()  # the next job waiting in the queue
+
+
+def _run_risk(job, item, contract, run):
+    """Chạy phân tích rủi ro cho một hợp đồng trong job."""
+    from contract.contracts.services.contract_service import ContractService
+
+    if run is None:
+        raise ValueError("Hợp đồng chưa trích xuất xong; chưa thể phân tích rủi ro.")
+
+    def progress(stage, done, total):
+        item["progress"] = dict(stage=stage, done=done, total=total)
+        write_job(job)
+
+    ContractService().analyze_contract(
+        contract.pk, user=layout_repository.user_by_id(job["user_id"]), progress=progress
+    )
+
+
+def _run_summary(job, contract):
+    """Chạy tóm tắt cho một hợp đồng trong job."""
+    from .summary_service import SummarizeService, select_version
+
+    _, version = select_version(
+        layout_repository.user_by_id(job["user_id"]),
+        contract.pk,
+        job.get("options", {}).get("version_id"),
+    )
+    SummarizeService().summarize_version(version)
+
+
+def _run_rerun(job, index, contract, run):
+    """Dựng lại đồ thị và vector của một tài liệu, không đọc lại tệp.
+
+    Rebuild the graph and dense index of an extracted document; returns the documents still waiting in the job."""
+    from .layout_service import enrich_entity_graph, rebuild_vector_indexes
+
+    # Documents later in this job that already have a graph link back to this one when they run.
+    waiting = {i["contract_id"] for i in job["items"][index + 1 :]} - {contract.pk}
+    enrich_entity_graph(layout_repository.run_with_contract(run.pk), deferred_contract_ids=waiting)
+    list(rebuild_vector_indexes(contract.latest_version.pk, dense_only=True))
+    return waiting
+
+
+def _run_extract(job, contract):
+    """Trích xuất một tài liệu, xong thì xếp hàng phân tích rủi ro."""
+    from .layout_service import LayoutExtractionService
+
+    run = LayoutExtractionService().extract_version(
+        contract.latest_version, **job.get("options", {})
+    )
+    if run.status != "COMPLETED":
+        raise RuntimeError(run.error_message or f"Extraction ended {run.status}")
+    # Queued before this item ends, so the page following it never sees a gap between the two.
+    if job["mode"] == "extract":
+        analyze_after_extraction(job["user_id"], contract)
+    return run
+
+
+def _run_item(job, item, index, contract, finished):
+    """Làm đúng việc của job cho một tài liệu: trích xuất, chạy lại, rủi ro hoặc tóm tắt.
+
+    Do one document's work for the job's mode; a rerun records its waiting documents in `finished`."""
+    if contract is None or contract.latest_version is None:
+        raise ValueError("Contract or version no longer exists")
+    run = layout_repository.latest_run(contract.latest_version, completed=True)
+    if job["mode"] == "risk":
+        _run_risk(job, item, contract, run)
+    elif job["mode"] == "summary":
+        _run_summary(job, contract)
+    elif job["mode"] == "rerun" and run is not None:
+        finished.append((run.pk, _run_rerun(job, index, contract, run)))
+    else:
+        run = _run_extract(job, contract)
+    item.update(status="complete", run_id=run.pk if run else None)
 
 
 def _run_staged_extract(job_id, job, contracts):
@@ -524,88 +628,6 @@ def _run_staged_extract(job_id, job, contracts):
     return job
 
 
-def run_job(job_id):
-    """Chạy một job với mô hình mà người tạo đã chọn.
-
-    Background side: process each document in order, with the model chosen by whoever started the job."""
-    with using(read_job(job_id).get("provider")):
-        return _run_job(job_id)
-
-
-def _run_risk(job, item, contract, run):
-    """Chạy phân tích rủi ro cho một hợp đồng trong job."""
-    from contract.contracts.services.contract_service import ContractService
-
-    if run is None:
-        raise ValueError("Hợp đồng chưa trích xuất xong; chưa thể phân tích rủi ro.")
-
-    def progress(stage, done, total):
-        item["progress"] = dict(stage=stage, done=done, total=total)
-        write_job(job)
-
-    ContractService().analyze_contract(
-        contract.pk, user=layout_repository.user_by_id(job["user_id"]), progress=progress
-    )
-
-
-def _run_summary(job, contract):
-    """Chạy tóm tắt cho một hợp đồng trong job."""
-    from .summary_service import SummarizeService, select_version
-
-    _, version = select_version(
-        layout_repository.user_by_id(job["user_id"]),
-        contract.pk,
-        job.get("options", {}).get("version_id"),
-    )
-    SummarizeService().summarize_version(version)
-
-
-def _run_rerun(job, index, contract, run):
-    """Dựng lại đồ thị và vector của một tài liệu, không đọc lại tệp.
-
-    Rebuild the graph and dense index of an extracted document; returns the documents still waiting in the job."""
-    from .layout_service import enrich_entity_graph, rebuild_vector_indexes
-
-    # Documents later in this job that already have a graph link back to this one when they run.
-    waiting = {i["contract_id"] for i in job["items"][index + 1 :]} - {contract.pk}
-    enrich_entity_graph(layout_repository.run_with_contract(run.pk), deferred_contract_ids=waiting)
-    list(rebuild_vector_indexes(contract.latest_version.pk, dense_only=True))
-    return waiting
-
-
-def _run_extract(job, contract):
-    """Trích xuất một tài liệu, xong thì xếp hàng phân tích rủi ro."""
-    from .layout_service import LayoutExtractionService
-
-    run = LayoutExtractionService().extract_version(
-        contract.latest_version, **job.get("options", {})
-    )
-    if run.status != "COMPLETED":
-        raise RuntimeError(run.error_message or f"Extraction ended {run.status}")
-    # Queued before this item ends, so the page following it never sees a gap between the two.
-    if job["mode"] == "extract":
-        analyze_after_extraction(job["user_id"], contract)
-    return run
-
-
-def _run_item(job, item, index, contract, finished):
-    """Làm đúng việc của job cho một tài liệu: trích xuất, chạy lại, rủi ro hoặc tóm tắt.
-
-    Do one document's work for the job's mode; a rerun records its waiting documents in `finished`."""
-    if contract is None or contract.latest_version is None:
-        raise ValueError("Contract or version no longer exists")
-    run = layout_repository.latest_run(contract.latest_version, completed=True)
-    if job["mode"] == "risk":
-        _run_risk(job, item, contract, run)
-    elif job["mode"] == "summary":
-        _run_summary(job, contract)
-    elif job["mode"] == "rerun" and run is not None:
-        finished.append((run.pk, _run_rerun(job, index, contract, run)))
-    else:
-        run = _run_extract(job, contract)
-    item.update(status="complete", run_id=run.pk if run else None)
-
-
 def _run_job(job_id):
     """Xử lý lần lượt từng tài liệu và ghi kết quả.
 
@@ -646,3 +668,11 @@ def _run_job(job_id):
             link_other_documents(run, PipelineProgress(run.pk))
     _close_job(job, failed)
     return job
+
+
+def run_job(job_id):
+    """Chạy một job với mô hình mà người tạo đã chọn.
+
+    Background side: process each document in order, with the model chosen by whoever started the job."""
+    with using(read_job(job_id).get("provider")):
+        return _run_job(job_id)

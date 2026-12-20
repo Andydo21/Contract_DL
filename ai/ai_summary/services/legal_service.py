@@ -9,6 +9,11 @@ import unicodedata
 LABOR_CONTRACT = r'hợp đồng lao động|người sử dụng lao động'
 
 
+# ========================================================================================
+# TÌM CHỮ bỏ qua dấu tiếng Việt
+# ========================================================================================
+
+
 def fold(text):
     """Lowercase without Vietnamese marks: OCR reads 'LAO ĐỘNG' as 'LAO DONG' or 'bảo hiểm' as 'bao hiem'."""
     marks = unicodedata.normalize('NFD', text.replace('đ', 'd').replace('Đ', 'D'))
@@ -20,6 +25,11 @@ def tolerant_search(pattern, text, exact_only=False):
     if re.search(pattern, text, re.I):
         return True
     return not exact_only and bool(re.search(fold(pattern).replace(' ', r'\s*'), fold(text)))
+
+
+# ========================================================================================
+# HỢP ĐỒNG LAO ĐỘNG: kiểm tra các mục bắt buộc (Điều 21)
+# ========================================================================================
 
 
 # Bộ luật Lao động 2019, Điều 21 khoản 1: nội dung chủ yếu của hợp đồng lao động.
@@ -77,6 +87,11 @@ def labor_checklist(sections):
         results.append(dict(point=point, label=label, status=status, found=found, missing=missing,
                             sections=cited, message=message))
     return dict(basis='Điều 21 khoản 1 BLLĐ 2019, đối chiếu theo từ khóa', items=results)
+
+
+# ========================================================================================
+# GIẢI THÍCH thuật ngữ
+# ========================================================================================
 
 
 # (pattern, explanation). Explanations are short and general; they describe the term, not this contract.

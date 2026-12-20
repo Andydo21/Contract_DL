@@ -8,6 +8,11 @@ import unicodedata
 from collections import Counter
 
 
+# ========================================================================================
+# TỪ và câu hỏi
+# ========================================================================================
+
+
 def tokens(text):
     text = unicodedata.normalize("NFC", str(text)).casefold()
     return re.findall(r"[^\W_]+(?:[-./][^\W_]+)*", text, re.UNICODE)
@@ -32,6 +37,11 @@ def query_policy(query):
 
 def fusion_rank(stream_name, record, ordinal):
     return ordinal
+
+
+# ========================================================================================
+# TÌM THEO TỪ KHOÁ (BM25)
+# ========================================================================================
 
 
 def lexical_search(query, records, limit=30):
@@ -61,6 +71,27 @@ def lexical_search(query, records, limit=30):
     return sorted(ranked, key=lambda r: r["lexical_score"], reverse=True)[:limit]
 
 
+def rank_indexed_records(terms, rows, count, average, limit=60):
+    """BM25 over authorized postings supplied by a repository; no database access."""
+    import math
+    from collections import Counter
+
+    frequencies = Counter(t for _, counts, _ in rows for t in terms if t in counts)
+    ranked = []
+    for record, counts, length in rows:
+        score = sum(
+            math.log(1 + (count - frequencies[t] + 0.5) / (frequencies[t] + 0.5))
+            * counts[t]
+            * 2.5
+            / (counts[t] + 1.5 * (0.25 + 0.75 * length / average))
+            for t in terms
+            if counts.get(t)
+        )
+        if score > 0:
+            ranked.append(dict(record, lexical_score=round(score, 6), score=score))
+    return sorted(ranked, key=lambda r: r["lexical_score"], reverse=True)[:limit]
+
+
 def evidence_identity(item):
     doc = item.get("document_id") or item.get("original_name") or "unknown"
     page = item.get("page_number", 1)
@@ -68,6 +99,45 @@ def evidence_identity(item):
     if chunk is None:
         chunk = hashlib.sha256(str(item.get("text", "")).encode()).hexdigest()[:16]
     return f"{doc}:{page}:{chunk}"
+
+
+class LexicalOnlyReranker:
+    """Explicit degraded mode for demos without neural runtime dependencies."""
+
+    @staticmethod
+    def reciprocal_rank_fusion(ranked_lists, k=60, weights=None):
+        weights = weights or {}
+        fused = {}
+        for name, stream in ranked_lists.items():
+            seen = set()
+            for rank, record in enumerate(stream, 1):
+                key = evidence_identity(record)
+                if key in seen:
+                    continue
+                seen.add(key)
+                item = fused.setdefault(key, dict(record, rrf_score=0, retrieval_streams=[]))
+                item["rrf_score"] += weights.get(name, 1) / (k + fusion_rank(name, record, rank))
+                item["retrieval_streams"].append(name)
+        return sorted(fused.values(), key=lambda r: r["rrf_score"], reverse=True)
+
+    @staticmethod
+    def rerank(query, candidates, top_k=8, max_context_tokens=3000, **kwargs):
+        ranked = lexical_search(query, candidates, limit=top_k)
+        output = []
+        remaining = max_context_tokens
+        for item in ranked:
+            # This is not a neural score: the generation gate must remain closed.
+            item.update(rerank_score=0, fusion_method="lexical_only_degraded")
+            size = len(item.get("text", "").split()) * 1.35 + 12
+            if size <= remaining:
+                output.append(item)
+                remaining -= size
+        return output
+
+
+# ========================================================================================
+# TRÍCH DẪN: kiểm tra mã nguồn, cắt đoạn trích
+# ========================================================================================
 
 
 def check_citation_ids(answer, citations):
@@ -109,38 +179,20 @@ def evidence_window(query, text, max_chars=2000):
     return text[start : start + max_chars]
 
 
-class LexicalOnlyReranker:
-    """Explicit degraded mode for demos without neural runtime dependencies."""
+# ========================================================================================
+# BỘ NHỚ ĐỆM kết quả mô hình
+# ========================================================================================
 
-    @staticmethod
-    def reciprocal_rank_fusion(ranked_lists, k=60, weights=None):
-        weights = weights or {}
-        fused = {}
-        for name, stream in ranked_lists.items():
-            seen = set()
-            for rank, record in enumerate(stream, 1):
-                key = evidence_identity(record)
-                if key in seen:
-                    continue
-                seen.add(key)
-                item = fused.setdefault(key, dict(record, rrf_score=0, retrieval_streams=[]))
-                item["rrf_score"] += weights.get(name, 1) / (k + fusion_rank(name, record, rank))
-                item["retrieval_streams"].append(name)
-        return sorted(fused.values(), key=lambda r: r["rrf_score"], reverse=True)
 
-    @staticmethod
-    def rerank(query, candidates, top_k=8, max_context_tokens=3000, **kwargs):
-        ranked = lexical_search(query, candidates, limit=top_k)
-        output = []
-        remaining = max_context_tokens
-        for item in ranked:
-            # This is not a neural score: the generation gate must remain closed.
-            item.update(rerank_score=0, fusion_method="lexical_only_degraded")
-            size = len(item.get("text", "").split()) * 1.35 + 12
-            if size <= remaining:
-                output.append(item)
-                remaining -= size
-        return output
+def _inference_key(namespace, identity):
+    return (
+        "inference:v1:"
+        + namespace
+        + ":"
+        + hashlib.sha256(
+            json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+    )
 
 
 def cached_inference(namespace, identity):
@@ -159,35 +211,3 @@ def cache_inference(namespace, identity, value, timeout=1800):
         cache.set(_inference_key(namespace, identity), value, timeout)
     except Exception:
         pass  # A cache outage must not prevent real inference.
-
-
-def _inference_key(namespace, identity):
-    return (
-        "inference:v1:"
-        + namespace
-        + ":"
-        + hashlib.sha256(
-            json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()
-        ).hexdigest()
-    )
-
-
-def rank_indexed_records(terms, rows, count, average, limit=60):
-    """BM25 over authorized postings supplied by a repository; no database access."""
-    import math
-    from collections import Counter
-
-    frequencies = Counter(t for _, counts, _ in rows for t in terms if t in counts)
-    ranked = []
-    for record, counts, length in rows:
-        score = sum(
-            math.log(1 + (count - frequencies[t] + 0.5) / (frequencies[t] + 0.5))
-            * counts[t]
-            * 2.5
-            / (counts[t] + 1.5 * (0.25 + 0.75 * length / average))
-            for t in terms
-            if counts.get(t)
-        )
-        if score > 0:
-            ranked.append(dict(record, lexical_score=round(score, 6), score=score))
-    return sorted(ranked, key=lambda r: r["lexical_score"], reverse=True)[:limit]

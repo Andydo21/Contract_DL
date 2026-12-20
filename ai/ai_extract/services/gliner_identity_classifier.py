@@ -33,6 +33,68 @@ LABELS = {
 }
 
 
+# ========================================================================================
+# DÙNG CHUNG: mượn mô hình GLiNER2 và đọc điểm của từng nhãn
+# ========================================================================================
+
+
+def run_with_classifier(operation, predictor=None):
+    """Chạy một việc với mô hình GLiNER2 dùng chung.
+
+    Run operation with the shared GLiNER2 model (run_with_gliner25), loaded once and kept between requests."""
+    if predictor is not None:
+        return operation(predictor)
+    from .gliner_entity_service import run_with_gliner25
+
+    return run_with_gliner25(operation)
+
+
+def release_classifier():
+    """Gỡ GLiNER2 khỏi GPU.
+
+    Free the GPU copy of the GLiNER2 model (a CPU copy only costs RAM and stays)."""
+    import os
+    from .gliner_entity_service import release_gliner25
+
+    if os.getenv("GLINER2_DEVICE", "cuda") != "cpu":
+        release_gliner25()
+
+
+def read_scores(result, task="entity_identity", labels=LABELS):
+    """Đọc điểm của từng nhãn và kiểm tra hợp lệ."""
+    rows = result.get(task)
+    if not isinstance(rows, list) or len(rows) != len(labels):
+        raise ValueError("Classifier must return every actual label score")
+    scores = {}
+    for row in rows:
+        label = row.get("label")
+        score = row.get("confidence")
+        if (
+            label not in labels
+            or label in scores
+            or isinstance(score, bool)
+            or not isinstance(score, (int, float))
+            or not math.isfinite(score)
+            or not 0 <= score <= 1
+        ):
+            raise ValueError("Invalid identity label scores")
+        scores[label] = float(score)
+    return scores
+
+
+# ========================================================================================
+# LUỒNG 1: hai đoạn văn có cùng nói về một chủ thể không
+# (dùng khi nối các đoạn liên quan, document_graph_service)
+# ========================================================================================
+
+
+def passage_pair_digest(pair):
+    """Mã băm của một cặp đoạn văn."""
+    return hashlib.sha256(
+        json.dumps([pair["source"], pair["target"]], ensure_ascii=False).encode()
+    ).hexdigest()
+
+
 def passage_link_supported(decision):
     """Hai đoạn có thật sự cùng nói về một đối tượng không, xét cả hai chiều."""
     scores = decision.get("scores")
@@ -52,13 +114,6 @@ def passage_link_supported(decision):
             for s in scores
         )
     )
-
-
-def passage_pair_digest(pair):
-    """Mã băm của một cặp đoạn văn."""
-    return hashlib.sha256(
-        json.dumps([pair["source"], pair["target"]], ensure_ascii=False).encode()
-    ).hexdigest()
 
 
 def infer_passage_links(pairs, predictor=None):
@@ -134,6 +189,11 @@ def request_passage_links(pairs):
     return result
 
 
+# ========================================================================================
+# LUỒNG 2: hai tên giống nhau có cùng một đối tượng không (chạy trên máy GPU)
+# ========================================================================================
+
+
 def identity_name_key(name):
     """Khoá để biết hai tên có giống nhau không.
 
@@ -207,28 +267,6 @@ def identity_text(pair, reverse=False):
                 + json.dumps(scope, ensure_ascii=False, separators=(",", ":"))
             )
     return "\n\n".join(parts)
-
-
-def read_scores(result, task="entity_identity", labels=LABELS):
-    """Đọc điểm của từng nhãn và kiểm tra hợp lệ."""
-    rows = result.get(task)
-    if not isinstance(rows, list) or len(rows) != len(labels):
-        raise ValueError("Classifier must return every actual label score")
-    scores = {}
-    for row in rows:
-        label = row.get("label")
-        score = row.get("confidence")
-        if (
-            label not in labels
-            or label in scores
-            or isinstance(score, bool)
-            or not isinstance(score, (int, float))
-            or not math.isfinite(score)
-            or not 0 <= score <= 1
-        ):
-            raise ValueError("Invalid identity label scores")
-        scores[label] = float(score)
-    return scores
 
 
 # The multilingual checkpoint scores "same" no higher than about .8, so the English model's .9 floor decided
@@ -343,26 +381,10 @@ def infer_pairs(pairs, predictor=None):
     return run_with_classifier(classify_all, predictor) if pairs else classify_all(predictor)
 
 
-def run_with_classifier(operation, predictor=None):
-    """Chạy một việc với mô hình GLiNER2 dùng chung.
-
-    Run operation with the shared GLiNER2 model (run_with_gliner25), loaded once and kept between requests."""
-    if predictor is not None:
-        return operation(predictor)
-    from .gliner_entity_service import run_with_gliner25
-
-    return run_with_gliner25(operation)
-
-
-def release_classifier():
-    """Gỡ GLiNER2 khỏi GPU.
-
-    Free the GPU copy of the GLiNER2 model (a CPU copy only costs RAM and stays)."""
-    import os
-    from .gliner_entity_service import release_gliner25
-
-    if os.getenv("GLINER2_DEVICE", "cuda") != "cpu":
-        release_gliner25()
+# ========================================================================================
+# LUỒNG 3: gộp các lần nhắc cùng một thực thể trong tài liệu
+# lấy các lần nhắc -> tạo cặp tên -> hỏi máy GPU (luồng 2) -> gán vào nhóm
+# ========================================================================================
 
 
 def request_identity_pairs(pairs):

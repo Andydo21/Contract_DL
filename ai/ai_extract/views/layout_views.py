@@ -10,6 +10,11 @@ from django.views.decorators.http import require_POST, require_GET
 from ai.ai_extract.services import bulk_service, layout_service
 
 
+# ========================================================================================
+# DÙNG CHUNG: đổi lỗi thành trang 404 hoặc JSON
+# ========================================================================================
+
+
 def page_errors(view):
     """Bọc view: đổi lỗi thành trang 404 hoặc JSON 400."""
     @wraps(view)
@@ -24,21 +29,9 @@ def page_errors(view):
     return adapter
 
 
-@login_required
-@page_errors
-def summary_lab(request):
-    """Trang phòng thử tóm tắt, chỉ dành cho quản trị.
-
-    Test screen for the contract summary: a pasted text, an uploaded file, two versions or a stored contract.
-    Admins only: it shows the pipeline's internals (chunks, cache, confidence)."""
-    from contract.core.services.access_service import is_admin
-    from ai.ai_extract.services import summary_service
-
-    if not is_admin(request.user):
-        raise PermissionDenied("Summary Lab chỉ dành cho quản trị viên.")
-    return render(
-        request, "document_viewer/summary_lab.html", summary_service.summary_lab_page(request.user)
-    )
+# ========================================================================================
+# TRANG WEB
+# ========================================================================================
 
 
 @login_required
@@ -61,6 +54,28 @@ def page_inspector(request, contract_id, page_number):
     )
 
 
+@login_required
+@page_errors
+def summary_lab(request):
+    """Trang phòng thử tóm tắt, chỉ dành cho quản trị.
+
+    Test screen for the contract summary: a pasted text, an uploaded file, two versions or a stored contract.
+    Admins only: it shows the pipeline's internals (chunks, cache, confidence)."""
+    from contract.core.services.access_service import is_admin
+    from ai.ai_extract.services import summary_service
+
+    if not is_admin(request.user):
+        raise PermissionDenied("Summary Lab chỉ dành cho quản trị viên.")
+    return render(
+        request, "document_viewer/summary_lab.html", summary_service.summary_lab_page(request.user)
+    )
+
+
+# ========================================================================================
+# API TRÍCH XUẤT của một hợp đồng
+# ========================================================================================
+
+
 @require_GET
 @login_required
 @page_errors
@@ -81,6 +96,11 @@ def api_cancel_extraction(request, contract_id):
     if not found:
         return JsonResponse(dict(success=False, error="Không có lượt trích xuất nào đang chạy"), status=409)
     return JsonResponse(dict(success=True))
+
+
+# ========================================================================================
+# API JOB HÀNG LOẠT
+# ========================================================================================
 
 
 def bulk_payload(job):

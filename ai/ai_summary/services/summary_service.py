@@ -42,21 +42,9 @@ LIST_FIELDS = ('payment', 'benefits', 'obligations', 'penalties', 'termination',
 SCALAR_FIELDS = ('contract_type', 'purpose', 'value', 'term', 'effective_date', 'job', 'salary', 'working_time', 'insurance')
 
 
-def workers(model=None):
-    """Chunks sent at once. The summary's own server batches them; on the shared gateway, which search and risk
-    analysis use too, one at a time keeps a long contract from crowding them out."""
-    configured = os.getenv('SUMMARY_PARALLEL')
-    if configured:
-        return int(configured)
-    return 4 if llm.endpoint(model)[1] else 1
-
-
-def field_groups(model=None):
-    """Field groups read in parallel (schemas.FIELD_GROUPS) on the summary's own server; one call with every field
-    elsewhere: the shared gateway takes one call at a time, and Gemini counts each call against its quota."""
-    if current() == 'gemini' or workers(model) < 2 or os.getenv('SUMMARY_SPLIT', '1') == '0':
-        return (None,)
-    return FIELD_GROUPS
+# ========================================================================================
+# BỘ NHỚ ĐỆM kết quả
+# ========================================================================================
 
 
 SYSTEM = (
@@ -147,6 +135,19 @@ def _cache_get(key):
     return value
 
 
+def _cache_put(key, value, disk=True):
+    with _memory_lock:
+        _memory[key] = value
+        while len(_memory) > 256:
+            _memory.popitem(last=False)
+    if disk:
+        try:
+            CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            (CACHE_DIR / f'{key}.json').write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
+        except OSError:
+            logger.warning('summary cache write failed', exc_info=True)
+
+
 def analysis_version(model=None):
     """Changes when a stored summary should be regenerated even though its text did not change."""
     return f'{PROMPT_VERSION}|{model or llm.model_id()}'
@@ -163,16 +164,39 @@ def _chunk_key(chunk, facts=None, model=None, schema=SUMMARY_SCHEMA):
     return 'chunk-' + hashlib.sha256(f'{analysis_version(model)}|{fields}|{anchors}|{clauses}'.encode()).hexdigest()
 
 
-def _extract_chunk(chunk, prompt, force, model, facts=None, schema=SUMMARY_SCHEMA, max_tokens=None):
-    """One model call, reused while the chunk's clauses, anchors and schema are unchanged."""
-    key = _chunk_key(chunk, facts, model, schema)
-    cached = None if force else _cache_get(key)
-    if cached:
-        return dict(json.loads(json.dumps(cached)), _tokens=[(token.encode('latin-1'), lp) for token, lp in cached['_tokens']])
-    part = _end_at_sentence(llm.chat_json(SYSTEM, prompt, schema, max_tokens or MAX_TOKENS, model))
-    # A JSON copy: merging later writes into the returned part, which must not reach the cache.
-    _cache_put(key, json.loads(json.dumps(dict(part, _tokens=[(token.decode('latin-1'), lp) for token, lp in part.get('_tokens', [])]))))
-    return part
+# ========================================================================================
+# BƯỚC 1: mô hình đọc từng phần của hợp đồng
+# ========================================================================================
+
+
+def workers(model=None):
+    """Chunks sent at once. The summary's own server batches them; on the shared gateway, which search and risk
+    analysis use too, one at a time keeps a long contract from crowding them out."""
+    configured = os.getenv('SUMMARY_PARALLEL')
+    if configured:
+        return int(configured)
+    return 4 if llm.endpoint(model)[1] else 1
+
+
+def field_groups(model=None):
+    """Field groups read in parallel (schemas.FIELD_GROUPS) on the summary's own server; one call with every field
+    elsewhere: the shared gateway takes one call at a time, and Gemini counts each call against its quota."""
+    if current() == 'gemini' or workers(model) < 2 or os.getenv('SUMMARY_SPLIT', '1') == '0':
+        return (None,)
+    return FIELD_GROUPS
+
+
+def _user_prompt(chunk, facts, metadata):
+    hints = {k: v for k, v in facts.items() if v}
+    lines = []
+    if metadata:
+        lines.append('THÔNG TIN HỆ THỐNG: ' + json.dumps(metadata, ensure_ascii=False))
+    if hints:
+        lines.append('GIÁ TRỊ CHÍNH XÁC TÌM THẤY TRONG TOÀN VĂN (dùng để đối chiếu, chỉ ghi khi đoạn dưới đây nói về nó):\n'
+                     + json.dumps(hints, ensure_ascii=False))
+    lines.append('CÁC ĐOẠN HỢP ĐỒNG:')
+    lines += [f"[{s['id']}] ({s['label']})\n{s['text']}" for s in chunk]
+    return '\n\n'.join(lines)
 
 
 SENTENCE_END = re.compile(r'[.;!?](?=\s|$)')
@@ -196,6 +220,18 @@ def _end_at_sentence(value):
 def _unusable(error):
     """The model answered but the answer cannot be used (it looped until max_tokens): not a server that is down."""
     return isinstance(error, llm.LLMError) and 'unusable output' in str(error)
+
+
+def _extract_chunk(chunk, prompt, force, model, facts=None, schema=SUMMARY_SCHEMA, max_tokens=None):
+    """One model call, reused while the chunk's clauses, anchors and schema are unchanged."""
+    key = _chunk_key(chunk, facts, model, schema)
+    cached = None if force else _cache_get(key)
+    if cached:
+        return dict(json.loads(json.dumps(cached)), _tokens=[(token.encode('latin-1'), lp) for token, lp in cached['_tokens']])
+    part = _end_at_sentence(llm.chat_json(SYSTEM, prompt, schema, max_tokens or MAX_TOKENS, model))
+    # A JSON copy: merging later writes into the returned part, which must not reach the cache.
+    _cache_put(key, json.loads(json.dumps(dict(part, _tokens=[(token.decode('latin-1'), lp) for token, lp in part.get('_tokens', [])]))))
+    return part
 
 
 def _extract_group(chunk, prompt, force, model, facts, schema):
@@ -230,30 +266,17 @@ def _extract_group(chunk, prompt, force, model, facts, schema):
         return found + [part for part in pool.map(one, fields) if part is not None]
 
 
-def _cache_put(key, value, disk=True):
-    with _memory_lock:
-        _memory[key] = value
-        while len(_memory) > 256:
-            _memory.popitem(last=False)
-    if disk:
-        try:
-            CACHE_DIR.mkdir(parents=True, exist_ok=True)
-            (CACHE_DIR / f'{key}.json').write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
-        except OSError:
-            logger.warning('summary cache write failed', exc_info=True)
+# ========================================================================================
+# BƯỚC 2: gộp kết quả các phần, tìm mục còn thiếu
+# ========================================================================================
 
 
-def _user_prompt(chunk, facts, metadata):
-    hints = {k: v for k, v in facts.items() if v}
-    lines = []
-    if metadata:
-        lines.append('THÔNG TIN HỆ THỐNG: ' + json.dumps(metadata, ensure_ascii=False))
-    if hints:
-        lines.append('GIÁ TRỊ CHÍNH XÁC TÌM THẤY TRONG TOÀN VĂN (dùng để đối chiếu, chỉ ghi khi đoạn dưới đây nói về nó):\n'
-                     + json.dumps(hints, ensure_ascii=False))
-    lines.append('CÁC ĐOẠN HỢP ĐỒNG:')
-    lines += [f"[{s['id']}] ({s['label']})\n{s['text']}" for s in chunk]
-    return '\n\n'.join(lines)
+def _blank_placeholders(value):
+    if isinstance(value, dict):
+        return {k: _blank_placeholders(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_blank_placeholders(v) for v in value]
+    return '' if isinstance(value, str) and PLACEHOLDER.match(value.strip()) else value
 
 
 # Clause headings that say which field must come out of the clause.
@@ -289,14 +312,6 @@ def _missing_fields(sections, parts, labor):
 def _uncovered_sections(sections, parts, labor):
     missing = _missing_fields(sections, parts, labor)
     return [s for s in sections if s['id'] in missing][:MAX_FOCUSED]
-
-
-def _blank_placeholders(value):
-    if isinstance(value, dict):
-        return {k: _blank_placeholders(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_blank_placeholders(v) for v in value]
-    return '' if isinstance(value, str) and PLACEHOLDER.match(value.strip()) else value
 
 
 def _attach_probs(part):
@@ -378,6 +393,39 @@ def _merge(parts):
             first[k] = first[k] or party[k]
     merged['parties'] = list(by_name.values())
     return merged
+
+
+# ========================================================================================
+# BƯỚC 3: đối chiếu với văn bản gốc và chấm độ tin cậy
+# ========================================================================================
+
+
+def _source_context(value, source):
+    """Clause heading + the source sentence holding value, i.e. where the model copied it from; '' if not found."""
+    needle = ' '.join(value.lower().split())
+    for section in split_sections(source) if needle else []:
+        heading = (section['text'].splitlines() or [''])[0]
+        for sentence in sentences(section['text']):
+            if needle in ' '.join(sentence.lower().split()):
+                return f'{heading}\n{sentence}'
+    return ''
+
+
+def _words(text):
+    return set(re.findall(r'\w+', text.lower()))
+
+
+def _without_repeats(items, field, misplaced):
+    """Chunks can state one clause twice ('Hai bên thực hiện X' / 'Thực hiện X'). Different numbers are different clauses."""
+    kept = []
+    for item in items:
+        words = _words(item['text'])
+        if any(number_tokens(other['text']) == number_tokens(item['text']) and
+               len(words & _words(other['text'])) >= 0.8 * len(words | _words(other['text'])) for other in kept):
+            misplaced(field, item['text'], 'lặp lại nội dung đã liệt kê')
+        else:
+            kept.append(item)
+    return kept
 
 
 def _verify(merged, source, section_ids):
@@ -543,34 +591,6 @@ def _verify(merged, source, section_ids):
     return merged, rejected
 
 
-def _source_context(value, source):
-    """Clause heading + the source sentence holding value, i.e. where the model copied it from; '' if not found."""
-    needle = ' '.join(value.lower().split())
-    for section in split_sections(source) if needle else []:
-        heading = (section['text'].splitlines() or [''])[0]
-        for sentence in sentences(section['text']):
-            if needle in ' '.join(sentence.lower().split()):
-                return f'{heading}\n{sentence}'
-    return ''
-
-
-def _without_repeats(items, field, misplaced):
-    """Chunks can state one clause twice ('Hai bên thực hiện X' / 'Thực hiện X'). Different numbers are different clauses."""
-    kept = []
-    for item in items:
-        words = _words(item['text'])
-        if any(number_tokens(other['text']) == number_tokens(item['text']) and
-               len(words & _words(other['text'])) >= 0.8 * len(words | _words(other['text'])) for other in kept):
-            misplaced(field, item['text'], 'lặp lại nội dung đã liệt kê')
-        else:
-            kept.append(item)
-    return kept
-
-
-def _words(text):
-    return set(re.findall(r'\w+', text.lower()))
-
-
 def _grade(text, probs, source_words, cited=True):
     """Confidence of one value from token probabilities and from how much of it the source contains."""
     reasons = []
@@ -602,94 +622,9 @@ def _confidence(structured, source):
     return structured
 
 
-LABELS = dict(contract_type='Loại hợp đồng', purpose='Mục đích/đối tượng', value='Giá trị hợp đồng', term='Thời hạn',
-              effective_date='Hiệu lực', job='Công việc', salary='Lương', working_time='Thời giờ làm việc',
-              insurance='Bảo hiểm', payment='Thanh toán', benefits='Phụ cấp và quyền lợi', obligations='Nghĩa vụ',
-              penalties='Phạt vi phạm / bồi thường', termination='Chấm dứt hợp đồng', risks='Điểm cần lưu ý',
-              amendments='Sửa đổi, bổ sung', other_amounts='Số tiền khác được nêu')
-# Which amendment sentences touch a field shown above them; that field then points to the change.
-AMENDS = dict(value=r'giá|phí|tiền|fee|price|amount', salary=r'lương|salary|wage', term=r'thời hạn|gia hạn|\bterm\b|extend')
-WARN = ' ⚠ cần kiểm tra'
-
-
-def render(analysis, length='detailed', explain=False):
-    """Text for one length, built only from verified fields (no model call)."""
-    s, labels, checklist = analysis['structured'], analysis['labels'], analysis.get('checklist')
-    confidence = s.get('confidence', {})
-    missing_text = 'Nguồn chưa nêu'
-    limit = {'short': 2}.get(length)
-    gaps = [item['message'] for item in (checklist or {}).get('items', []) if item['status'] != 'found']
-
-    amendments = s.get('amendments', [])
-    amended = {field for field, pattern in AMENDS.items()
-               if any(re.search(pattern, a['text'], re.I) for a in amendments)}
-
-    def flag(conf):
-        return WARN if conf and conf.get('level') == 'low' else ''
-
-    def scalar(field, always=False, label=None):
-        value = s[field]
-        if not value and not always:
-            return []
-        note = ' (đã sửa đổi, xem mục Sửa đổi, bổ sung)' if value and field in amended else ''
-        return [f"{label or LABELS[field]}: {value or missing_text}{note}{flag(confidence.get(field))}"]
-
-    def items(field, title=None, select=None):
-        chosen = [i for i in s.get(field, []) if select is None or select(i)][:limit]
-        if not chosen:
-            return []
-        lines = [f'{title or LABELS[field]}:']
-        for item in chosen:
-            cite = f" ({labels[item['section']]})" if item.get('section') in labels else ''
-            text, party = item['text'], item.get('party', '')
-            if party and text.lower().startswith(party.lower()):  # "Người lao động: Người lao động phải ..."
-                text = text[len(party):].lstrip(' ,:')
-                text = text[:1].upper() + text[1:]
-            who = f'{party}: ' if party else ''
-            lines.append(f"  • {who}{text}{cite}{flag(item.get('confidence'))}")
-        return lines
-
-    def gap_lines():
-        shown = [f'  • {g}' for g in gaps[:limit]]
-        if len(gaps) > len(shown):
-            shown.append(f'  • … và {len(gaps) - len(shown)} nội dung khác (xem bản chi tiết)')
-        return shown
-
-    def party_lines(details):
-        lines = ['Các bên:']
-        for party in s['parties'] or [dict(role='', name='', representative='', tax_code='')]:
-            extra = ', '.join(x for x in (party['representative'] and f"đại diện: {party['representative']}",
-                                         party['tax_code'] and f"MST: {party['tax_code']}") if x) if details else ''
-            lines.append(f"  • {party['role'] or 'Bên'}: {party['name'] or missing_text}"
-                         + (f' ({extra})' if extra else '') + flag(party.get('confidence')))
-        return lines
-
-    if length == 'one_sentence':
-        names = [p['name'] for p in s['parties'] if p['name']]
-        parts = [s['contract_type'] or 'Hợp đồng']
-        if len(names) >= 2:
-            parts[0] += f' giữa {names[0]} và {names[1]}'
-        # "thời hạn 24 tháng kể từ ngày 01/02/2025" already says when it starts.
-        start_in_term = bool(dates_in(s['effective_date'])) and \
-            {d for d, _ in dates_in(s['effective_date'])} <= {d for d, _ in dates_in(s['term'])}
-        for field, phrase in (('salary', 'lương'), ('value', 'giá trị'), ('term', 'thời hạn'), ('effective_date', 'hiệu lực từ')):
-            if s[field] and not (field == 'value' and s['salary']) and not (field == 'effective_date' and start_in_term):
-                parts.append(f'{phrase} {s[field]}')
-        sentence = ', '.join(parts) + '.'
-        sentence = sentence[0].upper() + sentence[1:]
-        if gaps:
-            sentence += f' Thiếu {len(gaps)} nội dung bắt buộc theo Điều 21 BLLĐ 2019.'
-        if amendments:
-            sentence += f' Có {len(amendments)} điều khoản được sửa đổi, bổ sung (xem bản chi tiết).'
-        lines = [sentence]
-    else:
-        lines = (scalar('contract_type') + party_lines(length == 'detailed') + scalar('purpose', always=not s['job'])
-                 + scalar('job') + scalar('salary') + scalar('value', always=not s['salary']) + scalar('term', True)
-                 + scalar('effective_date') + scalar('working_time') + scalar('insurance'))
-        lines += sum((items(f) for f in LIST_FIELDS + ('amendments', 'other_amounts')), [])
-        if gaps:
-            lines += [f"Thiếu nội dung bắt buộc ({checklist['basis']}):"] + gap_lines()
-    return '\n'.join(legal.explain_terms(lines) if explain else lines)
+# ========================================================================================
+# CẢ LUỒNG: đọc -> trích -> gộp -> kiểm tra -> viết bản tóm tắt
+# ========================================================================================
 
 
 def read_document(data, filename=''):
@@ -791,6 +726,96 @@ def analyze(text, metadata=None, force=False, model=None):
     return dict(result, cached=False)
 
 
+LABELS = dict(contract_type='Loại hợp đồng', purpose='Mục đích/đối tượng', value='Giá trị hợp đồng', term='Thời hạn',
+              effective_date='Hiệu lực', job='Công việc', salary='Lương', working_time='Thời giờ làm việc',
+              insurance='Bảo hiểm', payment='Thanh toán', benefits='Phụ cấp và quyền lợi', obligations='Nghĩa vụ',
+              penalties='Phạt vi phạm / bồi thường', termination='Chấm dứt hợp đồng', risks='Điểm cần lưu ý',
+              amendments='Sửa đổi, bổ sung', other_amounts='Số tiền khác được nêu')
+# Which amendment sentences touch a field shown above them; that field then points to the change.
+AMENDS = dict(value=r'giá|phí|tiền|fee|price|amount', salary=r'lương|salary|wage', term=r'thời hạn|gia hạn|\bterm\b|extend')
+WARN = ' ⚠ cần kiểm tra'
+
+
+def render(analysis, length='detailed', explain=False):
+    """Text for one length, built only from verified fields (no model call)."""
+    s, labels, checklist = analysis['structured'], analysis['labels'], analysis.get('checklist')
+    confidence = s.get('confidence', {})
+    missing_text = 'Nguồn chưa nêu'
+    limit = {'short': 2}.get(length)
+    gaps = [item['message'] for item in (checklist or {}).get('items', []) if item['status'] != 'found']
+
+    amendments = s.get('amendments', [])
+    amended = {field for field, pattern in AMENDS.items()
+               if any(re.search(pattern, a['text'], re.I) for a in amendments)}
+
+    def flag(conf):
+        return WARN if conf and conf.get('level') == 'low' else ''
+
+    def scalar(field, always=False, label=None):
+        value = s[field]
+        if not value and not always:
+            return []
+        note = ' (đã sửa đổi, xem mục Sửa đổi, bổ sung)' if value and field in amended else ''
+        return [f"{label or LABELS[field]}: {value or missing_text}{note}{flag(confidence.get(field))}"]
+
+    def items(field, title=None, select=None):
+        chosen = [i for i in s.get(field, []) if select is None or select(i)][:limit]
+        if not chosen:
+            return []
+        lines = [f'{title or LABELS[field]}:']
+        for item in chosen:
+            cite = f" ({labels[item['section']]})" if item.get('section') in labels else ''
+            text, party = item['text'], item.get('party', '')
+            if party and text.lower().startswith(party.lower()):  # "Người lao động: Người lao động phải ..."
+                text = text[len(party):].lstrip(' ,:')
+                text = text[:1].upper() + text[1:]
+            who = f'{party}: ' if party else ''
+            lines.append(f"  • {who}{text}{cite}{flag(item.get('confidence'))}")
+        return lines
+
+    def gap_lines():
+        shown = [f'  • {g}' for g in gaps[:limit]]
+        if len(gaps) > len(shown):
+            shown.append(f'  • … và {len(gaps) - len(shown)} nội dung khác (xem bản chi tiết)')
+        return shown
+
+    def party_lines(details):
+        lines = ['Các bên:']
+        for party in s['parties'] or [dict(role='', name='', representative='', tax_code='')]:
+            extra = ', '.join(x for x in (party['representative'] and f"đại diện: {party['representative']}",
+                                         party['tax_code'] and f"MST: {party['tax_code']}") if x) if details else ''
+            lines.append(f"  • {party['role'] or 'Bên'}: {party['name'] or missing_text}"
+                         + (f' ({extra})' if extra else '') + flag(party.get('confidence')))
+        return lines
+
+    if length == 'one_sentence':
+        names = [p['name'] for p in s['parties'] if p['name']]
+        parts = [s['contract_type'] or 'Hợp đồng']
+        if len(names) >= 2:
+            parts[0] += f' giữa {names[0]} và {names[1]}'
+        # "thời hạn 24 tháng kể từ ngày 01/02/2025" already says when it starts.
+        start_in_term = bool(dates_in(s['effective_date'])) and \
+            {d for d, _ in dates_in(s['effective_date'])} <= {d for d, _ in dates_in(s['term'])}
+        for field, phrase in (('salary', 'lương'), ('value', 'giá trị'), ('term', 'thời hạn'), ('effective_date', 'hiệu lực từ')):
+            if s[field] and not (field == 'value' and s['salary']) and not (field == 'effective_date' and start_in_term):
+                parts.append(f'{phrase} {s[field]}')
+        sentence = ', '.join(parts) + '.'
+        sentence = sentence[0].upper() + sentence[1:]
+        if gaps:
+            sentence += f' Thiếu {len(gaps)} nội dung bắt buộc theo Điều 21 BLLĐ 2019.'
+        if amendments:
+            sentence += f' Có {len(amendments)} điều khoản được sửa đổi, bổ sung (xem bản chi tiết).'
+        lines = [sentence]
+    else:
+        lines = (scalar('contract_type') + party_lines(length == 'detailed') + scalar('purpose', always=not s['job'])
+                 + scalar('job') + scalar('salary') + scalar('value', always=not s['salary']) + scalar('term', True)
+                 + scalar('effective_date') + scalar('working_time') + scalar('insurance'))
+        lines += sum((items(f) for f in LIST_FIELDS + ('amendments', 'other_amounts')), [])
+        if gaps:
+            lines += [f"Thiếu nội dung bắt buộc ({checklist['basis']}):"] + gap_lines()
+    return '\n'.join(legal.explain_terms(lines) if explain else lines)
+
+
 def summarize(text, metadata=None, force=False, model=None, length='detailed', explain=False):
     """model overrides SUMMARY_MODEL_ID for one request (model comparison and evaluation)."""
     started = time.monotonic()
@@ -801,6 +826,11 @@ def summarize(text, metadata=None, force=False, model=None, length='detailed', e
                 key_dates=insights.key_dates(analysis['structured'], normalize(text)),
                 analysis_version=analysis_version(model),
                 elapsed_ms=int((time.monotonic() - started) * 1000))
+
+
+# ========================================================================================
+# SO SÁNH hai phiên bản
+# ========================================================================================
 
 
 def _similar(a, b):

@@ -6,6 +6,11 @@ from ai.ai_extract.models import Clause
 from ai.legal_ai.repositories.contract_repository import visible_contracts
 
 
+# ========================================================================================
+# CHỌN hợp đồng và phiên bản
+# ========================================================================================
+
+
 def contract_for(user, contract_id):
     """Lấy hợp đồng mà người dùng được xem, kèm các điều khoản."""
     return (
@@ -29,6 +34,18 @@ def visible_contract_rows(user):
 def version_for(contract, version_id=None):
     """Phiên bản được chọn, hoặc phiên bản mới nhất nếu không chỉ định."""
     return contract.versions.get(pk=version_id) if version_id else contract.latest_version
+
+
+def is_legal_document(version):
+    """Tài liệu này có phải văn bản pháp luật trong kho không."""
+    from ai.ai_extract.models import LegalDocument
+
+    return LegalDocument.objects.filter(contract_id=version.contract_id).exists()
+
+
+# ========================================================================================
+# LƯU điều khoản và thực thể
+# ========================================================================================
 
 
 def replace_contract_clauses(version, clauses):
@@ -116,13 +133,6 @@ def replace_clause_entities(version, clauses, entities):
     return len(found)
 
 
-def is_legal_document(version):
-    """Tài liệu này có phải văn bản pháp luật trong kho không."""
-    from ai.ai_extract.models import LegalDocument
-
-    return LegalDocument.objects.filter(contract_id=version.contract_id).exists()
-
-
 def update_clause_contents(version, clauses):
     """Cập nhật nội dung điều khoản mà giữ nguyên mã, để kết quả rủi ro không mất liên kết.
 
@@ -141,6 +151,11 @@ def update_clause_contents(version, clauses):
             changed.append(row)
     Clause.objects.bulk_update(changed, ["clause_content"])
     return len(changed)
+
+
+# ========================================================================================
+# ĐỌC dữ liệu đã có của một phiên bản
+# ========================================================================================
 
 
 def first_layout_extraction_runs_for_extract_version(version):

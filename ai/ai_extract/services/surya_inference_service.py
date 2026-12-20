@@ -45,28 +45,39 @@ BLOCK_PIXELS_PER_TOKEN = 150
 BLOCK_MIN_TOKENS = 128
 
 
-def _read_full_page(image, predictor, high_resolution_image, manager):
-    """Cho Surya đọc cả trang một lần.
+# ========================================================================================
+# LUỒNG 1: đọc một trang
+# Surya tìm bố cục -> chọn VietOCR hay Surya đọc chữ theo ngôn ngữ -> đọc thêm chữ trong hình (luồng 2)
+# ========================================================================================
 
-    One full-page Surya read, with polygons mapped back to the page image."""
-    source_image = (
-        (high_resolution_image or image) if isinstance(manager, SuryaStreamManager) else image
-    )
-    result = predictor([source_image], full_page=True)[0]
-    # No blocks after a failed generation is an OCR failure, not a blank page.
-    calls = manager.calls if isinstance(manager, SuryaStreamManager) else []
-    if not result.blocks and (
-        getattr(result, "error", False) or any(call["status"] != "completed" for call in calls)
-    ):
-        raise RuntimeError(
-            "Surya could not read the page: "
-            + ",".join(sorted({call["status"] for call in calls}))
+
+def native_reading_order(blocks, scope="page", source="surya_layout_model"):
+    """Kiểm tra và dùng thứ tự đọc do Surya đưa ra.
+
+    Use Surya's trained output order, never OCR completion time or bbox sorting.
+
+    Surya 2 exposes the layout sequence as reading_order (box.position).
+    Validate the sequence structurally; this is not a visual accuracy score.
+    Missing/duplicate ranks retain evidence but cannot authorize NEXT edges.
+    """
+    blocks = list(blocks)
+    ranks = [getattr(block, "reading_order", None) for block in blocks]
+    valid = all(type(rank) is int and rank >= 0 for rank in ranks)
+    valid = valid and len(set(ranks)) == len(ranks)
+    ordered = sorted(zip(blocks, ranks), key=lambda item: item[1]) if valid else zip(blocks, ranks)
+    return [
+        (
+            block,
+            dict(
+                reading_order=rank if type(rank) is int and rank >= 0 else None,
+                reading_order_source=source,
+                reading_order_scope=scope,
+                reading_order_status="model_predicted" if valid else "unresolved",
+                reading_order_unresolved=not valid,
+            ),
         )
-    if source_image is not image:
-        sx, sy = source_image.width / image.width, source_image.height / image.height
-        for block in result.blocks:
-            block.polygon = [[x / sx, y / sy] for x, y in block.polygon]
-    return result
+        for block, rank in ordered
+    ]
 
 
 def _page_regions(blocks, source):
@@ -99,72 +110,39 @@ def _page_regions(blocks, source):
     return regions, lines
 
 
-def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"):
-    """Đọc đầy đủ một trang: bố cục, chữ và chữ trong hình.
+def _read_full_page(image, predictor, high_resolution_image, manager):
+    """Cho Surya đọc cả trang một lần.
 
-    Normalize source OCR, including text inside previously skipped figures."""
-    if text_engine not in {"surya", "vietocr", "auto"}:
-        raise ValueError("Unsupported text_engine")
-    manager = getattr(predictor, "manager", None)
-    if isinstance(manager, SuryaStreamManager):
-        manager.begin_page()
-    started = time.perf_counter()
-    mode = "full_page"
-    used_layout = False
-    if text_engine in {"vietocr", "auto"}:
-        try:
-            result = _layout_ocr_page(image, predictor, high_resolution_image, text_engine)
-            text_engine = result.text_engine
-            mode = "surya_layout_" + text_engine
-            used_layout = True
-        except RuntimeError as error:
-            if "detect source layout" not in str(error) or not isinstance(
-                manager, SuryaStreamManager
-            ):
-                raise
-            # Dark divider slides can trap LayoutPredictor in a token-budget loop; fall back to full_page.
-            mode = "full_page_layout_fallback"
-    if not used_layout:
-        result = _read_full_page(image, predictor, high_resolution_image, manager)
-    source = "surya_layout_model" if used_layout else "surya_full_page_model"
-    regions, lines = _page_regions(result.blocks, source)
-    metrics = dict(
-        elapsed_s=round(time.perf_counter() - started, 3),
-        body_ocr_policy=BODY_OCR_POLICY,
-        text_engine=text_engine,
-        failed_regions=sum(r["ocr_status"] == "failed" for r in regions),
-        reading_order=dict(
-            source=source,
-            scope="page",
-            status="unresolved"
-            if any(r["reading_order_unresolved"] for r in regions)
-            else "model_predicted",
-            regions=len(regions),
-        ),
+    One full-page Surya read, with polygons mapped back to the page image."""
+    source_image = (
+        (high_resolution_image or image) if isinstance(manager, SuryaStreamManager) else image
     )
-    if isinstance(manager, SuryaStreamManager):
-        metrics["generation_calls"] = list(manager.calls)
-        metrics["ocr_mode"] = mode
-    page = dict(layout=regions, ocr_lines=lines, model="surya-ocr-v2", metrics=metrics)
-    if any(normalize_layout(r["label"]) == "figure" for r in regions):
-        page = merge_visual_ocr(
-            page,
-            surya_visual_page(
-                image,
-                predictor,
-                regions,
-                reset_budget=False,
-                high_resolution_image=high_resolution_image,
-            ),
+    result = predictor([source_image], full_page=True)[0]
+    # No blocks after a failed generation is an OCR failure, not a blank page.
+    calls = manager.calls if isinstance(manager, SuryaStreamManager) else []
+    if not result.blocks and (
+        getattr(result, "error", False) or any(call["status"] != "completed" for call in calls)
+    ):
+        raise RuntimeError(
+            "Surya could not read the page: "
+            + ",".join(sorted({call["status"] for call in calls}))
         )
-        page["metrics"]["elapsed_s"] = round(time.perf_counter() - started, 3)
-        page["metrics"]["ocr_mode"] = mode
-        if isinstance(manager, SuryaStreamManager):
-            page["metrics"]["generation_calls"] = list(manager.calls)
-    else:
-        page.update(visual_ocr_policy=VISUAL_OCR_POLICY, cacheable=True)
-    page["cacheable"] = page.get("cacheable", True) and not metrics["failed_regions"]
-    return page
+    if source_image is not image:
+        sx, sy = source_image.width / image.width, source_image.height / image.height
+        for block in result.blocks:
+            block.polygon = [[x / sx, y / sy] for x, y in block.polygon]
+    return result
+
+
+def language_sample(text_boxes, page_area):
+    """Chọn vài khối chữ ngắn để nhận biết ngôn ngữ của trang.
+
+    The shortest blocks that still hold words. A sample with no Vietnamese letter only costs time:
+    the page is then read by Surya, which handles every language."""
+    area = lambda box: (box.bbox[2] - box.bbox[0]) * (box.bbox[3] - box.bbox[1])
+    ordered = sorted(text_boxes, key=area)
+    wordy = [box for box in ordered if area(box) >= LANGUAGE_SAMPLE_MIN_AREA * page_area]
+    return (wordy or ordered[::-1])[:LANGUAGE_SAMPLE_BOXES]
 
 
 def _read_with_surya(predictor, layout, image, sharp, boxes):
@@ -294,20 +272,77 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     return SimpleNamespace(blocks=blocks, text_engine="vietocr+surya" if foreign else "vietocr")
 
 
-def create_surya_predictor():
-    """Tạo bộ đọc Surya.
+def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"):
+    """Đọc đầy đủ một trang: bố cục, chữ và chữ trong hình.
 
-    One Surya backend, with bounded streaming over layout and OCR crops."""
-    from surya.inference import SuryaInferenceManager
-    from surya.recognition import RecognitionPredictor
+    Normalize source OCR, including text inside previously skipped figures."""
+    if text_engine not in {"surya", "vietocr", "auto"}:
+        raise ValueError("Unsupported text_engine")
+    manager = getattr(predictor, "manager", None)
+    if isinstance(manager, SuryaStreamManager):
+        manager.begin_page()
+    started = time.perf_counter()
+    mode = "full_page"
+    used_layout = False
+    if text_engine in {"vietocr", "auto"}:
+        try:
+            result = _layout_ocr_page(image, predictor, high_resolution_image, text_engine)
+            text_engine = result.text_engine
+            mode = "surya_layout_" + text_engine
+            used_layout = True
+        except RuntimeError as error:
+            if "detect source layout" not in str(error) or not isinstance(
+                manager, SuryaStreamManager
+            ):
+                raise
+            # Dark divider slides can trap LayoutPredictor in a token-budget loop; fall back to full_page.
+            mode = "full_page_layout_fallback"
+    if not used_layout:
+        result = _read_full_page(image, predictor, high_resolution_image, manager)
+    source = "surya_layout_model" if used_layout else "surya_full_page_model"
+    regions, lines = _page_regions(result.blocks, source)
+    metrics = dict(
+        elapsed_s=round(time.perf_counter() - started, 3),
+        body_ocr_policy=BODY_OCR_POLICY,
+        text_engine=text_engine,
+        failed_regions=sum(r["ocr_status"] == "failed" for r in regions),
+        reading_order=dict(
+            source=source,
+            scope="page",
+            status="unresolved"
+            if any(r["reading_order_unresolved"] for r in regions)
+            else "model_predicted",
+            regions=len(regions),
+        ),
+    )
+    if isinstance(manager, SuryaStreamManager):
+        metrics["generation_calls"] = list(manager.calls)
+        metrics["ocr_mode"] = mode
+    page = dict(layout=regions, ocr_lines=lines, model="surya-ocr-v2", metrics=metrics)
+    if any(normalize_layout(r["label"]) == "figure" for r in regions):
+        page = merge_visual_ocr(
+            page,
+            surya_visual_page(
+                image,
+                predictor,
+                regions,
+                reset_budget=False,
+                high_resolution_image=high_resolution_image,
+            ),
+        )
+        page["metrics"]["elapsed_s"] = round(time.perf_counter() - started, 3)
+        page["metrics"]["ocr_mode"] = mode
+        if isinstance(manager, SuryaStreamManager):
+            page["metrics"]["generation_calls"] = list(manager.calls)
+    else:
+        page.update(visual_ocr_policy=VISUAL_OCR_POLICY, cacheable=True)
+    page["cacheable"] = page.get("cacheable", True) and not metrics["failed_regions"]
+    return page
 
-    global _managed_backend
-    manager = SuryaInferenceManager()
-    if os.getenv("SURYA_MANAGED_BACKEND") == "1":
-        if _managed_backend is None:
-            _managed_backend = ManagedSuryaBackend(manager.backend)
-        manager.backend = _managed_backend
-    return RecognitionPredictor(SuryaStreamManager(manager))
+
+# ========================================================================================
+# LUỒNG 2: đọc chữ nằm trong hình của trang
+# ========================================================================================
 
 
 def _valid_box(box, width, height):
@@ -436,6 +471,65 @@ def _root_status(root):
         if root["ocr_lines"]
         else "no_text"
     )
+
+
+def _visual_layout(crops, manager):
+    """Tìm bố cục bên trong các vùng hình; ảnh nhỏ thì đặt lên nền trắng trước."""
+    from surya.layout import LayoutPredictor
+    from PIL import Image
+
+    frames, offsets = [], []
+    for crop in crops:
+        if crop.width < 256 or crop.height < 128:
+            width, height = max(512, crop.width + 32), max(512, crop.height + 32)
+            frame = Image.new("RGB", (width, height), "white")
+            x, y = (width - crop.width) // 2, (height - crop.height) // 2
+            frame.paste(crop, (x, y))
+            frames.append(frame)
+            offsets.append((x, y))
+        else:
+            frames.append(crop)
+            offsets.append((0, 0))
+    detect = LayoutPredictor(manager)
+    results = detect(frames)
+    failed = [i for i, result in enumerate(results) if getattr(result, "error", False)]
+    if failed:
+        # Retry only failed image layouts, once. This does not descend into
+        # nested pictures; translate the rescue margins back to source pixels.
+        rescued = []
+        for i in failed:
+            frame = Image.new("RGB", (frames[i].width + 64, frames[i].height + 64), "white")
+            frame.paste(frames[i], (32, 32))
+            rescued.append(frame)
+        print(
+            json.dumps(dict(event="surya_visual_layout_retry", regions=failed, attempt=1)),
+            flush=True,
+        )
+        retries = detect(rescued)
+        if len(retries) != len(failed):
+            raise RuntimeError("Visual layout retry count mismatch")
+        for i, result in zip(failed, retries):
+            results[i] = result
+            offsets[i] = (offsets[i][0] + 32, offsets[i][1] + 32)
+    for result, crop, (x, y) in zip(results, crops, offsets):
+        if not (x or y):
+            continue
+        boxes = []
+        for box in result.bboxes:
+            a, b, c, d = box.bbox
+            a, b, c, d = (
+                max(0, a - x),
+                max(0, b - y),
+                min(crop.width, c - x),
+                min(crop.height, d - y),
+            )
+            if a >= c or b >= d:
+                continue
+            box.polygon = [[a, b], [c, b], [c, d], [a, d]]
+            boxes.append(box)
+        result.bboxes = boxes
+        result.image_bbox = [0, 0, crop.width, crop.height]
+    return results
 
 
 def _read_figure_children(image, predictor, sharp, text_boxes, wave):
@@ -607,263 +701,296 @@ def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resol
     return dict(regions=roots, metrics=metrics, cacheable=not metrics["failed"])
 
 
+# A large figure can overlap an already extracted page text region.
+# Deduplicate only equal text at the same location, never by text alone.
+def _duplicate_line(candidate, lines):
+    """Dòng chữ này đã có rồi không (cùng chữ và chồng từ 80%)."""
+    text = " ".join(candidate.get("text", "").casefold().split())
+    a = candidate.get("bbox", [])
+    if not text or len(a) != 4:
+        return False
+    for existing in lines:
+        if text != " ".join(existing.get("text", "").casefold().split()):
+            continue
+        b = existing.get("bbox", [])
+        if len(b) != 4:
+            continue
+        overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(
+            0, min(a[3], b[3]) - max(a[1], b[1])
+        )
+        largest = max((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+        if largest > 0 and overlap / largest >= 0.8:
+            return True
+    return False
+
+
+def merge_visual_ocr(page, supplemental):
+    """Ghép chữ đọc được trong hình vào kết quả trang.
+
+    Flatten the region tree in source order, retaining each child as a chunk."""
+    roots = [
+        dict(r, region_id=r.get("region_id", f"surya:{i}"), chunk_policy="surya_layout_region")
+        for i, r in enumerate(page["layout"])
+    ]
+    lines = []
+    for line in page["ocr_lines"]:
+        item = dict(line)
+        if not item.get("region_id"):
+            matches = [r for r in roots if list(r["bbox"]) == list(item["bbox"])]
+            if len(matches) == 1:
+                item["region_id"] = matches[0]["region_id"]
+        lines.append(item)
+
+    descendants = {}
+    duplicates = 0
+    for row in supplemental["regions"]:
+        region = roots[row["index"]]
+        if row["bbox"] != region["bbox"] or row["label"] != region["label"]:
+            raise ValueError("Visual OCR source region mismatch")
+        region.update(
+            visual_ocr_status=row["status"],
+            visual_ocr_error=row["error_type"],
+            visual_ocr_candidate_failures=row.get("candidate_failures", 0),
+            visual_ocr_candidate_rejections=row.get("candidate_rejections", 0),
+        )
+        duplicate_ids = set()
+        for line in row.get("ocr_lines", []):
+            if _duplicate_line(line, lines):
+                duplicate_ids.add(line["region_id"])
+                duplicates += 1
+            else:
+                lines.append(line)
+        for child in row.get("children", []):
+            if child["region_id"] in duplicate_ids:
+                continue
+            descendants.setdefault(child["parent_region_id"], []).append(child)
+    flattened = []
+
+    def visit(region):
+        region = dict(region, source_region_order=len(flattened))
+        flattened.append(region)
+        for child in descendants.get(region["region_id"], []):
+            visit(child)
+
+    for region in roots:
+        visit(region)
+    result = dict(
+        page,
+        layout=flattened,
+        ocr_lines=lines,
+        metrics=dict(
+            page.get("metrics", {}),
+            visual_ocr=dict(supplemental["metrics"], duplicate_text_regions=duplicates),
+            elapsed_s=supplemental["metrics"]["elapsed_s"],
+            ocr_mode="single_image_layout_upgrade",
+            generation_calls=supplemental["metrics"].get("generation_calls", []),
+        ),
+        visual_ocr_policy=VISUAL_OCR_POLICY,
+        cacheable=supplemental["cacheable"],
+    )
+    return result
+
+
+# ========================================================================================
+# ĐỔI HTML của Surya thành chữ và bảng
+# ========================================================================================
+
+
+class _TextParser(HTMLParser):
+    def __init__(self):
+        """Bộ lấy chữ thuần từ HTML của Surya."""
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        """Gặp thẻ mở của khối thì xuống dòng."""
+        if tag in {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
+            self.parts.append("\n")
+
+    def handle_endtag(self, tag):
+        """Hết ô thì thêm tab, hết khối thì xuống dòng."""
+        if tag in {"td", "th"}:
+            self.parts.append("\t")
+        elif tag in {"p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
+            self.parts.append("\n")
+
+    def handle_data(self, data):
+        """Gom phần chữ."""
+        self.parts.append(data)
+
+
+def _html_text(html):
+    """Đổi HTML thành chữ thuần, bỏ dòng trống."""
+    parser = _TextParser()
+    parser.feed(html)
+    parser.close()
+    return "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())
+
+
+class _StructureParser(HTMLParser):
+    def __init__(self):
+        """Bộ đọc bảng và tiêu đề từ HTML của Surya."""
+        super().__init__(convert_charrefs=True)
+        self.rows, self.cells, self.headings = [], [], []
+        self.row, self.cell, self.heading, self.table_depth = None, None, None, 0
+        self.header_depth = 0
+        self.invalid_table = False
+        self.table_count = 0
+        self.nested_table = False
+
+    def handle_starttag(self, tag, attrs):
+        """Gặp thẻ mở: bắt đầu bảng, hàng, ô hoặc tiêu đề."""
+        attrs = dict(attrs)
+        if tag == "table":
+            if self.table_depth == 0:
+                self.table_count += 1
+            else:
+                self.nested_table = True
+            self.table_depth += 1
+        if tag == "thead" and self.table_depth == 1:
+            self.header_depth += 1
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
+            self.heading = dict(level=int(tag[1]), parts=[])
+        if self.table_depth == 1 and tag == "tr":
+            self.row = []
+        if self.table_depth == 1 and self.row is not None and tag in {"td", "th"}:
+            try:
+                rowspan, colspan = int(attrs.get("rowspan", 1)), int(attrs.get("colspan", 1))
+                if not 1 <= rowspan <= 200 or not 1 <= colspan <= 100:
+                    self.invalid_table = True
+                    self.cell = None
+                    return
+            except (TypeError, ValueError):
+                self.invalid_table = True
+                self.cell = None
+                return
+            self.cell = dict(
+                parts=[],
+                rowspan=rowspan,
+                colspan=colspan,
+                header=tag == "th" or self.header_depth > 0,
+            )
+        if tag in {"br", "p", "div", "li"} and self.cell is not None:
+            self.handle_data("\n")
+
+    def handle_data(self, data):
+        """Gom chữ vào ô hoặc tiêu đề đang mở."""
+        if self.cell is not None:
+            self.cell["parts"].append(data)
+        if self.heading is not None:
+            self.heading["parts"].append(data)
+
+    def handle_endtag(self, tag):
+        """Gặp thẻ đóng: lưu ô, hàng hoặc tiêu đề vừa xong."""
+        if tag in {"p", "div", "li"} and self.cell is not None:
+            self.handle_data("\n")
+        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"} and self.heading is not None:
+            self.headings.append(self.heading)
+            self.heading = None
+        if tag in {"td", "th"} and self.cell is not None:
+            self.row.append(self.cell)
+            self.cell = None
+        if tag == "tr" and self.row is not None:
+            self.rows.append(self.row)
+            self.row = None
+        if tag == "table":
+            self.table_depth = max(0, self.table_depth - 1)
+        if tag == "thead":
+            self.header_depth = max(0, self.header_depth - 1)
+
+
+def _html_grid(parser, metadata, strict_table):
+    """Đặt các ô của bảng HTML vào lưới hàng và cột.
+
+    Table cells with spans placed on a grid; an overlapping or ragged table is marked unresolved."""
+    occupied, cells, rows = set(), [], []
+    for row_number, row in enumerate(parser.rows, 1):
+        column = 1
+        for cell in row:
+            while (row_number, column) in occupied:
+                column += 1
+            value = "".join(cell.pop("parts")).strip()
+            cells.append(dict(row=row_number, column=column, text=value, **cell))
+            for r in range(row_number, row_number + cell["rowspan"]):
+                for c in range(column, column + cell["colspan"]):
+                    if (r, c) in occupied or r > len(parser.rows):
+                        return dict(
+                            metadata,
+                            table_structure_status="unresolved",
+                            table_structure_error="overlapping_or_out_of_grid_span",
+                        )
+                    occupied.add((r, c))
+            column += cell["colspan"]
+        width = max((c for r, c in occupied if r == row_number), default=0)
+        rows.append(
+            [
+                next(
+                    (c["text"] for c in cells if c["row"] == row_number and c["column"] == col),
+                    "",
+                )
+                for col in range(1, width + 1)
+            ]
+        )
+    if strict_table and (not rows or len({len(row) for row in rows}) != 1):
+        return dict(
+            metadata,
+            table_structure_status="unresolved",
+            table_structure_error="incomplete_grid",
+        )
+    metadata.update(
+        table_rows=rows,
+        table_cells=cells,
+        table_header_origin="surya_html_unreviewed",
+        table_structure_status="model_supplied",
+    )
+    return metadata
+
+
+def source_html_metadata(html, *, strict_table=False):
+    """Lấy bảng và tiêu đề từ HTML của Surya.
+
+    Preserve Surya's explicit HTML structure; never infer levels or columns."""
+    parser = _StructureParser()
+    parser.feed(html or "")
+    parser.close()
+    metadata = {}
+    if strict_table and (
+        parser.table_count != 1
+        or parser.table_depth
+        or parser.nested_table
+        or parser.cell is not None
+        or parser.row is not None
+    ):
+        return dict(
+            table_structure_status="unresolved",
+            table_structure_error="incomplete_or_multiple_tables",
+        )
+    if (
+        len(parser.headings) == 1
+        and "".join(parser.headings[0]["parts"]).strip() == _html_text(html).strip()
+    ):
+        metadata.update(
+            heading_level=parser.headings[0]["level"],
+            heading_source="surya_html",
+            hierarchy_level_status="model_supplied",
+        )
+    if parser.invalid_table:
+        metadata.update(
+            table_structure_status="unresolved", table_structure_error="invalid_cell_span"
+        )
+    elif parser.rows:
+        return _html_grid(parser, metadata, strict_table)
+    return metadata
+
+
+# ========================================================================================
+# GỬI YÊU CẦU cho Surya và chặn đọc lặp
+# ========================================================================================
+
+
 def block_token_cap(image):
     """Số token tối đa khi đọc một khối, theo diện tích ảnh."""
     return max(BLOCK_MIN_TOKENS, int(image.width * image.height / BLOCK_PIXELS_PER_TOKEN))
-
-
-def native_reading_order(blocks, scope="page", source="surya_layout_model"):
-    """Kiểm tra và dùng thứ tự đọc do Surya đưa ra.
-
-    Use Surya's trained output order, never OCR completion time or bbox sorting.
-
-    Surya 2 exposes the layout sequence as reading_order (box.position).
-    Validate the sequence structurally; this is not a visual accuracy score.
-    Missing/duplicate ranks retain evidence but cannot authorize NEXT edges.
-    """
-    blocks = list(blocks)
-    ranks = [getattr(block, "reading_order", None) for block in blocks]
-    valid = all(type(rank) is int and rank >= 0 for rank in ranks)
-    valid = valid and len(set(ranks)) == len(ranks)
-    ordered = sorted(zip(blocks, ranks), key=lambda item: item[1]) if valid else zip(blocks, ranks)
-    return [
-        (
-            block,
-            dict(
-                reading_order=rank if type(rank) is int and rank >= 0 else None,
-                reading_order_source=source,
-                reading_order_scope=scope,
-                reading_order_status="model_predicted" if valid else "unresolved",
-                reading_order_unresolved=not valid,
-            ),
-        )
-        for block, rank in ordered
-    ]
-
-
-def _bind_windows_child_lifetime(process):
-    """Để Windows tự tắt Surya khi tiến trình cha dừng.
-
-    Close a Windows job on parent exit, including a native crash."""
-    if os.name != "nt":
-        return None
-    import ctypes
-    from ctypes import wintypes
-
-    class BasicLimits(ctypes.Structure):
-        _fields_ = [
-            ("PerProcessUserTimeLimit", ctypes.c_longlong),
-            ("PerJobUserTimeLimit", ctypes.c_longlong),
-            ("LimitFlags", wintypes.DWORD),
-            ("MinimumWorkingSetSize", ctypes.c_size_t),
-            ("MaximumWorkingSetSize", ctypes.c_size_t),
-            ("ActiveProcessLimit", wintypes.DWORD),
-            ("Affinity", ctypes.c_size_t),
-            ("PriorityClass", wintypes.DWORD),
-            ("SchedulingClass", wintypes.DWORD),
-        ]
-
-    class IoCounters(ctypes.Structure):
-        _fields_ = [
-            (name, ctypes.c_ulonglong)
-            for name in (
-                "ReadOperationCount",
-                "WriteOperationCount",
-                "OtherOperationCount",
-                "ReadTransferCount",
-                "WriteTransferCount",
-                "OtherTransferCount",
-            )
-        ]
-
-    class ExtendedLimits(ctypes.Structure):
-        _fields_ = [
-            ("BasicLimitInformation", BasicLimits),
-            ("IoInfo", IoCounters),
-            ("ProcessMemoryLimit", ctypes.c_size_t),
-            ("JobMemoryLimit", ctypes.c_size_t),
-            ("PeakProcessMemoryUsed", ctypes.c_size_t),
-            ("PeakJobMemoryUsed", ctypes.c_size_t),
-        ]
-
-    if not isinstance(getattr(process, "_handle", None), int):
-        return None
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
-    kernel.CreateJobObjectW.restype = wintypes.HANDLE
-    kernel.SetInformationJobObject.argtypes = (
-        wintypes.HANDLE,
-        ctypes.c_int,
-        wintypes.LPVOID,
-        wintypes.DWORD,
-    )
-    kernel.SetInformationJobObject.restype = wintypes.BOOL
-    kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
-    kernel.AssignProcessToJobObject.restype = wintypes.BOOL
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    kernel.CloseHandle.restype = wintypes.BOOL
-    job = kernel.CreateJobObjectW(None, None)
-    if not job:
-        raise ctypes.WinError(ctypes.get_last_error())
-    limits = ExtendedLimits()
-    limits.BasicLimitInformation.LimitFlags = 0x00002000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-    if not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
-        error = ctypes.get_last_error()
-        kernel.CloseHandle(job)
-        raise ctypes.WinError(error)
-    if not kernel.AssignProcessToJobObject(job, wintypes.HANDLE(int(process._handle))):
-        error = ctypes.get_last_error()
-        kernel.CloseHandle(job)
-        raise ctypes.WinError(error)
-    return job
-
-
-def _close_windows_child_job(job):
-    """Đóng nhóm tiến trình con trên Windows."""
-    if job is not None:
-        import ctypes
-        from ctypes import wintypes
-
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-        kernel.CloseHandle.restype = wintypes.BOOL
-        if not kernel.CloseHandle(job):
-            raise ctypes.WinError(ctypes.get_last_error())
-
-
-class ManagedSuryaBackend:
-    """Own the existing local binary, restart crashes without downloading weights."""
-
-    def __init__(self, backend):
-        """Quản lý máy chủ Surya chạy trên máy này."""
-        self.backend, self.process, self.job = backend, None, None
-        self.lock = RLock()
-        self.url = os.environ["SURYA_INFERENCE_URL"].rstrip("/")
-        parsed = urlparse(self.url)
-        if parsed.hostname not in {"127.0.0.1", "localhost"} or parsed.scheme != "http":
-            raise ValueError("Managed Surya requires a local HTTP endpoint")
-        self.port = parsed.port
-        atexit.register(self.suspend)
-
-    def ready(self):
-        """Máy chủ Surya đã sẵn sàng chưa."""
-        try:
-            with urlopen(self.url + "/models", timeout=2) as response:
-                return any(
-                    row["id"] == "datalab-to/surya-ocr-2"
-                    for row in json.load(response).get("data", [])
-                )
-        except (OSError, ValueError, KeyError):
-            return False
-
-    def start(self):
-        """Bật máy chủ Surya nếu chưa chạy và chờ tới khi sẵn sàng."""
-        with self.lock:
-            if not self.ready():
-                self.suspend()
-                binary = Path(os.environ["LLAMA_CPP_BINARY"])
-                model = Path(os.environ["SURYA_GGUF_LOCAL_MODEL_PATH"])
-                projection = Path(os.environ["SURYA_GGUF_LOCAL_MMPROJ_PATH"])
-                template = model.parent / "chat_template.jinja"
-                if not all(path.is_file() for path in (binary, model, projection, template)):
-                    raise RuntimeError("Existing local Surya files are unavailable")
-                # Never start over an unrelated service bound to this port.
-                import socket
-
-                with socket.socket() as check:
-                    if check.connect_ex(("127.0.0.1", self.port)) == 0:
-                        raise RuntimeError(
-                            "Surya port is occupied by an unhealthy or different service"
-                        )
-                command = [
-                    str(binary),
-                    "-m",
-                    str(model),
-                    "--mmproj",
-                    str(projection),
-                    "--chat-template-file",
-                    str(template),
-                    "--image-min-tokens",
-                    "1024",
-                    "--alias",
-                    "datalab-to/surya-ocr-2",
-                    "--host",
-                    "127.0.0.1",
-                    "--port",
-                    str(self.port),
-                    "--parallel",
-                    os.getenv("SURYA_INFERENCE_PARALLEL", "2"),
-                    "--ctx-size",
-                    os.getenv("SURYA_INFERENCE_CTX_SIZE", "32768"),
-                    "--n-gpu-layers",
-                    "99",
-                    "--jinja",
-                    *os.getenv("SURYA_INFERENCE_EXTRA_ARGS", "").split(),
-                ]
-                # runtime/models/surya/<model> -> runtime/logs/surya-managed.log
-                log = model.parent.parent.parent / "logs" / "surya-managed.log"
-                log.parent.mkdir(parents=True, exist_ok=True)
-                with log.open("ab") as output:
-                    self.process = subprocess.Popen(
-                        command,
-                        stdout=output,
-                        stderr=subprocess.STDOUT,
-                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                    )
-                try:
-                    self.job = _bind_windows_child_lifetime(self.process)
-                except Exception:
-                    self.process.terminate()
-                    self.process.wait(timeout=5)
-                    self.process = None
-                    raise
-                print(
-                    json.dumps(
-                        dict(event="surya_backend", status="starting", pid=self.process.pid)
-                    ),
-                    flush=True,
-                )
-                deadline = time.monotonic() + 60
-                while not self.ready():
-                    if self.process.poll() is not None or time.monotonic() >= deadline:
-                        self.suspend()
-                        raise RuntimeError("Surya backend could not recover within startup budget")
-                    time.sleep(0.25)
-                self.backend.stop()  # Invalidate the library's stale HTTP handle.
-                print(
-                    json.dumps(dict(event="surya_backend", status="ready", pid=self.process.pid)),
-                    flush=True,
-                )
-            return self.backend.start()
-
-    def capacity(self):
-        """Số yêu cầu Surya xử lý được cùng lúc."""
-        return self.backend.capacity()
-
-    def suspend(self):
-        """Tắt máy chủ Surya để trả bộ nhớ GPU."""
-        with self.lock:
-            if self.process is not None:
-                if self.process.poll() is None:
-                    self.process.terminate()
-                    try:
-                        self.process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        self.process.kill()
-                        self.process.wait(timeout=5)
-                self.process = None
-                job, self.job = self.job, None
-                _close_windows_child_job(job)
-                self.backend.stop()
-                print(json.dumps(dict(event="surya_backend", status="released")), flush=True)
-
-
-def release_surya_backend():
-    """Tắt máy chủ Surya để lấy lại bộ nhớ GPU.
-
-    Release only the process owned by this runtime, for CUDA recovery."""
-    if _managed_backend is not None:
-        _managed_backend.suspend()
 
 
 def repeating_output(text):
@@ -1167,348 +1294,247 @@ class SuryaStreamManager:
             return list(pool.map(read, batch))
 
 
-class _TextParser(HTMLParser):
-    def __init__(self):
-        """Bộ lấy chữ thuần từ HTML của Surya."""
-        super().__init__(convert_charrefs=True)
-        self.parts = []
-
-    def handle_starttag(self, tag, attrs):
-        """Gặp thẻ mở của khối thì xuống dòng."""
-        if tag in {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
-            self.parts.append("\n")
-
-    def handle_endtag(self, tag):
-        """Hết ô thì thêm tab, hết khối thì xuống dòng."""
-        if tag in {"td", "th"}:
-            self.parts.append("\t")
-        elif tag in {"p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
-            self.parts.append("\n")
-
-    def handle_data(self, data):
-        """Gom phần chữ."""
-        self.parts.append(data)
+# ========================================================================================
+# MÁY CHỦ SURYA: bật, tự khởi động lại, tắt
+# ========================================================================================
 
 
-def _html_text(html):
-    """Đổi HTML thành chữ thuần, bỏ dòng trống."""
-    parser = _TextParser()
-    parser.feed(html)
-    parser.close()
-    return "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())
+def _bind_windows_child_lifetime(process):
+    """Để Windows tự tắt Surya khi tiến trình cha dừng.
 
+    Close a Windows job on parent exit, including a native crash."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
 
-class _StructureParser(HTMLParser):
-    def __init__(self):
-        """Bộ đọc bảng và tiêu đề từ HTML của Surya."""
-        super().__init__(convert_charrefs=True)
-        self.rows, self.cells, self.headings = [], [], []
-        self.row, self.cell, self.heading, self.table_depth = None, None, None, 0
-        self.header_depth = 0
-        self.invalid_table = False
-        self.table_count = 0
-        self.nested_table = False
+    class BasicLimits(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_longlong),
+            ("PerJobUserTimeLimit", ctypes.c_longlong),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
 
-    def handle_starttag(self, tag, attrs):
-        """Gặp thẻ mở: bắt đầu bảng, hàng, ô hoặc tiêu đề."""
-        attrs = dict(attrs)
-        if tag == "table":
-            if self.table_depth == 0:
-                self.table_count += 1
-            else:
-                self.nested_table = True
-            self.table_depth += 1
-        if tag == "thead" and self.table_depth == 1:
-            self.header_depth += 1
-        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
-            self.heading = dict(level=int(tag[1]), parts=[])
-        if self.table_depth == 1 and tag == "tr":
-            self.row = []
-        if self.table_depth == 1 and self.row is not None and tag in {"td", "th"}:
-            try:
-                rowspan, colspan = int(attrs.get("rowspan", 1)), int(attrs.get("colspan", 1))
-                if not 1 <= rowspan <= 200 or not 1 <= colspan <= 100:
-                    self.invalid_table = True
-                    self.cell = None
-                    return
-            except (TypeError, ValueError):
-                self.invalid_table = True
-                self.cell = None
-                return
-            self.cell = dict(
-                parts=[],
-                rowspan=rowspan,
-                colspan=colspan,
-                header=tag == "th" or self.header_depth > 0,
+    class IoCounters(ctypes.Structure):
+        _fields_ = [
+            (name, ctypes.c_ulonglong)
+            for name in (
+                "ReadOperationCount",
+                "WriteOperationCount",
+                "OtherOperationCount",
+                "ReadTransferCount",
+                "WriteTransferCount",
+                "OtherTransferCount",
             )
-        if tag in {"br", "p", "div", "li"} and self.cell is not None:
-            self.handle_data("\n")
+        ]
 
-    def handle_data(self, data):
-        """Gom chữ vào ô hoặc tiêu đề đang mở."""
-        if self.cell is not None:
-            self.cell["parts"].append(data)
-        if self.heading is not None:
-            self.heading["parts"].append(data)
+    class ExtendedLimits(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", BasicLimits),
+            ("IoInfo", IoCounters),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
 
-    def handle_endtag(self, tag):
-        """Gặp thẻ đóng: lưu ô, hàng hoặc tiêu đề vừa xong."""
-        if tag in {"p", "div", "li"} and self.cell is not None:
-            self.handle_data("\n")
-        if tag in {"h1", "h2", "h3", "h4", "h5", "h6"} and self.heading is not None:
-            self.headings.append(self.heading)
-            self.heading = None
-        if tag in {"td", "th"} and self.cell is not None:
-            self.row.append(self.cell)
-            self.cell = None
-        if tag == "tr" and self.row is not None:
-            self.rows.append(self.row)
-            self.row = None
-        if tag == "table":
-            self.table_depth = max(0, self.table_depth - 1)
-        if tag == "thead":
-            self.header_depth = max(0, self.header_depth - 1)
+    if not isinstance(getattr(process, "_handle", None), int):
+        return None
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateJobObjectW.argtypes = (wintypes.LPVOID, wintypes.LPCWSTR)
+    kernel.CreateJobObjectW.restype = wintypes.HANDLE
+    kernel.SetInformationJobObject.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+    )
+    kernel.SetInformationJobObject.restype = wintypes.BOOL
+    kernel.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    kernel.AssignProcessToJobObject.restype = wintypes.BOOL
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel.CloseHandle.restype = wintypes.BOOL
+    job = kernel.CreateJobObjectW(None, None)
+    if not job:
+        raise ctypes.WinError(ctypes.get_last_error())
+    limits = ExtendedLimits()
+    limits.BasicLimitInformation.LimitFlags = 0x00002000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    if not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+        error = ctypes.get_last_error()
+        kernel.CloseHandle(job)
+        raise ctypes.WinError(error)
+    if not kernel.AssignProcessToJobObject(job, wintypes.HANDLE(int(process._handle))):
+        error = ctypes.get_last_error()
+        kernel.CloseHandle(job)
+        raise ctypes.WinError(error)
+    return job
 
 
-def _html_grid(parser, metadata, strict_table):
-    """Đặt các ô của bảng HTML vào lưới hàng và cột.
+def _close_windows_child_job(job):
+    """Đóng nhóm tiến trình con trên Windows."""
+    if job is not None:
+        import ctypes
+        from ctypes import wintypes
 
-    Table cells with spans placed on a grid; an overlapping or ragged table is marked unresolved."""
-    occupied, cells, rows = set(), [], []
-    for row_number, row in enumerate(parser.rows, 1):
-        column = 1
-        for cell in row:
-            while (row_number, column) in occupied:
-                column += 1
-            value = "".join(cell.pop("parts")).strip()
-            cells.append(dict(row=row_number, column=column, text=value, **cell))
-            for r in range(row_number, row_number + cell["rowspan"]):
-                for c in range(column, column + cell["colspan"]):
-                    if (r, c) in occupied or r > len(parser.rows):
-                        return dict(
-                            metadata,
-                            table_structure_status="unresolved",
-                            table_structure_error="overlapping_or_out_of_grid_span",
-                        )
-                    occupied.add((r, c))
-            column += cell["colspan"]
-        width = max((c for r, c in occupied if r == row_number), default=0)
-        rows.append(
-            [
-                next(
-                    (c["text"] for c in cells if c["row"] == row_number and c["column"] == col),
-                    "",
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle.restype = wintypes.BOOL
+        if not kernel.CloseHandle(job):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+class ManagedSuryaBackend:
+    """Own the existing local binary, restart crashes without downloading weights."""
+
+    def __init__(self, backend):
+        """Quản lý máy chủ Surya chạy trên máy này."""
+        self.backend, self.process, self.job = backend, None, None
+        self.lock = RLock()
+        self.url = os.environ["SURYA_INFERENCE_URL"].rstrip("/")
+        parsed = urlparse(self.url)
+        if parsed.hostname not in {"127.0.0.1", "localhost"} or parsed.scheme != "http":
+            raise ValueError("Managed Surya requires a local HTTP endpoint")
+        self.port = parsed.port
+        atexit.register(self.suspend)
+
+    def ready(self):
+        """Máy chủ Surya đã sẵn sàng chưa."""
+        try:
+            with urlopen(self.url + "/models", timeout=2) as response:
+                return any(
+                    row["id"] == "datalab-to/surya-ocr-2"
+                    for row in json.load(response).get("data", [])
                 )
-                for col in range(1, width + 1)
-            ]
-        )
-    if strict_table and (not rows or len({len(row) for row in rows}) != 1):
-        return dict(
-            metadata,
-            table_structure_status="unresolved",
-            table_structure_error="incomplete_grid",
-        )
-    metadata.update(
-        table_rows=rows,
-        table_cells=cells,
-        table_header_origin="surya_html_unreviewed",
-        table_structure_status="model_supplied",
-    )
-    return metadata
+        except (OSError, ValueError, KeyError):
+            return False
+
+    def start(self):
+        """Bật máy chủ Surya nếu chưa chạy và chờ tới khi sẵn sàng."""
+        with self.lock:
+            if not self.ready():
+                self.suspend()
+                binary = Path(os.environ["LLAMA_CPP_BINARY"])
+                model = Path(os.environ["SURYA_GGUF_LOCAL_MODEL_PATH"])
+                projection = Path(os.environ["SURYA_GGUF_LOCAL_MMPROJ_PATH"])
+                template = model.parent / "chat_template.jinja"
+                if not all(path.is_file() for path in (binary, model, projection, template)):
+                    raise RuntimeError("Existing local Surya files are unavailable")
+                # Never start over an unrelated service bound to this port.
+                import socket
+
+                with socket.socket() as check:
+                    if check.connect_ex(("127.0.0.1", self.port)) == 0:
+                        raise RuntimeError(
+                            "Surya port is occupied by an unhealthy or different service"
+                        )
+                command = [
+                    str(binary),
+                    "-m",
+                    str(model),
+                    "--mmproj",
+                    str(projection),
+                    "--chat-template-file",
+                    str(template),
+                    "--image-min-tokens",
+                    "1024",
+                    "--alias",
+                    "datalab-to/surya-ocr-2",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    str(self.port),
+                    "--parallel",
+                    os.getenv("SURYA_INFERENCE_PARALLEL", "2"),
+                    "--ctx-size",
+                    os.getenv("SURYA_INFERENCE_CTX_SIZE", "32768"),
+                    "--n-gpu-layers",
+                    "99",
+                    "--jinja",
+                    *os.getenv("SURYA_INFERENCE_EXTRA_ARGS", "").split(),
+                ]
+                # runtime/models/surya/<model> -> runtime/logs/surya-managed.log
+                log = model.parent.parent.parent / "logs" / "surya-managed.log"
+                log.parent.mkdir(parents=True, exist_ok=True)
+                with log.open("ab") as output:
+                    self.process = subprocess.Popen(
+                        command,
+                        stdout=output,
+                        stderr=subprocess.STDOUT,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                try:
+                    self.job = _bind_windows_child_lifetime(self.process)
+                except Exception:
+                    self.process.terminate()
+                    self.process.wait(timeout=5)
+                    self.process = None
+                    raise
+                print(
+                    json.dumps(
+                        dict(event="surya_backend", status="starting", pid=self.process.pid)
+                    ),
+                    flush=True,
+                )
+                deadline = time.monotonic() + 60
+                while not self.ready():
+                    if self.process.poll() is not None or time.monotonic() >= deadline:
+                        self.suspend()
+                        raise RuntimeError("Surya backend could not recover within startup budget")
+                    time.sleep(0.25)
+                self.backend.stop()  # Invalidate the library's stale HTTP handle.
+                print(
+                    json.dumps(dict(event="surya_backend", status="ready", pid=self.process.pid)),
+                    flush=True,
+                )
+            return self.backend.start()
+
+    def capacity(self):
+        """Số yêu cầu Surya xử lý được cùng lúc."""
+        return self.backend.capacity()
+
+    def suspend(self):
+        """Tắt máy chủ Surya để trả bộ nhớ GPU."""
+        with self.lock:
+            if self.process is not None:
+                if self.process.poll() is None:
+                    self.process.terminate()
+                    try:
+                        self.process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        self.process.kill()
+                        self.process.wait(timeout=5)
+                self.process = None
+                job, self.job = self.job, None
+                _close_windows_child_job(job)
+                self.backend.stop()
+                print(json.dumps(dict(event="surya_backend", status="released")), flush=True)
 
 
-def source_html_metadata(html, *, strict_table=False):
-    """Lấy bảng và tiêu đề từ HTML của Surya.
+def create_surya_predictor():
+    """Tạo bộ đọc Surya.
 
-    Preserve Surya's explicit HTML structure; never infer levels or columns."""
-    parser = _StructureParser()
-    parser.feed(html or "")
-    parser.close()
-    metadata = {}
-    if strict_table and (
-        parser.table_count != 1
-        or parser.table_depth
-        or parser.nested_table
-        or parser.cell is not None
-        or parser.row is not None
-    ):
-        return dict(
-            table_structure_status="unresolved",
-            table_structure_error="incomplete_or_multiple_tables",
-        )
-    if (
-        len(parser.headings) == 1
-        and "".join(parser.headings[0]["parts"]).strip() == _html_text(html).strip()
-    ):
-        metadata.update(
-            heading_level=parser.headings[0]["level"],
-            heading_source="surya_html",
-            hierarchy_level_status="model_supplied",
-        )
-    if parser.invalid_table:
-        metadata.update(
-            table_structure_status="unresolved", table_structure_error="invalid_cell_span"
-        )
-    elif parser.rows:
-        return _html_grid(parser, metadata, strict_table)
-    return metadata
+    One Surya backend, with bounded streaming over layout and OCR crops."""
+    from surya.inference import SuryaInferenceManager
+    from surya.recognition import RecognitionPredictor
+
+    global _managed_backend
+    manager = SuryaInferenceManager()
+    if os.getenv("SURYA_MANAGED_BACKEND") == "1":
+        if _managed_backend is None:
+            _managed_backend = ManagedSuryaBackend(manager.backend)
+        manager.backend = _managed_backend
+    return RecognitionPredictor(SuryaStreamManager(manager))
 
 
-def _visual_layout(crops, manager):
-    """Tìm bố cục bên trong các vùng hình; ảnh nhỏ thì đặt lên nền trắng trước."""
-    from surya.layout import LayoutPredictor
-    from PIL import Image
+def release_surya_backend():
+    """Tắt máy chủ Surya để lấy lại bộ nhớ GPU.
 
-    frames, offsets = [], []
-    for crop in crops:
-        if crop.width < 256 or crop.height < 128:
-            width, height = max(512, crop.width + 32), max(512, crop.height + 32)
-            frame = Image.new("RGB", (width, height), "white")
-            x, y = (width - crop.width) // 2, (height - crop.height) // 2
-            frame.paste(crop, (x, y))
-            frames.append(frame)
-            offsets.append((x, y))
-        else:
-            frames.append(crop)
-            offsets.append((0, 0))
-    detect = LayoutPredictor(manager)
-    results = detect(frames)
-    failed = [i for i, result in enumerate(results) if getattr(result, "error", False)]
-    if failed:
-        # Retry only failed image layouts, once. This does not descend into
-        # nested pictures; translate the rescue margins back to source pixels.
-        rescued = []
-        for i in failed:
-            frame = Image.new("RGB", (frames[i].width + 64, frames[i].height + 64), "white")
-            frame.paste(frames[i], (32, 32))
-            rescued.append(frame)
-        print(
-            json.dumps(dict(event="surya_visual_layout_retry", regions=failed, attempt=1)),
-            flush=True,
-        )
-        retries = detect(rescued)
-        if len(retries) != len(failed):
-            raise RuntimeError("Visual layout retry count mismatch")
-        for i, result in zip(failed, retries):
-            results[i] = result
-            offsets[i] = (offsets[i][0] + 32, offsets[i][1] + 32)
-    for result, crop, (x, y) in zip(results, crops, offsets):
-        if not (x or y):
-            continue
-        boxes = []
-        for box in result.bboxes:
-            a, b, c, d = box.bbox
-            a, b, c, d = (
-                max(0, a - x),
-                max(0, b - y),
-                min(crop.width, c - x),
-                min(crop.height, d - y),
-            )
-            if a >= c or b >= d:
-                continue
-            box.polygon = [[a, b], [c, b], [c, d], [a, d]]
-            boxes.append(box)
-        result.bboxes = boxes
-        result.image_bbox = [0, 0, crop.width, crop.height]
-    return results
-
-
-# A large figure can overlap an already extracted page text region.
-# Deduplicate only equal text at the same location, never by text alone.
-def _duplicate_line(candidate, lines):
-    """Dòng chữ này đã có rồi không (cùng chữ và chồng từ 80%)."""
-    text = " ".join(candidate.get("text", "").casefold().split())
-    a = candidate.get("bbox", [])
-    if not text or len(a) != 4:
-        return False
-    for existing in lines:
-        if text != " ".join(existing.get("text", "").casefold().split()):
-            continue
-        b = existing.get("bbox", [])
-        if len(b) != 4:
-            continue
-        overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(
-            0, min(a[3], b[3]) - max(a[1], b[1])
-        )
-        largest = max((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
-        if largest > 0 and overlap / largest >= 0.8:
-            return True
-    return False
-
-
-def merge_visual_ocr(page, supplemental):
-    """Ghép chữ đọc được trong hình vào kết quả trang.
-
-    Flatten the region tree in source order, retaining each child as a chunk."""
-    roots = [
-        dict(r, region_id=r.get("region_id", f"surya:{i}"), chunk_policy="surya_layout_region")
-        for i, r in enumerate(page["layout"])
-    ]
-    lines = []
-    for line in page["ocr_lines"]:
-        item = dict(line)
-        if not item.get("region_id"):
-            matches = [r for r in roots if list(r["bbox"]) == list(item["bbox"])]
-            if len(matches) == 1:
-                item["region_id"] = matches[0]["region_id"]
-        lines.append(item)
-
-    descendants = {}
-    duplicates = 0
-    for row in supplemental["regions"]:
-        region = roots[row["index"]]
-        if row["bbox"] != region["bbox"] or row["label"] != region["label"]:
-            raise ValueError("Visual OCR source region mismatch")
-        region.update(
-            visual_ocr_status=row["status"],
-            visual_ocr_error=row["error_type"],
-            visual_ocr_candidate_failures=row.get("candidate_failures", 0),
-            visual_ocr_candidate_rejections=row.get("candidate_rejections", 0),
-        )
-        duplicate_ids = set()
-        for line in row.get("ocr_lines", []):
-            if _duplicate_line(line, lines):
-                duplicate_ids.add(line["region_id"])
-                duplicates += 1
-            else:
-                lines.append(line)
-        for child in row.get("children", []):
-            if child["region_id"] in duplicate_ids:
-                continue
-            descendants.setdefault(child["parent_region_id"], []).append(child)
-    flattened = []
-
-    def visit(region):
-        region = dict(region, source_region_order=len(flattened))
-        flattened.append(region)
-        for child in descendants.get(region["region_id"], []):
-            visit(child)
-
-    for region in roots:
-        visit(region)
-    result = dict(
-        page,
-        layout=flattened,
-        ocr_lines=lines,
-        metrics=dict(
-            page.get("metrics", {}),
-            visual_ocr=dict(supplemental["metrics"], duplicate_text_regions=duplicates),
-            elapsed_s=supplemental["metrics"]["elapsed_s"],
-            ocr_mode="single_image_layout_upgrade",
-            generation_calls=supplemental["metrics"].get("generation_calls", []),
-        ),
-        visual_ocr_policy=VISUAL_OCR_POLICY,
-        cacheable=supplemental["cacheable"],
-    )
-    return result
-
-
-def language_sample(text_boxes, page_area):
-    """Chọn vài khối chữ ngắn để nhận biết ngôn ngữ của trang.
-
-    The shortest blocks that still hold words. A sample with no Vietnamese letter only costs time:
-    the page is then read by Surya, which handles every language."""
-    area = lambda box: (box.bbox[2] - box.bbox[0]) * (box.bbox[3] - box.bbox[1])
-    ordered = sorted(text_boxes, key=area)
-    wordy = [box for box in ordered if area(box) >= LANGUAGE_SAMPLE_MIN_AREA * page_area]
-    return (wordy or ordered[::-1])[:LANGUAGE_SAMPLE_BOXES]
+    Release only the process owned by this runtime, for CUDA recovery."""
+    if _managed_backend is not None:
+        _managed_backend.suspend()

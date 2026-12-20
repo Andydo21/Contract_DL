@@ -13,6 +13,11 @@ from ai.legal_ai.services import (
 from ai.legal_ai.services.errors import KnowledgeError
 
 
+# ========================================================================================
+# DÙNG CHUNG: đọc JSON, đổi lỗi thành JSON
+# ========================================================================================
+
+
 def json_body(request):
     data = json.loads(request.body)
     if not isinstance(data, dict):
@@ -41,6 +46,11 @@ def knowledge_api(view):
             return JsonResponse({"success": False, "error": str(error)}, status=400)
 
     return adapter
+
+
+# ========================================================================================
+# API kho tài liệu
+# ========================================================================================
 
 
 @require_POST
@@ -85,6 +95,11 @@ def search_jobs(request):
 @knowledge_api
 def evidence_sources(request, version_id):
     return JsonResponse(search_job_service.available_sources(request.user, version_id))
+
+
+# ========================================================================================
+# API một hợp đồng
+# ========================================================================================
 
 
 @require_POST

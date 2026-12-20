@@ -29,15 +29,17 @@ QUEUED_LEASE = 3600  # seconds a run may wait for a slot before it is considered
 AUTO_SLOTS = threading.BoundedSemaphore(int(os.environ.get("AI_SUMMARY_AUTO_PARALLEL", "2")))
 
 
+# ========================================================================================
+# GỌI DỊCH VỤ TÓM TẮT (ai_summary)
+# ========================================================================================
+
+
 class SummaryBusy(ExtractionError):
     """A run for this version is already in progress."""
 
 
 class SummaryCancelled(SummaryBusy):
     """The person cancelled the run while the model was working: its answer is thrown away."""
-
-
-CANCELLED_MESSAGE = "Đã hủy tóm tắt theo yêu cầu."
 
 
 def _summary_answer(path, payload, files, form):
@@ -147,6 +149,22 @@ def call_summary(path, payload=None, files=None, form=None):
     return json.loads(json.dumps(data, cls=DjangoJSONEncoder, ensure_ascii=False))
 
 
+def model_info():
+    """Thông tin mô hình tóm tắt, nếu đang hoạt động.
+
+    ai_summary's health answer when its model is reachable, else None."""
+    try:
+        health = call_summary("/health")
+    except RuntimeError:
+        return None
+    return health if health.get("llm_connected") else None
+
+
+# ========================================================================================
+# CHUẨN BỊ YÊU CẦU: tuỳ chọn, nguồn chữ, quyền và giới hạn
+# ========================================================================================
+
+
 def flag(value):
     """Đổi giá trị từ form hoặc JSON thành đúng hoặc sai.
 
@@ -233,6 +251,69 @@ def select_version(user, contract_id, version_id=None):
     if version is None:
         raise ExtractionError("Contract has no version yet.")
     return contract, version
+
+
+# ========================================================================================
+# TRẠNG THÁI của một lượt tóm tắt
+# ========================================================================================
+
+
+# Status of the automatic summary started after an upload: running / done / failed (+ error).
+def run_lease():
+    """Số giây tối đa của một lượt tóm tắt trước khi bị coi là đã mất."""
+    return getattr(settings, "AI_SUMMARY_TIMEOUT", 600) + 60
+
+
+def set_status(version_id, state, error=""):
+    """Lưu trạng thái của lượt tóm tắt."""
+    ContractSummaryRepository.set_run_status(version_id, state, error)
+
+
+def _run_row(row):
+    """Phần trạng thái trong một dòng tóm tắt.
+
+    The run-state part of a ContractSummary, in the shape run_status() returns; None when no run was recorded."""
+    if row is None or not row.run_status:
+        return None
+    return {
+        "run_status": row.run_status,
+        "run_error": row.run_error,
+        "run_status_at": row.run_status_at,
+    }
+
+
+def _status_of(row):
+    """Trạng thái để hiển thị; chạy quá hạn thì coi là lỗi.
+
+    The stored run state; one left in progress past its lease died with its process and is reported as failed."""
+    if not row:
+        return None
+    state = row["run_status"]
+    lease = {"queued": QUEUED_LEASE, "running": run_lease()}.get(state)
+    if (
+        lease
+        and row["run_status_at"]
+        and (timezone.now() - row["run_status_at"]).total_seconds() > lease
+    ):
+        return {
+            "state": "failed",
+            "error": "Lần tóm tắt trước bị gián đoạn (dịch vụ đã khởi động lại). Hãy bấm thử lại.",
+        }
+    status = {"state": state, "error": row["run_error"]}
+    if state == "running" and row["run_status_at"]:
+        # The panel counts on from here, also after a reload or for a run the worker started.
+        status["elapsed"] = max(0, int((timezone.now() - row["run_status_at"]).total_seconds()))
+    return status
+
+
+def get_status(version_id):
+    """Trạng thái tóm tắt của một phiên bản."""
+    return _status_of(ContractSummaryRepository.run_status(version_id))
+
+
+# ========================================================================================
+# CẢ LUỒNG: tóm tắt một phiên bản và lưu kết quả
+# ========================================================================================
 
 
 class SummarizeService:
@@ -399,57 +480,9 @@ class SummarizeService:
             return ""
 
 
-# Status of the automatic summary started after an upload: running / done / failed (+ error).
-def run_lease():
-    """Số giây tối đa của một lượt tóm tắt trước khi bị coi là đã mất."""
-    return getattr(settings, "AI_SUMMARY_TIMEOUT", 600) + 60
-
-
-def set_status(version_id, state, error=""):
-    """Lưu trạng thái của lượt tóm tắt."""
-    ContractSummaryRepository.set_run_status(version_id, state, error)
-
-
-def _run_row(row):
-    """Phần trạng thái trong một dòng tóm tắt.
-
-    The run-state part of a ContractSummary, in the shape run_status() returns; None when no run was recorded."""
-    if row is None or not row.run_status:
-        return None
-    return {
-        "run_status": row.run_status,
-        "run_error": row.run_error,
-        "run_status_at": row.run_status_at,
-    }
-
-
-def get_status(version_id):
-    """Trạng thái tóm tắt của một phiên bản."""
-    return _status_of(ContractSummaryRepository.run_status(version_id))
-
-
-def _status_of(row):
-    """Trạng thái để hiển thị; chạy quá hạn thì coi là lỗi.
-
-    The stored run state; one left in progress past its lease died with its process and is reported as failed."""
-    if not row:
-        return None
-    state = row["run_status"]
-    lease = {"queued": QUEUED_LEASE, "running": run_lease()}.get(state)
-    if (
-        lease
-        and row["run_status_at"]
-        and (timezone.now() - row["run_status_at"]).total_seconds() > lease
-    ):
-        return {
-            "state": "failed",
-            "error": "Lần tóm tắt trước bị gián đoạn (dịch vụ đã khởi động lại). Hãy bấm thử lại.",
-        }
-    status = {"state": state, "error": row["run_error"]}
-    if state == "running" and row["run_status_at"]:
-        # The panel counts on from here, also after a reload or for a run the worker started.
-        status["elapsed"] = max(0, int((timezone.now() - row["run_status_at"]).total_seconds()))
-    return status
+# ========================================================================================
+# TỰ ĐỘNG: tóm tắt sau khi tải lên, và worker chạy lại lượt lỗi
+# ========================================================================================
 
 
 def schedule_auto_summary(version, requested=None):
@@ -540,17 +573,6 @@ def _auto_summary(version_id):
             _recycle_connection()
 
 
-def model_info():
-    """Thông tin mô hình tóm tắt, nếu đang hoạt động.
-
-    ai_summary's health answer when its model is reachable, else None."""
-    try:
-        health = call_summary("/health")
-    except RuntimeError:
-        return None
-    return health if health.get("llm_connected") else None
-
-
 class SettleTracker:
     """Text arrives page by page, so a version is ready only once its text stayed the same for a while."""
 
@@ -622,6 +644,11 @@ def retry_failed_runs(settle=None, parallel=1):
         return sum(pool.map(_worker_run, ordered))
 
 
+# ========================================================================================
+# MÀN HÌNH HỢP ĐỒNG: tóm tắt, huỷ, xem, so với phiên bản trước
+# ========================================================================================
+
+
 def summarize(user, contract_id, data):
     """Xử lý yêu cầu tóm tắt của người dùng: kiểm tra quyền rồi chạy."""
     _, version = select_version(user, contract_id, data.get("version_id"))
@@ -629,6 +656,9 @@ def summarize(user, contract_id, data):
     return SummarizeService().summarize_version(
         version, force=flag(data.get("force", False)), options=render_options(data)
     )
+
+
+CANCELLED_MESSAGE = "Đã hủy tóm tắt theo yêu cầu."
 
 
 def cancel(user, contract_id, data):
@@ -640,6 +670,42 @@ def cancel(user, contract_id, data):
     cancelled = ContractSummaryRepository.cancel_run(version.id, CANCELLED_MESSAGE, _source_fingerprint(version.id))
     logger.info("[summarize] cancel of version %s by user %s: %s", version.id, user.pk, cancelled)
     return {"version_id": version.id, "cancelled": cancelled, "status": get_status(version.id)}
+
+
+def _display_date(value):
+    """Đổi ngày sang dạng ngày/tháng/năm."""
+    try:
+        return date.fromisoformat(value).strftime("%d/%m/%Y")
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def stored_vs_document(contract, version, result, versions):
+    """So giá trị, ngày đã nhập với những gì đọc được trong tài liệu.
+
+    Value and dates saved on the contract that differ from what the summary read in the document.
+
+    Only for the latest version: the contract's fields describe that one. Neither side is wrong by itself (a
+    manager may know the price changed), so this is shown, never corrected. A side that is empty is not a
+    difference: the document may not state it, or nobody typed it.
+    """
+    from ai.ai_summary.services.text_service import amount_in
+
+    if versions and version.version_number != max(v["number"] for v in versions):
+        return []
+    out = []
+    stored_value = contract.contract_value
+    read_value = amount_in((result.get("structured") or {}).get("value") or "")
+    if stored_value is not None and read_value and int(stored_value) != int(read_value):
+        out.append(dict(field="contract_value", label="Giá trị (đ)",
+                        stored=f"{int(stored_value):,}".replace(",", "."), document=f"{int(read_value):,}".replace(",", ".")))
+    dates = {d.get("kind"): d for d in result.get("key_dates") or [] if d.get("date")}
+    for field, kind, label in (("start_date", "start", "Ngày bắt đầu"), ("end_date", "end", "Ngày kết thúc")):
+        saved, read = getattr(contract, field), dates.get(kind)
+        if saved and read and saved.isoformat() != read["date"]:
+            out.append(dict(field=field, label=label, stored=saved.strftime("%d/%m/%Y"),
+                            document=_display_date(read["date"]) + (" (tính từ thời hạn)" if read.get("computed") else "")))
+    return out
 
 
 def summary(user, contract_id, version_id=None):
@@ -687,34 +753,6 @@ def summary(user, contract_id, version_id=None):
     )
 
 
-def stored_vs_document(contract, version, result, versions):
-    """So giá trị, ngày đã nhập với những gì đọc được trong tài liệu.
-
-    Value and dates saved on the contract that differ from what the summary read in the document.
-
-    Only for the latest version: the contract's fields describe that one. Neither side is wrong by itself (a
-    manager may know the price changed), so this is shown, never corrected. A side that is empty is not a
-    difference: the document may not state it, or nobody typed it.
-    """
-    from ai.ai_summary.services.text_service import amount_in
-
-    if versions and version.version_number != max(v["number"] for v in versions):
-        return []
-    out = []
-    stored_value = contract.contract_value
-    read_value = amount_in((result.get("structured") or {}).get("value") or "")
-    if stored_value is not None and read_value and int(stored_value) != int(read_value):
-        out.append(dict(field="contract_value", label="Giá trị (đ)",
-                        stored=f"{int(stored_value):,}".replace(",", "."), document=f"{int(read_value):,}".replace(",", ".")))
-    dates = {d.get("kind"): d for d in result.get("key_dates") or [] if d.get("date")}
-    for field, kind, label in (("start_date", "start", "Ngày bắt đầu"), ("end_date", "end", "Ngày kết thúc")):
-        saved, read = getattr(contract, field), dates.get(kind)
-        if saved and read and saved.isoformat() != read["date"]:
-            out.append(dict(field=field, label=label, stored=saved.strftime("%d/%m/%Y"),
-                            document=_display_date(read["date"]) + (" (tính từ thời hạn)" if read.get("computed") else "")))
-    return out
-
-
 def changes_from_previous(user, contract_id, version_id=None, against_id=None):
     """Những thay đổi so với phiên bản trước.
 
@@ -742,6 +780,28 @@ def changes_from_previous(user, contract_id, version_id=None, against_id=None):
     return dict(
         previous_number=previous.version_number, changes=data["changes"], summary=data["summary"]
     )
+
+
+def clause_sections(user, contract_id, version_id=None):
+    """Các mục của hợp đồng để hiện bên cạnh bản tóm tắt."""
+    _, version = select_version(user, contract_id, version_id)
+    source = version_file(version)
+    return call_summary("/api/v1/sections", files={"file": (source["name"], source["data"])})
+
+
+# ========================================================================================
+# MÀN HÌNH TỔNG QUAN: tình trạng tóm tắt và hợp đồng sắp hết hạn
+# ========================================================================================
+
+
+def _days_until(value, today):
+    """Số ngày từ hôm nay tới một ngày.
+
+    Days from today to an ISO date; None when the stored value is not a valid date."""
+    try:
+        return (date.fromisoformat(value) - today).days if value else None
+    except (TypeError, ValueError):
+        return None
 
 
 def summary_overview(user):
@@ -816,22 +876,16 @@ def summary_overview(user):
     return dict(contracts=items, expiring=sorted(expiring, key=lambda e: e["days_left"]))
 
 
-def _display_date(value):
-    """Đổi ngày sang dạng ngày/tháng/năm."""
-    try:
-        return date.fromisoformat(value).strftime("%d/%m/%Y")
-    except (TypeError, ValueError):
-        return str(value)
+# ========================================================================================
+# GỢI Ý thông tin hợp đồng đọc từ tài liệu
+# ========================================================================================
 
 
-def _days_until(value, today):
-    """Số ngày từ hôm nay tới một ngày.
+def read_suggestions(name, data):
+    """Đọc thông tin hợp đồng từ tệp bằng quy tắc, không gọi mô hình.
 
-    Days from today to an ISO date; None when the stored value is not a valid date."""
-    try:
-        return (date.fromisoformat(value) - today).days if value else None
-    except (TypeError, ValueError):
-        return None
+    The metadata a document states about itself, read by rules from its bytes (no model call)."""
+    return call_summary("/api/v1/read", files={"file": (name, data)}).get("suggest") or {}
 
 
 def metadata_suggestions(user, contract_id, version_id=None):
@@ -844,18 +898,9 @@ def metadata_suggestions(user, contract_id, version_id=None):
     return dict(suggest=read_suggestions(source["name"], source["data"]))
 
 
-def read_suggestions(name, data):
-    """Đọc thông tin hợp đồng từ tệp bằng quy tắc, không gọi mô hình.
-
-    The metadata a document states about itself, read by rules from its bytes (no model call)."""
-    return call_summary("/api/v1/read", files={"file": (name, data)}).get("suggest") or {}
-
-
-def clause_sections(user, contract_id, version_id=None):
-    """Các mục của hợp đồng để hiện bên cạnh bản tóm tắt."""
-    _, version = select_version(user, contract_id, version_id)
-    source = version_file(version)
-    return call_summary("/api/v1/sections", files={"file": (source["name"], source["data"])})
+# ========================================================================================
+# XUẤT WORD
+# ========================================================================================
 
 
 LENGTHS = dict(detailed="", short="bản ngắn", one_sentence="bản một câu")
@@ -930,6 +975,11 @@ def export_docx(user, contract_id, version_id=None, options=None):
     return f"tom-tat-{contract.contract_code}-v{version.version_number}.docx", buffer.getvalue()
 
 
+# ========================================================================================
+# PHÒNG THỬ TÓM TẮT (quản trị): chạy thử, không lưu
+# ========================================================================================
+
+
 def summary_lab_page(user):
     """Dữ liệu cho trang phòng thử tóm tắt.
 
@@ -940,22 +990,6 @@ def summary_lab_page(user):
             for c in extraction_repository.visible_contracts_with_versions(user)
         ]
     )
-
-
-def summary_lab_read(user, upload, text=None):
-    """Đọc thử thông tin từ tệp để điền sẵn form tải lên.
-
-    What the document (a file, or pasted text) says about itself, to prefill the upload form; nothing is saved
-    and the model is not called."""
-    if upload is None and not (text or "").strip():
-        raise ExtractionError("Field 'file' is required.")
-    if upload is None:
-        guard(user, texts=[text], model_call=False)
-        data = call_summary("/api/v1/read", files={"file": ("contract.txt", text.encode("utf-8"))})
-        return dict(suggest=data["suggest"], source=data["source"])
-    guard(user, uploads=[upload], model_call=False)
-    data = call_summary("/api/v1/read", files={"file": (upload.name, upload.read())})
-    return dict(suggest=data["suggest"], source=data["source"])
 
 
 def summary_lab_contract(user, contract_id):
@@ -995,6 +1029,22 @@ def summary_lab_contract(user, contract_id):
         if saved
         else None,
     )
+
+
+def summary_lab_read(user, upload, text=None):
+    """Đọc thử thông tin từ tệp để điền sẵn form tải lên.
+
+    What the document (a file, or pasted text) says about itself, to prefill the upload form; nothing is saved
+    and the model is not called."""
+    if upload is None and not (text or "").strip():
+        raise ExtractionError("Field 'file' is required.")
+    if upload is None:
+        guard(user, texts=[text], model_call=False)
+        data = call_summary("/api/v1/read", files={"file": ("contract.txt", text.encode("utf-8"))})
+        return dict(suggest=data["suggest"], source=data["source"])
+    guard(user, uploads=[upload], model_call=False)
+    data = call_summary("/api/v1/read", files={"file": (upload.name, upload.read())})
+    return dict(suggest=data["suggest"], source=data["source"])
 
 
 def summary_lab_text(user, data):

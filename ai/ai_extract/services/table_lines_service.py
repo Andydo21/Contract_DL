@@ -43,6 +43,11 @@ SLIVER = 0.6  # of the line height: a piece narrower than this is a spilled glyp
 WARNING = "row_alignment_unverified"
 
 
+# ========================================================================================
+# DÙNG CHUNG: tính toán trên toạ độ khung
+# ========================================================================================
+
+
 def _center(box):
     """Toạ độ giữa theo chiều dọc của khung."""
     return (box[1] + box[3]) / 2
@@ -57,413 +62,9 @@ def _column(box, x_cuts):
     return 0 if middle < x_cuts[0] else len(x_cuts) - 2
 
 
-def split_at_columns(boxes, x_cuts):
-    """Cắt dòng chữ chạy qua ranh giới cột.
-
-    A detected line running over a column boundary is two cells' text: cut it there."""
-    pieces = []
-    for x0, y0, x1, y1 in boxes:
-        # A sliver narrower than a glyph is the last letter spilling over the cut ("Scalar" read as a lone "R").
-        least = max(MIN_PIECE, SLIVER * (y1 - y0))
-        edges = [x0, *(cut for cut in x_cuts[1:-1] if x0 + least < cut < x1 - least), x1]
-        pieces.extend([a, y0, b, y1] for a, b in zip(edges, edges[1:]))
-    return pieces
-
-
-def bands(horizontal, x_cuts, top, bottom):
-    """Chia bảng thành các dải ngang theo những đường kẻ chạy hết chiều rộng."""
-    width = x_cuts[-1] - x_cuts[0]
-    cuts = sorted(
-        {
-            round(line[1])
-            for line in horizontal
-            if line[2] - line[0] >= width * FULL_RULE and top < line[1] < bottom
-        }
-    )
-    edges = [top, *cuts, bottom]
-    return [(a, b) for a, b in zip(edges, edges[1:]) if b - a > 2]
-
-
-def _merged_column(lines, pitch, band, rows=None):
-    """Cột này trong dải có phải một ô gộp không.
-
-    One unbroken block of lines, or one line near the band's middle: a cell merged down the band.
-    A column with a line for every name line (rows) is a column of values in a single-spaced table, not one
-    merged cell."""
-    if rows is not None and len(lines) >= rows:
-        return False
-    centers = sorted(_center(line["bbox"]) for line in lines)
-    if len(centers) == 1:
-        return abs(centers[0] - (band[0] + band[1]) / 2) <= (band[1] - band[0]) * 0.15
-    return all(b - a <= pitch * 1.5 for a, b in zip(centers, centers[1:]))
-
-
 def _pitch(lines):
     """Chiều cao dòng chữ thường gặp (trung vị)."""
     return statistics.median([line["bbox"][3] - line["bbox"][1] for line in lines] or [1])
-
-
-def _visual_lines(lines, pitch):
-    """Gộp các khung cùng độ cao thành một dòng.
-
-    Boxes of one column at one height are one visual line: justified text such as
-    "Phôi   giấy   chứng   nhận," came back as three boxes, and counted as three name lines."""
-    merged = []
-    for line in sorted(lines, key=lambda l: _center(l["bbox"])):
-        last = merged[-1] if merged else None
-        if last and abs(_center(line["bbox"]) - _center(last["parts"][0]["bbox"])) < pitch * 0.5:
-            last["parts"].append(line)
-        else:
-            merged.append(dict(parts=[line]))
-    result = []
-    for group in merged:
-        parts = sorted(group["parts"], key=lambda l: l["bbox"][0])
-        boxes = [p["bbox"] for p in parts]
-        result.append(
-            dict(
-                parts[0],
-                text=" ".join(p.get("text", "") for p in parts).strip(),
-                bbox=[
-                    min(b[0] for b in boxes),
-                    min(b[1] for b in boxes),
-                    max(b[2] for b in boxes),
-                    max(b[3] for b in boxes),
-                ],
-            )
-        )
-    return result
-
-
-def body_bands(lines, x_cuts, horizontal, top, bottom):
-    """Các dải thân bảng chứa nhiều hàng.
-
-    Bands below the header whose lines hold several logical rows."""
-    columns, pitch, chosen = len(x_cuts) - 1, _pitch(lines), []
-    for band in text_bands(lines, x_cuts, horizontal, top, bottom)[1:]:
-        inside = [l for l in lines if band[0] <= _center(l["bbox"]) < band[1]]
-        per_column = [
-            _visual_lines([l for l in inside if _column(l["bbox"], x_cuts) == c], pitch)
-            for c in range(columns)
-        ]
-        name = max(range(columns), key=lambda c: len(per_column[c]))
-        values = [
-            c
-            for c in range(columns)
-            if c != name
-            and per_column[c]
-            and not _merged_column(per_column[c], pitch, band, len(per_column[name]))
-        ]
-        if len(per_column[name]) >= MIN_BODY_LINES and any(len(per_column[c]) >= 2 for c in values):
-            chosen.append(band)
-    return chosen
-
-
-def _place_values(per_column, name, merged, tolerance):
-    """Đặt giá trị vào hàng có tên ngang với nó.
-
-    Anchor each value line to the name line level with it; values between two name lines join them."""
-    columns = len(per_column)
-    names = per_column[name]
-    centers = [_center(l["bbox"]) for l in names]
-    issues, joins, placed = [], set(), {}
-    for c in range(columns):
-        if c == name or c in merged:
-            continue
-        for line in per_column[c]:
-            y = _center(line["bbox"])
-            nearest = min(range(len(centers)), key=lambda i: abs(centers[i] - y))
-            anchor = nearest
-            if abs(centers[nearest] - y) > tolerance:
-                upper = nearest if centers[nearest] < y else nearest - 1
-                if (
-                    0 <= upper < len(centers) - 1
-                    and abs((centers[upper] + centers[upper + 1]) / 2 - y) <= tolerance
-                ):
-                    anchor = upper
-                    joins.add(upper)
-                else:
-                    issues.append(
-                        dict(
-                            kind="value_beside_no_name_line",
-                            text=line["text"],
-                            y=round(y),
-                            nearest=names[nearest]["text"],
-                        )
-                    )
-            placed.setdefault(anchor, {}).setdefault(c, []).append(line)
-    return issues, joins, placed
-
-
-def _name_groups(names, x_cuts, name, placed, joins):
-    """Gom các dòng tên thành từng hàng.
-
-    Name lines grouped into rows; joins (extended here) are name lines continuing the one above."""
-    centers = [_center(l["bbox"]) for l in names]
-    gaps = [q - p for p, q in zip(centers, centers[1:])]
-    usual = statistics.median(gaps) if gaps else 0
-    # A name line with no value continues the line above when it sits closer than rows do, or when the line
-    # above has no value either and runs to the column's edge: it wrapped for want of room. Page 21 spaces
-    # "Vật liệu, nhiên liệu, dụng cụ / lao động" like separate rows. "Nhân công" follows a line with values
-    # and stays a heading of its own.
-    edge = x_cuts[name + 1] - FULL_LINE * (x_cuts[name + 1] - x_cuts[name])
-    for index in range(1, len(names)):
-        if index in placed or index - 1 in joins:
-            continue
-        if gaps[index - 1] < usual * WRAP_GAP or (
-            index - 1 not in placed and names[index - 1]["bbox"][2] >= edge
-        ):
-            joins.add(index - 1)
-    groups, current = [], [0]
-    for index in range(1, len(names)):
-        if index - 1 in joins:
-            current.append(index)
-        else:
-            groups.append(current)
-            current = [index]
-    groups.append(current)
-    return groups
-
-
-def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
-    """Chia một dải thành các hàng thẳng nhau.
-
-    Rows of one band: (rows of texts, cells numbered from 1 within the band, issues: values that fit no row or share one)."""
-    a, b = band
-    columns = len(x_cuts) - 1
-    inside = [l for l in lines if a <= _center(l["bbox"]) < b]
-    per_column = [
-        _visual_lines([l for l in inside if _column(l["bbox"], x_cuts) == c], pitch)
-        for c in range(columns)
-    ]
-    name = max(range(columns), key=lambda c: len(per_column[c]))
-    names = per_column[name]
-    centers = [_center(l["bbox"]) for l in names]
-    tolerance = pitch * ALIGN
-    merged = {
-        c
-        for c in range(columns)
-        if c != name and per_column[c] and _merged_column(per_column[c], pitch, band, len(names))
-    }
-    issues, joins, placed = _place_values(per_column, name, merged, tolerance)
-    groups = _name_groups(names, x_cuts, name, placed, joins)
-    rows, cells = [], []
-    for number, group in enumerate(groups):
-        values = {}
-        for index in group:
-            for c, found in placed.get(index, {}).items():
-                values.setdefault(c, []).extend(found)
-        texts = [""] * columns
-        texts[name] = " ".join(names[i]["text"] for i in group)
-        for c, found in values.items():
-            if len(found) > 1:
-                issues.append(
-                    dict(
-                        kind="several_values_in_one_row",
-                        text=" / ".join(l["text"] for l in found),
-                        nearest=texts[name],
-                    )
-                )
-            texts[c] = " / ".join(
-                l["text"] for l in sorted(found, key=lambda l: _center(l["bbox"]))
-            )
-        top_y = a if number == 0 else (centers[groups[number - 1][-1]] + centers[group[0]]) / 2
-        bottom_y = (
-            b
-            if number == len(groups) - 1
-            else (centers[group[-1]] + centers[groups[number + 1][0]]) / 2
-        )
-        rows.append(texts)
-        for column in range(columns):
-            if column not in merged:
-                cells.append(
-                    dict(
-                        row=len(rows),
-                        column=column + 1,
-                        rowspan=1,
-                        colspan=1,
-                        text=texts[column],
-                        bbox=[x_cuts[column], top_y, x_cuts[column + 1], bottom_y],
-                    )
-                )
-    for column in merged:
-        text = " ".join(l["text"] for l in per_column[column])
-        rows[0][column] = text
-        cells.append(
-            dict(
-                row=1,
-                column=column + 1,
-                rowspan=len(rows),
-                colspan=1,
-                text=text,
-                bbox=[x_cuts[column], a, x_cuts[column + 1], b],
-            )
-        )
-    for cell in cells:
-        cell.update(
-            header=False,
-            ocr_status="completed",
-            ocr_engine=ocr_engine,
-            row_origin="text_line_positions",
-        )
-    return rows, cells, issues
-
-
-def band_row(lines, x_cuts, band, *, ocr_engine="vietocr"):
-    """Đọc cả dải như một hàng duy nhất.
-
-    A band holding one logical row, such as a header, as one row: each column's lines in reading order.
-    Used when the given grid cannot be kept because its rows cross the band's rules."""
-    columns = len(x_cuts) - 1
-    inside_band = [l for l in lines if band[0] <= _center(l["bbox"]) < band[1]]
-    texts = [
-        " ".join(
-            l["text"]
-            for l in sorted(
-                (l for l in inside_band if _column(l["bbox"], x_cuts) == c),
-                key=lambda l: (round(_center(l["bbox"])), l["bbox"][0]),
-            )
-        )
-        for c in range(columns)
-    ]
-    cells = [
-        dict(
-            row=1,
-            column=c + 1,
-            rowspan=1,
-            colspan=1,
-            text=texts[c],
-            bbox=[x_cuts[c], band[0], x_cuts[c + 1], band[1]],
-            header=False,
-            ocr_status="completed",
-            ocr_engine=ocr_engine,
-            row_origin="text_line_positions",
-        )
-        for c in range(columns)
-    ]
-    return [texts], cells, []
-
-
-def _header_edges(x_cuts, band, segments, slack):
-    """Các ranh giới hàng bên trong phần tiêu đề bảng.
-
-    Per column, the y of short rules splitting the band; and the band's row edges, near ones merged."""
-    a, b = band
-    columns = len(x_cuts) - 1
-    width = lambda c: x_cuts[c + 1] - x_cuts[c]
-    splits = [
-        sorted(
-            {
-                round(s[1])
-                for s in segments
-                if a + slack < s[1] < b - slack
-                and s[0] <= x_cuts[c] + 0.1 * width(c)
-                and s[2] >= x_cuts[c + 1] - 0.1 * width(c)
-            }
-        )
-        for c in range(columns)
-    ]
-    edges = sorted({a, b, *(y for column in splits for y in column)})
-    merged_edges = []
-    for y in edges:
-        if merged_edges and y - merged_edges[-1] <= slack:
-            continue
-        merged_edges.append(y)
-    if merged_edges[-1] != b:
-        merged_edges[-1] = b
-    return splits, merged_edges
-
-
-def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine="vietocr"):
-    """Dựng các ô của tiêu đề bảng theo đường kẻ.
-
-    A header band as cells drawn by its own rules, for a table whose given grid could not be kept.
-    A short horizontal rule splits only the columns it runs under ("Hao phí" over "Hao phí kiểm định" and
-    "Hao phí cấp GCN"); two neighbouring cells merge where no vertical rule runs the height between them, so
-    "Hao phí" spans two columns and "Mã dịch vụ" two rows. Falls back to one row when no rule splits the band."""
-    a, b = band
-    columns = len(x_cuts) - 1
-    splits, merged_edges = _header_edges(x_cuts, band, segments, slack)
-    if len(merged_edges) <= 2:
-        return band_row(lines, x_cuts, band, ocr_engine=ocr_engine)
-    snap = lambda y: min(range(len(merged_edges)), key=lambda i: abs(merged_edges[i] - y))
-    # Each column's own pieces as (first row, last row) over the band's row edges.
-    pieces = []
-    for c in range(columns):
-        own = [0, *sorted({snap(y) for y in splits[c]}), len(merged_edges) - 1]
-        pieces.append([(top, bottom - 1) for top, bottom in zip(own, own[1:]) if bottom > top])
-
-    def ruled(cut, top, bottom):
-        y0, y1 = merged_edges[top] + slack, merged_edges[bottom + 1] - slack
-        if any(
-            abs(rule[0] - x_cuts[cut]) <= 0.02 * (x_cuts[-1] - x_cuts[0])
-            and rule[1] <= y0
-            and rule[3] >= y1
-            for rule in vertical
-        ):
-            return True
-        # Without a rule (a borderless table), names standing apart on each side of the cut with none running
-        # across it are separate cells: "Source" | "Format". A name running across ("Feedback") spans both.
-        level = [l for l in lines if y0 - slack <= _center(l["bbox"]) < y1 + slack]
-        x = x_cuts[cut]
-        return (
-            not any(l["bbox"][0] < x < l["bbox"][2] for l in level)
-            and any(x_cuts[cut - 1] < l["bbox"][2] <= x for l in level)
-            and any(x <= l["bbox"][0] < x_cuts[cut + 1] for l in level)
-        )
-
-    cells, taken = [], set()
-    for c in range(columns):
-        for top, bottom in pieces[c]:
-            if (top, c) in taken:
-                continue
-            span = 1
-            while (
-                c + span < columns
-                and (top, bottom) in pieces[c + span]
-                and not ruled(c + span, top, bottom)
-            ):
-                span += 1
-            box = [x_cuts[c], merged_edges[top], x_cuts[c + span], merged_edges[bottom + 1]]
-            text = " ".join(
-                l["text"]
-                for l in sorted(
-                    (
-                        l
-                        for l in lines
-                        if box[0] <= (l["bbox"][0] + l["bbox"][2]) / 2 < box[2]
-                        and box[1] <= _center(l["bbox"]) < box[3]
-                    ),
-                    key=lambda l: (round(_center(l["bbox"])), l["bbox"][0]),
-                )
-            )
-            cells.append(
-                dict(
-                    row=top + 1,
-                    column=c + 1,
-                    rowspan=bottom - top + 1,
-                    colspan=span,
-                    text=text,
-                    bbox=box,
-                    header=True,
-                    ocr_status="completed",
-                    ocr_engine=ocr_engine,
-                    row_origin="text_line_positions",
-                )
-            )
-            taken.update((r, c + k) for r in range(top, bottom + 1) for k in range(span))
-    rows = [[""] * columns for _ in range(len(merged_edges) - 1)]
-    for cell in cells:
-        rows[cell["row"] - 1][cell["column"] - 1] = cell["text"]
-    return rows, cells, []
-
-
-def text_bands(lines, x_cuts, horizontal, top, bottom):
-    """Các dải ngang có chứa chữ."""
-    return [
-        band
-        for band in bands(horizontal, x_cuts, top, bottom)
-        if any(band[0] <= _center(l["bbox"]) < band[1] for l in lines)
-    ]
 
 
 def inside(cell, band, slack):
@@ -471,61 +72,13 @@ def inside(cell, band, slack):
     return band[0] - slack <= cell["bbox"][1] and cell["bbox"][3] <= band[1] + slack
 
 
-def assemble(grid_cells, chosen, aligned, columns):
-    """Ghép phần lưới giữ lại với các hàng vừa dựng.
-
-    Grid cells outside the rebuilt bands plus the rebuilt rows, renumbered top to bottom.
-    grid_cells: cells of the given grid lying outside every chosen band. aligned: align_band output per band."""
-    pieces = []
-    for original in sorted({c["row"] for c in grid_cells}):
-        tops = [c["bbox"][1] for c in grid_cells if c["row"] == original]
-        pieces.append((min(tops), "grid", original))
-    for band, result in zip(chosen, aligned):
-        pieces.append((band[0], "band", result))
-    pieces.sort(key=lambda piece: piece[0])
-    rows, cells, renumber = [], [], {}
-    for _, kind, value in pieces:
-        if kind == "grid":
-            rows.append([""] * columns)
-            renumber[value] = len(rows)
-        else:
-            offset = len(rows)
-            rows.extend(list(row) for row in value[0])
-            cells.extend(dict(cell, row=cell["row"] + offset) for cell in value[1])
-    for cell in grid_cells:
-        cells.append(dict(cell, row=renumber[cell["row"]]))
-    for cell in cells:
-        rows[cell["row"] - 1][cell["column"] - 1] = cell["text"]
-    cells.sort(key=lambda c: (c["row"], c["column"]))
-    return rows, cells
-
-
-TABLE_IMAGE_CELL = "[image]"
-TABLE_CELL_POLICY = "physical-cell-surya-ocr-v22-model-spans+text-line-rows"
-
-
-def _rectangular_cells(groups, xs, ys):
-    """Tạo ô từ các nhóm gộp; nhóm không vuông vắn thì coi là chưa rõ.
-
-    One cell per merged group of grid positions; a group that is not a rectangle is ambiguous."""
-    cells = []
-    for group in groups:
-        r0 = min(r for r, c in group)
-        r1 = max(r for r, c in group) + 1
-        c0 = min(c for r, c in group)
-        c1 = max(c for r, c in group) + 1
-        if len(group) != (r1 - r0) * (c1 - c0):
-            raise ValueError("Ambiguous nonrectangular merged cell")
-        cells.append(
-            dict(
-                row=r0 + 1,
-                column=c0 + 1,
-                rowspan=r1 - r0,
-                colspan=c1 - c0,
-                bbox=[xs[c0], ys[r0], xs[c1], ys[r1]],
-            )
-        )
-    return cells
+def box_iou(a, b):
+    """Tỉ lệ chồng nhau của hai khung (0 tới 1)."""
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    inter = max(0, w) * max(0, h)
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
 
 
 def _cluster(values, distance=None, *, tolerance):
@@ -555,6 +108,140 @@ def _coverage(intervals, low, high, *, tolerance):
         else:
             merged.append([a, b])
     return sum(b - a for a, b in merged) / max(1, high - low)
+
+
+def split_at_columns(boxes, x_cuts):
+    """Cắt dòng chữ chạy qua ranh giới cột.
+
+    A detected line running over a column boundary is two cells' text: cut it there."""
+    pieces = []
+    for x0, y0, x1, y1 in boxes:
+        # A sliver narrower than a glyph is the last letter spilling over the cut ("Scalar" read as a lone "R").
+        least = max(MIN_PIECE, SLIVER * (y1 - y0))
+        edges = [x0, *(cut for cut in x_cuts[1:-1] if x0 + least < cut < x1 - least), x1]
+        pieces.extend([a, y0, b, y1] for a, b in zip(edges, edges[1:]))
+    return pieces
+
+
+def bands(horizontal, x_cuts, top, bottom):
+    """Chia bảng thành các dải ngang theo những đường kẻ chạy hết chiều rộng."""
+    width = x_cuts[-1] - x_cuts[0]
+    cuts = sorted(
+        {
+            round(line[1])
+            for line in horizontal
+            if line[2] - line[0] >= width * FULL_RULE and top < line[1] < bottom
+        }
+    )
+    edges = [top, *cuts, bottom]
+    return [(a, b) for a, b in zip(edges, edges[1:]) if b - a > 2]
+
+
+def text_bands(lines, x_cuts, horizontal, top, bottom):
+    """Các dải ngang có chứa chữ."""
+    return [
+        band
+        for band in bands(horizontal, x_cuts, top, bottom)
+        if any(band[0] <= _center(l["bbox"]) < band[1] for l in lines)
+    ]
+
+
+# ========================================================================================
+# BƯỚC 1: tìm đường kẻ và dựng lưới ô từ đường kẻ
+# ========================================================================================
+
+
+def table_rule_observations(image, column_boxes=None):
+    """Tìm và đo các đường kẻ trong ảnh bảng.
+
+    Measure image strokes; return evidence separately from reconstruction."""
+    import cv2
+    import numpy as np
+
+    gray = cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2GRAY)
+    height, width = gray.shape
+    binary = cv2.adaptiveThreshold(
+        gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 15, 2
+    )
+    horizontal_mask = cv2.morphologyEx(
+        binary, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(20, width // 25), 1))
+    )
+    # A shaded header has a real color boundary even where no dark rule is
+    # drawn. Measure long horizontal contrast edges as separator evidence.
+    contrast = cv2.convertScaleAbs(cv2.Sobel(gray, cv2.CV_16S, 0, 1, ksize=3))
+    contrast = cv2.threshold(contrast, 12, 255, cv2.THRESH_BINARY)[1]
+    contrast = cv2.morphologyEx(
+        contrast,
+        cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (max(20, width // 25), 1)),
+    )
+    contrast = cv2.morphologyEx(
+        contrast,
+        cv2.MORPH_CLOSE,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, round(width * 0.008)), 1)),
+    )
+    horizontal_mask |= contrast
+    vertical_mask = cv2.morphologyEx(
+        binary,
+        cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(18, height // 15))),
+    )
+    vcontrast = cv2.convertScaleAbs(cv2.Sobel(gray, cv2.CV_16S, 1, 0, ksize=3))
+    vcontrast = cv2.threshold(vcontrast, 12, 255, cv2.THRESH_BINARY)[1]
+    vcontrast = cv2.morphologyEx(
+        vcontrast,
+        cv2.MORPH_OPEN,
+        cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(8, round(width * 0.004)))),
+    )
+    vertical_mask |= vcontrast
+    horizontal = []
+    horizontal_segments = []
+    vertical = []
+    for contour in cv2.findContours(horizontal_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, w, h = cv2.boundingRect(contour)
+        segment = [x, y + (h - 1) / 2, x + w, y + (h - 1) / 2]
+        if w > max(8, width * 0.02):
+            horizontal_segments.append(segment)
+        if w > width * 0.15:
+            horizontal.append(segment)
+    for contour in cv2.findContours(vertical_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
+        x, y, w, h = cv2.boundingRect(contour)
+        if h > max(6, height * 0.01):
+            vertical.append([x + (w - 1) / 2, y, x + (w - 1) / 2, y + h])
+    return dict(
+        width=width,
+        height=height,
+        horizontal=horizontal,
+        horizontal_segments=horizontal_segments,
+        vertical=vertical,
+        ink=binary,
+        horizontal_mask=horizontal_mask,
+        vertical_mask=vertical_mask,
+    )
+
+
+def _rectangular_cells(groups, xs, ys):
+    """Tạo ô từ các nhóm gộp; nhóm không vuông vắn thì coi là chưa rõ.
+
+    One cell per merged group of grid positions; a group that is not a rectangle is ambiguous."""
+    cells = []
+    for group in groups:
+        r0 = min(r for r, c in group)
+        r1 = max(r for r, c in group) + 1
+        c0 = min(c for r, c in group)
+        c1 = max(c for r, c in group) + 1
+        if len(group) != (r1 - r0) * (c1 - c0):
+            raise ValueError("Ambiguous nonrectangular merged cell")
+        cells.append(
+            dict(
+                row=r0 + 1,
+                column=c0 + 1,
+                rowspan=r1 - r0,
+                colspan=c1 - c0,
+                bbox=[xs[c0], ys[r0], xs[c1], ys[r1]],
+            )
+        )
+    return cells
 
 
 def physical_table_grid(
@@ -748,73 +435,9 @@ def physical_table_grid(
     )
 
 
-def table_rule_observations(image, column_boxes=None):
-    """Tìm và đo các đường kẻ trong ảnh bảng.
-
-    Measure image strokes; return evidence separately from reconstruction."""
-    import cv2
-    import numpy as np
-
-    gray = cv2.cvtColor(np.array(image.convert("RGB")), cv2.COLOR_RGB2GRAY)
-    height, width = gray.shape
-    binary = cv2.adaptiveThreshold(
-        gray, 255, cv2.ADAPTIVE_THRESH_MEAN_C, cv2.THRESH_BINARY_INV, 15, 2
-    )
-    horizontal_mask = cv2.morphologyEx(
-        binary, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(20, width // 25), 1))
-    )
-    # A shaded header has a real color boundary even where no dark rule is
-    # drawn. Measure long horizontal contrast edges as separator evidence.
-    contrast = cv2.convertScaleAbs(cv2.Sobel(gray, cv2.CV_16S, 0, 1, ksize=3))
-    contrast = cv2.threshold(contrast, 12, 255, cv2.THRESH_BINARY)[1]
-    contrast = cv2.morphologyEx(
-        contrast,
-        cv2.MORPH_OPEN,
-        cv2.getStructuringElement(cv2.MORPH_RECT, (max(20, width // 25), 1)),
-    )
-    contrast = cv2.morphologyEx(
-        contrast,
-        cv2.MORPH_CLOSE,
-        cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, round(width * 0.008)), 1)),
-    )
-    horizontal_mask |= contrast
-    vertical_mask = cv2.morphologyEx(
-        binary,
-        cv2.MORPH_OPEN,
-        cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(18, height // 15))),
-    )
-    vcontrast = cv2.convertScaleAbs(cv2.Sobel(gray, cv2.CV_16S, 1, 0, ksize=3))
-    vcontrast = cv2.threshold(vcontrast, 12, 255, cv2.THRESH_BINARY)[1]
-    vcontrast = cv2.morphologyEx(
-        vcontrast,
-        cv2.MORPH_OPEN,
-        cv2.getStructuringElement(cv2.MORPH_RECT, (1, max(8, round(width * 0.004)))),
-    )
-    vertical_mask |= vcontrast
-    horizontal = []
-    horizontal_segments = []
-    vertical = []
-    for contour in cv2.findContours(horizontal_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
-        x, y, w, h = cv2.boundingRect(contour)
-        segment = [x, y + (h - 1) / 2, x + w, y + (h - 1) / 2]
-        if w > max(8, width * 0.02):
-            horizontal_segments.append(segment)
-        if w > width * 0.15:
-            horizontal.append(segment)
-    for contour in cv2.findContours(vertical_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]:
-        x, y, w, h = cv2.boundingRect(contour)
-        if h > max(6, height * 0.01):
-            vertical.append([x + (w - 1) / 2, y, x + (w - 1) / 2, y + h])
-    return dict(
-        width=width,
-        height=height,
-        horizontal=horizontal,
-        horizontal_segments=horizontal_segments,
-        vertical=vertical,
-        ink=binary,
-        horizontal_mask=horizontal_mask,
-        vertical_mask=vertical_mask,
-    )
+# ========================================================================================
+# BƯỚC 2: đối chiếu đường kẻ với Table Transformer
+# ========================================================================================
 
 
 _table_structure_lock = RLock()
@@ -841,15 +464,6 @@ def _table_structure():
                 ).eval(),
             )
         return _table_structure_model["processor"], _table_structure_model["model"]
-
-
-def box_iou(a, b):
-    """Tỉ lệ chồng nhau của hai khung (0 tới 1)."""
-    w = min(a[2], b[2]) - max(a[0], b[0])
-    h = min(a[3], b[3]) - max(a[1], b[1])
-    inter = max(0, w) * max(0, h)
-    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
-    return inter / union if union > 0 else 0.0
 
 
 def infer_table_structure(image):
@@ -1206,6 +820,11 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
     )
 
 
+# ========================================================================================
+# DỰ PHÒNG: dùng lưới của Surya khi bước 1 và 2 không được
+# ========================================================================================
+
+
 def native_table_structure(image, predictor, original, source_cells):
     """Dùng lưới của Surya khi cách đầu tiên thất bại.
 
@@ -1302,187 +921,96 @@ def native_table_structure(image, predictor, original, source_cells):
     )
 
 
-def recognize_physical_table(
-    image, predictor, source_cells=(), *, column_predictor=None, vietocr_scale=1.0
-):
-    """Đọc bảng theo đường kẻ; không được thì thử lưới của Surya."""
-    if column_predictor is not None:
-        return _recognize_physical_table(
-            image,
-            predictor,
-            source_cells,
-            column_predictor=column_predictor,
-            vietocr_scale=vietocr_scale,
-        )
-    prediction = infer_table_structure(image)
-    try:
-        return _recognize_physical_table(
-            image,
-            predictor,
-            source_cells,
-            column_predictor=lambda im: prediction,
-            vietocr_scale=vietocr_scale,
-        )
-    except ValueError as initial:
-        recovered = native_table_structure(image, predictor, prediction, source_cells)
-        try:
-            result = _recognize_physical_table(
-                image,
-                predictor,
-                source_cells,
-                column_predictor=lambda im: recovered,
-                force_cell_ocr=True,
-                vietocr_scale=vietocr_scale,
+# ========================================================================================
+# BƯỚC 3a: tìm và đọc các dòng chữ trong bảng
+# ========================================================================================
+
+
+_line_detector_lock = RLock()
+_line_detector = []
+
+
+def _table_line_detector():
+    """Nạp bộ tìm dòng chữ của Surya, chỉ một lần.
+
+    Surya's text line detector (datalab-to/line_det_2.20), loaded once per process."""
+    with _line_detector_lock:
+        if not _line_detector:
+            import torch
+            from surya.detection import DetectionPredictor
+
+            location = os.getenv(
+                "SURYA_TEXT_DETECTION_PATH",
+                str(Path(__file__).resolve().parents[3] / "runtime/models/surya-text-detection"),
             )
-        except ValueError as error:
-            raise ValueError(f"{error}; initial grid: {initial}") from error
-        result["table_structure_review"].update(
-            recovery="surya_table_rec", initial_grid_reason=str(initial)
+            detector = DetectionPredictor.local(
+                checkpoint=os.path.abspath(location),
+                device="cuda" if torch.cuda.is_available() else "cpu",
+            )
+            detector.disable_tqdm = True
+            _line_detector.append(detector)
+        return _line_detector[0]
+
+
+def table_line_boxes(image, x_cuts, horizontal=(), vertical=(), detector=None):
+    """Khung của mọi dòng chữ trong bảng.
+
+    Every text line of a table as a box in table pixels, from Surya's line detector; None when unavailable."""
+    if len(x_cuts) < 2:
+        return None
+    try:
+        detector = detector or _table_line_detector()
+        with _line_detector_lock:
+            boxes = [list(line.bbox) for line in detector([image])[0].bboxes]
+    except Exception as error:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "Table line detector unavailable, keeping model rows: %s: %s",
+            type(error).__name__,
+            error,
         )
-        return result
-
-
-# A crop holds about one character per 1,250 square pixels (12 pt text at 300 dpi). One token per 150
-# leaves eight times that, so real text is never cut; a 193x92 table cell that ran to 2,048 tokens in 37 s
-# and was then retried at 4,096 stops near 128 instead.
-
-
-def table_crop_has_text(ink):
-    """Vùng này có chữ thật không, hay chỉ là đường kẻ.
-
-    Ignore long separators; preserve short isolated glyphs such as I/1."""
+        return None
     import numpy as np
 
-    if not ink.size:
-        return False
-    height, width = ink.shape
-    clean = ink.copy()
-    horizontal = (
-        (np.count_nonzero(ink, axis=1) >= width * 0.85)
-        & np.any(ink[:, :2], axis=1)
-        & np.any(ink[:, -2:], axis=1)
-    )
-    vertical = (
-        (np.count_nonzero(ink, axis=0) >= height * 0.85)
-        & np.any(ink[:2, :], axis=0)
-        & np.any(ink[-2:, :], axis=0)
-    )
-    clean[horizontal, :] = 0
-    clean[:, vertical] = 0
-    return np.count_nonzero(clean[2:-2, 2:-2] if min(clean.shape) > 4 else clean) > 2
+    body = body_bands([dict(bbox=box) for box in boxes], x_cuts, horizontal, 0, image.height)
+    near = 0.02 * (x_cuts[-1] - x_cuts[0])
+    dark = np.asarray(image.convert("L")) < 160
 
+    def blank_gap(box, cut):
+        y0, y1 = max(0, int(box[1])), min(dark.shape[0], int(math.ceil(box[3])))
+        x0, x1 = max(0, int(box[0])), min(dark.shape[1], int(math.ceil(box[2])))
+        column = dark[y0:y1, x0:x1].any(axis=0)
+        at = int(cut) - x0
+        if not 0 <= at < len(column) or column[at]:
+            return False
+        left = right = at
+        while left > 0 and not column[left - 1]:
+            left -= 1
+        while right < len(column) - 1 and not column[right + 1]:
+            right += 1
+        return left > 0 and right < len(column) - 1 and right - left + 1 >= box[3] - box[1]
 
-def normalize_table_ocr_comparison(text):
-    """Chuẩn hoá chữ để so hai kết quả đọc, không sửa chữ gốc.
-
-    Compare equivalent OCR markup without changing extracted text."""
-    import unicodedata
-
-    if "\\" in text:
-        from latex2mathml.symbols_parser import convert_symbol
-
-        # A TeX command followed by _4 or _{4} renders a subscript. Preserve
-        # the characters while discarding only this markup for comparison.
-        text = re.sub(r"(\\[A-Za-z]+)_\s*\{([^{}]*)\}", r"\1\2", text)
-        text = re.sub(r"(\\[A-Za-z]+)_([0-9])", r"\1\2", text)
-
-        def symbol(match):
-            code = convert_symbol(match[0])
-            try:
-                return chr(int(code, 16)) if code else match[0]
-            except ValueError:
-                return match[0]
-
-        text = re.sub(r"\\[A-Za-z]+", symbol, text)
-    text = re.sub(r"\\(?:mathrm|textrm|text|mathbf|mathsf)\s*\{([^{}]*)\}", r"\1", text)
-    text = re.sub(r"\^\s*\{([^{}]*)\}", r"\1", text)
-    text = re.sub(r"\^([\u2218\d])", r"\1", text)
-    text = unicodedata.normalize("NFKC", text).translate(
-        str.maketrans(
-            {
-                "\u2022": "",
-                "\u00ae": "",
-                "\u2122": "",
-                "*": "",
-                "\u2212": "-",
-                "\u2013": "-",
-                "\u2014": "-",
-                "\u00b0": "\u2218",
-                "\u00d7": "x",
-                "\u00d8": "\u03c6",
-                "\u2300": "\u03c6",
-                "\u2205": "\u03c6",
-            }
-        )
-    )
-    # OCR can insert an apostrophe between a label and its numeric footnote.
-    # This affects comparison only; keep apostrophes inside words and numbers.
-    text = re.sub(r"(?<=[^\W\d_])['\u2019](?=\d)", "", text)
-    return "".join(text.split()).casefold()
-
-
-def table_structure_warnings(cells, source_cells, reconstructed_columns):
-    """Cảnh báo khi số cột không khớp với chữ gốc.
-
-    Expose conflicting source columns without changing the model output."""
-    normalize = normalize_table_ocr_comparison
-    source_columns = max(
-        (c.get("column", 0) + c.get("colspan", 1) - 1 for c in source_cells), default=0
-    )
-    warnings = []
-    if source_columns and source_columns != reconstructed_columns:
-        warnings.append("source_column_count_differs_from_reconstructed_grid")
-    quotes = [(c.get("row"), c.get("column"), normalize(c.get("text", ""))) for c in source_cells]
-    for cell in cells:
-        value = normalize(cell.get("text", ""))
-        matches = []
-        for row, column, quote in quotes:
-            if not quote:
-                continue
-            start = value.find(quote)
-            if start >= 0:
-                matches.append((row, column, start, start + len(quote)))
-        if any(
-            a[0] == b[0] and a[1] != b[1] and (a[3] <= b[2] or b[3] <= a[2])
-            for i, a in enumerate(matches)
-            for b in matches[i + 1 :]
-        ):
-            warnings.append("multiple_source_columns_combined_in_single_cell")
-            break
-    return warnings
-
-
-def vietocr_table_cells(image, cell_boxes, scale=1.0):
-    """Đọc mọi ô của bảng tiếng Việt trong một lượt VietOCR.
-
-    All cells of a Vietnamese table in one line detection and one VietOCR batch, as body text is read.
-    One Surya generation per cell took about 97 s for a page of 80 cells and wrote Vietnamese without its
-    accents (Giảy, tò, bö). Lines are read whole, so a merged cell sliced into rows is not read as slivers.
-    scale brings a 300 dpi crop to 150 dpi, where VietOCR stopped inventing words at line ends.
-    Returns {} when the table is not Vietnamese, so Surya reads it cell by cell as before."""
-    from . import ocr_service
-
-    if not cell_boxes:
-        return {}
-    source = (
-        image
-        if scale == 1
-        else image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))))
-    )
-    order = list(cell_boxes)
-    try:
-        read = ocr_service.read_blocks(
-            source,
-            [[value * scale for value in cell_boxes[index]] for index in order],
-            confidence=True,
-            split_lines=True,
-        )
-    except ImportError:
-        # A runtime without VietOCR keeps reading tables cell by cell with Surya.
-        return {}
-    if ocr_service.language(" ".join(text for text, _ in read)) not in (None, "vi"):
-        return {}
-    return dict(zip(order, read))
+    pieces = []
+    for box in boxes:
+        middle = (box[1] + box[3]) / 2
+        if any(a <= middle < b for a, b in body):
+            pieces.extend(split_at_columns([box], x_cuts))
+        else:
+            height = box[3] - box[1]
+            ruled = sorted(
+                {
+                    rule[0]
+                    for rule in vertical
+                    if rule[1] <= box[1]
+                    and rule[3] >= box[3]
+                    and rule[3] - rule[1] >= 2 * height
+                    and any(abs(rule[0] - cut) <= near for cut in x_cuts[1:-1])
+                }
+                | {cut for cut in x_cuts[1:-1] if blank_gap(box, cut)}
+            )
+            pieces.extend(split_at_columns([box], [float("-inf"), *ruled, float("inf")]))
+    return pieces
 
 
 def vietocr_table_lines(image, x_cuts, horizontal=(), scale=1.0, vertical=()):
@@ -1604,93 +1132,6 @@ def rescue_table_lines(image, predictor, lines):
     return lines
 
 
-_line_detector_lock = RLock()
-_line_detector = []
-
-
-def _table_line_detector():
-    """Nạp bộ tìm dòng chữ của Surya, chỉ một lần.
-
-    Surya's text line detector (datalab-to/line_det_2.20), loaded once per process."""
-    with _line_detector_lock:
-        if not _line_detector:
-            import torch
-            from surya.detection import DetectionPredictor
-
-            location = os.getenv(
-                "SURYA_TEXT_DETECTION_PATH",
-                str(Path(__file__).resolve().parents[3] / "runtime/models/surya-text-detection"),
-            )
-            detector = DetectionPredictor.local(
-                checkpoint=os.path.abspath(location),
-                device="cuda" if torch.cuda.is_available() else "cpu",
-            )
-            detector.disable_tqdm = True
-            _line_detector.append(detector)
-        return _line_detector[0]
-
-
-def table_line_boxes(image, x_cuts, horizontal=(), vertical=(), detector=None):
-    """Khung của mọi dòng chữ trong bảng.
-
-    Every text line of a table as a box in table pixels, from Surya's line detector; None when unavailable."""
-    if len(x_cuts) < 2:
-        return None
-    try:
-        detector = detector or _table_line_detector()
-        with _line_detector_lock:
-            boxes = [list(line.bbox) for line in detector([image])[0].bboxes]
-    except Exception as error:
-        import logging
-
-        logging.getLogger(__name__).warning(
-            "Table line detector unavailable, keeping model rows: %s: %s",
-            type(error).__name__,
-            error,
-        )
-        return None
-    import numpy as np
-
-    body = body_bands([dict(bbox=box) for box in boxes], x_cuts, horizontal, 0, image.height)
-    near = 0.02 * (x_cuts[-1] - x_cuts[0])
-    dark = np.asarray(image.convert("L")) < 160
-
-    def blank_gap(box, cut):
-        y0, y1 = max(0, int(box[1])), min(dark.shape[0], int(math.ceil(box[3])))
-        x0, x1 = max(0, int(box[0])), min(dark.shape[1], int(math.ceil(box[2])))
-        column = dark[y0:y1, x0:x1].any(axis=0)
-        at = int(cut) - x0
-        if not 0 <= at < len(column) or column[at]:
-            return False
-        left = right = at
-        while left > 0 and not column[left - 1]:
-            left -= 1
-        while right < len(column) - 1 and not column[right + 1]:
-            right += 1
-        return left > 0 and right < len(column) - 1 and right - left + 1 >= box[3] - box[1]
-
-    pieces = []
-    for box in boxes:
-        middle = (box[1] + box[3]) / 2
-        if any(a <= middle < b for a, b in body):
-            pieces.extend(split_at_columns([box], x_cuts))
-        else:
-            height = box[3] - box[1]
-            ruled = sorted(
-                {
-                    rule[0]
-                    for rule in vertical
-                    if rule[1] <= box[1]
-                    and rule[3] >= box[3]
-                    and rule[3] - rule[1] >= 2 * height
-                    and any(abs(rule[0] - cut) <= near for cut in x_cuts[1:-1])
-                }
-                | {cut for cut in x_cuts[1:-1] if blank_gap(box, cut)}
-            )
-            pieces.extend(split_at_columns([box], [float("-inf"), *ruled, float("inf")]))
-    return pieces
-
-
 def read_table_lines(image, predictor, boxes):
     """Cho Surya đọc mọi dòng chữ của bảng.
 
@@ -1705,6 +1146,605 @@ def read_table_lines(image, predictor, boxes):
         if text:
             lines.append(dict(bbox=list(box), text=text, probability=1.0))
     return lines
+
+
+# ========================================================================================
+# BƯỚC 3b: chia hàng theo dòng chữ khi thiếu đường kẻ ngang
+# ========================================================================================
+
+
+def _merged_column(lines, pitch, band, rows=None):
+    """Cột này trong dải có phải một ô gộp không.
+
+    One unbroken block of lines, or one line near the band's middle: a cell merged down the band.
+    A column with a line for every name line (rows) is a column of values in a single-spaced table, not one
+    merged cell."""
+    if rows is not None and len(lines) >= rows:
+        return False
+    centers = sorted(_center(line["bbox"]) for line in lines)
+    if len(centers) == 1:
+        return abs(centers[0] - (band[0] + band[1]) / 2) <= (band[1] - band[0]) * 0.15
+    return all(b - a <= pitch * 1.5 for a, b in zip(centers, centers[1:]))
+
+
+def _visual_lines(lines, pitch):
+    """Gộp các khung cùng độ cao thành một dòng.
+
+    Boxes of one column at one height are one visual line: justified text such as
+    "Phôi   giấy   chứng   nhận," came back as three boxes, and counted as three name lines."""
+    merged = []
+    for line in sorted(lines, key=lambda l: _center(l["bbox"])):
+        last = merged[-1] if merged else None
+        if last and abs(_center(line["bbox"]) - _center(last["parts"][0]["bbox"])) < pitch * 0.5:
+            last["parts"].append(line)
+        else:
+            merged.append(dict(parts=[line]))
+    result = []
+    for group in merged:
+        parts = sorted(group["parts"], key=lambda l: l["bbox"][0])
+        boxes = [p["bbox"] for p in parts]
+        result.append(
+            dict(
+                parts[0],
+                text=" ".join(p.get("text", "") for p in parts).strip(),
+                bbox=[
+                    min(b[0] for b in boxes),
+                    min(b[1] for b in boxes),
+                    max(b[2] for b in boxes),
+                    max(b[3] for b in boxes),
+                ],
+            )
+        )
+    return result
+
+
+def body_bands(lines, x_cuts, horizontal, top, bottom):
+    """Các dải thân bảng chứa nhiều hàng.
+
+    Bands below the header whose lines hold several logical rows."""
+    columns, pitch, chosen = len(x_cuts) - 1, _pitch(lines), []
+    for band in text_bands(lines, x_cuts, horizontal, top, bottom)[1:]:
+        inside = [l for l in lines if band[0] <= _center(l["bbox"]) < band[1]]
+        per_column = [
+            _visual_lines([l for l in inside if _column(l["bbox"], x_cuts) == c], pitch)
+            for c in range(columns)
+        ]
+        name = max(range(columns), key=lambda c: len(per_column[c]))
+        values = [
+            c
+            for c in range(columns)
+            if c != name
+            and per_column[c]
+            and not _merged_column(per_column[c], pitch, band, len(per_column[name]))
+        ]
+        if len(per_column[name]) >= MIN_BODY_LINES and any(len(per_column[c]) >= 2 for c in values):
+            chosen.append(band)
+    return chosen
+
+
+def _place_values(per_column, name, merged, tolerance):
+    """Đặt giá trị vào hàng có tên ngang với nó.
+
+    Anchor each value line to the name line level with it; values between two name lines join them."""
+    columns = len(per_column)
+    names = per_column[name]
+    centers = [_center(l["bbox"]) for l in names]
+    issues, joins, placed = [], set(), {}
+    for c in range(columns):
+        if c == name or c in merged:
+            continue
+        for line in per_column[c]:
+            y = _center(line["bbox"])
+            nearest = min(range(len(centers)), key=lambda i: abs(centers[i] - y))
+            anchor = nearest
+            if abs(centers[nearest] - y) > tolerance:
+                upper = nearest if centers[nearest] < y else nearest - 1
+                if (
+                    0 <= upper < len(centers) - 1
+                    and abs((centers[upper] + centers[upper + 1]) / 2 - y) <= tolerance
+                ):
+                    anchor = upper
+                    joins.add(upper)
+                else:
+                    issues.append(
+                        dict(
+                            kind="value_beside_no_name_line",
+                            text=line["text"],
+                            y=round(y),
+                            nearest=names[nearest]["text"],
+                        )
+                    )
+            placed.setdefault(anchor, {}).setdefault(c, []).append(line)
+    return issues, joins, placed
+
+
+def _name_groups(names, x_cuts, name, placed, joins):
+    """Gom các dòng tên thành từng hàng.
+
+    Name lines grouped into rows; joins (extended here) are name lines continuing the one above."""
+    centers = [_center(l["bbox"]) for l in names]
+    gaps = [q - p for p, q in zip(centers, centers[1:])]
+    usual = statistics.median(gaps) if gaps else 0
+    # A name line with no value continues the line above when it sits closer than rows do, or when the line
+    # above has no value either and runs to the column's edge: it wrapped for want of room. Page 21 spaces
+    # "Vật liệu, nhiên liệu, dụng cụ / lao động" like separate rows. "Nhân công" follows a line with values
+    # and stays a heading of its own.
+    edge = x_cuts[name + 1] - FULL_LINE * (x_cuts[name + 1] - x_cuts[name])
+    for index in range(1, len(names)):
+        if index in placed or index - 1 in joins:
+            continue
+        if gaps[index - 1] < usual * WRAP_GAP or (
+            index - 1 not in placed and names[index - 1]["bbox"][2] >= edge
+        ):
+            joins.add(index - 1)
+    groups, current = [], [0]
+    for index in range(1, len(names)):
+        if index - 1 in joins:
+            current.append(index)
+        else:
+            groups.append(current)
+            current = [index]
+    groups.append(current)
+    return groups
+
+
+def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
+    """Chia một dải thành các hàng thẳng nhau.
+
+    Rows of one band: (rows of texts, cells numbered from 1 within the band, issues: values that fit no row or share one)."""
+    a, b = band
+    columns = len(x_cuts) - 1
+    inside = [l for l in lines if a <= _center(l["bbox"]) < b]
+    per_column = [
+        _visual_lines([l for l in inside if _column(l["bbox"], x_cuts) == c], pitch)
+        for c in range(columns)
+    ]
+    name = max(range(columns), key=lambda c: len(per_column[c]))
+    names = per_column[name]
+    centers = [_center(l["bbox"]) for l in names]
+    tolerance = pitch * ALIGN
+    merged = {
+        c
+        for c in range(columns)
+        if c != name and per_column[c] and _merged_column(per_column[c], pitch, band, len(names))
+    }
+    issues, joins, placed = _place_values(per_column, name, merged, tolerance)
+    groups = _name_groups(names, x_cuts, name, placed, joins)
+    rows, cells = [], []
+    for number, group in enumerate(groups):
+        values = {}
+        for index in group:
+            for c, found in placed.get(index, {}).items():
+                values.setdefault(c, []).extend(found)
+        texts = [""] * columns
+        texts[name] = " ".join(names[i]["text"] for i in group)
+        for c, found in values.items():
+            if len(found) > 1:
+                issues.append(
+                    dict(
+                        kind="several_values_in_one_row",
+                        text=" / ".join(l["text"] for l in found),
+                        nearest=texts[name],
+                    )
+                )
+            texts[c] = " / ".join(
+                l["text"] for l in sorted(found, key=lambda l: _center(l["bbox"]))
+            )
+        top_y = a if number == 0 else (centers[groups[number - 1][-1]] + centers[group[0]]) / 2
+        bottom_y = (
+            b
+            if number == len(groups) - 1
+            else (centers[group[-1]] + centers[groups[number + 1][0]]) / 2
+        )
+        rows.append(texts)
+        for column in range(columns):
+            if column not in merged:
+                cells.append(
+                    dict(
+                        row=len(rows),
+                        column=column + 1,
+                        rowspan=1,
+                        colspan=1,
+                        text=texts[column],
+                        bbox=[x_cuts[column], top_y, x_cuts[column + 1], bottom_y],
+                    )
+                )
+    for column in merged:
+        text = " ".join(l["text"] for l in per_column[column])
+        rows[0][column] = text
+        cells.append(
+            dict(
+                row=1,
+                column=column + 1,
+                rowspan=len(rows),
+                colspan=1,
+                text=text,
+                bbox=[x_cuts[column], a, x_cuts[column + 1], b],
+            )
+        )
+    for cell in cells:
+        cell.update(
+            header=False,
+            ocr_status="completed",
+            ocr_engine=ocr_engine,
+            row_origin="text_line_positions",
+        )
+    return rows, cells, issues
+
+
+def band_row(lines, x_cuts, band, *, ocr_engine="vietocr"):
+    """Đọc cả dải như một hàng duy nhất.
+
+    A band holding one logical row, such as a header, as one row: each column's lines in reading order.
+    Used when the given grid cannot be kept because its rows cross the band's rules."""
+    columns = len(x_cuts) - 1
+    inside_band = [l for l in lines if band[0] <= _center(l["bbox"]) < band[1]]
+    texts = [
+        " ".join(
+            l["text"]
+            for l in sorted(
+                (l for l in inside_band if _column(l["bbox"], x_cuts) == c),
+                key=lambda l: (round(_center(l["bbox"])), l["bbox"][0]),
+            )
+        )
+        for c in range(columns)
+    ]
+    cells = [
+        dict(
+            row=1,
+            column=c + 1,
+            rowspan=1,
+            colspan=1,
+            text=texts[c],
+            bbox=[x_cuts[c], band[0], x_cuts[c + 1], band[1]],
+            header=False,
+            ocr_status="completed",
+            ocr_engine=ocr_engine,
+            row_origin="text_line_positions",
+        )
+        for c in range(columns)
+    ]
+    return [texts], cells, []
+
+
+def _header_edges(x_cuts, band, segments, slack):
+    """Các ranh giới hàng bên trong phần tiêu đề bảng.
+
+    Per column, the y of short rules splitting the band; and the band's row edges, near ones merged."""
+    a, b = band
+    columns = len(x_cuts) - 1
+    width = lambda c: x_cuts[c + 1] - x_cuts[c]
+    splits = [
+        sorted(
+            {
+                round(s[1])
+                for s in segments
+                if a + slack < s[1] < b - slack
+                and s[0] <= x_cuts[c] + 0.1 * width(c)
+                and s[2] >= x_cuts[c + 1] - 0.1 * width(c)
+            }
+        )
+        for c in range(columns)
+    ]
+    edges = sorted({a, b, *(y for column in splits for y in column)})
+    merged_edges = []
+    for y in edges:
+        if merged_edges and y - merged_edges[-1] <= slack:
+            continue
+        merged_edges.append(y)
+    if merged_edges[-1] != b:
+        merged_edges[-1] = b
+    return splits, merged_edges
+
+
+def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine="vietocr"):
+    """Dựng các ô của tiêu đề bảng theo đường kẻ.
+
+    A header band as cells drawn by its own rules, for a table whose given grid could not be kept.
+    A short horizontal rule splits only the columns it runs under ("Hao phí" over "Hao phí kiểm định" and
+    "Hao phí cấp GCN"); two neighbouring cells merge where no vertical rule runs the height between them, so
+    "Hao phí" spans two columns and "Mã dịch vụ" two rows. Falls back to one row when no rule splits the band."""
+    a, b = band
+    columns = len(x_cuts) - 1
+    splits, merged_edges = _header_edges(x_cuts, band, segments, slack)
+    if len(merged_edges) <= 2:
+        return band_row(lines, x_cuts, band, ocr_engine=ocr_engine)
+    snap = lambda y: min(range(len(merged_edges)), key=lambda i: abs(merged_edges[i] - y))
+    # Each column's own pieces as (first row, last row) over the band's row edges.
+    pieces = []
+    for c in range(columns):
+        own = [0, *sorted({snap(y) for y in splits[c]}), len(merged_edges) - 1]
+        pieces.append([(top, bottom - 1) for top, bottom in zip(own, own[1:]) if bottom > top])
+
+    def ruled(cut, top, bottom):
+        y0, y1 = merged_edges[top] + slack, merged_edges[bottom + 1] - slack
+        if any(
+            abs(rule[0] - x_cuts[cut]) <= 0.02 * (x_cuts[-1] - x_cuts[0])
+            and rule[1] <= y0
+            and rule[3] >= y1
+            for rule in vertical
+        ):
+            return True
+        # Without a rule (a borderless table), names standing apart on each side of the cut with none running
+        # across it are separate cells: "Source" | "Format". A name running across ("Feedback") spans both.
+        level = [l for l in lines if y0 - slack <= _center(l["bbox"]) < y1 + slack]
+        x = x_cuts[cut]
+        return (
+            not any(l["bbox"][0] < x < l["bbox"][2] for l in level)
+            and any(x_cuts[cut - 1] < l["bbox"][2] <= x for l in level)
+            and any(x <= l["bbox"][0] < x_cuts[cut + 1] for l in level)
+        )
+
+    cells, taken = [], set()
+    for c in range(columns):
+        for top, bottom in pieces[c]:
+            if (top, c) in taken:
+                continue
+            span = 1
+            while (
+                c + span < columns
+                and (top, bottom) in pieces[c + span]
+                and not ruled(c + span, top, bottom)
+            ):
+                span += 1
+            box = [x_cuts[c], merged_edges[top], x_cuts[c + span], merged_edges[bottom + 1]]
+            text = " ".join(
+                l["text"]
+                for l in sorted(
+                    (
+                        l
+                        for l in lines
+                        if box[0] <= (l["bbox"][0] + l["bbox"][2]) / 2 < box[2]
+                        and box[1] <= _center(l["bbox"]) < box[3]
+                    ),
+                    key=lambda l: (round(_center(l["bbox"])), l["bbox"][0]),
+                )
+            )
+            cells.append(
+                dict(
+                    row=top + 1,
+                    column=c + 1,
+                    rowspan=bottom - top + 1,
+                    colspan=span,
+                    text=text,
+                    bbox=box,
+                    header=True,
+                    ocr_status="completed",
+                    ocr_engine=ocr_engine,
+                    row_origin="text_line_positions",
+                )
+            )
+            taken.update((r, c + k) for r in range(top, bottom + 1) for k in range(span))
+    rows = [[""] * columns for _ in range(len(merged_edges) - 1)]
+    for cell in cells:
+        rows[cell["row"] - 1][cell["column"] - 1] = cell["text"]
+    return rows, cells, []
+
+
+def assemble(grid_cells, chosen, aligned, columns):
+    """Ghép phần lưới giữ lại với các hàng vừa dựng.
+
+    Grid cells outside the rebuilt bands plus the rebuilt rows, renumbered top to bottom.
+    grid_cells: cells of the given grid lying outside every chosen band. aligned: align_band output per band."""
+    pieces = []
+    for original in sorted({c["row"] for c in grid_cells}):
+        tops = [c["bbox"][1] for c in grid_cells if c["row"] == original]
+        pieces.append((min(tops), "grid", original))
+    for band, result in zip(chosen, aligned):
+        pieces.append((band[0], "band", result))
+    pieces.sort(key=lambda piece: piece[0])
+    rows, cells, renumber = [], [], {}
+    for _, kind, value in pieces:
+        if kind == "grid":
+            rows.append([""] * columns)
+            renumber[value] = len(rows)
+        else:
+            offset = len(rows)
+            rows.extend(list(row) for row in value[0])
+            cells.extend(dict(cell, row=cell["row"] + offset) for cell in value[1])
+    for cell in grid_cells:
+        cells.append(dict(cell, row=renumber[cell["row"]]))
+    for cell in cells:
+        rows[cell["row"] - 1][cell["column"] - 1] = cell["text"]
+    cells.sort(key=lambda c: (c["row"], c["column"]))
+    return rows, cells
+
+
+def _rebuilt_bands(image, grid, rules, lines, chosen, slack, pitch, engine):
+    """Dựng lại từng dải của bảng từ các dòng chữ.
+
+    Text bands inside the table frame, each aligned (body) or read as header, from the given lines."""
+    frame = (grid["y_cuts"][0] - slack, grid["y_cuts"][-1] + slack)
+    everything = [
+        band
+        for band in text_bands(lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
+        if frame[0] <= (band[0] + band[1]) / 2 <= frame[1]
+    ]
+    return (
+        everything,
+        [
+            align_band(lines, grid["x_cuts"], band, pitch, ocr_engine=engine)
+            if band in chosen
+            else header_grid(
+                lines,
+                grid["x_cuts"],
+                band,
+                rules.get("horizontal_segments", ()),
+                rules.get("vertical", ()),
+                ocr_engine=engine,
+            )
+            for band in everything
+        ],
+    )
+
+
+def _rebuild_from_lines(image, predictor, grid, rules, vietocr_scale):
+    """Dựng lại hàng của bảng dựa trên dòng chữ thay vì đường kẻ.
+
+    Rebuild rows from text lines (VietOCR, else Surya) when a body band is found; empties grid cells then."""
+    rebuilt = None
+    body = []
+    rebuilt_engine = "vietocr"
+    boxes = None
+    lines = vietocr_table_lines(
+        image, grid["x_cuts"], rules.get("horizontal", ()), vietocr_scale, rules.get("vertical", ())
+    )
+    if lines:
+        chosen = body_bands(lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
+        slack = _pitch(lines) * 0.5
+        if chosen:
+            lines = rescue_table_lines(image, predictor, lines)
+            pitch = _pitch(lines)
+            body = chosen
+            rebuilt = _rebuilt_bands(
+                image, grid, rules, lines, chosen, slack, pitch, "vietocr"
+            )
+            grid["cells"] = []
+    else:
+        boxes = table_line_boxes(
+            image, grid["x_cuts"], rules.get("horizontal", ()), rules.get("vertical", ())
+        )
+        if boxes:
+            if body_bands(
+                [dict(bbox=box) for box in boxes],
+                grid["x_cuts"],
+                rules["horizontal"],
+                0,
+                image.height,
+            ):
+                surya_lines = read_table_lines(image, predictor, boxes)
+                chosen = (
+                    body_bands(surya_lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
+                    if surya_lines
+                    else []
+                )
+                body = chosen
+                if chosen:
+                    rebuilt_engine = "surya_text_lines"
+                    pitch = _pitch(surya_lines)
+                    slack = pitch * 0.5
+                    rebuilt = _rebuilt_bands(
+                        image, grid, rules, surya_lines, chosen, slack, pitch, rebuilt_engine
+                    )
+                    grid["cells"] = []
+    return rebuilt, body, rebuilt_engine, boxes
+
+
+# ========================================================================================
+# BƯỚC 4: đọc chữ trong từng ô
+# ========================================================================================
+
+
+# A crop holds about one character per 1,250 square pixels (12 pt text at 300 dpi). One token per 150
+# leaves eight times that, so real text is never cut; a 193x92 table cell that ran to 2,048 tokens in 37 s
+# and was then retried at 4,096 stops near 128 instead.
+
+
+def table_crop_has_text(ink):
+    """Vùng này có chữ thật không, hay chỉ là đường kẻ.
+
+    Ignore long separators; preserve short isolated glyphs such as I/1."""
+    import numpy as np
+
+    if not ink.size:
+        return False
+    height, width = ink.shape
+    clean = ink.copy()
+    horizontal = (
+        (np.count_nonzero(ink, axis=1) >= width * 0.85)
+        & np.any(ink[:, :2], axis=1)
+        & np.any(ink[:, -2:], axis=1)
+    )
+    vertical = (
+        (np.count_nonzero(ink, axis=0) >= height * 0.85)
+        & np.any(ink[:2, :], axis=0)
+        & np.any(ink[-2:, :], axis=0)
+    )
+    clean[horizontal, :] = 0
+    clean[:, vertical] = 0
+    return np.count_nonzero(clean[2:-2, 2:-2] if min(clean.shape) > 4 else clean) > 2
+
+
+def normalize_table_ocr_comparison(text):
+    """Chuẩn hoá chữ để so hai kết quả đọc, không sửa chữ gốc.
+
+    Compare equivalent OCR markup without changing extracted text."""
+    import unicodedata
+
+    if "\\" in text:
+        from latex2mathml.symbols_parser import convert_symbol
+
+        # A TeX command followed by _4 or _{4} renders a subscript. Preserve
+        # the characters while discarding only this markup for comparison.
+        text = re.sub(r"(\\[A-Za-z]+)_\s*\{([^{}]*)\}", r"\1\2", text)
+        text = re.sub(r"(\\[A-Za-z]+)_([0-9])", r"\1\2", text)
+
+        def symbol(match):
+            code = convert_symbol(match[0])
+            try:
+                return chr(int(code, 16)) if code else match[0]
+            except ValueError:
+                return match[0]
+
+        text = re.sub(r"\\[A-Za-z]+", symbol, text)
+    text = re.sub(r"\\(?:mathrm|textrm|text|mathbf|mathsf)\s*\{([^{}]*)\}", r"\1", text)
+    text = re.sub(r"\^\s*\{([^{}]*)\}", r"\1", text)
+    text = re.sub(r"\^([\u2218\d])", r"\1", text)
+    text = unicodedata.normalize("NFKC", text).translate(
+        str.maketrans(
+            {
+                "\u2022": "",
+                "\u00ae": "",
+                "\u2122": "",
+                "*": "",
+                "\u2212": "-",
+                "\u2013": "-",
+                "\u2014": "-",
+                "\u00b0": "\u2218",
+                "\u00d7": "x",
+                "\u00d8": "\u03c6",
+                "\u2300": "\u03c6",
+                "\u2205": "\u03c6",
+            }
+        )
+    )
+    # OCR can insert an apostrophe between a label and its numeric footnote.
+    # This affects comparison only; keep apostrophes inside words and numbers.
+    text = re.sub(r"(?<=[^\W\d_])['\u2019](?=\d)", "", text)
+    return "".join(text.split()).casefold()
+
+
+def vietocr_table_cells(image, cell_boxes, scale=1.0):
+    """Đọc mọi ô của bảng tiếng Việt trong một lượt VietOCR.
+
+    All cells of a Vietnamese table in one line detection and one VietOCR batch, as body text is read.
+    One Surya generation per cell took about 97 s for a page of 80 cells and wrote Vietnamese without its
+    accents (Giảy, tò, bö). Lines are read whole, so a merged cell sliced into rows is not read as slivers.
+    scale brings a 300 dpi crop to 150 dpi, where VietOCR stopped inventing words at line ends.
+    Returns {} when the table is not Vietnamese, so Surya reads it cell by cell as before."""
+    from . import ocr_service
+
+    if not cell_boxes:
+        return {}
+    source = (
+        image
+        if scale == 1
+        else image.resize((max(1, round(image.width * scale)), max(1, round(image.height * scale))))
+    )
+    order = list(cell_boxes)
+    try:
+        read = ocr_service.read_blocks(
+            source,
+            [[value * scale for value in cell_boxes[index]] for index in order],
+            confidence=True,
+            split_lines=True,
+        )
+    except ImportError:
+        # A runtime without VietOCR keeps reading tables cell by cell with Surya.
+        return {}
+    if ocr_service.language(" ".join(text for text, _ in read)) not in (None, "vi"):
+        return {}
+    return dict(zip(order, read))
 
 
 def _cell_lines(box, boxes):
@@ -1915,84 +1955,7 @@ def read_physical_cells(
         cell["header"] = header_roles.get(normalized(text), set()) == {True}
 
 
-def _rebuilt_bands(image, grid, rules, lines, chosen, slack, pitch, engine):
-    """Dựng lại từng dải của bảng từ các dòng chữ.
-
-    Text bands inside the table frame, each aligned (body) or read as header, from the given lines."""
-    frame = (grid["y_cuts"][0] - slack, grid["y_cuts"][-1] + slack)
-    everything = [
-        band
-        for band in text_bands(lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
-        if frame[0] <= (band[0] + band[1]) / 2 <= frame[1]
-    ]
-    return (
-        everything,
-        [
-            align_band(lines, grid["x_cuts"], band, pitch, ocr_engine=engine)
-            if band in chosen
-            else header_grid(
-                lines,
-                grid["x_cuts"],
-                band,
-                rules.get("horizontal_segments", ()),
-                rules.get("vertical", ()),
-                ocr_engine=engine,
-            )
-            for band in everything
-        ],
-    )
-
-
-def _rebuild_from_lines(image, predictor, grid, rules, vietocr_scale):
-    """Dựng lại hàng của bảng dựa trên dòng chữ thay vì đường kẻ.
-
-    Rebuild rows from text lines (VietOCR, else Surya) when a body band is found; empties grid cells then."""
-    rebuilt = None
-    body = []
-    rebuilt_engine = "vietocr"
-    boxes = None
-    lines = vietocr_table_lines(
-        image, grid["x_cuts"], rules.get("horizontal", ()), vietocr_scale, rules.get("vertical", ())
-    )
-    if lines:
-        chosen = body_bands(lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
-        slack = _pitch(lines) * 0.5
-        if chosen:
-            lines = rescue_table_lines(image, predictor, lines)
-            pitch = _pitch(lines)
-            body = chosen
-            rebuilt = _rebuilt_bands(
-                image, grid, rules, lines, chosen, slack, pitch, "vietocr"
-            )
-            grid["cells"] = []
-    else:
-        boxes = table_line_boxes(
-            image, grid["x_cuts"], rules.get("horizontal", ()), rules.get("vertical", ())
-        )
-        if boxes:
-            if body_bands(
-                [dict(bbox=box) for box in boxes],
-                grid["x_cuts"],
-                rules["horizontal"],
-                0,
-                image.height,
-            ):
-                surya_lines = read_table_lines(image, predictor, boxes)
-                chosen = (
-                    body_bands(surya_lines, grid["x_cuts"], rules["horizontal"], 0, image.height)
-                    if surya_lines
-                    else []
-                )
-                body = chosen
-                if chosen:
-                    rebuilt_engine = "surya_text_lines"
-                    pitch = _pitch(surya_lines)
-                    slack = pitch * 0.5
-                    rebuilt = _rebuilt_bands(
-                        image, grid, rules, surya_lines, chosen, slack, pitch, rebuilt_engine
-                    )
-                    grid["cells"] = []
-    return rebuilt, body, rebuilt_engine, boxes
+TABLE_IMAGE_CELL = "[image]"
 
 
 def _mark_image_cells(cells, rows, body, rules):
@@ -2016,6 +1979,45 @@ def _mark_image_cells(cells, rows, body, rules):
         ):
             cell.update(text=TABLE_IMAGE_CELL, content="image")
             rows[cell["row"] - 1][cell["column"] - 1] = TABLE_IMAGE_CELL
+
+
+# ========================================================================================
+# CẢ LUỒNG: đọc một bảng
+# ========================================================================================
+
+
+TABLE_CELL_POLICY = "physical-cell-surya-ocr-v22-model-spans+text-line-rows"
+
+
+def table_structure_warnings(cells, source_cells, reconstructed_columns):
+    """Cảnh báo khi số cột không khớp với chữ gốc.
+
+    Expose conflicting source columns without changing the model output."""
+    normalize = normalize_table_ocr_comparison
+    source_columns = max(
+        (c.get("column", 0) + c.get("colspan", 1) - 1 for c in source_cells), default=0
+    )
+    warnings = []
+    if source_columns and source_columns != reconstructed_columns:
+        warnings.append("source_column_count_differs_from_reconstructed_grid")
+    quotes = [(c.get("row"), c.get("column"), normalize(c.get("text", ""))) for c in source_cells]
+    for cell in cells:
+        value = normalize(cell.get("text", ""))
+        matches = []
+        for row, column, quote in quotes:
+            if not quote:
+                continue
+            start = value.find(quote)
+            if start >= 0:
+                matches.append((row, column, start, start + len(quote)))
+        if any(
+            a[0] == b[0] and a[1] != b[1] and (a[3] <= b[2] or b[3] <= a[2])
+            for i, a in enumerate(matches)
+            for b in matches[i + 1 :]
+        ):
+            warnings.append("multiple_source_columns_combined_in_single_cell")
+            break
+    return warnings
 
 
 def _recognize_physical_table(
@@ -2111,3 +2113,43 @@ def _recognize_physical_table(
             text_source=rebuilt_engine if rebuilt else "surya_table_cell_ocr",
         ),
     )
+
+
+def recognize_physical_table(
+    image, predictor, source_cells=(), *, column_predictor=None, vietocr_scale=1.0
+):
+    """Đọc bảng theo đường kẻ; không được thì thử lưới của Surya."""
+    if column_predictor is not None:
+        return _recognize_physical_table(
+            image,
+            predictor,
+            source_cells,
+            column_predictor=column_predictor,
+            vietocr_scale=vietocr_scale,
+        )
+    prediction = infer_table_structure(image)
+    try:
+        return _recognize_physical_table(
+            image,
+            predictor,
+            source_cells,
+            column_predictor=lambda im: prediction,
+            vietocr_scale=vietocr_scale,
+        )
+    except ValueError as initial:
+        recovered = native_table_structure(image, predictor, prediction, source_cells)
+        try:
+            result = _recognize_physical_table(
+                image,
+                predictor,
+                source_cells,
+                column_predictor=lambda im: recovered,
+                force_cell_ocr=True,
+                vietocr_scale=vietocr_scale,
+            )
+        except ValueError as error:
+            raise ValueError(f"{error}; initial grid: {initial}") from error
+        result["table_structure_review"].update(
+            recovery="surya_table_rec", initial_grid_reason=str(initial)
+        )
+        return result

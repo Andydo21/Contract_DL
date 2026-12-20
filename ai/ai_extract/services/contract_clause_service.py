@@ -27,6 +27,11 @@ EXCLUDED_LAYOUTS = {"page_header", "page_footer", "footnote"}
 PREAMBLE_TITLE = "Thông tin các bên"
 
 
+# ========================================================================================
+# BƯỚC 1: tìm các cụm đánh số điều khoản (chạy trên máy GPU)
+# ========================================================================================
+
+
 def _read_spans(network, texts, labels, threshold):
     """Cho mô hình đọc văn bản và trả về các cụm khớp với nhãn."""
     return network.inference(
@@ -97,21 +102,9 @@ def infer_contract_clauses(text, units=None, network=None):
     )
 
 
-def request_contract_clauses(text, units=None):
-    """Gọi máy GPU để tìm các cụm đánh số điều khoản."""
-    import requests
-    from django.conf import settings
-
-    response = requests.post(
-        settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/contract_clauses",
-        json=dict(text=text, units=units),
-        timeout=(5, 600),
-    )
-    response.raise_for_status()
-    result = response.json()
-    if result.get("schema") != SCHEMA:
-        raise ValueError("Contract clause runtime is outdated or invalid")
-    return result
+# ========================================================================================
+# BƯỚC 2: đọc số và chọn dãy số điều hợp lý
+# ========================================================================================
 
 
 def _number_value(text):
@@ -149,6 +142,23 @@ def numbering_word(text):
     "Điều 5" and "tháng 5" carry the same number; the word in front tells a clause from a date."""
     words = text.split()
     return re.sub(r"[\d\W_]", "", HAN_NUMBER.sub("", words[0])).casefold() if words else ""
+
+
+def _heading_start(text, span):
+    """Vị trí bắt đầu thật của tiêu đề, gồm cả chữ "Điều" đứng trước số.
+
+    A span holding only '1' or 'VI' belongs to the word before it, such as 'Điều 1' or 'ĐIỀU VI'."""
+    start = span["start"]
+    if len(span["text"].split()) != 1:
+        return start
+    cursor = start
+    while cursor > 0 and text[cursor - 1].isspace():
+        cursor -= 1
+    if cursor == 0 or not text[cursor - 1].isalpha():
+        return start
+    while cursor > 0 and not text[cursor - 1].isspace():
+        cursor -= 1
+    return cursor
 
 
 def _opens_line(text, span):
@@ -191,21 +201,9 @@ def clause_starts(spans, text, title_ranges=()):
     return [numbered[index][1] for index in chain[1]]
 
 
-def _heading_start(text, span):
-    """Vị trí bắt đầu thật của tiêu đề, gồm cả chữ "Điều" đứng trước số.
-
-    A span holding only '1' or 'VI' belongs to the word before it, such as 'Điều 1' or 'ĐIỀU VI'."""
-    start = span["start"]
-    if len(span["text"].split()) != 1:
-        return start
-    cursor = start
-    while cursor > 0 and text[cursor - 1].isspace():
-        cursor -= 1
-    if cursor == 0 or not text[cursor - 1].isalpha():
-        return start
-    while cursor > 0 and not text[cursor - 1].isspace():
-        cursor -= 1
-    return cursor
+# ========================================================================================
+# BƯỚC 3: cắt văn bản thành từng điều
+# ========================================================================================
 
 
 def _title(text, span, start, end):
@@ -217,25 +215,6 @@ def _title(text, span, start, end):
     while stop < end and text[stop] not in ".\n:：。":
         stop += 1
     return " ".join(text[start:stop].split())[:255]
-
-
-def source_text(tree):
-    """Nối các đoạn thành một văn bản và nhớ vị trí của từng đoạn.
-
-    Join readable sources in document order and remember where each one sits."""
-    parts, sources, cursor = [], [], 0
-    for leaf in tree.get("leaves", []):
-        value = (leaf.get("text") or "").strip()
-        if (
-            not value
-            or leaf.get("retrieval_excluded")
-            or leaf.get("layout_type") in EXCLUDED_LAYOUTS
-        ):
-            continue
-        parts.append(value)
-        sources.append((cursor, cursor + len(value), leaf["chunk_id"]))
-        cursor += len(value) + 1
-    return "\n".join(parts), sources
 
 
 def _source_ids(sources, start, end):
@@ -283,6 +262,23 @@ def build_clauses(text, sources, result, title_ranges=()):
     return dict(status="complete", clauses=clause_segments(text, sources, starts), parties=[])
 
 
+def request_contract_clauses(text, units=None):
+    """Gọi máy GPU để tìm các cụm đánh số điều khoản."""
+    import requests
+    from django.conf import settings
+
+    response = requests.post(
+        settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/contract_clauses",
+        json=dict(text=text, units=units),
+        timeout=(5, 600),
+    )
+    response.raise_for_status()
+    result = response.json()
+    if result.get("schema") != SCHEMA:
+        raise ValueError("Contract clause runtime is outdated or invalid")
+    return result
+
+
 def extract_from_text(text, sources=(), requester=None, heading_units=None, title_ranges=()):
     """Tách một văn bản thành các điều khoản."""
     if not text.strip():
@@ -294,6 +290,30 @@ def extract_from_text(text, sources=(), requester=None, heading_units=None, titl
         (requester or request_contract_clauses)(text, units),
         title_ranges=title_ranges,
     )
+
+
+# ========================================================================================
+# CẢ LUỒNG: tách điều khoản của một tài liệu rồi lưu
+# ========================================================================================
+
+
+def source_text(tree):
+    """Nối các đoạn thành một văn bản và nhớ vị trí của từng đoạn.
+
+    Join readable sources in document order and remember where each one sits."""
+    parts, sources, cursor = [], [], 0
+    for leaf in tree.get("leaves", []):
+        value = (leaf.get("text") or "").strip()
+        if (
+            not value
+            or leaf.get("retrieval_excluded")
+            or leaf.get("layout_type") in EXCLUDED_LAYOUTS
+        ):
+            continue
+        parts.append(value)
+        sources.append((cursor, cursor + len(value), leaf["chunk_id"]))
+        cursor += len(value) + 1
+    return "\n".join(parts), sources
 
 
 def attach_clause_headings(tree, clauses):
@@ -313,38 +333,6 @@ def attach_clause_headings(tree, clauses):
         if leaf["chunk_id"] in owner:
             path.append(owner[leaf["chunk_id"]])
         leaf["heading_path"] = path
-
-
-# Only names link clauses: a value ("50%", "30 ngày") or a place ("Việt Nam") alone in two clauses is not one thing.
-# A name in most clauses ("Hợp Đồng", "Bên Bán") would tie every clause to every other. gliner2.5 also reads dates,
-# addresses and numbers: values too. What a value is for is the role the
-# LLM review gives it (entity_review_service), shown beside it.
-VALUE_LABELS = {"số tiền", "tỉ lệ phần trăm", "thời hạn", "ngày tháng", "địa chỉ", "mã số hoặc liên lạc", "tên địa danh"}
-
-
-def mark_common_names(tree):
-    """Đánh dấu tên quá phổ biến để không dùng nối các điều khoản.
-
-    A mention links clauses when the LLM review kept it as one concrete thing (an account number, an amount, a
-    date too), or, unreviewed, when it is a name (not a value or place) with a letter; and in both cases when it
-    stands in at most half of the clauses.
-    shortcut: the half is set by hand; measure it on questions about contracts before tuning it."""
-    entities = (tree.get("knowledge_graph") or {}).get("entities", [])
-    clauses = (tree.get("contract_clauses") or {}).get("clauses") or []
-    owner = {source: index for index, clause in enumerate(clauses) for source in clause.get("source_ids", [])}
-    # The key contract_data_repository.clause_links groups mentions by.
-    key = lambda e: e.get("refers_to_key") or e.get("canonical_key") or " ".join(str(e.get("name", "")).split()).casefold()
-    spread = {}
-    for entity in entities:
-        if entity.get("source_id") in owner:
-            spread.setdefault(key(entity), set()).add(owner[entity["source_id"]])
-    for entity in entities:
-        # A place never links clauses, reviewed or not: "Việt Nam" as nationality and as governing law is not one thing.
-        named = entity.get("label") != "tên địa danh" and (entity.get("reviewed") or (
-            entity.get("label") not in VALUE_LABELS and any(c.isalpha() for c in str(entity.get("name", "")))
-        ))
-        everywhere = len(spread.get(key(entity), ())) > len(clauses) / 2
-        entity["common_name"] = not named or everywhere
 
 
 def prepare_contract_clauses(tree, version, requester=None):
@@ -380,3 +368,40 @@ def prepare_contract_clauses(tree, version, requester=None):
     if result["status"] == "complete":
         attach_clause_headings(tree, result["clauses"])
     return result
+
+
+# ========================================================================================
+# SAU KHI DUYỆT THỰC THỂ: đánh dấu tên quá phổ biến
+# ========================================================================================
+
+
+# Only names link clauses: a value ("50%", "30 ngày") or a place ("Việt Nam") alone in two clauses is not one thing.
+# A name in most clauses ("Hợp Đồng", "Bên Bán") would tie every clause to every other. gliner2.5 also reads dates,
+# addresses and numbers: values too. What a value is for is the role the
+# LLM review gives it (entity_review_service), shown beside it.
+VALUE_LABELS = {"số tiền", "tỉ lệ phần trăm", "thời hạn", "ngày tháng", "địa chỉ", "mã số hoặc liên lạc", "tên địa danh"}
+
+
+def mark_common_names(tree):
+    """Đánh dấu tên quá phổ biến để không dùng nối các điều khoản.
+
+    A mention links clauses when the LLM review kept it as one concrete thing (an account number, an amount, a
+    date too), or, unreviewed, when it is a name (not a value or place) with a letter; and in both cases when it
+    stands in at most half of the clauses.
+    shortcut: the half is set by hand; measure it on questions about contracts before tuning it."""
+    entities = (tree.get("knowledge_graph") or {}).get("entities", [])
+    clauses = (tree.get("contract_clauses") or {}).get("clauses") or []
+    owner = {source: index for index, clause in enumerate(clauses) for source in clause.get("source_ids", [])}
+    # The key contract_data_repository.clause_links groups mentions by.
+    key = lambda e: e.get("refers_to_key") or e.get("canonical_key") or " ".join(str(e.get("name", "")).split()).casefold()
+    spread = {}
+    for entity in entities:
+        if entity.get("source_id") in owner:
+            spread.setdefault(key(entity), set()).add(owner[entity["source_id"]])
+    for entity in entities:
+        # A place never links clauses, reviewed or not: "Việt Nam" as nationality and as governing law is not one thing.
+        named = entity.get("label") != "tên địa danh" and (entity.get("reviewed") or (
+            entity.get("label") not in VALUE_LABELS and any(c.isalpha() for c in str(entity.get("name", "")))
+        ))
+        everywhere = len(spread.get(key(entity), ())) > len(clauses) / 2
+        entity["common_name"] = not named or everywhere

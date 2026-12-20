@@ -25,6 +25,11 @@ WORKFLOW_HEARTBEAT_SECONDS = 20
 _workflow_state = local()
 
 
+# ========================================================================================
+# KHOÁ GPU và kết nối database
+# ========================================================================================
+
+
 @contextmanager
 def workflow_slot():
     """Khoá để mỗi lúc chỉ một lượt trích xuất dùng GPU.
@@ -110,75 +115,6 @@ def workflow_slot():
         thread.join(timeout=15)
 
 
-def contract_for(user, contract_id, *, include_layout=True):
-    """Lấy hợp đồng mà người dùng được xem, có thể kèm trang và khối chữ."""
-    rows = visible_contracts(user)
-    if include_layout:
-        rows = rows.prefetch_related(
-            "versions__files", "versions__layout_extraction_runs__pages__blocks"
-        )
-    return rows.get(pk=contract_id)
-
-
-def latest_run(version, completed=False, *, status_only=False):
-    """Lần trích xuất mới nhất; completed=True thì chỉ lấy lần đã hoàn tất."""
-    if not version:
-        return None
-    if completed and not status_only:
-        cached = getattr(version, "_prefetched_objects_cache", {}).get("layout_extraction_runs")
-        if cached is not None:
-            return next((run for run in cached if run.status == "COMPLETED"), None)
-    rows = version.layout_extraction_runs
-    if status_only:
-        # Polling must not download the full OCR/model traces or old page trees.
-        rows = rows.defer("structure").annotate(
-            status_graph=KeyTransform("graph_index", "structure"),
-            status_processing=KeyTransform("processing", "structure"),
-            status_fingerprint=KeyTextTransform("source_fingerprint", "structure"),
-        )
-    return rows.filter(status="COMPLETED").first() if completed else rows.first()
-
-
-def page_for(run, page_number):
-    """Một trang của lần trích xuất, kèm các khối chữ."""
-    return LayoutExtractionPage.objects.prefetch_related("blocks").get(
-        run=run, page_number=page_number
-    )
-
-
-def run_for_version(version, run_id):
-    """Lấy một lần trích xuất của phiên bản theo mã."""
-    return version.layout_extraction_runs.get(pk=run_id)
-
-
-def page_blocks(page):
-    """Các khối chữ của trang."""
-    return list(page.blocks.all())
-
-
-def page_numbers(run):
-    """Danh sách số trang của lần trích xuất."""
-    return list(run.pages.order_by("page_number").values_list("page_number", flat=True))
-
-
-def latest_file(version):
-    """Tệp tải lên mới nhất của phiên bản."""
-    return version.files.order_by("-uploaded_at").first()
-
-
-def create_run(version, pipeline_name):
-    """Tạo một lần trích xuất mới ở trạng thái RUNNING."""
-    return LayoutExtractionRun.objects.create(
-        version=version, pipeline_name=pipeline_name, status="RUNNING"
-    )
-
-
-def save_run(run, fields):
-    """Lưu các trường được nêu của lần trích xuất."""
-    ensure_write_connection()
-    run.save(update_fields=fields)
-
-
 def ensure_write_connection():
     """Nối lại PostgreSQL nếu kết nối đã hết hạn trong lúc chờ mô hình.
 
@@ -200,9 +136,196 @@ def ensure_write_connection():
     database.ensure_connection()
 
 
+# ========================================================================================
+# HỢP ĐỒNG, người dùng, văn bản luật
+# ========================================================================================
+
+
+def contract_for(user, contract_id, *, include_layout=True):
+    """Lấy hợp đồng mà người dùng được xem, có thể kèm trang và khối chữ."""
+    rows = visible_contracts(user)
+    if include_layout:
+        rows = rows.prefetch_related(
+            "versions__files", "versions__layout_extraction_runs__pages__blocks"
+        )
+    return rows.get(pk=contract_id)
+
+
+def contracts_by_ids(contract_ids):
+    """Lấy các hợp đồng của một job theo mã.
+
+    The contracts of a bulk job, by id."""
+    return {
+        contract.pk: contract for contract in Contract.objects.filter(pk__in=list(contract_ids))
+    }
+
+
+def contract_exists(contract_id):
+    """Hợp đồng còn tồn tại không."""
+    return Contract.objects.filter(pk=contract_id).exists()
+
+
+def user_by_id(user_id):
+    """Lấy người dùng theo mã."""
+    return get_user_model().objects.get(pk=user_id)
+
+
+def latest_file(version):
+    """Tệp tải lên mới nhất của phiên bản."""
+    return version.files.order_by("-uploaded_at").first()
+
+
+def is_legal_contract(contract_id):
+    """Tài liệu này có phải văn bản pháp luật không.
+
+    A document marked as a legal text; any other stored document is a contract."""
+    return LegalDocument.objects.filter(contract_id=contract_id).exists()
+
+
+def legal_contract_ids(contract_ids):
+    """Lọc ra những mã tài liệu là văn bản pháp luật."""
+    return set(
+        LegalDocument.objects.filter(contract_id__in=list(contract_ids)).values_list(
+            "contract_id", flat=True
+        )
+    )
+
+
+def has_risk_analysis(version):
+    """Phiên bản đã có phân tích rủi ro chưa."""
+    return version.ai_analyses.exclude(model_name="N/A").exists()
+
+
+# ========================================================================================
+# TÌM lần trích xuất
+# ========================================================================================
+
+
+def latest_run(version, completed=False, *, status_only=False):
+    """Lần trích xuất mới nhất; completed=True thì chỉ lấy lần đã hoàn tất."""
+    if not version:
+        return None
+    if completed and not status_only:
+        cached = getattr(version, "_prefetched_objects_cache", {}).get("layout_extraction_runs")
+        if cached is not None:
+            return next((run for run in cached if run.status == "COMPLETED"), None)
+    rows = version.layout_extraction_runs
+    if status_only:
+        # Polling must not download the full OCR/model traces or old page trees.
+        rows = rows.defer("structure").annotate(
+            status_graph=KeyTransform("graph_index", "structure"),
+            status_processing=KeyTransform("processing", "structure"),
+            status_fingerprint=KeyTextTransform("source_fingerprint", "structure"),
+        )
+    return rows.filter(status="COMPLETED").first() if completed else rows.first()
+
+
+def run_for_version(version, run_id):
+    """Lấy một lần trích xuất của phiên bản theo mã."""
+    return version.layout_extraction_runs.get(pk=run_id)
+
+
 def indexed_run(run):
     """Đọc lại lần trích xuất kèm hợp đồng để tạo chỉ mục."""
     return LayoutExtractionRun.objects.select_related("version__contract").get(pk=run.pk)
+
+
+def run_with_contract(run_id):
+    """Lấy lần trích xuất kèm phiên bản và hợp đồng.
+
+    The run with its version and contract; raises LayoutExtractionRun.DoesNotExist."""
+    return LayoutExtractionRun.objects.select_related("version__contract").get(pk=run_id)
+
+
+def first_completed_run(version_id):
+    """Lần trích xuất hoàn tất gần nhất của phiên bản."""
+    return LayoutExtractionRun.objects.filter(version_id=version_id, status="COMPLETED").first()
+
+
+def completed_run(run_id, **scope):
+    """Lấy một lần trích xuất đã hoàn tất.
+
+    A completed run with its contract, optionally limited to a version / company."""
+    return (
+        LayoutExtractionRun.objects.select_related("version__contract")
+        .filter(pk=run_id, status="COMPLETED", **scope)
+        .first()
+    )
+
+
+def completed_runs(version_id=None):
+    """Duyệt các lần trích xuất hoàn tất theo từng lô, để tốn ít bộ nhớ."""
+    rows = (
+        LayoutExtractionRun.objects.filter(status="COMPLETED")
+        .select_related("version__contract")
+        .order_by("-started_at", "-pk")
+    )
+    if version_id:
+        rows = rows.filter(version_id=version_id)
+    # Transaction-pooled Postgres connections cannot retain named cursors
+    # across fetches. Keyset batches use ordinary queries and bounded memory.
+    cursor = None
+    while True:
+        query = (
+            rows
+            if cursor is None
+            else rows.filter(
+                Q(started_at__lt=cursor.started_at)
+                | Q(started_at=cursor.started_at, pk__lt=cursor.pk)
+            )
+        )
+        batch = list(query[:10])
+        if not batch:
+            return
+        yield from batch
+        cursor = batch[-1]
+
+
+def latest_company_runs(company_id, exclude_contract_id=None):
+    """Lần trích xuất mới nhất của từng tài liệu trong một công ty.
+
+    The newest completed run of each document of one company, for linking documents to each other."""
+    rows = (
+        LayoutExtractionRun.objects.filter(
+            status="COMPLETED", version__contract__company_id=company_id
+        )
+        .select_related("version__contract")
+        .order_by("pk")
+    )
+    if exclude_contract_id is not None:
+        rows = rows.exclude(version__contract_id=exclude_contract_id)
+    latest = {}
+    for run in rows:
+        latest[run.version.contract_id] = run
+    return list(latest.values())
+
+
+def graph_reset_runs(contract):
+    """Các lần trích xuất của hợp đồng, dùng khi xoá đồ thị."""
+    return (
+        LayoutExtractionRun.objects.filter(version__contract=contract)
+        .select_related("version__contract")
+        .defer("structure")
+        .annotate(reset_source_fingerprint=KeyTextTransform("source_fingerprint", "structure"))
+    )
+
+
+# ========================================================================================
+# GHI lần trích xuất, trang và khối chữ
+# ========================================================================================
+
+
+def create_run(version, pipeline_name):
+    """Tạo một lần trích xuất mới ở trạng thái RUNNING."""
+    return LayoutExtractionRun.objects.create(
+        version=version, pipeline_name=pipeline_name, status="RUNNING"
+    )
+
+
+def save_run(run, fields):
+    """Lưu các trường được nêu của lần trích xuất."""
+    ensure_write_connection()
+    run.save(update_fields=fields)
 
 
 def persist_rendered_page(run, page_number, image_path, width, height):
@@ -324,51 +447,53 @@ def retire_old_page_contexts(run):
     return deleted
 
 
-def latest_company_runs(company_id, exclude_contract_id=None):
-    """Lần trích xuất mới nhất của từng tài liệu trong một công ty.
+def fail_running_runs(contract_ids, message):
+    """Chuyển các lần chạy dở sang FAILED khi job bị dừng.
 
-    The newest completed run of each document of one company, for linking documents to each other."""
-    rows = (
-        LayoutExtractionRun.objects.filter(
-            status="COMPLETED", version__contract__company_id=company_id
-        )
-        .select_related("version__contract")
-        .order_by("pk")
+    A stopped job leaves its runs RUNNING: close them so the page offers to extract again."""
+    return LayoutExtractionRun.objects.filter(
+        version__contract_id__in=contract_ids, status="RUNNING"
+    ).update(status="FAILED", error_message=message)
+
+
+def mark_snapshots_dirty(**lookup):
+    """Đánh dấu bản chỉ mục tìm kiếm đã cũ, cần làm mới."""
+    return RetrievalSnapshot.objects.filter(**lookup).update(dirty=True)
+
+
+# ========================================================================================
+# ĐỌC trang và khối chữ
+# ========================================================================================
+
+
+def page_for(run, page_number):
+    """Một trang của lần trích xuất, kèm các khối chữ."""
+    return LayoutExtractionPage.objects.prefetch_related("blocks").get(
+        run=run, page_number=page_number
     )
-    if exclude_contract_id is not None:
-        rows = rows.exclude(version__contract_id=exclude_contract_id)
-    latest = {}
-    for run in rows:
-        latest[run.version.contract_id] = run
-    return list(latest.values())
 
 
-def completed_runs(version_id=None):
-    """Duyệt các lần trích xuất hoàn tất theo từng lô, để tốn ít bộ nhớ."""
-    rows = (
-        LayoutExtractionRun.objects.filter(status="COMPLETED")
-        .select_related("version__contract")
-        .order_by("-started_at", "-pk")
-    )
-    if version_id:
-        rows = rows.filter(version_id=version_id)
-    # Transaction-pooled Postgres connections cannot retain named cursors
-    # across fetches. Keyset batches use ordinary queries and bounded memory.
-    cursor = None
-    while True:
-        query = (
-            rows
-            if cursor is None
-            else rows.filter(
-                Q(started_at__lt=cursor.started_at)
-                | Q(started_at=cursor.started_at, pk__lt=cursor.pk)
-            )
-        )
-        batch = list(query[:10])
-        if not batch:
-            return
-        yield from batch
-        cursor = batch[-1]
+def page_blocks(page):
+    """Các khối chữ của trang."""
+    return list(page.blocks.all())
+
+
+def page_numbers(run):
+    """Danh sách số trang của lần trích xuất."""
+    return list(run.pages.order_by("page_number").values_list("page_number", flat=True))
+
+
+def pages_with_blocks(run, page_number=None):
+    """Duyệt từng trang cùng các khối chữ, theo thứ tự trang.
+
+    [(page, [blocks])] of a run in page order, optionally one page."""
+    rows = run.pages
+    if page_number is not None:
+        rows = rows.filter(page_number=page_number)
+    return [
+        (page, list(page.blocks.all()))
+        for page in rows.prefetch_related("blocks").order_by("page_number")
+    ]
 
 
 def structure_records(run):
@@ -398,103 +523,3 @@ def graph_source_blocks(run, block_ids):
         "id", "block_order", "text", "page__page_number"
     )
     return {str(row["id"]): row for row in rows}
-
-
-def graph_reset_runs(contract):
-    """Các lần trích xuất của hợp đồng, dùng khi xoá đồ thị."""
-    return (
-        LayoutExtractionRun.objects.filter(version__contract=contract)
-        .select_related("version__contract")
-        .defer("structure")
-        .annotate(reset_source_fingerprint=KeyTextTransform("source_fingerprint", "structure"))
-    )
-
-
-def contracts_by_ids(contract_ids):
-    """Lấy các hợp đồng của một job theo mã.
-
-    The contracts of a bulk job, by id."""
-    return {
-        contract.pk: contract for contract in Contract.objects.filter(pk__in=list(contract_ids))
-    }
-
-
-def is_legal_contract(contract_id):
-    """Tài liệu này có phải văn bản pháp luật không.
-
-    A document marked as a legal text; any other stored document is a contract."""
-    return LegalDocument.objects.filter(contract_id=contract_id).exists()
-
-
-def legal_contract_ids(contract_ids):
-    """Lọc ra những mã tài liệu là văn bản pháp luật."""
-    return set(
-        LegalDocument.objects.filter(contract_id__in=list(contract_ids)).values_list(
-            "contract_id", flat=True
-        )
-    )
-
-
-def has_risk_analysis(version):
-    """Phiên bản đã có phân tích rủi ro chưa."""
-    return version.ai_analyses.exclude(model_name="N/A").exists()
-
-
-def user_by_id(user_id):
-    """Lấy người dùng theo mã."""
-    return get_user_model().objects.get(pk=user_id)
-
-
-def pages_with_blocks(run, page_number=None):
-    """Duyệt từng trang cùng các khối chữ, theo thứ tự trang.
-
-    [(page, [blocks])] of a run in page order, optionally one page."""
-    rows = run.pages
-    if page_number is not None:
-        rows = rows.filter(page_number=page_number)
-    return [
-        (page, list(page.blocks.all()))
-        for page in rows.prefetch_related("blocks").order_by("page_number")
-    ]
-
-
-def mark_snapshots_dirty(**lookup):
-    """Đánh dấu bản chỉ mục tìm kiếm đã cũ, cần làm mới."""
-    return RetrievalSnapshot.objects.filter(**lookup).update(dirty=True)
-
-
-def run_with_contract(run_id):
-    """Lấy lần trích xuất kèm phiên bản và hợp đồng.
-
-    The run with its version and contract; raises LayoutExtractionRun.DoesNotExist."""
-    return LayoutExtractionRun.objects.select_related("version__contract").get(pk=run_id)
-
-
-def first_completed_run(version_id):
-    """Lần trích xuất hoàn tất gần nhất của phiên bản."""
-    return LayoutExtractionRun.objects.filter(version_id=version_id, status="COMPLETED").first()
-
-
-def completed_run(run_id, **scope):
-    """Lấy một lần trích xuất đã hoàn tất.
-
-    A completed run with its contract, optionally limited to a version / company."""
-    return (
-        LayoutExtractionRun.objects.select_related("version__contract")
-        .filter(pk=run_id, status="COMPLETED", **scope)
-        .first()
-    )
-
-
-def fail_running_runs(contract_ids, message):
-    """Chuyển các lần chạy dở sang FAILED khi job bị dừng.
-
-    A stopped job leaves its runs RUNNING: close them so the page offers to extract again."""
-    return LayoutExtractionRun.objects.filter(
-        version__contract_id__in=contract_ids, status="RUNNING"
-    ).update(status="FAILED", error_message=message)
-
-
-def contract_exists(contract_id):
-    """Hợp đồng còn tồn tại không."""
-    return Contract.objects.filter(pk=contract_id).exists()

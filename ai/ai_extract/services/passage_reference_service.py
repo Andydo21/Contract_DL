@@ -58,6 +58,11 @@ THIS_DOCUMENT = re.compile(
 )
 
 
+# ========================================================================================
+# BƯỚC 1: tìm cụm tham chiếu và tên luật (chạy trên máy GPU)
+# ========================================================================================
+
+
 def _spans(model, text, label, threshold):
     """Dùng GLiNER2 tìm các cụm khớp một nhãn trong văn bản."""
     found = model.extract_entities(
@@ -147,6 +152,11 @@ def infer_mentions(units, predictor=None):
     return dict(schema=SCHEMA, units=run_with_classifier(read, predictor) if units else [])
 
 
+# ========================================================================================
+# GỌI MÁY GPU từ web
+# ========================================================================================
+
+
 def request_mentions(units):
     """Nhờ máy GPU tìm các cụm tham chiếu điều luật."""
     import requests
@@ -181,9 +191,9 @@ def request_rerank(pairs):
     return scores
 
 
-def _plain(text):
-    """Gộp khoảng trắng thừa."""
-    return " ".join(text.split())
+# ========================================================================================
+# BƯỚC 2: đọc số điều, số khoản trong cụm tham chiếu
+# ========================================================================================
 
 
 SELF_WORDS = {"này", "this"}
@@ -248,15 +258,28 @@ def cited_numbers(mention):
     return articles, paragraphs
 
 
-def paragraph_leaf(leaf_ids, leaves, number):
-    """Tìm đoạn mở đầu bằng số khoản được nhắc tới.
+CITED_NUMBERS = re.compile(
+    r"\s*(?:(?:các|the)\s+)?(?:(?:điểm|point|points|khoản|paragraph|paragraphs|para|điều|article|articles|"
+    r"art|clause|clauses|section|sections|sec|mục|chương)\s+[\w.]+(?:\s*(?:,|và|and|hoặc|or)\s*[\w.]+)*\s*)+",
+    re.IGNORECASE,
+)
 
-    The passage of an article that opens with the cited paragraph number, as "2." for "khoản 2"."""
-    for leaf_id in leaf_ids:
-        opening = re.match(r"\s*(\d+)\s*[.)]", leaves[leaf_id]["text"])
-        if opening and int(opening.group(1)) == number:
-            return leaf_id
-    return None
+
+def numbers_end(mention):
+    """Chỗ kết thúc phần số của tham chiếu.
+
+    Where the cited numbers of a span end: "Khoản 1 Điều 16" in "Khoản 1 Điều 16 của Luật Hộ tịch"."""
+    match = CITED_NUMBERS.match(mention)
+    return (
+        len(mention.rstrip())
+        if not match or not match.group().strip()
+        else len(match.group().rstrip())
+    )
+
+
+# ========================================================================================
+# BƯỚC 3: tham chiếu nói về chính tài liệu này hay văn bản khác
+# ========================================================================================
 
 
 def _cites_clause(mention, title, passage):
@@ -290,25 +313,6 @@ def _is_outside(mention, laws):
     return False
 
 
-CITED_NUMBERS = re.compile(
-    r"\s*(?:(?:các|the)\s+)?(?:(?:điểm|point|points|khoản|paragraph|paragraphs|para|điều|article|articles|"
-    r"art|clause|clauses|section|sections|sec|mục|chương)\s+[\w.]+(?:\s*(?:,|và|and|hoặc|or)\s*[\w.]+)*\s*)+",
-    re.IGNORECASE,
-)
-
-
-def numbers_end(mention):
-    """Chỗ kết thúc phần số của tham chiếu.
-
-    Where the cited numbers of a span end: "Khoản 1 Điều 16" in "Khoản 1 Điều 16 của Luật Hộ tịch"."""
-    match = CITED_NUMBERS.match(mention)
-    return (
-        len(mention.rstrip())
-        if not match or not match.group().strip()
-        else len(match.group().rstrip())
-    )
-
-
 def _law_inside(mention, after, text):
     """Tên luật nằm ngay trong cụm tham chiếu.
 
@@ -334,8 +338,6 @@ def _law_after(mention, laws):
     return min(following, key=lambda law: law["start"], default=None)
 
 
-
-
 def _names_this_document(law, text):
     """"Luật này" là nói về chính văn bản đang đọc.
 
@@ -343,6 +345,16 @@ def _names_this_document(law, text):
     return law["text"].split()[-1:] in (["này"], ["this"]) or bool(
         re.match(r"\s*này\b", text[law["end"] :])
     )
+
+
+# ========================================================================================
+# BƯỚC 4: nối tham chiếu tới điều khoản trong cùng tài liệu
+# ========================================================================================
+
+
+def _plain(text):
+    """Gộp khoảng trắng thừa."""
+    return " ".join(text.split())
 
 
 def _clause_index(clauses, leaves):
@@ -368,6 +380,17 @@ def _clause_index(clauses, leaves):
         for leaf_id in dict.fromkeys(i for rows in body for i in rows)
     ]
     return owners, body, numbered, units
+
+
+def paragraph_leaf(leaf_ids, leaves, number):
+    """Tìm đoạn mở đầu bằng số khoản được nhắc tới.
+
+    The passage of an article that opens with the cited paragraph number, as "2." for "khoản 2"."""
+    for leaf_id in leaf_ids:
+        opening = re.match(r"\s*(\d+)\s*[.)]", leaves[leaf_id]["text"])
+        if opening and int(opening.group(1)) == number:
+            return leaf_id
+    return None
 
 
 def _link(leaves, source, mention, target, kind):
@@ -528,7 +551,12 @@ def attach_document_references(tree, requester=None, legal=True):
     return document
 
 
-# ================================================================== Cross-document citation & shared-entity linking
+# ========================================================================================
+# LUỒNG RIÊNG: nối trích dẫn giữa các văn bản trong kho
+# tìm văn bản ứng với tên luật -> tìm đúng điều -> tạo cạnh hai chiều -> xác nhận tên chung
+# ========================================================================================
+
+
 # Measured on 591 citations of 9 KB laws against their titles: the laws themselves scored 1.66 to 5.24 and led the
 # next title by 2 or more ("Bộ luật Dân sự" 1.66 vs -0.52); "pháp luật", "Chính phủ", "Tòa án" and laws outside the
 # library all scored below 0; "Bộ luật tố tụng dân sự" reached the amending law only 0.64 ahead of the Civil Code.
@@ -566,6 +594,19 @@ def year(title):
     """Năm trong số hiệu văn bản, ví dụ 45/2019/QH14 là 2019."""
     numbers = DOCUMENT_NUMBER.findall(title or "")
     return int(numbers[0].split("/")[1]) if numbers else None
+
+
+def _versions_of_one_law(documents):
+    """Các văn bản này có phải là những phiên bản của cùng một luật không.
+
+    Titles equal once their document numbers are removed: "Luật Hộ tịch số 60/2014/QH13", "... số 03/2026/QH16"."""
+    names = {
+        " ".join(DOCUMENT_NUMBER.sub("", d.version.contract.title).replace(" số ", " ").split())
+        .casefold()
+        .removesuffix(" số")
+        for d in documents
+    }
+    return len(names) == 1
 
 
 def match_documents(laws, documents, reranker=None, citing_year=None, citing=None):
@@ -615,19 +656,6 @@ def match_documents(laws, documents, reranker=None, citing_year=None, citing=Non
             if earlier:
                 matched[law] = max(earlier, key=lambda d: year(d.version.contract.title))
     return matched
-
-
-def _versions_of_one_law(documents):
-    """Các văn bản này có phải là những phiên bản của cùng một luật không.
-
-    Titles equal once their document numbers are removed: "Luật Hộ tịch số 60/2014/QH13", "... số 03/2026/QH16"."""
-    names = {
-        " ".join(DOCUMENT_NUMBER.sub("", d.version.contract.title).replace(" số ", " ").split())
-        .casefold()
-        .removesuffix(" số")
-        for d in documents
-    }
-    return len(names) == 1
 
 
 def target_leaves(citation, tree):
@@ -729,59 +757,6 @@ def _incoming_edges(run, others, candidates, reranker):
     return edges
 
 
-def link_documents(run, reranker=None, writer=None, identity=None, deferred_contract_ids=()):
-    """Dựng lại mọi cạnh trích dẫn giữa tài liệu này và cả kho, hai chiều.
-
-    Rebuild every citation edge between run and the rest of the library, in both directions, and the
-    same-name entities GLiNER2 confirms between them.
-
-    deferred_contract_ids: documents of the same bulk rerun that are still waiting for their turn. Each of them links
-    to this one in both directions when it runs, so linking them now would be undone; they are left out of the edges
-    and entity pairs, though still counted when deciding which document a citation names, so a law cited by name
-    cannot fall to another version of it only because that version waits."""
-    from ai.ai_extract.repositories import document_graph_repository as repository
-    from ai.ai_extract.repositories import layout_repository
-    from .document_graph_service import graph_scope
-
-    if not layout_repository.is_legal_contract(run.version.contract_id):
-        # A contract links to no other document; edges left from before this rule are cleared.
-        result = (writer or repository.replace_cross_document_links)(
-            graph_scope(run, run.structure)["key"], []
-        )
-        summary = dict(
-            status="not_applicable",
-            reason="contract",
-            outgoing=0,
-            incoming=0,
-            documents=0,
-            written=result,
-        )
-        run.structure["cross_document_links"] = dict(summary, links=[], entity_links=[])
-        return summary
-    candidates = library(run)
-    deferred = set(deferred_contract_ids)
-    others = [o for o in candidates if o.version.contract_id not in deferred]
-    edges, unresolved = _outgoing_edges(run, candidates, deferred, reranker)
-    edges.extend(_incoming_edges(run, others, candidates, reranker))
-    # A passage naming one law twice ("Bộ luật dân sự ... Bộ luật dân sự") is one link.
-    edges = list({(e["from_key"], e["to_key"]): e for e in edges}.values())
-    key = graph_scope(run, run.structure)["key"]
-    result = (writer or repository.replace_cross_document_links)(key, edges)
-    summary = dict(
-        status="complete",
-        outgoing=sum(e["from_run"] == run.pk for e in edges),
-        incoming=sum(e["to_run"] == run.pk for e in edges),
-        unresolved_laws=sorted(set(unresolved))[:50],
-        documents=len(others),
-        deferred_documents=len(candidates) - len(others),
-        written=result,
-    )
-    entity_links, asked = confirm_shared_entities(run, others, identity) if others else ([], 0)
-    summary.update(entity_pairs_read=asked, entity_links=len(entity_links))
-    run.structure["cross_document_links"] = dict(summary, links=edges, entity_links=entity_links)
-    return summary
-
-
 # Same-name entities across documents, confirmed by GLiNER2 reading both contexts; bounded per extraction.
 ENTITY_PAIR_LIMIT = 400
 
@@ -835,3 +810,56 @@ def confirm_shared_entities(run, others, requester=None):
                 other_pk, key = owners[decision["id"]]
                 links.append(dict(name_key=key, runs=sorted([run.pk, other_pk])))
     return links, len(pairs)
+
+
+def link_documents(run, reranker=None, writer=None, identity=None, deferred_contract_ids=()):
+    """Dựng lại mọi cạnh trích dẫn giữa tài liệu này và cả kho, hai chiều.
+
+    Rebuild every citation edge between run and the rest of the library, in both directions, and the
+    same-name entities GLiNER2 confirms between them.
+
+    deferred_contract_ids: documents of the same bulk rerun that are still waiting for their turn. Each of them links
+    to this one in both directions when it runs, so linking them now would be undone; they are left out of the edges
+    and entity pairs, though still counted when deciding which document a citation names, so a law cited by name
+    cannot fall to another version of it only because that version waits."""
+    from ai.ai_extract.repositories import document_graph_repository as repository
+    from ai.ai_extract.repositories import layout_repository
+    from .document_graph_service import graph_scope
+
+    if not layout_repository.is_legal_contract(run.version.contract_id):
+        # A contract links to no other document; edges left from before this rule are cleared.
+        result = (writer or repository.replace_cross_document_links)(
+            graph_scope(run, run.structure)["key"], []
+        )
+        summary = dict(
+            status="not_applicable",
+            reason="contract",
+            outgoing=0,
+            incoming=0,
+            documents=0,
+            written=result,
+        )
+        run.structure["cross_document_links"] = dict(summary, links=[], entity_links=[])
+        return summary
+    candidates = library(run)
+    deferred = set(deferred_contract_ids)
+    others = [o for o in candidates if o.version.contract_id not in deferred]
+    edges, unresolved = _outgoing_edges(run, candidates, deferred, reranker)
+    edges.extend(_incoming_edges(run, others, candidates, reranker))
+    # A passage naming one law twice ("Bộ luật dân sự ... Bộ luật dân sự") is one link.
+    edges = list({(e["from_key"], e["to_key"]): e for e in edges}.values())
+    key = graph_scope(run, run.structure)["key"]
+    result = (writer or repository.replace_cross_document_links)(key, edges)
+    summary = dict(
+        status="complete",
+        outgoing=sum(e["from_run"] == run.pk for e in edges),
+        incoming=sum(e["to_run"] == run.pk for e in edges),
+        unresolved_laws=sorted(set(unresolved))[:50],
+        documents=len(others),
+        deferred_documents=len(candidates) - len(others),
+        written=result,
+    )
+    entity_links, asked = confirm_shared_entities(run, others, identity) if others else ([], 0)
+    summary.update(entity_pairs_read=asked, entity_links=len(entity_links))
+    run.structure["cross_document_links"] = dict(summary, links=edges, entity_links=entity_links)
+    return summary
