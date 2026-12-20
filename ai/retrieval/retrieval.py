@@ -185,8 +185,9 @@ def check_citation_ids(answer, citations):
     }
 
 
-# Được gọi bởi: contract_search_service.search_contract,
-#   knowledge_answer_service.answer_from_sources, knowledge_answer_service.generate_checked_answer
+# Được gọi bởi: contract_search_service._review_whole_contract,
+#   contract_search_service.search_contract, knowledge_answer_service._withheld_answer,
+#   knowledge_answer_service.generate_checked_answer
 def source_excerpt(citations):
     """Chép vài đoạn nguồn để hiển thị khi không có câu trả lời tổng hợp."""
     lines = ["Chưa thể xác minh câu trả lời tổng hợp. Các đoạn nguồn để đối chiếu:"]

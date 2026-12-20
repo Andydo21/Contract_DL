@@ -154,147 +154,162 @@ def compare_with_law(receipt):
 # ========================================================================================
 
 
+# Được gọi bởi: search_contract
+def _question_and_version(contract, data):
+    """Kiểm tra câu hỏi gửi lên và chọn phiên bản hợp đồng cần tìm."""
+    if not isinstance(data.get("query"), str) or not data["query"].strip():
+        raise ValueError("Cần câu hỏi dạng chuỗi.")
+    if data.get("mode") == "whole_contract" and data.get("generate") is not True:
+        raise ValueError(
+            "Rà soát toàn bộ cần bật tổng hợp Qwen; tra cứu thường không đọc hết nguồn."
+        )
+    version = contract_repository.contract_version(contract, data.get("version_id"))
+    if version is None:
+        raise ValueError("Hợp đồng chưa có phiên bản.")
+    return data["query"].strip(), version
+
+
+# Được gọi bởi: search_contract
+def _find_contract_sources(query, tree, version, generate):
+    """Tách câu hỏi (nếu cần trả lời) rồi tìm các đoạn liên quan trong hợp đồng, đánh số E1, E2…"""
+    planning = {}
+    if generate:
+        from ai.ai_extract.services.contract_pipeline_service import plan_retrieval_questions
+
+        planning = plan_retrieval_questions(query)
+    questions = planning.get("queries")
+    citations, coverage = (
+        retrieve_hybrid(query, tree, version, queries=questions)
+        if questions
+        else retrieve_hybrid(query, tree, version)
+    )
+    if planning:
+        parts = planning.get("answer_parts", [])
+        coverage["query_planning"] = planning
+        coverage["answer_parts"] = parts
+        coverage["requested_parts"] = [p["question"] for p in parts] or questions
+    for index, citation in enumerate(citations, 1):
+        citation["text_is_excerpt"] = False
+        citation["evidence_id"] = f"E{index}"
+    return citations, coverage, planning
+
+
+# Được gọi bởi: search_contract
+def _review_whole_contract(query, tree, receipt):
+    """Cho Qwen đọc hết hợp đồng theo từng phần rồi trả lời; trả về (câu trả lời, nguồn, phạm vi đã đọc)."""
+    from ai.ai_extract.services.contract_pipeline_service import request_qwen
+
+    update_progress(receipt, "reviewing_document")
+    reviewed, status, citation_check, citations, coverage = review_contract(
+        query, tree, request_qwen
+    )
+    answer = dict(
+        answer=reviewed or source_excerpt(citations),
+        generation_status=status,
+        citation_check=citation_check,
+        generation_calls=coverage.get("generation_calls", []),
+        qwen_outputs=coverage.get("qwen_outputs", []),
+        generation_diagnostics={"state": status},
+    )
+    return answer, citations, coverage
+
+
+# Được gọi bởi: search_contract
+def _answer_from_citations(query, citations, coverage, planning, receipt):
+    """Cho Qwen trả lời từ các đoạn tìm được, có kiểm tra trích dẫn và con số."""
+    from ai.ai_extract.services.contract_pipeline_service import request_qwen
+
+    payload = dict(
+        query=query,
+        evidence=citations,
+        coverage=coverage,
+        use_images=needs_source_images(planning, citations),
+    )
+    if any(c.get("evidence_kind") == "expert_opinion" for c in citations):
+        payload["expert_policy"] = EXPERT_INSTRUCTION
+    generated = generate_checked_answer(
+        payload,
+        request_model=request_qwen,
+        progress=lambda stage: update_progress(receipt, stage),
+    )
+    return {
+        key: generated[key]
+        for key in (
+            "answer",
+            "answer_text",
+            "answer_source_ids",
+            "answer_quotes",
+            "answer_notes",
+            "generation_status",
+            "citation_check",
+            "generation_calls",
+            "qwen_outputs",
+            "generation_diagnostics",
+        )
+        if key in generated
+    }
+
+
 # Được gọi bởi: knowledge_worker.process_one, knowledge_views.ask, knowledge_views.search_contract
 def search_contract(user, contract_id, data, existing_receipt=None):
     """Hỏi đáp trong một hợp đồng: tìm các đoạn liên quan rồi cho Qwen trả lời nếu được yêu cầu."""
+    from ai.ai_extract.services.contract_pipeline_service import QwenGatewayError
+    from ai.ai_extract.services.document_graph_service import tree_payload
+
     contract = contract_repository.get_visible_contract(user, contract_id)
     started = time.perf_counter()
-    receipt = None
+    query, version = _question_and_version(contract, data)
+    generate = data.get("generate") is True
+    receipt = existing_receipt
     try:
-        if not isinstance(data.get("query"), str) or not data["query"].strip():
-            raise ValueError("Cần câu hỏi dạng chuỗi.")
-        query = data["query"].strip()
-        if data.get("mode") == "whole_contract" and data.get("generate") is not True:
-            raise ValueError(
-                "Rà soát toàn bộ cần bật tổng hợp Qwen; tra cứu thường không đọc hết nguồn."
-            )
-        version = contract_repository.contract_version(contract, data.get("version_id"))
-        if version is None:
-            raise ValueError("Hợp đồng chưa có phiên bản.")
-        receipt = existing_receipt
-        if receipt is not None:
-            if (
-                receipt.user_id != user.pk
-                or receipt.version_id != version.pk
-                or receipt.query != query
-            ):
-                raise ValueError("Search job scope mismatch.")
-        else:
-            receipt = reserve_search(user, query, version, data.get("generate") is True)
+        if receipt is None:
+            receipt = reserve_search(user, query, version, generate)
+        elif (receipt.user_id, receipt.version_id, receipt.query) != (user.pk, version.pk, query):
+            raise ValueError("Search job scope mismatch.")
         if receipt is None:
             raise KnowledgeError("Đã đạt giới hạn tra cứu; thử lại sau một phút.", 429)
         update_progress(receipt, "retrieving", documents_total=1)
-        tree = structure_for_version(
-            version, contract_repository.version_sources(version), contract.title
+        records = contract_repository.version_sources(version)
+        tree = structure_for_version(version, records, contract.title)
+        citations, coverage, planning = _find_contract_sources(query, tree, version, generate)
+        found = bool(citations)
+        matched_nodes = matched_structure_nodes(
+            tree, citations, version, contract_repository.completed_extraction_run(version)
         )
-        questions = []
-        planning = {}
-        if data.get("generate") is True:
-            from ai.ai_extract.services.contract_pipeline_service import plan_retrieval_questions
-
-            planning = plan_retrieval_questions(query)
-            questions = planning["queries"]
-        citations, coverage = (
-            retrieve_hybrid(query, tree, version, queries=questions)
-            if questions
-            else retrieve_hybrid(query, tree, version)
+        retrieval_ms = round((time.perf_counter() - started) * 1000, 2)
+        answer = dict(
+            answer=source_excerpt(citations)
+            if found
+            else "Chưa tìm thấy bằng chứng trong phiên bản hợp đồng này. Hãy chạy trích xuất tài liệu hoặc bổ sung câu hỏi.",
+            generation_status="source_excerpt" if found else "abstained",
+            citation_check={"valid": False, "scope": "identifier_validation_only"},
+            generation_calls=[],
+            qwen_outputs=[],
+            generation_diagnostics={"state": "insufficient_evidence" if generate else "not_requested"},
         )
-        if planning:
-            coverage["query_planning"] = planning
-            coverage["answer_parts"] = planning.get("answer_parts", [])
-            coverage["requested_parts"] = [
-                p["question"] for p in coverage["answer_parts"]
-            ] or questions
-        for index, citation in enumerate(citations, 1):
-            citation["text_is_excerpt"] = False
-            citation["evidence_id"] = f"E{index}"
         whole_document = (
             data.get("mode") == "whole_contract"
             or planning.get("intent", {}).get("scope") == "whole_document"
         )
-        matched_nodes = matched_structure_nodes(
-            tree, citations, version, contract_repository.completed_extraction_run(version)
-        )
-        quality = dict(
-            accepted=bool(citations), scope="source_availability_not_semantic_verification"
-        )
-        retrieval_ms = round((time.perf_counter() - started) * 1000, 2)
-        answer = (
-            source_excerpt(citations)
-            if citations
-            else "Chưa tìm thấy bằng chứng trong phiên bản hợp đồng này. Hãy chạy trích xuất tài liệu hoặc bổ sung câu hỏi."
-        )
-        generation_status = "source_excerpt" if citations else "abstained"
-        generation_calls = []
-        answer_presentation = {}
-        qwen_outputs = []
-        citation_check = {"valid": False, "scope": "identifier_validation_only"}
-        generation_diagnostics = {
-            "state": "insufficient_evidence" if data.get("generate") is True else "not_requested"
-        }
         # Generation is opt-in so missing gateway config cannot trigger a legacy external call.
-        if tree["leaves"] and data.get("generate") is True and (citations or whole_document):
-            generation_diagnostics = {"state": "requested"}
-            from ai.ai_extract.services.contract_pipeline_service import (
-                request_qwen,
-                QwenGatewayError,
-            )
-
+        if generate and tree["leaves"] and (found or whole_document):
             try:
                 if whole_document:
-                    update_progress(receipt, "reviewing_document")
-                    reviewed, generation_status, citation_check, citations, coverage = (
-                        review_contract(query, tree, request_qwen)
-                    )
-                    answer = reviewed or source_excerpt(citations)
-                    generation_calls = coverage.get("generation_calls", [])
-                    qwen_outputs = coverage.get("qwen_outputs", [])
-                    generation_diagnostics = {"state": generation_status}
+                    written, citations, coverage = _review_whole_contract(query, tree, receipt)
                 else:
-                    payload = {
-                        "query": query,
-                        "evidence": citations,
-                        "outline": [
-                            {"kind": n["kind"], "title": n["title"], "parent_id": n["parent_id"]}
-                            for n in tree["nodes"][:40]
-                        ],
-                        "coverage": coverage,
-                        "expert_policy": EXPERT_INSTRUCTION
-                        if any(c.get("evidence_kind") == "expert_opinion" for c in citations)
-                        else "",
-                        "use_images": needs_source_images(planning, citations),
-                    }
-                    generated = generate_checked_answer(
-                        payload,
-                        request_model=request_qwen,
-                        progress=lambda stage: update_progress(receipt, stage),
-                    )
-                    answer = generated["answer"]
-                    answer_presentation = {
-                        key: generated[key]
-                        for key in (
-                            "answer_text",
-                            "answer_source_ids",
-                            "answer_quotes",
-                            "answer_notes",
-                        )
-                        if key in generated
-                    }
-                    generation_status = generated["generation_status"]
-                    citation_check = generated["citation_check"]
-                    generation_calls = generated["generation_calls"]
-                    qwen_outputs = generated.get("qwen_outputs", [])
-                    generation_diagnostics = generated["generation_diagnostics"]
+                    written = _answer_from_citations(query, citations, coverage, planning, receipt)
+                answer.update(written)
             except (QwenGatewayError, KeyError, TypeError) as error:
-                generation_diagnostics = {
+                answer["generation_diagnostics"] = {
                     "state": "gateway_unavailable",
                     "error_type": type(error).__name__,
                 }
-        from ai.ai_extract.services.document_graph_service import tree_payload
-
-        result = {
-            "structure_visualization": tree_payload(tree, contract.pk, version.pk),
-            "retrieval_trace": dict(
+        generation_calls = answer.pop("generation_calls")
+        result = dict(
+            answer,
+            success=True,
+            structure_visualization=tree_payload(tree, contract.pk, version.pk),
+            retrieval_trace=dict(
                 streams=coverage.get("retrieval_streams", {}),
                 selected=[
                     dict(
@@ -307,39 +322,33 @@ def search_contract(user, contract_id, data, existing_receipt=None):
                     for c in citations
                 ],
                 generation_calls=generation_calls,
-                generation_status=generation_status,
+                generation_status=answer["generation_status"],
             ),
-            "success": True,
-            "answer": answer,
-            "citations": citations,
-            **answer_presentation,
-            "context_coverage": coverage,
-            "quality_gate": quality,
-            "structure_outline": [
-                dict(id=n["id"], parent_id=n["parent_id"], kind=n["kind"], title=n["title"])
-                for n in tree["nodes"]
+            citations=citations,
+            context_coverage=coverage,
+            quality_gate=dict(
+                accepted=found, scope="source_availability_not_semantic_verification"
+            ),
+            structure_outline=[
+                {k: n[k] for k in ("id", "parent_id", "kind", "title")} for n in tree["nodes"]
             ],
-            "generation_status": generation_status,
-            "citation_check": citation_check,
-            "generation_diagnostics": generation_diagnostics,
-            "qwen_outputs": qwen_outputs,
-            "matched_nodes": matched_nodes,
-            "contract_id": contract.pk,
-            "version_id": version.pk,
-            "retrieval_latency_ms": retrieval_ms,
-            "latency_ms": round((time.perf_counter() - started) * 1000, 2),
-            "score_kind": "retrieval_ranking_not_accuracy",
-            "search_id": receipt.pk,
-            "expert_handoff_recommended": not quality["accepted"],
-            "evidence_sources": [
+            matched_nodes=matched_nodes,
+            contract_id=contract.pk,
+            version_id=version.pk,
+            retrieval_latency_ms=retrieval_ms,
+            latency_ms=round((time.perf_counter() - started) * 1000, 2),
+            score_kind="retrieval_ranking_not_accuracy",
+            search_id=receipt.pk,
+            expert_handoff_recommended=not found,
+            evidence_sources=[
                 dict(
                     chunk_id=r["chunk_id"],
                     source_location=r["source_location"],
                     text=r["text"][:180],
                 )
-                for r in contract_repository.version_sources(version)
+                for r in records
             ],
-        }
+        )
         finish_search(receipt, result)
         return result
     finally:

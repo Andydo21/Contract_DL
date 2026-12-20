@@ -332,7 +332,7 @@ def stream_checkpoint(factory, location, options, device, torch):
     return network
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._add_text_routes, inference_views.register_contract_rag
 class TextModelRuntime:
     """Giữ các mô hình văn bản đã nạp và nhường GPU khi thiếu bộ nhớ hoặc khi cần đọc chữ.
 
@@ -504,7 +504,7 @@ def model_inputs(batch, network):
     return {key: tensor.to(network.device) for key, tensor in batch.items()}
 
 
-# Được gọi bởi: rerank_pairs, inference_views.register_contract_rag
+# Được gọi bởi: rerank_pairs, inference_views._add_text_routes
 def run_batches(items, batch_size, operation, torch):
     """Chạy theo lô; hết bộ nhớ GPU thì chia lô nhỏ hơn.
 
@@ -525,7 +525,7 @@ def run_batches(items, batch_size, operation, torch):
     return result
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._add_text_routes
 def rerank_pairs(runtime, pairs):
     """Chấm điểm nhiều cặp câu hỏi - đoạn văn.
 

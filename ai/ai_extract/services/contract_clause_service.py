@@ -77,7 +77,7 @@ def find_clause_numbers(text, units, network):
     return sorted(found.values(), key=lambda item: item["start"])
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._contract_clauses
 def infer_contract_clauses(text, units=None, network=None):
     """Phần chạy trên máy GPU: trả về các cụm đánh số của tài liệu.
 

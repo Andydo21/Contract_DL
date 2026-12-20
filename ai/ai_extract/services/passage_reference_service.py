@@ -125,7 +125,7 @@ def outermost(spans):
     return kept
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._passage_mentions
 def infer_mentions(units, predictor=None):
     """Phần chạy trên máy GPU: tìm cụm tham chiếu và tên luật.
 

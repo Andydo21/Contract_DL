@@ -163,11 +163,15 @@ class RelationContextTests(SimpleTestCase):
             omitted_edges=2,
             relation_legend=dict(DEPENDS_ON="Dependency"),
         )
-        wire = model_graph_context(graph)
+        wire = model_graph_context(graph, [])
         restored = []
         for kind, groups in wire["relations"].items():
             for group in groups:
-                for row in group["rows"]:
+                for start, ends in group.get("links", []):
+                    restored.extend(
+                        dict(group["constants"], type=kind, from_id=start, to_id=end) for end in ends
+                    )
+                for row in group.get("rows", []):
                     edge = dict(type=kind, **group["constants"], **dict(zip(group["columns"], row)))
                     restored.append(
                         {key: value for key, value in edge.items() if value is not None}
@@ -255,55 +259,6 @@ class RelationContextTests(SimpleTestCase):
         self.assertTrue(all(isinstance(node["id"], int) for node in result["nodes"]))
         self.assertTrue(all(edge["evidence_ids"] for edge in result["edges"]))
 
-    def test_direct_semantic_relation_has_room_before_large_heading_tree(self):
-        nodes = []
-        edges = []
-        for i in range(30):
-            nodes.extend(
-                [
-                    dict(
-                        id=f"h{i}",
-                        kind="section",
-                        label="Long heading " + str(i),
-                        source_leaf_ids=["u1"],
-                    ),
-                    dict(
-                        id=f"b{i}",
-                        kind="section",
-                        label="Subheading " + str(i),
-                        source_leaf_ids=["u1"],
-                    ),
-                ]
-            )
-            edges.append(
-                dict(from_id=f"h{i}", to_id=f"b{i}", type="CONTAINS", source_leaf_ids=["u1"])
-            )
-        nodes.extend(
-            [
-                dict(id="product", kind="entity", label="Runtime", source_leaf_ids=["u1"]),
-                dict(id="controller", kind="entity", label="Controller", source_leaf_ids=["u1"]),
-            ]
-        )
-        edges.append(
-            dict(
-                from_id="product",
-                to_id="controller",
-                type="DEPENDS_ON",
-                predicate="depends_on",
-                source_leaf_ids=["u1"],
-                quote="Runtime requires a controller",
-                review_status="unreviewed",
-            )
-        )
-        result = bind_graph_context(
-            [dict(state="ready", version_id=1, nodes=nodes, edges=edges)],
-            [dict(evidence_id="E1", version_id=1, chunk_id="u1")],
-            max_chars=3000,
-        )
-        self.assertIn("DEPENDS_ON", {e["type"] for e in result["edges"]})
-        self.assertTrue(result["partial"])
-        self.assertLessEqual(len(__import__("json").dumps(result, ensure_ascii=False)), 3000)
-
     def test_typed_semantic_edge_keeps_its_evidence_and_review_status_for_a2(self):
         context = dict(
             state="ready",
@@ -360,7 +315,7 @@ class RelationContextTests(SimpleTestCase):
         edges = [dict(from_id="a", to_id="b" + str(i), type="LEFT_OF") for i in range(10)]
         edges.append(dict(from_id="a", to_id="b0", type="HAS_EVIDENCE"))
         context = dict(state="ready", version_id=1, nodes=nodes, edges=edges)
-        result = bind_graph_context([context], evidence, max_chars=20000)
+        result = bind_graph_context([context], evidence)
         self.assertEqual(result["edges"][0]["type"], "HAS_EVIDENCE")
         spatial = [e for e in result["edges"] if e["type"] == "LEFT_OF"]
         self.assertEqual(len(spatial), 10)
@@ -372,8 +327,6 @@ class RelationContextTests(SimpleTestCase):
                 for e in spatial
             )
         )
-        result = bind_graph_context([context], evidence, max_chars=20000, query="Mô tả hình")
-        self.assertEqual(sum(e["type"] == "LEFT_OF" for e in result["edges"]), 10)
 
     def test_a2_preserves_stored_spatial_edges_instead_of_recomputing_them(self):
         evidence = [
@@ -435,7 +388,6 @@ class RelationContextTests(SimpleTestCase):
             {e["type"] for e in result["edges"]},
             {"NEXT", "HAS_EVIDENCE", "LEFT_OF", "ABOVE", "NEAR"},
         )
-        self.assertEqual(result["filtered_spatial_edges"], 0)
         self.assertFalse(result["partial"])
         next_edge = next(e for e in result["edges"] if e["type"] == "NEXT")
         self.assertIn("not_same_paragraph", next_edge["meaning"])
@@ -497,9 +449,6 @@ class RelationContextTests(SimpleTestCase):
             [context], [dict(evidence_id="E1", version_id=2, chunk_id="leaf1")]
         )
         self.assertEqual(foreign["nodes"], [])
-        bounded = bind_graph_context([context], evidence, max_chars=100)
-        self.assertEqual(bounded["edges"], [])
-        self.assertTrue(bounded["partial"])
 
     def test_pdf_rows_keep_correct_columns_and_units_after_splitting(self):
         rows = [

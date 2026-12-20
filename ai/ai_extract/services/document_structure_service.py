@@ -570,7 +570,7 @@ def candidate(leaf):
     )
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._heading_roles
 def infer_roles(units, predictor=None, task="role"):
     """Phần chạy trên máy GPU: đoán vai trò của từng dòng chữ.
 
@@ -1250,7 +1250,7 @@ def analyze_document_structure(records, title):
 # ========================================================================================
 
 
-# Được gọi bởi: context_text, knowledge_answer_service.answer_source_pods,
+# Được gọi bởi: context_text, knowledge_answer_service._pod_record,
 #   knowledge_answer_service.distinct_document_passages
 def table_context(leaf):
     """Tiêu đề cột và nhãn hàng của một dòng bảng."""

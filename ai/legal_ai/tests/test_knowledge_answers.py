@@ -785,12 +785,9 @@ class KnowledgeAnswerChecks(SimpleTestCase):
             request_model=model,
         )
         self.assertEqual(len(sent), 1)
-        packets = sent[0]["source_packets"]
         self.assertEqual(
-            [p["query_scope"]["phase"] for p in packets["parts"]], ["setup", "operation"]
+            [p["source_ids"] for p in sent[0]["answer_parts"]], [["E1"], ["E2"]]
         )
-        self.assertEqual([p["direct_source_ids"] for p in packets["parts"]], [["E1"], ["E2"]])
-        self.assertEqual(len(packets["source_scopes"]), 2)
         self.assertEqual(result["generation_status"], "generated")
 
     def test_contract_answer_compacts_diagnostics_without_removing_source_or_graph(self):
@@ -1478,39 +1475,3 @@ class StructureReviewOrderTests(SimpleTestCase):
             edges=[dict(from_id="b", to_id="a", type="NEXT", review_status="model_disputed")],
         )
         self.assertEqual(graph_source_order([context], sources), sources)
-
-
-class FocusedRepairIntegrationTests(SimpleTestCase):
-    def test_packets_keep_direct_dependencies_without_shared_scope_fanout(self):
-        sources = [
-            dict(evidence_id="E1", text="First source.", retrieval_hints=[dict(part=1, rank=1)]),
-            dict(evidence_id="E2", text="Second source.", retrieval_hints=[dict(part=2, rank=1)]),
-            dict(evidence_id="E3", text="Applicability condition."),
-        ]
-        graph = dict(
-            nodes=[dict(id=i, evidence_ids=["E" + str(i)]) for i in (1, 2, 3)],
-            edges=[dict(type="REFERENCES", from_id=2, to_id=3)],
-        )
-        calls = []
-
-        def model(task, sent):
-            calls.append((task, sent))
-            return dict(answer="First answer [E1]. Second answer under its condition [E2] [E3].")
-
-        result = generate_checked_answer(
-            dict(
-                query="Both?",
-                evidence=sources,
-                graph_context=graph,
-                coverage=dict(requested_parts=["First?", "Second?"]),
-            ),
-            request_model=model,
-        )
-        self.assertEqual(len(calls), 1)
-        packets = calls[0][1]["source_packets"]["parts"]
-        self.assertEqual(packets[0]["direct_source_ids"], ["E1"])
-        self.assertEqual(packets[0]["related_source_ids"], [])
-        self.assertEqual(packets[1]["direct_source_ids"], ["E2"])
-        self.assertEqual(packets[1]["related_source_ids"], ["E3"])
-        self.assertEqual(calls[0][1]["graph_context"], graph)
-        self.assertEqual(result["generation_status"], "generated")

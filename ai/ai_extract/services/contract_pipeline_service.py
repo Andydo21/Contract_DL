@@ -1068,7 +1068,7 @@ def _rerank_expanded(query, selected, coverage, backend):
 
 
 # Được gọi bởi: contract_search_service._contract_review_sources,
-#   contract_search_service.search_contract
+#   contract_search_service._find_contract_sources
 def retrieve_hybrid(query, tree, version, backend=None, queries=None):
     """Tìm kiếm trong một hợp đồng: tìm, chấm lại, rồi mở rộng ngữ cảnh.
 
@@ -1610,7 +1610,7 @@ def _combine_findings(query, findings, evidence, request_qwen, generation_calls,
     return findings
 
 
-# Được gọi bởi: contract_search_service.search_contract
+# Được gọi bởi: contract_search_service._review_whole_contract
 def review_contract(query, tree, request_qwen, max_batches=32):
     """Đọc toàn bộ hợp đồng theo lô rồi tổng hợp thành một câu trả lời."""
     batches = review_batches(tree, budget_chars=2200)
@@ -1653,8 +1653,7 @@ def review_contract(query, tree, request_qwen, max_batches=32):
 # ========================================================================================
 
 
-# Được gọi bởi: _review_sections, _combine_findings,
-#   knowledge_answer_service.generate_checked_answer
+# Được gọi bởi: _review_sections, _combine_findings, knowledge_answer_service._draft_and_check
 def validate_answer(answer, citations):
     """Kiểm tra mỗi ý trong câu trả lời có mã nguồn và mã đó có thật."""
     result = check_citation_ids(answer, citations)
@@ -1677,7 +1676,7 @@ def validate_answer(answer, citations):
     return result
 
 
-# Được gọi bởi: knowledge_answer_service.generate_checked_answer
+# Được gọi bởi: knowledge_answer_service._draft_and_check
 def ungrounded_numbers(answer, citations):
     """Các con số trong câu trả lời không có trong nguồn được trích.
 
@@ -1704,7 +1703,8 @@ def ungrounded_numbers(answer, citations):
     return list(dict.fromkeys(found))
 
 
-# Được gọi bởi: ungrounded_numbers, knowledge_answer_service.generate_checked_answer
+# Được gọi bởi: ungrounded_numbers, knowledge_answer_service._accepted_answer,
+#   knowledge_answer_service._unsupported_claims, knowledge_answer_service._withheld_answer
 def source_label(citation):
     """Nhãn của nguồn, ví dụ "Điều 41, Luật 54/2010/QH12".
 
@@ -2277,8 +2277,7 @@ def _inline_review_claim(claim, evidence):
 #   _task_retrieval_plan, _task_reference_check, _generate_cited,
 #   validate_delivered_figure_citations, _accepted_claims, render_cited_claims, _parse_json_object,
 #   _chat, ai_service_client.rebuild, contract_search_service.search_contract,
-#   knowledge_answer_service.generate_checked_answer,
-#   knowledge_answer_service.request_answer_with_context_retry,
+#   knowledge_answer_service._answer_batch, knowledge_answer_service.generate_checked_answer,
 #   contract_service.ContractService._run_ai_analysis_via_api
 class QwenGatewayError(RuntimeError):
     """Lỗi chung khi gọi mô hình Qwen; các lỗi Qwen bên dưới đều là con của lỗi này."""
@@ -2294,14 +2293,14 @@ class QwenServerError(QwenGatewayError):
 
 # Được gọi bởi: _shrink_after_length, ai_service_client.rebuild,
 #   clause_risk_service.analyze_clauses, risk_review_service.analyze_contract,
-#   knowledge_answer_service.generate_checked_answer
+#   knowledge_answer_service._failure_diagnostics
 class QwenIncompleteAnswerError(QwenGatewayError):
     """Câu trả lời của Qwen bị cắt giữa chừng vì hết giới hạn độ dài."""
 
 
 # Được gọi bởi: _preflight, _shrink_after_400, _shrink_after_length, ai_service_client.rebuild,
 #   ai_internal_views.error_body, clause_risk_service.analyze_clauses,
-#   risk_review_service.analyze_contract, knowledge_answer_service.generate_checked_answer,
+#   risk_review_service.analyze_contract, knowledge_answer_service._failure_diagnostics,
 #   knowledge_answer_service.request_answer_with_context_retry
 class QwenContextLimitError(QwenGatewayError):
     """Câu hỏi và câu trả lời dài quá sức chứa của mô hình đang chạy.
@@ -2426,8 +2425,8 @@ def _messages_in_answer_language(messages, query):
 
 # Được gọi bởi: confirm_described_references, plan_retrieval_questions, plan_legal_questions,
 #   ai_internal_views.qwen, clause_risk_service.review_version,
-#   contract_search_service.search_contract, knowledge_answer_service.generate_checked_answer,
-#   evaluate.run
+#   contract_search_service._answer_from_citations, contract_search_service._review_whole_contract,
+#   knowledge_answer_service.generate_checked_answer, evaluate.run
 def request_qwen(task: str, payload: dict) -> dict:
     """Cửa chung để giao việc cho Qwen.
 
@@ -2499,7 +2498,7 @@ def _verify_claim(base_url, payload):
     return dict(supported=result["supported"], reason=str(result.get("reason", ""))[:300])
 
 
-# Được gọi bởi: contract_search_service.search_contract, knowledge_search_service._retrieve
+# Được gọi bởi: contract_search_service._find_contract_sources, knowledge_search_service._retrieve
 def plan_retrieval_questions(query):
     """Tách câu hỏi của người dùng thành các câu nhỏ để tìm kiếm.
 
@@ -2790,9 +2789,7 @@ def _graph_context(payload, evidence):
         from ai.legal_ai.services.knowledge_answer_service import bind_graph_context  # lazy: imports this module
 
         graph_context = bind_graph_context(
-            [payload.get("coverage", {}).get("graph_context", {})],
-            evidence,
-            query=payload.get("query", ""),
+            [payload.get("coverage", {}).get("graph_context", {})], evidence
         )
     return graph_context
 
@@ -3129,7 +3126,6 @@ def _generation_input(payload, graph_context, representation, sent_images, answe
     What the model was given, kept with the answer for the source details."""
     return dict(
         evidence_ids=[e["evidence_id"] for e in payload.get("evidence", [])],
-        source_packets=payload.get("source_packets", {}),
         inline_review=bool(payload.get("inline_review")),
         original_query=payload.get("query", ""),
         requested_output_tokens=answer_budget,
@@ -3466,7 +3462,7 @@ def _verified_quotes(quotes, identifiers, evidence, source_texts):
     return accepted
 
 
-# Được gọi bởi: _generate_cited, knowledge_answer_service.request_answer_with_context_retry
+# Được gọi bởi: _generate_cited, knowledge_answer_service._answer_in_batches
 def render_cited_claims(data, evidence):
     """Viết câu trả lời kèm mã nguồn; không tự thêm nguồn.
 

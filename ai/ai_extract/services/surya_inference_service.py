@@ -279,7 +279,7 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     return SimpleNamespace(blocks=blocks, text_engine="vietocr+surya" if foreign else "vietocr")
 
 
-# Được gọi bởi: layout_extractor.read_page, inference_views.register_contract_rag
+# Được gọi bởi: layout_extractor.read_page, inference_views._add_ocr_routes
 def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"):
     """Đọc đầy đủ một trang: bố cục, chữ và chữ trong hình.
 
@@ -487,7 +487,7 @@ def _root_status(root):
     )
 
 
-# Được gọi bởi: _read_figure_children
+# Được gọi bởi: _read_figure_crops
 def _visual_layout(crops, manager):
     """Tìm bố cục bên trong các vùng hình; ảnh nhỏ thì đặt lên nền trắng trước."""
     from surya.layout import LayoutPredictor
@@ -547,56 +547,102 @@ def _visual_layout(crops, manager):
     return results
 
 
+# Được gọi bởi: _read_figure_children
+def _read_figure_crops(crops, predictor, wave):
+    """Tìm vùng chữ trong từng ảnh hình rồi đọc chữ; trả về kết quả mỗi hình, hình lỗi là None.
+
+    OCR only regions labelled as text/table/etc by this layout pass.
+    The same RecognitionPredictor skips inner images; they are saved as-is."""
+
+    def failed(indexes, error_type):
+        for i in indexes:
+            root = wave[i][3]
+            root["candidate_failures"] += 1
+            root["error_type"] = error_type
+
+    results = [None] * len(crops)
+    try:
+        layouts = _visual_layout(crops, predictor.manager)
+        if len(layouts) != len(crops):
+            raise RuntimeError("Visual layout result count mismatch")
+    except Exception as error:
+        failed(range(len(crops)), type(error).__name__)
+        return results
+    usable = [i for i, layout in enumerate(layouts) if not layout.error]
+    failed([i for i, layout in enumerate(layouts) if layout.error], "LayoutError")
+    if not usable:
+        return results
+    try:
+        recognized = predictor(
+            [crops[i] for i in usable],
+            layout_results=[layouts[i] for i in usable],
+            full_page=False,
+        )
+        if len(recognized) != len(usable):
+            raise RuntimeError("Visual OCR result count mismatch")
+    except Exception as error:
+        failed(usable, type(error).__name__)
+        return results
+    for i, result in zip(usable, recognized):
+        results[i] = result
+    return results
+
+
+# Được gọi bởi: _read_figure_children
+def _add_figure_child(block, order, child_index, box, parent_id, depth, root):
+    """Ghi một vùng chữ trong hình vào hình mẹ, kèm chữ đọc được."""
+    region_id = parent_id + "/" + str(child_index)
+    child = dict(
+        region_id=region_id,
+        parent_region_id=parent_id,
+        bbox=box,
+        label=block.label,
+        confidence=float(getattr(block, "confidence", None) or 0),
+        visual_depth=depth,
+        chunk_policy="surya_layout_region",
+        ocr_status="failed" if block.error else "completed",
+        **order,
+    )
+    root["children"].append(child)
+    if block.error:
+        root["candidate_failures"] += 1
+        return child
+    raw = block.html or ""
+    text = _html_text(raw)
+    if not text:
+        child["ocr_status"] = "empty"
+        return child
+    child["ocr_validation"] = "surya_single_pass_unverified"
+    child.update(source_html_metadata(raw))
+    root["ocr_lines"].append(
+        dict(
+            text=text,
+            bbox=box,
+            score=child["confidence"],
+            region_id=region_id,
+            parent_region_id=parent_id,
+            text_source="surya_image_layout_ocr",
+            text_bbox_scope="surya_layout_region",
+        )
+    )
+    return child
+
+
 # Được gọi bởi: surya_visual_page
 def _read_figure_children(image, predictor, sharp, text_boxes, wave):
     """Tìm và đọc các vùng chữ bên trong hình.
 
     Layout then block OCR on the figure crops; returns the text regions found inside them."""
-    manager = predictor.manager
     sx, sy = sharp.width / image.width, sharp.height / image.height
-    children = []
     # Exactly one batch of page-level image regions. Inner images are never queued.
     crops = [_masked_crop(sharp, sx, sy, text_boxes, box) for _, box, _, _ in wave]
     print(
         json.dumps(dict(event="surya_visual_layout", depth=wave[0][2], regions=len(wave))),
         flush=True,
     )
-    try:
-        layouts = _visual_layout(crops, manager)
-        if len(layouts) != len(wave):
-            raise RuntimeError("Visual layout result count mismatch")
-    except Exception as error:
-        for _, _, _, root in wave:
-            root["candidate_failures"] += 1
-            root["error_type"] = type(error).__name__
-        return children
-    # OCR only regions labelled as text/table/etc by this layout pass.
-    # The same RecognitionPredictor skips inner images; they are saved as-is.
-    usable = [(i, result) for i, result in enumerate(layouts) if not result.error]
-    try:
-        recognized = (
-            predictor(
-                [crops[i] for i, _ in usable],
-                layout_results=[result for _, result in usable],
-                full_page=False,
-            )
-            if usable
-            else []
-        )
-        if len(recognized) != len(usable):
-            raise RuntimeError("Visual OCR result count mismatch")
-        by_index = {i: r for (i, _), r in zip(usable, recognized)}
-    except Exception as error:
-        by_index = {}
-        for i, _ in usable:
-            wave[i][3]["candidate_failures"] += 1
-            wave[i][3]["error_type"] = type(error).__name__
-    for i, (parent_id, parent_box, depth, root) in enumerate(wave):
-        if layouts[i].error:
-            root["candidate_failures"] += 1
-            root["error_type"] = "LayoutError"
-            continue
-        result = by_index.get(i)
+    results = _read_figure_crops(crops, predictor, wave)
+    children = []
+    for crop, result, (parent_id, parent_box, depth, root) in zip(crops, results, wave):
         if result is None:
             continue
         origin_x, origin_y = int(parent_box[0] * sx), int(parent_box[1] * sy)
@@ -608,7 +654,7 @@ def _read_figure_children(image, predictor, sharp, text_boxes, wave):
             if normalize_layout(block.label) == "figure":
                 continue
             local = list(block.bbox)
-            if not _valid_box(local, crops[i].width, crops[i].height):
+            if not _valid_box(local, crop.width, crop.height):
                 root["candidate_failures"] += 1
                 continue
             box = [
@@ -620,40 +666,8 @@ def _read_figure_children(image, predictor, sharp, text_boxes, wave):
             if _belongs_to_page_text(box, text_boxes):
                 root["excluded_page_text"] += 1
                 continue
-            region_id = parent_id + "/" + str(child_index)
-            child = dict(
-                region_id=region_id,
-                parent_region_id=parent_id,
-                bbox=box,
-                label=block.label,
-                confidence=float(getattr(block, "confidence", None) or 0),
-                visual_depth=depth,
-                chunk_policy="surya_layout_region",
-                ocr_status="failed" if block.error else "completed",
-                **order,
-            )
-            children.append(child)
-            root["children"].append(child)
-            if block.error:
-                root["candidate_failures"] += 1
-                continue
-            raw = block.html or ""
-            text = _html_text(raw)
-            if not text:
-                child["ocr_status"] = "empty"
-                continue
-            child["ocr_validation"] = "surya_single_pass_unverified"
-            child.update(source_html_metadata(raw))
-            root["ocr_lines"].append(
-                dict(
-                    text=text,
-                    bbox=box,
-                    score=child["confidence"],
-                    region_id=region_id,
-                    parent_region_id=parent_id,
-                    text_source="surya_image_layout_ocr",
-                    text_bbox_scope="surya_layout_region",
-                )
+            children.append(
+                _add_figure_child(block, order, child_index, box, parent_id, depth, root)
             )
     return children
 
@@ -844,7 +858,7 @@ class _TextParser(HTMLParser):
         self.parts.append(data)
 
 
-# Được gọi bởi: _page_regions, _layout_ocr_page, _read_figure_children, source_html_metadata,
+# Được gọi bởi: _page_regions, _layout_ocr_page, _add_figure_child, source_html_metadata,
 #   table_lines_service._recheck_empty_cell, table_lines_service.read_physical_cells,
 #   table_lines_service.read_table_lines, table_lines_service.rescue_table_lines
 def _html_text(html):
@@ -981,7 +995,7 @@ def _html_grid(parser, metadata, strict_table):
     return metadata
 
 
-# Được gọi bởi: _page_regions, _read_figure_children, table_lines_service.native_table_structure
+# Được gọi bởi: _page_regions, _add_figure_child, table_lines_service.native_table_structure
 def source_html_metadata(html, *, strict_table=False):
     """Lấy bảng và tiêu đề từ HTML của Surya.
 
@@ -1087,7 +1101,7 @@ class SuryaStreamManager:
         self.begin_page()
 
     # Được gọi bởi: surya_page, surya_visual_page, SuryaStreamManager.__init__,
-    #   inference_views.register_contract_rag
+    #   inference_views._add_ocr_routes
     def begin_page(self):
         """Bắt đầu đo thời gian cho một trang mới."""
         self.started = time.perf_counter()

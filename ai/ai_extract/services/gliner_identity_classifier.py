@@ -124,7 +124,7 @@ def passage_link_supported(decision):
     )
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._gliner_passages
 def infer_passage_links(pairs, predictor=None):
     """Dùng GLiNER2 xét các cặp đoạn có liên quan thật không."""
     if (
@@ -204,8 +204,9 @@ def request_passage_links(pairs):
 # ========================================================================================
 
 
-# Được gọi bởi: infer_pairs, _assign, resolve_identities, document_graph_service.validate_prepared,
-#   passage_reference_service.entity_sides, knowledge_search_service.cross_document_context
+# Được gọi bởi: infer_pairs, _assign, _judge_look_alikes, _merge_groups, resolve_identities,
+#   document_graph_service.validate_prepared, passage_reference_service.entity_sides,
+#   knowledge_search_service.cross_document_context
 def identity_name_key(name):
     """Khoá để biết hai tên có giống nhau không.
 
@@ -213,7 +214,7 @@ def identity_name_key(name):
     return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
 
 
-# Được gọi bởi: infer_pairs, _ask, resolve_identities
+# Được gọi bởi: infer_pairs, _has_context
 def identity_context_available(value):
     """Quanh cái tên còn chữ nào khác để so sánh không."""
     # This is an evidence-sufficiency check, not a lexical entity classifier.
@@ -307,7 +308,7 @@ def decide(scores):
     return "unresolved", "insufficient_confidence"
 
 
-# Được gọi bởi: resolve_identities
+# Được gọi bởi: _judge_look_alikes, _judge_equal_names
 def decision_supported(row, status):
     """Kết luận đã lưu có khớp với điểm của nó không.
 
@@ -335,7 +336,7 @@ def decision_supported(row, status):
 IDENTITY_BATCH = 128
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._gliner_identity
 def infer_pairs(pairs, predictor=None):
     """Dùng GLiNER2 chấm các cặp tên có cùng một đối tượng không.
 
@@ -484,7 +485,7 @@ def find_similar_names(names):
     ]
 
 
-# Được gọi bởi: _pair, resolve_identities, passage_reference_service.confirm_shared_entities
+# Được gọi bởi: _pair, _propose_look_alikes, passage_reference_service.confirm_shared_entities
 def renamed(side, name):
     """Viết tên trong đoạn theo cùng một kiểu, để mô hình chỉ so ngữ cảnh.
 
@@ -563,7 +564,7 @@ def _mentions(run, tree, entities):
     return mentions
 
 
-# Được gọi bởi: resolve_identities
+# Được gọi bởi: _compare_equal_names
 def _pair(left, right, pairs, bindings):
     """Tạo một cặp tên cần so; cặp có nội dung giống nhau chỉ hỏi một lần."""
     a, b = left, right
@@ -586,9 +587,10 @@ def _pair(left, right, pairs, bindings):
     return identity
 
 
-# Được gọi bởi: resolve_identities
-def _ask(batch, request_model, run, pairs, verdicts):
-    """Gửi các cặp theo lô và ghi lại kết luận."""
+# Được gọi bởi: _compare_equal_names, resolve_identities
+def _ask(identities, request_model, run, pairs, verdicts):
+    """Gửi các cặp chưa có kết luận theo lô và ghi lại kết luận."""
+    batch = [pairs[i] for i in dict.fromkeys(identities) if i not in verdicts]
     for offset in range(0, len(batch), IDENTITY_BATCH):
         part = batch[offset : offset + IDENTITY_BATCH]
         response = request_model(part)
@@ -610,11 +612,7 @@ def _ask(batch, request_model, run, pairs, verdicts):
                     completed_pairs=len(verdicts),
                     total_pairs=len(pairs),
                     accepted_same=sum(
-                        d["status"] == "same"
-                        and all(
-                            identity_context_available(pairs[i][side])
-                            for side in ("left", "right")
-                        )
+                        d["status"] == "same" and _has_context(pairs[i])
                         for i, d in verdicts.items()
                     ),
                 )
@@ -623,7 +621,7 @@ def _ask(batch, request_model, run, pairs, verdicts):
         )
 
 
-# Được gọi bởi: _assign, resolve_identities
+# Được gọi bởi: _assign, _merge_groups, resolve_identities
 def _find(parent, key):
     """Tìm nhóm chứa một tên (cấu trúc union-find)."""
     while key != parent[key]:
@@ -669,32 +667,31 @@ def _assign(nodes, parent, bindings, contract):
     return assignments, groups
 
 
-# Được gọi bởi: layout_service._stage_identity
-def resolve_identities(run, tree, request_model=None, propose_names=find_similar_names, contract=False):
-    """Gộp các lần nhắc cùng một đối tượng, tách các đối tượng trùng tên."""
-    request_model = request_model or request_identity_pairs
-    entities = tree.get("knowledge_graph", {}).get("entities", [])
-    mentions = _mentions(run, tree, entities)
-    nodes = {m["key"]: m for m in mentions}
-    pairs, bindings, verdicts = {}, defaultdict(list), {}
-    # Equal names only. A mention is compared with one member of each group found so far: when A
-    # matches B and B matches C, GLiNER2 need not read A against C, and a long law repeats a name often.
-    named = defaultdict(list)
-    for mention in mentions:
-        named[(mention["kind"], identity_name_key(mention["name"]), identity_name_key(mention["group_name"]))].append(mention)
+# Được gọi bởi: _ask, _compare_equal_names, _judge_look_alikes, _judge_equal_names
+def _has_context(pair):
+    """Cả hai bên của cặp đều có ngữ cảnh ngoài cái tên, đủ để tin kết luận."""
+    return identity_context_available(pair["left"]) and identity_context_available(pair["right"])
+
+
+# Được gọi bởi: resolve_identities
+def _compare_equal_names(named, request_model, run, pairs, bindings, verdicts):
+    """So các lần nhắc cùng một tên, trả về những đại diện khác nhau của mỗi tên.
+
+    Equal names only. A mention is compared with one member of each group found so far: when A
+    matches B and B matches C, GLiNER2 need not read A against C, and a long law repeats a name often."""
     leaders = {name: [group[0]] for name, group in named.items()}
     waiting = [
         dict(mention=m, name=name, tried=0) for name, group in named.items() for m in group[1:]
-    ] if not contract else []
+    ]
     while waiting:
-        asked = {}
         for row in waiting:
-            row["identity"] = None
-            if row["tried"] < len(leaders[row["name"]]):
-                row["identity"] = _pair(row["mention"], leaders[row["name"]][row["tried"]], pairs, bindings)
-                if row["identity"] not in verdicts:
-                    asked[row["identity"]] = pairs[row["identity"]]
-        _ask(list(asked.values()), request_model, run, pairs, verdicts)
+            known = leaders[row["name"]]
+            row["identity"] = (
+                _pair(row["mention"], known[row["tried"]], pairs, bindings)
+                if row["tried"] < len(known)
+                else None
+            )
+        _ask([r["identity"] for r in waiting if r["identity"]], request_model, run, pairs, verdicts)
         unsettled = []
         promoted = set()
         for row in waiting:
@@ -705,35 +702,27 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
                 else:
                     promoted.add(row["name"])
                     leaders[row["name"]].append(row["mention"])
-                continue
             # Only a clear difference earns another comparison.
-            verdict = verdicts[row["identity"]]
-            usable = all(
-                identity_context_available(pairs[row["identity"]][side])
-                for side in ("left", "right")
-            )
-            if verdict["status"] != "different" or not usable:
-                continue
-            row["tried"] += 1
-            unsettled.append(row)
+            elif verdicts[row["identity"]]["status"] == "different" and _has_context(
+                pairs[row["identity"]]
+            ):
+                row["tried"] += 1
+                unsettled.append(row)
         waiting = unsettled
+    return leaders
+
+
+# Được gọi bởi: resolve_identities
+def _propose_look_alikes(firsts, propose_names, pairs, bindings):
+    """Tạo cặp cần so cho những tên viết gần giống nhau, ví dụ khác dấu hoặc viết tắt."""
     look_alike = []
-    firsts = {name: group[0] for name, group in leaders.items()}
-    proposals = [
-        (a, b, s)
-        for a, b, s in propose_names([(name, m["name"]) for name, m in firsts.items()])
-        if s >= LOOK_ALIKE_RERANK and a[0] == b[0] and a != b
-    ]
-    asked = {}
-    for a, b, score in proposals:
+    names = [(name, mention["name"]) for name, mention in firsts.items()]
+    for a, b, score in propose_names(names):
+        if score < LOOK_ALIKE_RERANK or a[0] != b[0] or a == b:
+            continue
         left, right = firsts[a], firsts[b]
-        sides = [
-            dict(name=left["name"], context=left["context"], scope=left["scope"]),
-            renamed(
-                dict(name=right["name"], context=right["context"], scope=right["scope"]),
-                left["name"],
-            ),
-        ]
+        sides = [{k: m[k] for k in ("name", "context", "scope")} for m in (left, right)]
+        sides[1] = renamed(sides[1], left["name"])
         identity = hashlib.sha256(
             json.dumps(
                 ["look_alike", left["kind"], sides], sort_keys=True, ensure_ascii=False
@@ -751,33 +740,26 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
                 rerank=score,
             )
         )
-        if identity not in verdicts:
-            asked[identity] = pairs[identity]
-    _ask(list(asked.values()), request_model, run, pairs, verdicts)
-    requests = list(pairs.values())
-    parent = {key: key for key in nodes}
-    if contract:
-        for group in named.values():
-            for mention in group[1:]:
-                parent[_find(parent, mention["key"])] = _find(parent, group[0]["key"])
-    prohibited = []
-    positive = []
-    rejections = []
-    look_alike_ids = {row["pair_id"] for row in look_alike}
-    approved = set()
+    return look_alike
+
+
+# Được gọi bởi: resolve_identities
+def _judge_look_alikes(look_alike, pairs, bindings, verdicts):
+    """Quyết định từng cặp tên gần giống: gộp, khác nhau, hay chưa chắc.
+
+    Trả về (các cặp được gộp, các cặp tên đã được chấp nhận).
+    A wrong merge joins two parties' facts; an unmerged pair only costs a shared node. Anything short of a
+    clear score and GLiNER2's own "same" stays apart."""
+    positive, approved = [], set()
     for row in look_alike:
         verdict = verdicts[row["pair_id"]]
+        usable = _has_context(pairs[row["pair_id"]])
         row["gliner2"] = verdict["status"]
-        usable = all(
-            identity_context_available(pairs[row["pair_id"]][side]) for side in ("left", "right")
-        )
         if verdict["status"] == "different" and usable:
             if not decision_supported(verdict, "different"):
                 raise ValueError("Identity difference without valid model scores")
             row.update(merged=False, decision="different")
             continue
-        # A wrong merge joins two parties' facts; an unmerged pair only costs a shared node. Anything short of a
-        # clear score and GLiNER2's own "same" stays apart.
         sure = (
             row["rerank"] >= LOOK_ALIKE_MERGE
             and verdict["status"] == "same"
@@ -788,27 +770,38 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
         if sure:
             approved.add(frozenset(identity_name_key(n) for n in row["names"]))
             positive.extend((-1.0, a, b, row["pair_id"]) for a, b in bindings[row["pair_id"]])
-    for identity, row in verdicts.items():
-        same = row.get("same")
-        context_available = all(
-            identity_context_available(side)
-            for side in (pairs[identity]["left"], pairs[identity]["right"])
-        )
-        if row["status"] in {"same", "different"} and not context_available:
+    return positive, approved
+
+
+# Được gọi bởi: resolve_identities
+def _judge_equal_names(look_alike, pairs, bindings, verdicts):
+    """Đọc kết luận của các cặp trùng tên; trả về (cặp được gộp, cặp cấm gộp, cặp bị bỏ qua)."""
+    look_alike_ids = {row["pair_id"] for row in look_alike}
+    positive, prohibited, rejections = [], [], []
+    for identity, verdict in verdicts.items():
+        status = verdict["status"]
+        if status == "unresolved":
+            continue
+        if not _has_context(pairs[identity]):
             rejections.append(dict(pair_id=identity, reason="insufficient_source_context"))
             continue
         if identity in look_alike_ids:
             continue
-        if row["status"] == "same":
-            if not decision_supported(row, "same"):
-                raise ValueError("Identity acceptance without valid model scores")
-            for a, b in bindings[identity]:
-                positive.append((same, a, b, identity))
-        elif row["status"] == "different":
-            if not decision_supported(row, "different"):
-                raise ValueError("Identity difference without valid model scores")
+        if not decision_supported(verdict, status):
+            kind = "acceptance" if status == "same" else "difference"
+            raise ValueError(f"Identity {kind} without valid model scores")
+        if status == "same":
+            positive.extend((verdict.get("same"), a, b, identity) for a, b in bindings[identity])
+        else:
             prohibited.extend(bindings[identity])
-    for score, a, b, identity in sorted(positive, reverse=True):
+    return positive, prohibited, rejections
+
+
+# Được gọi bởi: resolve_identities
+def _merge_groups(nodes, parent, positive, prohibited, approved):
+    """Gộp các lần nhắc theo kết luận, điểm cao trước; trả về các cặp không được gộp và lý do."""
+    rejections = []
+    for _, a, b, identity in sorted(positive, reverse=True):
         ra, rb = _find(parent, a), _find(parent, b)
         if ra == rb:
             continue
@@ -824,10 +817,44 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
             rejections.append(dict(pair_id=identity, reason="look_alike_chain_not_approved"))
             continue
         parent[max(ra, rb)] = min(ra, rb)
+    return rejections
+
+
+# Được gọi bởi: layout_service._stage_identity
+def resolve_identities(run, tree, request_model=None, propose_names=find_similar_names, contract=False):
+    """Gộp các lần nhắc cùng một đối tượng, tách các đối tượng trùng tên."""
+    request_model = request_model or request_identity_pairs
+    entities = tree.get("knowledge_graph", {}).get("entities", [])
+    mentions = _mentions(run, tree, entities)
+    nodes = {m["key"]: m for m in mentions}
+    parent = {key: key for key in nodes}
+    pairs, bindings, verdicts = {}, defaultdict(list), {}
+    named = defaultdict(list)
+    for mention in mentions:
+        names = [identity_name_key(mention[key]) for key in ("name", "group_name")]
+        named[(mention["kind"], *names)].append(mention)
+
+    # 1. Trùng tên: trong hợp đồng thì luôn là một, trong luật thì hỏi GLiNER2.
+    if contract:
+        firsts = {name: group[0] for name, group in named.items()}
+        for name, group in named.items():
+            for mention in group[1:]:
+                parent[_find(parent, mention["key"])] = _find(parent, group[0]["key"])
+    else:
+        leaders = _compare_equal_names(named, request_model, run, pairs, bindings, verdicts)
+        firsts = {name: group[0] for name, group in leaders.items()}
+    # 2. Tên gần giống nhau: tìm cặp rồi hỏi GLiNER2.
+    look_alike = _propose_look_alikes(firsts, propose_names, pairs, bindings)
+    _ask([row["pair_id"] for row in look_alike], request_model, run, pairs, verdicts)
+    # 3. Gộp theo các kết luận.
+    similar, approved = _judge_look_alikes(look_alike, pairs, bindings, verdicts)
+    equal, prohibited, rejections = _judge_equal_names(look_alike, pairs, bindings, verdicts)
+    rejections += _merge_groups(nodes, parent, similar + equal, prohibited, approved)
     assignments, groups = _assign(nodes, parent, bindings, contract)
     for entity in entities:
-        if entity["key"] in assignments:
-            entity.update(assignments[entity["key"]])
+        entity.update(assignments.get(entity["key"], {}))
+
+    statuses = [a["identity_resolution_status"] for a in assignments.values()]
     result = dict(
         schema=CONTRACT_IDENTITY_SCHEMA if contract else PREGRAPH_IDENTITY_SCHEMA,
         classifier_schema=SCHEMA,
@@ -836,14 +863,12 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
         revision=REVISION,
         source_fingerprint=tree.get("source_fingerprint"),
         mentions=len(mentions),
-        linked=sum(a["identity_resolution_status"] == "model_linked" for a in assignments.values()),
-        unresolved=sum(
-            a["identity_resolution_status"] == "unresolved" for a in assignments.values()
-        ),
+        linked=statuses.count("model_linked"),
+        unresolved=statuses.count("unresolved"),
         canonical_entities=len(groups),
         groups=groups,
         source_mentions=[dict(m) for m in mentions],
-        pairs=requests,
+        pairs=list(pairs.values()),
         decisions=list(verdicts.values()),
         rejected=rejections,
         look_alike=look_alike,

@@ -16,7 +16,9 @@ from ai.ai_extract.models import ContractSummary, LayoutExtractionRun
 #   ContractSummaryRepository.cached_text_fingerprints,
 #   ContractSummaryRepository.versions_needing_summary,
 #   ContractSummaryRepository.extraction_unfinished, ContractSummaryRepository.source_file,
-#   summary_service.SummarizeService._live, summary_service.SummarizeService.summarize_version,
+#   summary_service.SummarizeService._claim_run, summary_service.SummarizeService._live,
+#   summary_service.SummarizeService._out_of_date, summary_service.SummarizeService._save,
+#   summary_service.SummarizeService._source, summary_service.SummarizeService.summarize_version,
 #   summary_service._auto_summary, summary_service._cancelled, summary_service._source_fingerprint,
 #   summary_service._worker_run, summary_service.cancel, summary_service.changes_from_previous,
 #   summary_service.export_docx, summary_service.get_status,
@@ -125,8 +127,8 @@ class ContractSummaryRepository:
 
     # Được gọi bởi: ContractSummaryRepository.cached_text_fingerprints,
     #   ContractSummaryRepository.versions_needing_summary, ContractSummaryRepository.source_file,
-    #   summary_service.SummarizeService.summarize_version, summary_service._source_fingerprint,
-    #   summary_service.summary
+    #   summary_service.SummarizeService._out_of_date, summary_service.SummarizeService._source,
+    #   summary_service._source_fingerprint, summary_service.summary
     @staticmethod
     def text_fingerprints(version_ids=None) -> dict:
         """Mã băm văn bản của từng phiên bản.
@@ -147,8 +149,9 @@ class ContractSummaryRepository:
 
     # Được gọi bởi: ContractSummaryRepository.versions_needing_summary,
     #   ContractSummaryRepository.extraction_unfinished,
-    #   summary_service.SummarizeService.summarize_version, summary_service._source_fingerprint,
-    #   summary_service.summary, summary_service.summary_overview
+    #   summary_service.SummarizeService._out_of_date, summary_service.SummarizeService._source,
+    #   summary_service._source_fingerprint, summary_service.summary,
+    #   summary_service.summary_overview
     @staticmethod
     def file_fingerprints(version_ids) -> dict:
         """Mã băm tệp gốc, cho phiên bản chỉ có tệp tải lên.
@@ -169,7 +172,7 @@ class ContractSummaryRepository:
         }
 
     # Được gọi bởi: ContractSummaryRepository.versions_needing_summary,
-    #   summary_service.SummarizeService.summarize_version, summary_service.summary,
+    #   summary_service.SummarizeService._out_of_date, summary_service.summary,
     #   summary_service.summary_overview
     @staticmethod
     def is_stale(stored, text_fingerprint, file_fingerprint) -> bool:
@@ -265,7 +268,7 @@ class ContractSummaryRepository:
                 needed[version_id] = fingerprint
         return needed
 
-    # Được gọi bởi: summary_service.SummarizeService.summarize_version
+    # Được gọi bởi: summary_service.SummarizeService._source
     @staticmethod
     def record_attempt(version_id, fingerprint):
         """Ghi nhận nội dung đã bị từ chối, để worker không thử lại mãi.
@@ -322,7 +325,7 @@ class ContractSummaryRepository:
             rows = rows.exclude(run_status="cancelled")
         rows.update(run_status=state, run_error=error, run_status_at=timezone.now())
 
-    # Được gọi bởi: summary_service.SummarizeService.summarize_version, summary_service.get_status
+    # Được gọi bởi: summary_service.SummarizeService._claim_run, summary_service.get_status
     @staticmethod
     def run_status(version_id):
         """Trạng thái, lỗi và thời điểm của lượt tóm tắt gần nhất."""
@@ -361,7 +364,7 @@ class ContractSummaryRepository:
             version_id=version_id, run_status="running", run_status_at=started_at
         ).exists()
 
-    # Được gọi bởi: summary_service.SummarizeService.summarize_version
+    # Được gọi bởi: summary_service.SummarizeService._claim_run
     @staticmethod
     def try_start_run(version_id, lease_seconds, fingerprint="") -> bool:
         """Giành quyền chạy, để không có hai lượt tóm tắt cùng lúc.
@@ -384,7 +387,7 @@ class ContractSummaryRepository:
             == 1
         )
 
-    # Được gọi bởi: summary_service.SummarizeService.summarize_version
+    # Được gọi bởi: summary_service.SummarizeService._save
     @staticmethod
     def create_or_update(
         version: ContractVersion,

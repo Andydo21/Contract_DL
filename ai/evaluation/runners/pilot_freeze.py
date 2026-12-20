@@ -139,7 +139,7 @@ def production_pods(question, ids, nodes):
     for version in sorted({s['version_id'] for s in sources}):
         snap = snapshot(version)
         contexts.append(read_context_graph(snap.run, snap.tree, [s for s in sources if s['version_id'] == version]))
-    graph = bind_graph_context(contexts, sources, query=question)
+    graph = bind_graph_context(contexts, sources)
     pods = answer_source_pods(sources, graph)
     order = [s['id'] for pod in pods['pods'] for s in pod['sources']]
     return dict(order=order, rendered=render_source_pods(pods), links=len(pods['source_links']),

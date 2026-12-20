@@ -34,7 +34,7 @@ AUTO_SLOTS = threading.BoundedSemaphore(int(os.environ.get("AI_SUMMARY_AUTO_PARA
 # ========================================================================================
 
 
-# Được gọi bởi: SummaryCancelled, SummarizeService.summarize_version, _auto_summary, _worker_run
+# Được gọi bởi: SummaryCancelled, SummarizeService._claim_run, _auto_summary, _worker_run
 class SummaryBusy(ExtractionError):
     """Lỗi báo phiên bản này đang được tóm tắt.
 
@@ -220,7 +220,7 @@ def form_fields(options, force=False, metadata=None):
     return fields
 
 
-# Được gọi bởi: SummarizeService.summarize_version, changes_from_previous, clause_sections,
+# Được gọi bởi: SummarizeService._source, changes_from_previous, clause_sections,
 #   metadata_suggestions, summary_lab_contract, summary_lab_compare
 def version_file(version, from_upload=False):
     """Nội dung dùng để tóm tắt: văn bản đã trích, hoặc tệp gốc."""
@@ -232,7 +232,7 @@ def version_file(version, from_upload=False):
     return source
 
 
-# Được gọi bởi: SummarizeService.summarize_version, changes_from_previous
+# Được gọi bởi: SummarizeService._source, changes_from_previous
 def check_source_size(source):
     """Từ chối nội dung quá lớn trước khi gọi mô hình.
 
@@ -283,7 +283,7 @@ def select_version(user, contract_id, version_id=None):
 
 
 # Status of the automatic summary started after an upload: running / done / failed (+ error).
-# Được gọi bởi: _status_of, SummarizeService.summarize_version
+# Được gọi bởi: _status_of, SummarizeService._claim_run
 def run_lease():
     """Số giây tối đa của một lượt tóm tắt trước khi bị coi là đã mất."""
     return getattr(settings, "AI_SUMMARY_TIMEOUT", 600) + 60
@@ -361,80 +361,25 @@ class SummarizeService:
         refresh: the stored summary is known to be out of date, so this counts as a run even without force.
         cached_only: only re-render the current analysis; refuse (409) instead of starting a new run."""
         current = ContractSummaryRepository.get_by_version(version)
-        text_fingerprint = ContractSummaryRepository.text_fingerprints([version.id]).get(version.id)
-        file_fingerprint = ContractSummaryRepository.file_fingerprints([version.id]).get(version.id)
-        # A current summary made from the file keeps being rendered from it, even when extraction has saved its text
-        # since: the text would be a new analysis. A new run prefers the text.
-        from_upload = bool(
-            current
-            and file_fingerprint
-            and current.source_fingerprint == file_fingerprint
-            and not force
-            and not refresh
-        )
-        try:
-            source = version_file(version, from_upload)
-        except ValueError:
-            if not (from_upload and text_fingerprint):
-                raise
-            # The file can no longer be read but its text can: a new analysis, so a run like any other.
-            logger.warning(
-                "[summarize] file of version %s is unreadable; using its extracted text", version.id
-            )
-            source, refresh = version_file(version), True
-        try:
-            check_source_size(source)
-        except ExtractionError:
-            ContractSummaryRepository.record_attempt(version.id, source["fingerprint"])
-            raise
-        metadata = {
-            "contract_code": version.contract.contract_code,
-            "title": version.contract.title,
-            "version": version.version_number,
-        }
-        logger.info(
-            "[summarize] ai_summary request – version_id=%s file=%s (%d bytes)",
-            version.id,
-            source["name"],
-            len(source["data"]),
-        )
-        default_view = (options or DEFAULT_OPTIONS) == DEFAULT_OPTIONS
+        rerun = force or refresh
+        source, unreadable_file = self._source(version, current, rerun)
         # Another view of a summary that is still current only re-renders the cached analysis: no run to track or
         # lock. A missing or out-of-date summary needs a new analysis, which is a run whatever view asked for it.
-        out_of_date = bool(
-            current
-            and current.source_fingerprint
-            and ContractSummaryRepository.is_stale(
-                current.source_fingerprint, text_fingerprint, file_fingerprint
-            )
-        )
-        tracked = force or refresh or current is None or out_of_date
+        tracked = rerun or unreadable_file or self._out_of_date(version, current)
         if tracked and cached_only:
             raise ExtractionError(
                 "Bản tóm tắt đã cũ so với văn bản hiện tại. Hãy tóm tắt lại trước khi xuất chế độ xem này.",
                 409,
             )
-        if tracked and not ContractSummaryRepository.try_start_run(
-            version.id, run_lease(), source["fingerprint"]
-        ):
-            raise SummaryBusy("Phiên bản này đang được tóm tắt, vui lòng đợi kết quả.", 409)
-        # The claim's time identifies this run: a cancel, or a later run, changes it.
-        started_at = (
-            (ContractSummaryRepository.run_status(version.id) or {}).get("run_status_at") if tracked else None
-        )
+        started_at = self._claim_run(version.id, source) if tracked else None
         # Another view of the stored summary comes from the analysis of the model that wrote it.
-        provider = (
-            ai_provider.current()
-            if tracked
-            else "gemini"
-            if "gemini" in (current.model_id or "")
-            else "qwen"
-        )
+        if tracked:
+            provider = ai_provider.current()
+        else:
+            provider = "gemini" if "gemini" in (current.model_id or "") else "qwen"
         with ai_provider.using(provider):
             try:
-                data, stored = self._run(
-                    version, source, force, options, metadata, tracked, default_view
-                )
+                data, stored = self._run(version, source, force, options, tracked)
             except Exception as error:
                 if tracked and self._live(version.id, started_at):
                     # RuntimeError: the model or the service is down, not a problem with this file.
@@ -447,50 +392,116 @@ class SummarizeService:
         if tracked and not self._live(version.id, started_at):
             logger.info("[summarize] run for version %s was cancelled; its result is discarded", version.id)
             raise SummaryCancelled("Đã hủy tóm tắt.", 409)
-        saved = stored is not None
-        if saved:
-            obj = ContractSummaryRepository.create_or_update(
-                version=version,
-                summary=stored["summary"],
-                model_id=stored.get("model_id", ""),
-                result={
-                    **{
-                        k: v
-                        for k, v in stored.items()
-                        if k not in ("summary", "facts", "cached", "elapsed_ms")
-                    },
-                    "origin": source["origin"],
-                    "provider": provider,
-                },
-                fingerprint=source["fingerprint"],
-                analysis_version=stored.get("analysis_version", ""),
-            )
-            logger.info(
-                "[summarize] Saved ContractSummary id=%s cached=%s %sms",
-                obj.id,
-                data.get("cached"),
-                data.get("elapsed_ms"),
-            )
+        if stored is not None:
+            self._save(version, source, provider, stored)
         if tracked:
             set_status(version.id, "done")
         return {
             "version_id": version.id,
             "contract_id": version.contract.id,
-            "saved": saved,
+            "saved": stored is not None,
             "origin": source["origin"],
             **data,
         }
 
     # Được gọi bởi: SummarizeService.summarize_version
-    def _run(self, version, source, force, options, metadata, tracked, default_view):
+    @staticmethod
+    def _source(version, current, rerun):
+        """Chọn nội dung đem tóm tắt: tệp gốc hay chữ đã trích xuất; trả về (nguồn, tệp gốc có bị hỏng không).
+
+        A current summary made from the file keeps being rendered from it, even when extraction has saved its text
+        since: the text would be a new analysis. A new run prefers the text."""
+        file_fingerprint = ContractSummaryRepository.file_fingerprints([version.id]).get(version.id)
+        from_upload = bool(
+            current
+            and file_fingerprint
+            and current.source_fingerprint == file_fingerprint
+            and not rerun
+        )
+        unreadable_file = False
+        try:
+            source = version_file(version, from_upload)
+        except ValueError:
+            has_text = ContractSummaryRepository.text_fingerprints([version.id]).get(version.id)
+            if not (from_upload and has_text):
+                raise
+            # The file can no longer be read but its text can: a new analysis, so a run like any other.
+            logger.warning(
+                "[summarize] file of version %s is unreadable; using its extracted text", version.id
+            )
+            source, unreadable_file = version_file(version), True
+        try:
+            check_source_size(source)
+        except ExtractionError:
+            ContractSummaryRepository.record_attempt(version.id, source["fingerprint"])
+            raise
+        return source, unreadable_file
+
+    # Được gọi bởi: SummarizeService.summarize_version
+    @staticmethod
+    def _out_of_date(version, current):
+        """Chưa có bản tóm tắt, hoặc tệp hay chữ của phiên bản đã đổi từ lúc tóm tắt."""
+        if current is None:
+            return True
+        return bool(current.source_fingerprint) and ContractSummaryRepository.is_stale(
+            current.source_fingerprint,
+            ContractSummaryRepository.text_fingerprints([version.id]).get(version.id),
+            ContractSummaryRepository.file_fingerprints([version.id]).get(version.id),
+        )
+
+    # Được gọi bởi: SummarizeService.summarize_version
+    @staticmethod
+    def _claim_run(version_id, source):
+        """Giành lượt chạy để không tóm tắt trùng; trả về giờ bắt đầu.
+
+        The claim's time identifies this run: a cancel, or a later run, changes it."""
+        if not ContractSummaryRepository.try_start_run(version_id, run_lease(), source["fingerprint"]):
+            raise SummaryBusy("Phiên bản này đang được tóm tắt, vui lòng đợi kết quả.", 409)
+        return (ContractSummaryRepository.run_status(version_id) or {}).get("run_status_at")
+
+    # Được gọi bởi: SummarizeService.summarize_version
+    @staticmethod
+    def _save(version, source, provider, stored):
+        """Lưu bản tóm tắt vào cơ sở dữ liệu."""
+        result = {
+            k: v for k, v in stored.items() if k not in ("summary", "facts", "cached", "elapsed_ms")
+        }
+        obj = ContractSummaryRepository.create_or_update(
+            version=version,
+            summary=stored["summary"],
+            model_id=stored.get("model_id", ""),
+            result={**result, "origin": source["origin"], "provider": provider},
+            fingerprint=source["fingerprint"],
+            analysis_version=stored.get("analysis_version", ""),
+        )
+        logger.info(
+            "[summarize] Saved ContractSummary id=%s cached=%s %sms",
+            obj.id,
+            stored.get("cached"),
+            stored.get("elapsed_ms"),
+        )
+
+    # Được gọi bởi: SummarizeService.summarize_version
+    def _run(self, version, source, force, options, tracked):
         """Gọi mô hình và trả về bản để hiển thị cùng bản để lưu.
 
         The result for this view, and the default view to store (None when nothing needs storing)."""
+        logger.info(
+            "[summarize] ai_summary request – version_id=%s file=%s (%d bytes)",
+            version.id,
+            source["name"],
+            len(source["data"]),
+        )
+        metadata = {
+            "contract_code": version.contract.contract_code,
+            "title": version.contract.title,
+            "version": version.version_number,
+        }
         files = {"file": (source["name"], source["data"])}
         data = call_summary(
             "/api/v1/summarize-file", files=files, form=form_fields(options, force, metadata)
         )
-        if default_view:
+        if (options or DEFAULT_OPTIONS) == DEFAULT_OPTIONS:
             return data, data
         if tracked:  # the analysis is new: refresh the stored default view too (from ai_summary's cache)
             return data, call_summary(

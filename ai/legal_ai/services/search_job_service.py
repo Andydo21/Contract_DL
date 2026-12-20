@@ -141,9 +141,11 @@ def enqueue_search(user, data):
 # ========================================================================================
 
 
-# Được gọi bởi: contract_search_service.compare_with_law, contract_search_service.search_contract,
-#   knowledge_search_service._expand_in_documents, knowledge_search_service._generate_answer,
-#   knowledge_search_service._rerank, knowledge_search_service._retrieve
+# Được gọi bởi: contract_search_service._answer_from_citations,
+#   contract_search_service._review_whole_contract, contract_search_service.compare_with_law,
+#   contract_search_service.search_contract, knowledge_search_service._expand_in_documents,
+#   knowledge_search_service._generate_answer, knowledge_search_service._rerank,
+#   knowledge_search_service._retrieve
 def update_progress(receipt, stage, **details):
     """Lưu bước đang chạy để giao diện hiện tiến độ.
 

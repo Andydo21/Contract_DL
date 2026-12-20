@@ -95,7 +95,7 @@ def get_visible_version(user, version_id):
     return ContractVersion.objects.filter(contract__in=visible_contracts(user)).get(pk=version_id)
 
 
-# Được gọi bởi: layout_service.inspect_page, contract_search_service.search_contract,
+# Được gọi bởi: layout_service.inspect_page, contract_search_service._question_and_version,
 #   search_job_service.enqueue_comparison
 def contract_version(contract, version_id=None):
     """Lấy phiên bản theo mã, không có mã thì lấy bản mới nhất."""

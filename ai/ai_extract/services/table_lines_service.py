@@ -21,7 +21,6 @@ import os
 import re
 import statistics
 import time
-from functools import partial
 from pathlib import Path
 from threading import RLock
 
@@ -87,7 +86,7 @@ def box_iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
-# Được gọi bởi: physical_table_grid
+# Được gọi bởi: _snap_model_columns, _column_cuts, physical_table_grid
 def _cluster(values, distance=None, *, tolerance):
     """Gộp các toạ độ gần nhau thành một.
 
@@ -102,7 +101,7 @@ def _cluster(values, distance=None, *, tolerance):
     return [float(statistics.median(group)) for group in groups]
 
 
-# Được gọi bởi: physical_table_grid
+# Được gọi bởi: _merged_groups, physical_table_grid
 def _coverage(intervals, low, high, *, tolerance):
     """Đường kẻ phủ bao nhiêu phần của đoạn.
 
@@ -257,6 +256,120 @@ def _rectangular_cells(groups, xs, ys):
     return cells
 
 
+# Được gọi bởi: _column_cuts
+def _snap_model_columns(xs, observed, ends, support, tolerance):
+    """Dời các vạch cột mô hình đoán về đúng đường kẻ thấy trên ảnh ở gần đó.
+
+    A partial physical rule gives a sharper column boundary than the approximate detector box.
+    Only snap within its local column gap."""
+    for i in range(1, len(xs) - 1):
+        reach = min(xs[i] - xs[i - 1], xs[i + 1] - xs[i]) * 0.2
+        nearby = [x for x in observed if abs(x - xs[i]) < reach]
+        best = max(nearby, key=support) if nearby else None
+        if nearby and support(best) >= 0.5:
+            xs[i] = best
+            continue
+        candidates = [v for v in ends if abs(v - xs[i]) < reach]
+        if candidates:
+            xs[i] = max(
+                _cluster(candidates, tolerance=tolerance),
+                key=lambda x: (sum(abs(v - x) <= tolerance for v in candidates), -abs(x - xs[i])),
+            )
+    return xs
+
+
+# Được gọi bởi: physical_table_grid
+def _column_cuts(horizontal, vertical, column_boxes, left, right, support, tolerance, x_tolerance):
+    """Các vạch chia cột, lấy từ mô hình nếu có, không thì từ đường kẻ dọc; kèm nơi lấy."""
+    inner = [l[0] for l in vertical if left + 2 * x_tolerance < l[0] < right - 2 * x_tolerance]
+    observed = _cluster(inner, x_tolerance, tolerance=tolerance)
+    if column_boxes and 1 <= len(column_boxes) <= 64:
+        boxes = sorted(column_boxes, key=lambda box: box[0])
+        xs = [float(left), *[(a[2] + b[0]) / 2 for a, b in zip(boxes, boxes[1:])], float(right)]
+        ends = [
+            v
+            for line in horizontal
+            for v in (line[0], line[2])
+            if left + tolerance < v < right - tolerance
+        ]
+        xs, origin = _snap_model_columns(xs, observed, ends, support, tolerance), "model_columns"
+    elif observed:
+        xs, origin = [float(left), *observed, float(right)], "visible_rules"
+    else:
+        raise ValueError("Column boundaries unresolved")
+    if any(b - a < 2 for a, b in zip(xs, xs[1:])):
+        raise ValueError("Conflicting column boundaries")
+    return xs, origin
+
+
+# Được gọi bởi: physical_table_grid
+def _full_rules(horizontal, xs, tolerance):
+    """Các đường kẻ ngang có hai đầu chạm vạch cột.
+
+    A short mark inside a cell cannot authorize a new row. Separator ends
+    must reach actual column boundaries, including partial rules at spans."""
+    return [
+        line
+        for line in horizontal
+        if all(min(abs(end - x) for x in xs) <= 3 * tolerance for end in (line[0], line[2]))
+    ]
+
+
+# Được gọi bởi: physical_table_grid
+def _model_spans(spanning_boxes, xs, ys):
+    """Đổi các ô gộp mô hình nhìn ra thành những hàng và cột nó phủ lên.
+
+    The detector can express a colspan on a borderless axis. Align it to
+    physical rows and learned columns, as in TATR's structure postprocessing."""
+    spans = []
+    for x0, y0, x1, y1 in spanning_boxes:
+        rows = {r for r, (a, b) in enumerate(zip(ys, ys[1:])) if y0 <= (a + b) / 2 <= y1}
+        columns = {c for c, (a, b) in enumerate(zip(xs, xs[1:])) if x0 <= (a + b) / 2 <= x1}
+        if rows and len(columns) > 1:
+            spans.append((rows, columns))
+    return spans
+
+
+# Được gọi bởi: physical_table_grid
+def _merged_groups(xs, ys, row_rules, vertical, spans, ruled, tolerance, x_tolerance):
+    """Gộp hai ô kề nhau khi giữa chúng không có đường kẻ; trả về các nhóm (hàng, cột)."""
+    rows, columns = len(ys) - 1, len(xs) - 1
+    parents = list(range(rows * columns))
+
+    def find(i):
+        while parents[i] != i:
+            parents[i] = parents[parents[i]]
+            i = parents[i]
+        return i
+
+    def divided(segments, low, high, margin, enough):
+        """Các đoạn kẻ có phủ đủ cạnh chung của hai ô không, bỏ qua một ít ở hai đầu."""
+        inset = (high - low) * margin
+        return _coverage(segments, low + inset, high - inset, tolerance=tolerance) >= enough
+
+    for row in range(rows):
+        for col in range(columns):
+            identity = row * columns + col
+            x0, x1 = xs[col : col + 2]
+            y0, y1 = ys[row : row + 2]
+            if row + 1 < rows:
+                below = [(l[0], l[2]) for l in row_rules if abs(l[1] - y1) <= tolerance]
+                if not divided(below, x0, x1, 0.12, 0.5):
+                    parents[find(identity + columns)] = find(identity)
+            # Missing dividers authorize a colspan only on an axis which has
+            # actual internal ruling. Borderless model columns stay distinct.
+            if col + 1 < columns:
+                beside = [(l[1], l[3]) for l in vertical if abs(l[0] - x1) <= x_tolerance]
+                spanned = any(row in rr and {col, col + 1} <= cc for rr, cc in spans)
+                if spanned or (ruled and not divided(beside, y0, y1, 0.03, 0.9)):
+                    parents[find(identity + 1)] = find(identity)
+    groups = {}
+    for row in range(rows):
+        for col in range(columns):
+            groups.setdefault(find(row * columns + col), []).append((row, col))
+    return list(groups.values())
+
+
 # Được gọi bởi: _physical_rows, corroborated_table_grid, _recognize_physical_table
 def physical_table_grid(
     width,
@@ -278,84 +391,25 @@ def physical_table_grid(
     refine their boundaries. Missing rules imply spans on a visibly ruled axis.
     """
     tolerance = max(2, round(min(width, height) * 0.004))
-    cluster = partial(_cluster, tolerance=tolerance)
-    coverage = partial(_coverage, tolerance=tolerance)
-
+    x_tolerance = max(tolerance, round(width * 0.005))
     if len(horizontal) < 2:
         raise ValueError("No reliable physical row separators")
     left = min(line[0] for line in horizontal)
     right = max(line[2] for line in horizontal)
-    x_tolerance = max(tolerance, round(width * 0.005))
-    observed = cluster(
-        [
-            line[0]
-            for line in vertical
-            if left + 2 * x_tolerance < line[0] < right - 2 * x_tolerance
-        ],
-        x_tolerance,
-    )
-    vlow = min((l[1] for l in vertical), default=0)
-    vhigh = max((l[3] for l in vertical), default=height)
+    top = min((l[1] for l in vertical), default=0)
+    bottom = max((l[3] for l in vertical), default=height)
 
     def vertical_support(x):
-        return coverage(
-            [(l[1], l[3]) for l in vertical if abs(l[0] - x) <= x_tolerance], vlow, vhigh
-        )
+        """Tỉ lệ chiều cao bảng có đường kẻ dọc ở vị trí x."""
+        near = [(l[1], l[3]) for l in vertical if abs(l[0] - x) <= x_tolerance]
+        return _coverage(near, top, bottom, tolerance=tolerance)
 
-    if column_boxes and 1 <= len(column_boxes) <= 64:
-        boxes = sorted(column_boxes, key=lambda box: box[0])
-        xs = [float(left), *[(a[2] + b[0]) / 2 for a, b in zip(boxes, boxes[1:])], float(right)]
-        # A partial physical rule gives a sharper column boundary than the
-        # approximate detector box. Only snap within its local column gap.
-        ends = [
-            v
-            for line in horizontal
-            for v in (line[0], line[2])
-            if left + tolerance < v < right - tolerance
-        ]
-        for i in range(1, len(xs) - 1):
-            nearby = [
-                x
-                for x in observed
-                if abs(x - xs[i]) < min(xs[i] - xs[i - 1], xs[i + 1] - xs[i]) * 0.2
-            ]
-            if nearby:
-                best = max(nearby, key=vertical_support)
-                if vertical_support(best) >= 0.5:
-                    xs[i] = best
-                    continue
-            candidates = [
-                v for v in ends if abs(v - xs[i]) < min(xs[i] - xs[i - 1], xs[i + 1] - xs[i]) * 0.2
-            ]
-            if candidates:
-                choices = cluster(candidates)
-                xs[i] = max(
-                    choices,
-                    key=lambda x: (
-                        sum(abs(v - x) <= tolerance for v in candidates),
-                        -abs(x - xs[i]),
-                    ),
-                )
-        column_origin = "model_columns"
-    elif observed:
-        xs = [float(left), *observed, float(right)]
-        column_origin = "visible_rules"
-    else:
-        raise ValueError("Column boundaries unresolved")
-    if any(b - a < 2 for a, b in zip(xs, xs[1:])):
-        raise ValueError("Conflicting column boundaries")
-    # A short mark inside a cell cannot authorize a new row. Separator ends
-    # must reach actual column boundaries, including partial rules at spans.
-    horizontal = [
-        line
-        for line in horizontal
-        if flexible_rows
-        or (
-            min(abs(line[0] - x) for x in xs) <= 3 * tolerance
-            and min(abs(line[2] - x) for x in xs) <= 3 * tolerance
-        )
-    ]
-    ys = cluster([line[1] for line in horizontal])
+    xs, column_origin = _column_cuts(
+        horizontal, vertical, column_boxes, left, right, vertical_support, tolerance, x_tolerance
+    )
+    if not flexible_rows:
+        horizontal = _full_rules(horizontal, xs, tolerance)
+    ys = _cluster([line[1] for line in horizontal], tolerance=tolerance)
     if not 2 <= len(ys) <= 201:
         raise ValueError("Physical row boundaries unresolved")
     if not atomic and any(
@@ -369,76 +423,14 @@ def physical_table_grid(
     if rows * columns > 2048:
         raise ValueError("Physical grid exceeds cell budget")
     if atomic:
-        return dict(
-            rows=rows,
-            columns=columns,
-            x_cuts=xs,
-            y_cuts=ys,
-            column_origin=column_origin,
-            cells=[
-                dict(
-                    row=r + 1,
-                    column=c + 1,
-                    rowspan=1,
-                    colspan=1,
-                    bbox=[xs[c], ys[r], xs[c + 1], ys[r + 1]],
-                )
-                for r in range(rows)
-                for c in range(columns)
-            ],
+        groups = [[(r, c)] for r in range(rows) for c in range(columns)]
+    else:
+        ruled = any(vertical_support(x) >= 0.5 for x in xs[1:-1])
+        spans = _model_spans(spanning_boxes, xs, ys)
+        groups = _merged_groups(
+            xs, ys, row_segments or horizontal, vertical, spans, ruled, tolerance, x_tolerance
         )
-    parents = list(range(rows * columns))
-
-    def find(i):
-        while parents[i] != i:
-            parents[i] = parents[parents[i]]
-            i = parents[i]
-        return i
-
-    def join(a, b):
-        parents[find(b)] = find(a)
-
-    ruled = any(vertical_support(x) >= 0.5 for x in xs[1:-1])
-    # The detector can express a colspan on a borderless axis. Align it to
-    # physical rows and learned columns, as in TATR's structure postprocessing.
-    model_groups = []
-    for a, b, c, d in spanning_boxes:
-        rr = [r for r in range(rows) if b <= (ys[r] + ys[r + 1]) / 2 <= d]
-        cc = [col for col in range(columns) if a <= (xs[col] + xs[col + 1]) / 2 <= c]
-        if rr and len(cc) > 1:
-            model_groups.append((set(rr), set(cc)))
-    for row in range(rows):
-        for col in range(columns):
-            identity = row * columns + col
-            x0, x1 = xs[col : col + 2]
-            y0, y1 = ys[row : row + 2]
-            if row + 1 < rows:
-                intervals = [
-                    (line[0], line[2])
-                    for line in (row_segments or horizontal)
-                    if abs(line[1] - y1) <= tolerance
-                ]
-                if coverage(intervals, x0 + (x1 - x0) * 0.12, x1 - (x1 - x0) * 0.12) < 0.5:
-                    join(identity, identity + columns)
-            # Missing dividers authorize a colspan only on an axis which has
-            # actual internal ruling. Borderless model columns stay distinct.
-            if col + 1 < columns:
-                intervals = [
-                    (line[1], line[3]) for line in vertical if abs(line[0] - x1) <= x_tolerance
-                ]
-                model_span = any(
-                    row in rr and col in cc and col + 1 in cc for rr, cc in model_groups
-                )
-                if model_span or (
-                    ruled
-                    and coverage(intervals, y0 + (y1 - y0) * 0.03, y1 - (y1 - y0) * 0.03) < 0.9
-                ):
-                    join(identity, identity + 1)
-    groups = {}
-    for row in range(rows):
-        for col in range(columns):
-            groups.setdefault(find(row * columns + col), []).append((row, col))
-    cells = _rectangular_cells(groups.values(), xs, ys)
+    cells = _rectangular_cells(groups, xs, ys)
     return dict(
         rows=rows,
         columns=columns,
@@ -1681,7 +1673,7 @@ def _rebuild_from_lines(image, predictor, grid, rules, vietocr_scale):
 # and was then retried at 4,096 stops near 128 instead.
 
 
-# Được gọi bởi: _cell_crops, read_physical_cells, _mark_image_cells
+# Được gọi bởi: _cell_crops, _reread_empty_cell, _mark_image_cells
 def table_crop_has_text(ink):
     """Vùng này có chữ thật không, hay chỉ là đường kẻ.
 
@@ -1757,7 +1749,7 @@ def normalize_table_ocr_comparison(text):
     return "".join(text.split()).casefold()
 
 
-# Được gọi bởi: read_physical_cells
+# Được gọi bởi: _read_vietnamese_cells
 def vietocr_table_cells(image, cell_boxes, scale=1.0):
     """Đọc mọi ô của bảng tiếng Việt trong một lượt VietOCR.
 
@@ -1791,7 +1783,7 @@ def vietocr_table_cells(image, cell_boxes, scale=1.0):
     return dict(zip(order, read))
 
 
-# Được gọi bởi: _cell_crops, read_physical_cells
+# Được gọi bởi: _cell_crops, _reread_empty_cell
 def _cell_lines(box, boxes):
     """Các dòng chữ nằm trong một ô.
 
@@ -1860,13 +1852,12 @@ def _cell_crops(image, cells, rules, boxes, force_cell_ocr):
     return occupied, cell_boxes
 
 
-# Được gọi bởi: read_physical_cells
+# Được gọi bởi: _reread_empty_cell
 def _recheck_empty_cell(image, predictor, box, lines, deadline):
     """Đọc lại ô trống một lần nữa cho chắc.
 
     Second Surya read of an unread cell, tight around its text lines; None when that read fails."""
     from PIL import ImageOps  # lazy: GPU-side imaging
-    from surya.inference.schema import BatchInputItem  # lazy: GPU library
 
     text_box = (
         (
@@ -1879,22 +1870,65 @@ def _recheck_empty_cell(image, predictor, box, lines, deadline):
         else box
     )
     crop = ImageOps.expand(image.crop(text_box).convert("RGB"), border=8, fill="white")
-    check = predictor.manager.generate(
-        [
-            BatchInputItem(
-                image=frame_text_crop(crop, rescue=True)
-                if lines
-                else _table_frame(crop, rescue=True),
-                prompt_type="block",
-                max_tokens=1024,
-                metadata=dict(table_cell_ocr=True, table_cell_deadline=deadline),
-            )
-        ]
+    framed = frame_text_crop(crop, rescue=True) if lines else _table_frame(crop, rescue=True)
+    check = predictor.manager.generate([_cell_request(framed, deadline)])
+    return _html_text(check[0].raw or "") if len(check) == 1 and not check[0].error else None
+
+
+# Được gọi bởi: _recheck_empty_cell, read_physical_cells
+def _cell_request(image, deadline, **metadata):
+    """Yêu cầu Surya đọc chữ trong ảnh một ô."""
+    from surya.inference.schema import BatchInputItem  # lazy: GPU library
+
+    return BatchInputItem(
+        image=image,
+        prompt_type="block",
+        max_tokens=1024,
+        metadata=dict(**metadata, table_cell_ocr=True, table_cell_deadline=deadline),
     )
-    second = (
-        _html_text(check[0].raw or "") if len(check) == 1 and not check[0].error else None
+
+
+# Được gọi bởi: read_physical_cells
+def _read_vietnamese_cells(image, cell_boxes, scale):
+    """Đọc các ô bằng VietOCR; trả về (ô đọc chắc chắn, ô còn ngờ cần Surya đọc lại), đều là số thứ tự ô → chữ."""
+    from . import ocr_service
+
+    sure, doubtful = {}, {}
+    for index, (text, probability) in vietocr_table_cells(image, cell_boxes, scale).items():
+        if not text.strip():
+            continue
+        confident = probability >= VIETOCR_DOUBT and ocr_service.language(text) in (None, "vi")
+        (sure if confident else doubtful)[index] = text
+    return sure, doubtful
+
+
+# Được gọi bởi: read_physical_cells
+def _prefer_vietocr(vietocr_text, result, text):
+    """Giữ chữ VietOCR khi Surya lỗi, không thấy chữ, hoặc không rõ hơn về tiếng Việt."""
+    from . import ocr_service
+
+    if not vietocr_text:
+        return False
+    if result.error or not text.strip():
+        return True
+    return ocr_service.language(text) != "vi" or ocr_service.language(vietocr_text) == "vi"
+
+
+# Được gọi bởi: read_physical_cells
+def _reread_empty_cell(image, predictor, box, rules, boxes, deadline):
+    """Đọc lại ô Surya không thấy chữ; trả về (chữ, trạng thái) để biết ô trống thật hay chưa đọc được."""
+    lines = _cell_lines(box, boxes)
+    has_text = (
+        bool(lines)
+        if lines is not None
+        else table_crop_has_text(rules["ink"][box[1] : box[3], box[0] : box[2]])
     )
-    return second
+    text = _recheck_empty_cell(image, predictor, box, lines, deadline)
+    if text is None:
+        return "", "ocr_failed"
+    if text.strip():
+        return text, "completed"
+    return "", "unverified" if has_text else "confirmed_empty_crop"
 
 
 # Được gọi bởi: _recognize_physical_table
@@ -1914,94 +1948,45 @@ def read_physical_cells(
 
     Read cells of a known grid with VietOCR (Vietnamese) or Surya block prompt + detect-then-assign gating."""
     from PIL import ImageOps  # lazy: GPU-side imaging
-    from surya.inference.schema import BatchInputItem  # lazy: GPU library
-    from . import ocr_service
 
-    normalized = normalize_table_ocr_comparison
     header_roles = header_roles or {}
 
-    batch = []
-    pending = []
+    def write(cell, text, **engine):
+        """Ghi chữ đọc được vào ô; ô có phải tiêu đề không thì theo bảng gốc."""
+        roles = header_roles.get(normalize_table_ocr_comparison(text), set())
+        cell.update(text=text, ocr_status="completed", **engine, header=roles == {True})
+
     deadline = time.perf_counter() + max(240, 30 * len(cells))
     occupied, cell_boxes = _cell_crops(image, cells, rules, boxes, force_cell_ocr)
-
+    sure, doubtful = {}, {}
     if use_vietocr and cell_boxes:
-        for index, (text, probability) in vietocr_table_cells(
-            image, cell_boxes, vietocr_scale
-        ).items():
-            if (
-                text.strip()
-                and probability >= VIETOCR_DOUBT
-                and ocr_service.language(text) in (None, "vi")
-            ):
-                cell = occupied.pop(index)
-                cell.update(
-                    text=text,
-                    ocr_status="completed",
-                    ocr_engine="vietocr",
-                    header=header_roles.get(normalized(text), set()) == {True},
-                )
-            elif text.strip():
-                occupied[index]["_vietocr_text"] = text
+        sure, doubtful = _read_vietnamese_cells(image, cell_boxes, vietocr_scale)
+    for index, text in sure.items():
+        write(occupied.pop(index), text, ocr_engine="vietocr")
 
-    for index, cell in occupied.items():
+    batch = []
+    for index in occupied:
         crop = ImageOps.expand(image.crop(cell_boxes[index]).convert("RGB"), border=8, fill="white")
-        batch.append(
-            BatchInputItem(
-                image=frame_text_crop(crop),
-                prompt_type="block",
-                max_tokens=1024,
-                metadata=dict(block_idx=index, table_cell_ocr=True, table_cell_deadline=deadline),
-            )
-        )
-        pending.append(cell)
+        batch.append(_cell_request(frame_text_crop(crop), deadline, block_idx=index))
     results = []
     for offset in range(0, len(batch), 128):
         results.extend(predictor.manager.generate(batch[offset : offset + 128]))
-    if len(results) != len(pending):
+    if len(results) != len(occupied):
         raise ValueError("Surya physical-cell OCR count mismatch")
-
-    def keep_vietocr(cell, text):
-        cell.update(
-            text=text,
-            ocr_status="completed",
-            ocr_engine="vietocr",
-            header=header_roles.get(normalized(text), set()) == {True},
-        )
-
-    for cell, result in zip(pending, results):
+    for (index, cell), result in zip(occupied.items(), results):
         text = _html_text(result.raw or "")
-        vietocr_text = cell.pop("_vietocr_text", "")
-        if vietocr_text and (
-            result.error
-            or not text.strip()
-            or not (
-                ocr_service.language(text) == "vi" and ocr_service.language(vietocr_text) != "vi"
-            )
-        ):
-            keep_vietocr(cell, vietocr_text)
+        if _prefer_vietocr(doubtful.get(index, ""), result, text):
+            write(cell, doubtful[index], ocr_engine="vietocr")
             continue
+        status = "completed"
         if result.error or not text.strip():
-            box = cell_boxes[next(i for i, c in occupied.items() if c is cell)]
-            lines = _cell_lines(box, boxes)
-            has_text = (
-                bool(lines)
-                if lines is not None
-                else table_crop_has_text(rules["ink"][box[1] : box[3], box[0] : box[2]])
+            text, status = _reread_empty_cell(
+                image, predictor, cell_boxes[index], rules, boxes, deadline
             )
-            second = _recheck_empty_cell(image, predictor, box, lines, deadline)
-            if second is None:
-                cell.update(text="", ocr_status="ocr_failed")
-                continue
-            if not second.strip() and not has_text:
-                cell.update(text="", ocr_status="confirmed_empty_crop")
-                continue
-            if not second.strip():
-                cell.update(text="", ocr_status="unverified")
-                continue
-            text = second
-        cell.update(text=text, ocr_status="completed")
-        cell["header"] = header_roles.get(normalized(text), set()) == {True}
+        if status == "completed":
+            write(cell, text)
+        else:
+            cell.update(text="", ocr_status=status)
 
 
 TABLE_IMAGE_CELL = "[image]"
@@ -2167,7 +2152,7 @@ def _recognize_physical_table(
     )
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._add_ocr_routes
 def recognize_physical_table(
     image, predictor, source_cells=(), *, column_predictor=None, vietocr_scale=1.0
 ):

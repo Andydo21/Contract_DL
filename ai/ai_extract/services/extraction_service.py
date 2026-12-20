@@ -90,13 +90,13 @@ class ClauseExtractService:
 
 
 # Được gọi bởi: summary_service.SummarizeService._preliminary,
-#   summary_service.SummarizeService.summarize_version, summary_service.SummaryBusy,
-#   summary_service.call_summary, summary_service.check_source_size, summary_service.export_docx,
-#   summary_service.guard, summary_service.select_version, summary_service.summary_lab_compare,
-#   summary_service.summary_lab_contract, summary_service.summary_lab_file,
-#   summary_service.summary_lab_read, summary_service.summary_lab_text,
-#   summary_service.version_file, extraction_views.api_summary_export,
-#   extraction_views.extraction_api
+#   summary_service.SummarizeService._source, summary_service.SummarizeService.summarize_version,
+#   summary_service.SummaryBusy, summary_service.call_summary, summary_service.check_source_size,
+#   summary_service.export_docx, summary_service.guard, summary_service.select_version,
+#   summary_service.summary_lab_compare, summary_service.summary_lab_contract,
+#   summary_service.summary_lab_file, summary_service.summary_lab_read,
+#   summary_service.summary_lab_text, summary_service.version_file,
+#   extraction_views.api_summary_export, extraction_views.extraction_api
 class ExtractionError(ValueError):
     """Lỗi trích xuất hoặc tóm tắt có thể báo thẳng cho người dùng."""
 

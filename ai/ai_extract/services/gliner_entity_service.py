@@ -301,7 +301,7 @@ def text_windows(text, words_per_window=160, overlap=24):
         start = stop - overlap
 
 
-# Được gọi bởi: infer_entities, extract_graph_entities
+# Được gọi bởi: infer_entities, _read_entity_batches, extract_graph_entities
 def mention_key(item):
     """Mã nhận diện một lần nhắc tới thực thể, theo vị trí và loại."""
     return hashlib.sha256(
@@ -311,7 +311,7 @@ def mention_key(item):
     ).hexdigest()
 
 
-# Được gọi bởi: infer_entities, extract_graph_entities
+# Được gọi bởi: infer_entities, _clause_batches
 def even_parts(items, most):
     """Chia danh sách thành các phần gần bằng nhau.
 
@@ -382,7 +382,7 @@ def flat_source_entities(items):
     return result
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._gliner_entities
 def infer_entities(units, predictor=None, *, contract=False):
     """Chạy mô hình trên máy GPU để tìm thực thể, chia văn bản dài thành từng cửa sổ."""
     started = time.perf_counter()
@@ -504,7 +504,7 @@ def _request_runtime(route, payload, timeout=600, *, expected_model=MODEL_ID):
     return result
 
 
-# Được gọi bởi: extract_graph_entities
+# Được gọi bởi: _read_entity_batches
 def request_entities(units, contract=False):
     """Nhờ máy GPU tìm thực thể và kiểm tra đúng phiên bản nhãn."""
     result = _request_runtime(
@@ -520,7 +520,7 @@ def request_entities(units, contract=False):
     return result
 
 
-# Được gọi bởi: extract_graph_entities
+# Được gọi bởi: _read_entity_batches
 def _check_entity_batch(result, sources, contract):
     """Kiểm tra kết quả thực thể từ máy GPU.
 
@@ -586,44 +586,38 @@ def complete_cut_names(items, texts):
     return items
 
 
-# Được gọi bởi: layout_service._stage_entities
-def extract_graph_entities(tree, request_model=None, contract=False):
-    """Tìm thực thể trong toàn tài liệu, theo từng lô đoạn văn."""
-    if len({l["chunk_id"] for l in tree["leaves"]}) != len(tree["leaves"]):
-        raise ValueError("Duplicate entity source IDs")
-    readable = [l for l in tree["leaves"] if l.get("text", "").strip()]
-    excluded_layout = {l["chunk_id"] for l in readable if source_layout_excluded(l)}
-    excluded = {l["chunk_id"] for l in readable if not source_text_eligible(l)}
-    originals = {l["chunk_id"]: l["text"] for l in readable if l["chunk_id"] not in excluded}
-    units = [dict(id=i, text=text) for i, text in originals.items()]
-    size = ENTITY_SOURCE_BATCH_SIZE
-    batches = [units[i : i + size] for i in range(0, len(units), size)]
-    if contract:
-        # Each block goes with the clause it belongs to, and a request carries whole clauses; a page number is its
-        # own group, so that it does not split the clause it sits in.
-        kinds = {n["id"]: n.get("kind") for n in tree.get("nodes", [])}
-        node_of = {l["chunk_id"]: l.get("node_id") for l in readable}
-        groups = {}
-        for unit in units:
-            node = node_of[unit["id"]]
-            group = unit["id"] if not node or kinds.get(node) == "page_footer" else node
-            groups.setdefault(group, []).append(dict(unit, group=group))
-        batches = []
-        for group in groups.values():
-            for part in even_parts(group, size):
-                if not batches or len(batches[-1]) + len(part) > size:
-                    batches.append([])
-                batches[-1].extend(part)
-    entities = {}
-    errors = []
-    metrics = []
-    completed = []
+# Được gọi bởi: extract_graph_entities
+def _clause_batches(units, tree, readable, size):
+    """Chia các đoạn của hợp đồng thành lô mà không cắt đôi điều khoản.
+
+    Each block goes with the clause it belongs to, and a request carries whole clauses; a page number is its
+    own group, so that it does not split the clause it sits in."""
+    kinds = {n["id"]: n.get("kind") for n in tree.get("nodes", [])}
+    node_of = {l["chunk_id"]: l.get("node_id") for l in readable}
+    groups = {}
+    for unit in units:
+        node = node_of[unit["id"]]
+        group = unit["id"] if not node or kinds.get(node) == "page_footer" else node
+        groups.setdefault(group, []).append(dict(unit, group=group))
+    batches = []
+    for group in groups.values():
+        for part in even_parts(group, size):
+            if not batches or len(batches[-1]) + len(part) > size:
+                batches.append([])
+            batches[-1].extend(part)
+    return batches
+
+
+# Được gọi bởi: extract_graph_entities
+def _read_entity_batches(batches, request_model, contract):
+    """Hỏi GLiNER2 từng lô; trả về (thực thể, mã đoạn đã đọc, lỗi, số liệu). Lô lỗi thì bỏ qua, đọc tiếp lô sau."""
+    entities, completed, errors, metrics = {}, [], [], []
     for index, batch in enumerate(batches):
         sources = {u["id"]: u["text"] for u in batch}
         try:
             result = request_model(batch) if request_model else request_entities(batch, contract)
-            _check_entity_batch(result, sources, contract)
             # Validate the whole batch before accepting any proposal.
+            _check_entity_batch(result, sources, contract)
             for item in result.get("entities", []):
                 key = mention_key(item)
                 entities[key] = dict(
@@ -646,47 +640,56 @@ def extract_graph_entities(tree, request_model=None, contract=False):
             # An unavailable runtime must not cause dozens of identical failing calls.
             if index == 0 and not entities:
                 break
+    return list(entities.values()), completed, errors, metrics
+
+
+# Được gọi bởi: layout_service._stage_entities
+def extract_graph_entities(tree, request_model=None, contract=False):
+    """Tìm thực thể trong toàn tài liệu, theo từng lô đoạn văn."""
+    if len({l["chunk_id"] for l in tree["leaves"]}) != len(tree["leaves"]):
+        raise ValueError("Duplicate entity source IDs")
+    readable = [l for l in tree["leaves"] if l.get("text", "").strip()]
+    excluded_layout = sorted({l["chunk_id"] for l in readable if source_layout_excluded(l)})
+    excluded = sorted({l["chunk_id"] for l in readable if not source_text_eligible(l)})
+    originals = {l["chunk_id"]: l["text"] for l in readable if source_text_eligible(l)}
+    units = [dict(id=i, text=text) for i, text in originals.items()]
+    size = ENTITY_SOURCE_BATCH_SIZE
+    batches = (
+        _clause_batches(units, tree, readable, size)
+        if contract
+        else [units[i : i + size] for i in range(0, len(units), size)]
+    )
+    entities, completed, errors, metrics = _read_entity_batches(batches, request_model, contract)
     if contract:
         # After every batch: the longer reading of a name is often in another batch than the cut one.
-        entities = {
-            mention_key(e): dict(e, key=mention_key(e))
-            for e in complete_cut_names(list(entities.values()), originals)
-        }
-    mentioned = {e["source_id"] for e in entities.values()}
-    coverage = dict(
-        eligible_ids=[u["id"] for u in units],
-        completed_ids=completed,
-        without_entity_ids=[i for i in completed if i not in mentioned],
-        excluded_ocr_ids=sorted(excluded),
-        excluded_layout_ids=[],
-        mention_excluded_ids=sorted(excluded_layout),
-    )
+        entities = complete_cut_names(entities, originals)
+        entities = list({mention_key(e): dict(e, key=mention_key(e)) for e in entities}.values())
+    mentioned = {e["source_id"] for e in entities}
+    without_entity = [i for i in completed if i not in mentioned]
     print(
         json.dumps(
             dict(
                 event="gliner_coverage",
                 eligible=len(units),
                 completed=len(completed),
-                without_entity=len(coverage["without_entity_ids"]),
+                without_entity=len(without_entity),
                 excluded_ocr=len(excluded),
                 mention_excluded=len(excluded_layout),
             )
         ),
         flush=True,
     )
+    if errors:
+        status = "partial" if completed else "unavailable"
+    else:
+        status = "complete" if units else "empty"
     return dict(
         model=MODEL_ID,
         provider="gliner",
         schema=CONTRACT_ENTITY_SCHEMA if contract else ENTITY_SCHEMA,
         extraction_mode="entities_only",
-        status="partial"
-        if errors and completed
-        else "unavailable"
-        if errors
-        else "complete"
-        if units
-        else "empty",
-        entities=list(entities.values()),
+        status=status,
+        entities=entities,
         relations=[],
         source_relations=[],
         errors=errors,
@@ -694,7 +697,14 @@ def extract_graph_entities(tree, request_model=None, contract=False):
         relation_proposals=[],
         relation_reviews=[],
         source_count=len(units),
-        source_coverage=coverage,
+        source_coverage=dict(
+            eligible_ids=[u["id"] for u in units],
+            completed_ids=completed,
+            without_entity_ids=without_entity,
+            excluded_ocr_ids=excluded,
+            excluded_layout_ids=[],
+            mention_excluded_ids=excluded_layout,
+        ),
         validation_scope="source_region_spans_and_allowlist_not_semantic_accuracy",
     )
 
@@ -962,7 +972,7 @@ def _read_reference_spans(model, blocks, policy, contract):
     )
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_views._gliner_references
 def infer_reference_entities(blocks, predictor=None, contract=False):
     """Phần chạy trên máy GPU: tìm cụm tham chiếu và nhãn của bảng, hình.
 

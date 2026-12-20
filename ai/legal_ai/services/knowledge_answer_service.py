@@ -12,11 +12,9 @@ from ai.ai_extract.services.contract_pipeline_service import (
     QwenIncompleteAnswerError,
 )
 from ai.retrieval.retrieval import source_excerpt
-from shared.ai_provider import ContextPool
 from .search_evidence_service import EXPERT_INSTRUCTION
 import json
 import re
-import time
 from django.conf import settings
 from ai.ai_extract import SEMANTIC_EDGE_TYPES, RETRIEVAL_EDGE_TYPES, VISUAL_SOURCE_EDGE_TYPES
 
@@ -194,7 +192,8 @@ def unresolved_table_image(source):
     )
 
 
-# Được gọi bởi: answer_from_sources, file pilot_mainflow, contract_search_service.search_contract
+# Được gọi bởi: answer_from_sources, file pilot_mainflow,
+#   contract_search_service._answer_from_citations
 def needs_source_images(planning, evidence):
     """Quyết định có gửi ảnh nguồn cho Qwen không.
 
@@ -240,7 +239,7 @@ def needs_source_images(planning, evidence):
 # ========================================================================================
 
 
-# Được gọi bởi: answer_source_pods
+# Được gọi bởi: _pod_record
 def split_title(text, title):
     """Tách tiêu đề ra khỏi đầu đoạn chữ để không bị lặp trong prompt.
 
@@ -263,6 +262,207 @@ def split_title(text, title):
     return None, text
 
 
+# Được gọi bởi: answer_source_pods, render_source_pods
+def _document_key(source):
+    """Chuỗi nhận ra một tài liệu và phiên bản của nó."""
+    return json.dumps(
+        [source.get(k) for k in ("document_id", "version_id", "original_name")],
+        ensure_ascii=False,
+    )
+
+
+# The table grid of a source in one of these states cannot be trusted.
+UNREAD_TABLE_STATES = {"unresolved", "unavailable", "rejected", "failed"}
+
+
+# Được gọi bởi: _pod_record
+def _add_review_notes(record, source, metadata):
+    """Ghi các cảnh báo: chữ OCR chưa đối chiếu, hình chỉ đứng gần, ô bảng có thể sai."""
+    if metadata.get("ocr_validation") == "surya_single_pass_unverified":
+        record["ocr_validation"] = "surya_single_pass_unverified"
+        record["ocr_note"] = (
+            "Text from a single Surya OCR pass; not independently verified against the image."
+        )
+    if source.get("visual_context"):
+        record["visual_context"] = source["visual_context"]
+        record["visual_context_note"] = (
+            "Surya child is source containment. Nearby text and captions are unverified candidates; compare their locations and the actual image before associating them."
+        )
+    if source.get("visual_context") or source.get("layout_type") == "figure":
+        record["page_number"] = source.get("page_number")
+        record["bbox"] = source.get("bbox")
+    review = metadata.get("table_structure_review") or {}
+    if review.get("structure_warnings"):
+        record["table_structure_warnings"] = review["structure_warnings"]
+        record["table_structure_warning_note"] = (
+            "Table cell boundaries may be inaccurate; do not assume values within a merged cell belong to the same column. Check the original source when assigning values."
+        )
+    if metadata.get("table_structure_status") in UNREAD_TABLE_STATES:
+        record["table_structure_status"] = metadata["table_structure_status"]
+        record["table_structure_reason"] = review.get("reason", "")
+        record["table_interpretation"] = (
+            "Original OCR only; row/column associations are unverified. Consult the source image."
+        )
+
+
+# Được gọi bởi: _pod_record
+def _add_figure(record, source, metadata):
+    """Ghi chú thích, nhãn trong ảnh và mô tả nếu nguồn là hình."""
+
+    def either(key):
+        return metadata.get(key) or source.get(key)
+
+    caption, labels = either("caption_text"), either("in_image_text")
+    is_figure = "figure" in (source.get("layout_type"), metadata.get("layout_type"))
+    if not (is_figure or caption or metadata.get("in_image_text")):
+        return
+    record["layout_type"] = "figure"
+    if caption:
+        record["caption_text"] = caption
+    if labels:
+        record["in_image_text"] = labels
+    if either("summary_description"):
+        record["summary_description"] = either("summary_description")
+    if not record.get("text"):
+        listed = ", ".join(labels) if isinstance(labels, list) else str(labels or "")
+        record["text"] = f"[{caption or 'Hình ảnh kỹ thuật'}]" + (
+            f"\nNhãn trong ảnh: {listed}" if listed else ""
+        )
+
+
+# Được gọi bởi: _pod_record
+def _add_table_grid(record, text, metadata):
+    """Bảng đã dựng đủ chữ như bản gốc thì gửi lưới hàng, cột thay cho chữ."""
+    rows = metadata.get("table_rows")
+    if metadata.get("table_structure_status") in UNREAD_TABLE_STATES:
+        return
+    if not isinstance(rows, list) or not rows or not all(isinstance(row, list) for row in rows):
+        return
+    flattened = " ".join(str(cell) for row in rows for cell in row if cell is not None)
+    if re.sub(r"\s+", "", flattened) != re.sub(r"\s+", "", text):
+        return
+    record.pop("text")
+    record["table_rows"] = rows
+    cells = metadata.get("table_cells", [])
+    headers = sorted({c["row"] for c in cells if c.get("header") and type(c.get("row")) is int})
+    if headers:
+        record["table_header_rows"] = headers
+    spans = [
+        {k: c[k] for k in ("row", "column", "rowspan", "colspan") if k in c}
+        for c in cells
+        if c.get("rowspan", 1) != 1 or c.get("colspan", 1) != 1
+    ]
+    if spans:
+        record["merged_cells"] = spans
+
+
+# Được gọi bởi: answer_source_pods
+def _pod_record(source, opening, mixed):
+    """Một nguồn trong prompt: chữ, tiêu đề, xuất xứ, cảnh báo, hình hoặc bảng."""
+    from ai.ai_extract.services.document_structure_service import table_context
+
+    text = source.get("text", "")
+    metadata = source.get("structure_metadata") or {}
+    record = dict(id=source["evidence_id"], text=text)
+    if opening and not metadata.get("table_rows"):
+        title, body = split_title(text, opening)
+        if title:
+            record.update(title=title, text=body)
+    for key in (
+        "source_location",
+        "evidence_kind",
+        "source_role",
+        "review_status",
+        "author",
+        "revision",
+        "applicability",
+        "conditions",
+        "polarity",
+        "modality",
+    ):
+        if source.get(key) is not None and (key != "evidence_kind" or mixed):
+            record[key] = source[key]
+    _add_review_notes(record, source, metadata)
+    _add_figure(record, source, metadata)
+    _add_table_grid(record, text, metadata)
+    context = table_context(source)
+    if context:
+        record["table_context"] = context
+    return record
+
+
+# Được gọi bởi: _source_links
+def _source_link(edge, left, right, allowed, sources):
+    """Đổi một cạnh đồ thị thành quan hệ giữa các mã nguồn; hai đầu không có nguồn khác nhau thì trả về None."""
+    from_ids, to_ids = (set(n.get("evidence_ids", [])) & allowed for n in (left, right))
+    if not from_ids or not to_ids:
+        return None
+    semantic = edge["type"] in SEMANTIC_EDGE_TYPES
+    labels = left.get("label"), right.get("label")
+    if from_ids == to_ids and not (semantic and all(labels) and labels[0] != labels[1]):
+        return None
+    link = dict(from_sources=sorted(from_ids), to_sources=sorted(to_ids))
+    for key in (
+        "type",
+        "predicate",
+        "review_status",
+        "relation_semantics",
+        "score_semantics",
+        "dense_similarity",
+        "rerank_logit",
+        "retrieval_rank",
+        "role",
+        "direction_semantics",
+        "mention",
+    ):
+        if edge.get(key) is not None:
+            link[key] = edge[key]
+    if edge["type"] in SPATIAL_EDGE_TYPES:
+        link["meaning"] = edge.get("meaning", EDGE_ROLES[edge["type"]]["meaning"])
+    if edge["type"] == "SAME_AS_UNCERTAIN":
+        link["meaning"] = "possible_same_entity_not_verified_never_move_a_fact_on_this_edge_alone"
+    if semantic:
+        # Two entities may share the same passage. Keep the actual directed
+        # proposition rather than dropping it or claiming the passages differ.
+        for key, node in (("subject", left), ("target", right)):
+            if node.get("kind") != "evidence" and node.get("label"):
+                link[key] = node["label"]
+    support = sorted(set(edge.get("evidence_ids", [])) & allowed)
+    if support:
+        link["support_sources"] = support
+    # Verbatim evidence already appears once in the source body. Point back
+    # to it instead of repeating entire tables as quote/scope metadata.
+    for key in ("quote", "target_quote"):
+        value = edge.get(key)
+        if value and not any(value in s.get("text", "") for s in sources):
+            link[key] = value
+    return link
+
+
+# Được gọi bởi: answer_source_pods
+def _source_links(sources, graph, include_spatial):
+    """Các quan hệ đồ thị nối hai nguồn trong prompt, mỗi quan hệ một lần."""
+    kinds = {
+        *SEMANTIC_EDGE_TYPES,
+        *RETRIEVAL_EDGE_TYPES,
+        *VISUAL_SOURCE_EDGE_TYPES,
+        "REFERENCES",
+        "HAS_CAPTION",
+        *(SPATIAL_EDGE_TYPES if include_spatial else ()),
+    }
+    allowed = {s["evidence_id"] for s in sources}
+    nodes = {n["id"]: n for n in graph.get("nodes", [])}
+    links = []
+    for edge in graph.get("edges", []):
+        if edge.get("type") not in kinds:
+            continue
+        left, right = nodes.get(edge.get("from_id"), {}), nodes.get(edge.get("to_id"), {})
+        link = _source_link(edge, left, right, allowed, sources)
+        if link and link not in links:
+            links.append(link)
+    return links
+
+
 # Được gọi bởi: contract_pipeline_service._pod_messages, ablation_adapters.production_pods,
 #   pilot_freeze.production_pods
 def answer_source_pods(sources, graph, *, include_spatial=False):
@@ -272,25 +472,18 @@ def answer_source_pods(sources, graph, *, include_spatial=False):
     A document's legal status and note describe the whole document, so they are stated once per
     document rather than on each of its passages. evidence_kind tells sources apart only when the
     prompt mixes kinds, as a contract compared with law does."""
-    pods = {}
-    documents = {}
+    pods, documents = {}, {}
     mixed = len({s.get("evidence_kind") for s in sources} - {None}) > 1
     for source in sources:
-        identity = json.dumps(
-            [source.get(k) for k in ("document_id", "version_id", "original_name")],
-            ensure_ascii=False,
-        )
         facts = {k: source[k] for k in DOCUMENT_FIELDS if source.get(k)}
         if facts:
-            documents.setdefault(identity, facts)
+            documents.setdefault(_document_key(source), facts)
         heading = list(source.get("heading_path", []))
-        text = source.get("text", "")
         # Some source trees use the start of a table as its node title. It is
         # source content, not an additional enclosing heading.
         opening = None
-        if heading and text.startswith(heading[-1]):
+        if heading and source.get("text", "").startswith(heading[-1]):
             opening = heading.pop()
-        opening = source.get("clause_title") or opening
         scope = {
             k: source[k]
             for k in ("document_id", "version_id", "original_name", "reading_stream_id")
@@ -300,192 +493,12 @@ def answer_source_pods(sources, graph, *, include_spatial=False):
         pod = pods.setdefault(
             json.dumps(scope, sort_keys=True, ensure_ascii=False), dict(scope=scope, sources=[])
         )
-        record = dict(id=source["evidence_id"], text=text)
-        title, body = (
-            split_title(text, opening)
-            if opening and not (source.get("structure_metadata") or {}).get("table_rows")
-            else (None, text)
-        )
-        if title:
-            record.update(title=title, text=body)
-        for key in (
-            "source_location",
-            "evidence_kind",
-            "source_role",
-            "review_status",
-            "author",
-            "revision",
-            "applicability",
-            "conditions",
-            "polarity",
-            "modality",
-        ):
-            if key == "evidence_kind" and not mixed:
-                continue
-            if source.get(key) is not None:
-                record[key] = source[key]
-        metadata = source.get("structure_metadata") or {}
-        if metadata.get("ocr_validation") == "surya_single_pass_unverified":
-            record["ocr_validation"] = "surya_single_pass_unverified"
-            record["ocr_note"] = (
-                "Text from a single Surya OCR pass; not independently verified against the image."
-            )
-        if source.get("visual_context"):
-            record["visual_context"] = source["visual_context"]
-            record["visual_context_note"] = (
-                "Surya child is source containment. Nearby text and captions are unverified candidates; compare their locations and the actual image before associating them."
-            )
-        if source.get("visual_context") or source.get("layout_type") == "figure":
-            record["page_number"] = source.get("page_number")
-            record["bbox"] = source.get("bbox")
-        warnings = (metadata.get("table_structure_review") or {}).get("structure_warnings") or []
-        if warnings:
-            record["table_structure_warnings"] = warnings
-            record["table_structure_warning_note"] = (
-                "Table cell boundaries may be inaccurate; do not assume values within a merged cell belong to the same column. Check the original source when assigning values."
-            )
-        if metadata.get("table_structure_status") in {
-            "unresolved",
-            "unavailable",
-            "rejected",
-            "failed",
-        }:
-            record["table_structure_status"] = metadata["table_structure_status"]
-            record["table_structure_reason"] = metadata.get("table_structure_review", {}).get(
-                "reason", ""
-            )
-            record["table_interpretation"] = (
-                "Original OCR only; row/column associations are unverified. Consult the source image."
-            )
-        if (
-            source.get("layout_type") == "figure"
-            or metadata.get("layout_type") == "figure"
-            or metadata.get("caption_text")
-            or metadata.get("in_image_text")
-            or source.get("caption_text")
-        ):
-            record["layout_type"] = "figure"
-            caption = metadata.get("caption_text") or source.get("caption_text")
-            labels = metadata.get("in_image_text") or source.get("in_image_text")
-            summary = metadata.get("summary_description") or source.get("summary_description")
-            if caption:
-                record["caption_text"] = caption
-            if labels:
-                record["in_image_text"] = labels
-            if summary:
-                record["summary_description"] = summary
-            if not record.get("text"):
-                lbl_str = ", ".join(labels) if isinstance(labels, list) else str(labels or "")
-                record["text"] = f"[{caption or 'Hình ảnh kỹ thuật'}]" + (
-                    f"\nNhãn trong ảnh: {lbl_str}" if lbl_str else ""
-                )
-        rows = (
-            metadata.get("table_rows")
-            if metadata.get("table_structure_status")
-            not in {"unresolved", "unavailable", "rejected", "failed"}
-            else None
-        )
-        if isinstance(rows, list) and rows and all(isinstance(row, list) for row in rows):
-            flattened = " ".join(str(cell) for row in rows for cell in row if cell is not None)
-            if re.sub(r"\s+", "", flattened) == re.sub(r"\s+", "", text):
-                record.pop("text")
-                record["table_rows"] = rows
-                headers = sorted(
-                    {
-                        c["row"]
-                        for c in metadata.get("table_cells", [])
-                        if c.get("header") and type(c.get("row")) is int
-                    }
-                )
-                if headers:
-                    record["table_header_rows"] = headers
-                spans = [
-                    {k: c[k] for k in ("row", "column", "rowspan", "colspan") if k in c}
-                    for c in metadata.get("table_cells", [])
-                    if c.get("rowspan", 1) != 1 or c.get("colspan", 1) != 1
-                ]
-                if spans:
-                    record["merged_cells"] = spans
-        from ai.ai_extract.services.document_structure_service import table_context
-
-        context = table_context(source)
-        if context:
-            record["table_context"] = context
-        pod["sources"].append(record)
-    allowed = {s["evidence_id"] for s in sources}
-    nodes = {n["id"]: n for n in graph.get("nodes", [])}
-    links = []
-    kinds = (
-        set(SEMANTIC_EDGE_TYPES)
-        | set(RETRIEVAL_EDGE_TYPES)
-        | set(VISUAL_SOURCE_EDGE_TYPES)
-        | {"REFERENCES", "HAS_CAPTION"}
-    )
-    if include_spatial:
-        kinds.update({"LEFT_OF", "ABOVE", "NEAR"})
-    for edge in graph.get("edges", []):
-        if edge.get("type") not in kinds:
-            continue
-        left, right = nodes.get(edge.get("from_id"), {}), nodes.get(edge.get("to_id"), {})
-        a, b = (set(n.get("evidence_ids", [])) & allowed for n in (left, right))
-        if not a or not b:
-            continue
-        semantic = edge["type"] in SEMANTIC_EDGE_TYPES
-        if a == b and not (
-            semantic
-            and left.get("label")
-            and right.get("label")
-            and left["label"] != right["label"]
-        ):
-            continue
-        link = dict(
-            from_sources=sorted(a),
-            to_sources=sorted(b),
-            **{
-                k: edge[k]
-                for k in (
-                    "type",
-                    "predicate",
-                    "review_status",
-                    "relation_semantics",
-                    "score_semantics",
-                    "dense_similarity",
-                    "rerank_logit",
-                    "retrieval_rank",
-                    "role",
-                    "direction_semantics",
-                    "mention",
-                )
-                if edge.get(k) is not None
-            },
-        )
-        if edge["type"] in {"LEFT_OF", "ABOVE", "NEAR"}:
-            link["meaning"] = edge.get(
-                "meaning", "bbox_position_only_not_reading_order_ownership_or_explanation"
-            )
-        if edge["type"] == "SAME_AS_UNCERTAIN":
-            link["meaning"] = "possible_same_entity_not_verified_never_move_a_fact_on_this_edge_alone"
-        if semantic:
-            # Two entities may share the same passage. Keep the actual directed
-            # proposition rather than dropping it or claiming the passages differ.
-            for key, node in (("subject", left), ("target", right)):
-                if node.get("kind") != "evidence" and node.get("label"):
-                    link[key] = node["label"]
-        support = sorted(set(edge.get("evidence_ids", [])) & allowed)
-        if support:
-            link["support_sources"] = support
-        # Verbatim evidence already appears once in the source body. Point back
-        # to it instead of repeating entire tables as quote/scope metadata.
-        for key in ("quote", "target_quote"):
-            value = edge.get(key)
-            if value and not any(value in s.get("text", "") for s in sources):
-                link[key] = value
-        if link not in links:
-            links.append(link)
+        pod["sources"].append(_pod_record(source, source.get("clause_title") or opening, mixed))
+    links = _source_links(sources, graph, include_spatial)
     return dict(pods=list(pods.values()), source_links=links, documents=documents)
 
 
-# Được gọi bởi: render_source_pods
+# Được gọi bởi: _fields_line
 def _compact_merged_cells(spans):
     """Viết gọn thông tin các ô gộp của bảng."""
     out = []
@@ -499,7 +512,7 @@ def _compact_merged_cells(spans):
     return out
 
 
-# Được gọi bởi: render_source_pods
+# Được gọi bởi: _render_table
 def _fill_merged_cells(rows, spans):
     """Điền nội dung ô gộp vào mọi ô mà nó phủ lên, để mô hình đọc bảng dễ hơn.
 
@@ -527,163 +540,178 @@ def _fill_merged_cells(rows, spans):
     return grid
 
 
+# Internal locations and IDs stay in the trace/UI; these fields are printed apart or not at all.
+NOT_PROMPT_FIELDS = {
+    "id",
+    "text",
+    "title",
+    "table_rows",
+    "source_location",
+    "caption_text",
+    "in_image_text",
+    "summary_description",
+    "layout_type",
+}
+
+
+# Được gọi bởi: _fields_line, _render_link, _shortest_groups, model_graph_context
+def _compact_json(value):
+    """JSON một dòng, không khoảng trắng thừa."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+# Được gọi bởi: _render_source
+def _fields_line(source):
+    """Dòng ghi các thông tin phụ của nguồn (xuất xứ, tình trạng duyệt, cảnh báo); không có thì trả về rỗng."""
+    fields = {k: v for k, v in source.items() if k not in NOT_PROMPT_FIELDS}
+    if fields.get("evidence_kind") == "document":
+        fields.pop("evidence_kind")
+    if isinstance(fields.get("merged_cells"), list):
+        if "table_rows" in source:
+            # Merged spans are filled directly into the rendered grid; omit coordinate metadata to save tokens.
+            fields.pop("merged_cells")
+        else:
+            fields["merged_cells"] = _compact_merged_cells(fields["merged_cells"])
+    return _compact_json(fields) if fields else ""
+
+
+# Được gọi bởi: _render_source
+def _render_table(source):
+    """Viết bảng thành các dòng Markdown."""
+    rows = source["table_rows"]
+    if source.get("merged_cells"):
+        rows = _fill_merged_cells(rows, source["merged_cells"])
+    width = max(len(row) for row in rows)
+
+    def line(cells):
+        return "| " + " | ".join([*cells, *[""] * (width - len(cells))]) + " |"
+
+    separator = line(["---"] * width)
+    body = [
+        line(
+            [
+                str(value if value is not None else "").replace("|", "\\|").replace("\n", "<br>")
+                for value in row
+            ]
+        )
+        for row in rows
+    ]
+    if 1 in source.get("table_header_rows", []):
+        return [body[0], separator, *body[1:]]
+    return [
+        "Column labels below indicate positions only; no source header has been inferred.",
+        line([f"Column {i + 1}" for i in range(width)]),
+        separator,
+        *body,
+    ]
+
+
+# Được gọi bởi: _render_source
+def _render_figure(source):
+    """Viết chú thích, nhãn và mô tả của hình thành chữ."""
+    unnamed = "Hình ảnh / Sơ đồ kỹ thuật"
+    caption = source.get("caption_text") or unnamed
+    labels = source.get("in_image_text") or []
+    described = source.get("summary_description") or ""
+    text = source.get("text") or ""
+    lines = [f"**[HÌNH ẢNH / SƠ ĐỒ KỸ THUẬT: {caption}]**"]
+    if caption != unnamed:
+        lines.append(f"- Chú thích: {caption}")
+    if labels:
+        listed = ", ".join(labels) if isinstance(labels, list) else str(labels)
+        lines.append(f"- Nhãn/Thông số đọc được trong ảnh: {listed}")
+    if described and described != caption:
+        lines.append(f"- Mô tả nội dung sơ đồ: {described}")
+    elif not labels and text and text != caption and not text.startswith("[Hình ảnh kỹ thuật"):
+        lines.append(f"- Nội dung trích xuất: {text}")
+    return "\n".join(lines)
+
+
+# Được gọi bởi: _render_source
+def _render_link(link):
+    """Viết một quan hệ giữa hai nguồn thành một dòng."""
+    left = ", ".join(f"[{i}]" for i in link["from_sources"])
+    right = ", ".join(f"[{i}]" for i in link["to_sources"])
+    subject = json.dumps(link["subject"], ensure_ascii=False) if "subject" in link else left
+    target = json.dumps(link["target"], ensure_ascii=False) if "target" in link else right
+    shown = {"from_sources", "to_sources", "subject", "target", "type"}
+    qualifiers = {k: v for k, v in link.items() if k not in shown}
+    return (
+        f"- {subject} --{link['type']}--> {target}; sources {left} -> {right}; "
+        + _compact_json(qualifiers)
+    )
+
+
+# Được gọi bởi: render_source_pods
+def _render_source(source, links):
+    """Viết một nguồn: mã E…, thông tin phụ, nội dung, rồi các quan hệ đi ra từ nó."""
+    blocks = [f"### [{source['id']}]"]
+    fields = _fields_line(source)
+    if fields:
+        blocks.append(fields)
+    if source.get("title"):
+        blocks.append("#### " + source["title"])
+    if "table_rows" in source:
+        blocks.extend(_render_table(source))
+    elif source.get("layout_type") == "figure":
+        blocks.append(_render_figure(source))
+    else:
+        blocks.append(source.get("text", ""))
+    if links:
+        blocks.append("Outgoing source links (proposals; source text takes precedence):")
+        blocks.extend(_render_link(link) for link in links)
+    return blocks
+
+
+# Được gọi bởi: render_source_pods
+def _document_header(number, title, facts):
+    """Dòng đầu của một tài liệu, kèm tình trạng hiệu lực nếu là văn bản luật."""
+    if facts.get("legal_status") and facts["legal_status"] in facts.get("legal_note", ""):
+        facts = {k: v for k, v in facts.items() if k != "legal_status"}
+    return f"# Document/version {number}: {title}" + "".join(
+        f"\n{DOCUMENT_FIELD_LABELS[k]}: {facts[k]}" for k in DOCUMENT_FIELDS if facts.get(k)
+    )
+
+
 # Được gọi bởi: contract_pipeline_service._pod_messages, ablation_adapters.production_pods,
 #   pilot_freeze.production_pods
 def render_source_pods(pods):
     """Viết các nhóm nguồn thành văn bản dễ đọc cho Qwen.
 
     Readable source scopes and grids, without serializing graph machinery."""
-    blocks = []
-    identities = {}
+    # Keep direction, evidence IDs and review status. A navigation proposal
+    # is not proof that a nearby note qualifies a particular table value.
+    # Emit each proposition once, next to its first available source.
     links_by_source = {}
-    seen_texts = set()
     for link in pods["source_links"]:
-        # Keep direction, evidence IDs and review status. A navigation proposal
-        # is not proof that a nearby note qualifies a particular table value.
-        # Emit each proposition once, next to its first available source.
         links_by_source.setdefault(link["from_sources"][0], []).append(link)
-    documents = pods.get("documents", {})
+    blocks, numbers, seen_texts = [], {}, set()
     for ordinal, pod in enumerate(pods["pods"], 1):
-        scope = pod["scope"]
-        identity = tuple(scope.get(k) for k in ("document_id", "version_id", "original_name"))
-        title = scope.get("original_name") or "Unnamed source"
         pod_blocks = []
         for source in pod["sources"]:
             # Deduplicate identical plain-text passages within the same prompt.
             if "table_rows" not in source and source.get("layout_type") != "figure":
-                norm = " ".join((source.get("text") or "").split())
-                if norm and norm in seen_texts:
+                text = " ".join((source.get("text") or "").split())
+                if text and text in seen_texts:
                     continue
-                if norm:
-                    seen_texts.add(norm)
-            pod_blocks.append("### [" + source["id"] + "]")
-            # Internal locations and IDs stay in the trace/UI. Keep semantic
-            # qualifiers, review state and table structure in the model input.
-            fields = {
-                k: v
-                for k, v in source.items()
-                if k
-                not in {
-                    "id",
-                    "text",
-                    "title",
-                    "table_rows",
-                    "source_location",
-                    "caption_text",
-                    "in_image_text",
-                    "summary_description",
-                    "layout_type",
-                }
-            }
-            if fields.get("evidence_kind") == "document":
-                fields.pop("evidence_kind", None)
-            if "table_rows" in source and isinstance(fields.get("merged_cells"), list):
-                # Merged spans are filled directly into the rendered grid below; omit coordinate metadata to save tokens.
-                fields.pop("merged_cells", None)
-            elif isinstance(fields.get("merged_cells"), list):
-                fields["merged_cells"] = _compact_merged_cells(fields["merged_cells"])
-            if fields:
-                pod_blocks.append(json.dumps(fields, ensure_ascii=False, separators=(",", ":")))
-            if source.get("title"):
-                pod_blocks.append("#### " + source["title"])
-            if "table_rows" in source:
-                rows = (
-                    _fill_merged_cells(source["table_rows"], source.get("merged_cells"))
-                    if source.get("merged_cells")
-                    else source["table_rows"]
-                )
-                width = max(len(row) for row in rows)
-                first_header = 1 in source.get("table_header_rows", [])
-                if not first_header:
-                    pod_blocks.append(
-                        "Column labels below indicate positions only; no source header has been inferred."
-                    )
-                    pod_blocks.append(
-                        "| " + " | ".join(f"Column {i + 1}" for i in range(width)) + " |"
-                    )
-                    pod_blocks.append("| " + " | ".join(["---"] * width) + " |")
-                for index, row in enumerate(rows):
-                    cells = [
-                        str(value if value is not None else "")
-                        .replace("|", "\\|")
-                        .replace("\n", "<br>")
-                        for value in row
-                    ]
-                    pod_blocks.append("| " + " | ".join(cells + [""] * (width - len(cells))) + " |")
-                    if index == 0 and first_header:
-                        pod_blocks.append("| " + " | ".join(["---"] * width) + " |")
-            elif source.get("layout_type") == "figure":
-                caption = source.get("caption_text") or "Hình ảnh / Sơ đồ kỹ thuật"
-                labels = source.get("in_image_text") or []
-                desc = source.get("summary_description") or ""
-                raw_text = source.get("text") or ""
-                fig_parts = [f"**[HÌNH ẢNH / SƠ ĐỒ KỸ THUẬT: {caption}]**"]
-                if caption and caption != "Hình ảnh / Sơ đồ kỹ thuật":
-                    fig_parts.append(f"- Chú thích: {caption}")
-                if labels:
-                    labels_str = ", ".join(labels) if isinstance(labels, list) else str(labels)
-                    fig_parts.append(f"- Nhãn/Thông số đọc được trong ảnh: {labels_str}")
-                if desc and desc != caption:
-                    fig_parts.append(f"- Mô tả nội dung sơ đồ: {desc}")
-                elif (
-                    not labels
-                    and raw_text
-                    and raw_text != caption
-                    and not raw_text.startswith("[Hình ảnh kỹ thuật")
-                ):
-                    fig_parts.append(f"- Nội dung trích xuất: {raw_text}")
-                pod_blocks.append("\n".join(fig_parts))
-            else:
-                pod_blocks.append(source.get("text", ""))
-            if links_by_source.get(source["id"]):
-                pod_blocks.append(
-                    "Outgoing source links (proposals; source text takes precedence):"
-                )
-                for link in links_by_source[source["id"]]:
-                    left = ", ".join("[" + i + "]" for i in link["from_sources"])
-                    right = ", ".join("[" + i + "]" for i in link["to_sources"])
-                    subject = (
-                        json.dumps(link["subject"], ensure_ascii=False)
-                        if "subject" in link
-                        else left
-                    )
-                    target = (
-                        json.dumps(link["target"], ensure_ascii=False)
-                        if "target" in link
-                        else right
-                    )
-                    qualifiers = {
-                        k: v
-                        for k, v in link.items()
-                        if k not in {"from_sources", "to_sources", "subject", "target", "type"}
-                    }
-                    pod_blocks.append(
-                        f"- {subject} --{link['type']}--> {target}; sources {left} -> {right}; "
-                        + json.dumps(qualifiers, ensure_ascii=False, separators=(",", ":"))
-                    )
+                seen_texts.add(text)
+            pod_blocks.extend(_render_source(source, links_by_source.get(source["id"])))
         if not pod_blocks:
             continue
-        if identity not in identities:
-            identities[identity] = len(identities) + 1
-            facts = dict(documents.get(json.dumps(list(identity), ensure_ascii=False), {}))
-            if facts.get("legal_status") and facts["legal_status"] in facts.get("legal_note", ""):
-                facts.pop("legal_status")
-            blocks.append(
-                f"# Document/version {identities[identity]}: {title}"
-                + "".join(
-                    f"\n{DOCUMENT_FIELD_LABELS[k]}: {facts[k]}"
-                    for k in DOCUMENT_FIELDS
-                    if facts.get(k)
-                )
-            )
-        label = identities[identity]
+        scope = pod["scope"]
+        title = scope.get("original_name") or "Unnamed source"
+        document = _document_key(scope)
+        if document not in numbers:
+            numbers[document] = len(numbers) + 1
+            facts = pods.get("documents", {}).get(document, {})
+            blocks.append(_document_header(numbers[document], title, facts))
         path = list(scope.get("heading_path", []))
         # The document header already names the document; its title opens most heading paths.
         if path and path[0] in title:
             path.pop(0)
         heading = " > ".join(path)
         blocks.append(
-            f"## Source scope {ordinal} | Document/version {label}"
+            f"## Source scope {ordinal} | Document/version {numbers[document]}"
             + (f"\nHeading: {heading}" if heading else "")
         )
         blocks.extend(pod_blocks)
@@ -696,14 +724,206 @@ def render_source_pods(pods):
 # ========================================================================================
 
 
+# What each relation means, sent with the graph so the model does not read more into it than it says.
+RELATION_MEANINGS = {
+    "CONTAINS": "Structural parent to child; not reading order.",
+    "HAS_EVIDENCE": "Node to its source evidence; read the passage to establish facts.",
+    "APPEARS_IN": "Element to the page where it occurs.",
+    "NEXT": "Order within one reading stream only; not semantic continuation. Child-region streams and supplementary streams are separate.",
+    "HAS_VISUAL": "Link to the source visual region.",
+    "MENTIONS": "Source passage mentions the entity; not a predicate between entities.",
+    "HAS_ROW": "Table to a source row.",
+    "HAS_CELL": "Row or table to a source cell.",
+    "HAS_CAPTION": "Visual element to its caption; respect candidate/review status.",
+    "HAS_FIGURE_TEXT": "Surya-supplied figure-to-child text structure, unreviewed; not proof of a reference.",
+    "FIGURE_CAPTION_CANDIDATE": "Nearby caption or text is a layout candidate, not a verified caption for this image.",
+    "REFERENCES": "Source mention (quote) points to the target labelled target_quote, matched by kind and number only; "
+    'if the mention names a different item (e.g. "Figure 1 parts 2 & 3" vs "Fig. 3"), ignore the edge.',
+    "REFERENCES_UNCERTAIN": "Source may point to the target (matched by wording or similarity, no shared number); "
+    "not verified, may be wrong; do not rely on it unless the passages themselves agree.",
+    "SAME_AS_UNCERTAIN": "The two entity names look alike (spelling, accents, abbreviation) and may name the same "
+    "thing, but this was not verified. Treat them as different unless the passages that mention them show they "
+    "are the same; never move a fact from one to the other on this edge alone.",
+    "EXPLAINS": "Source proposes an explanation of the visual target; verify its cited passage.",
+    "RELATED": "Unspecified association; does not establish a specific predicate.",
+    "RELATED_PASSAGE": "Content similarity from retrieval only. Storage direction is not a reference direction. Read both passages; this is not a verified reference, entailment, identity or permission to transfer facts.",
+    "LEFT_OF": "Left-to-right spatial position only; not ownership or reading order.",
+    "ABOVE": "Vertical spatial position only; not ownership or reading order.",
+    "NEAR": "Spatial proximity only; does not prove the elements describe each other.",
+}
+# Smaller values come first in the prompt; this is not a factual-confidence score. Other types: 4.
+RELATION_PRIORITIES = {
+    "HAS_EVIDENCE": 0,
+    "HAS_ROW": 0,
+    "HAS_CELL": 0,
+    "REFERENCES": 1,
+    "EXPLAINS": 1,
+    "CONTAINS": 2,
+    "HAS_CAPTION": 2,
+    "NEXT": 3,
+    "RELATED_PASSAGE": 3,
+    "HAS_VISUAL": 5,
+    "APPEARS_IN": 5,
+    "RELATED": 6,
+}
+# Edges whose position, similarity or order must not be read as a fact.
+SPATIAL_EDGE_TYPES = ("LEFT_OF", "ABOVE", "NEAR")
+EDGE_ROLES = {
+    "NEXT": dict(
+        meaning="reading_order_only_not_same_paragraph_or_semantic_relation", role="reading_order"
+    ),
+    "RELATED_PASSAGE": dict(
+        role="retrieval_candidate",
+        meaning="content_similarity_only_not_verified_reference_or_factual_support",
+        direction_semantics="undirected_navigation_storage_direction_is_not_reference_direction",
+    ),
+    "HAS_FIGURE_TEXT": dict(
+        role="source_structure", meaning="surya_parent_not_verified_semantic_reference"
+    ),
+    "FIGURE_CAPTION_CANDIDATE": dict(
+        role="retrieval_candidate", meaning="layout_proximity_only_not_verified_caption"
+    ),
+    "REFERENCES_UNCERTAIN": dict(role="candidate", meaning="possible_reference_not_verified"),
+    "SAME_AS_UNCERTAIN": dict(role="candidate", meaning="possible_same_entity_not_verified"),
+    **{
+        kind: dict(
+            role="supplementary",
+            meaning="bbox_position_only_not_reading_order_ownership_or_explanation",
+        )
+        for kind in SPATIAL_EDGE_TYPES
+    },
+}
+
+
+# Được gọi bởi: _prompt_edge
+def _edge_role(edge):
+    """Vai trò và ý nghĩa của một cạnh: quan hệ chính, chỉ là ứng viên, hay chỉ là vị trí trên trang."""
+    if edge.get("type") in EDGE_ROLES:
+        return EDGE_ROLES[edge["type"]]
+    if edge.get("origin") == "surya_heading_sequence":
+        return dict(
+            role="candidate",
+            meaning="possible_section_scope_from_model_order_not_verified_ownership",
+        )
+    if edge.get("predicate") == "caption_candidate":
+        return dict(role="candidate", meaning="possible_caption_not_verified_visual_description")
+    return dict(role="primary")
+
+
+# Được gọi bởi: _prompt_nodes, _prompt_edge
+def _leaf_sources(item, version_id, by_leaf):
+    """Mã nguồn (E…) của các đoạn mà một nút hoặc cạnh gắn vào."""
+    return sorted(
+        {
+            evidence_id
+            for leaf in item.get("source_leaf_ids", [])
+            for evidence_id in by_leaf.get((version_id, leaf), [])
+        }
+    )
+
+
+# Được gọi bởi: bind_graph_context
+def _prompt_nodes(context, by_leaf, aliases):
+    """Các nút của một tài liệu có gắn với nguồn được gửi, đánh số lại 1, 2, 3… cho ngắn."""
+    version_id = context.get("version_id")
+    nodes = {}
+    for node in context.get("nodes", []):
+        evidence_ids = _leaf_sources(node, version_id, by_leaf)
+        if not evidence_ids:
+            continue
+        item = {
+            key: node[key]
+            for key in (
+                "id",
+                "kind",
+                "label",
+                "bbox",
+                "page_number",
+                "image_path",
+                "row",
+                "column",
+                "rowspan",
+                "colspan",
+                "reading_stream_id",
+                "reading_stream_kind",
+                "reading_stream_status",
+                "reading_stream_position",
+                "parent_reading_stream_id",
+                "reading_document_position",
+            )
+            if key in node
+        }
+        # Prompt-local aliases preserve the actual graph topology without
+        # spending the context window repeating opaque database IDs.
+        item["id"] = aliases.setdefault((version_id, node["id"]), len(aliases) + 1)
+        if node.get("kind") == "evidence":
+            item["label"] = " ".join(f"[{identifier}]" for identifier in evidence_ids)
+        item["evidence_ids"] = evidence_ids
+        nodes[node["id"]] = item
+    return nodes
+
+
+# Được gọi bởi: bind_graph_context
+def _prompt_edge(edge, nodes, version_id, by_leaf):
+    """Một cạnh kèm mã nguồn chứng minh nó; trả về None nếu cạnh trỏ tới phần không được gửi."""
+    endpoints = [nodes.get(edge.get("from_id")), nodes.get(edge.get("to_id"))]
+    own_ids = _leaf_sources(edge, version_id, by_leaf)
+    if None in endpoints or (edge.get("source_leaf_ids") and not own_ids):
+        return None
+    item = dict(from_id=endpoints[0]["id"], to_id=endpoints[1]["id"])
+    for key in (
+        "type",
+        "predicate",
+        "origin",
+        "quote",
+        "target_quote",
+        "relation_semantics",
+        "score_semantics",
+        "dense_similarity",
+        "rerank_logit",
+        "retrieval_rank",
+        "mention",
+        "review_status",
+    ):
+        is_score = key in {"dense_similarity", "rerank_logit", "retrieval_rank"}
+        if edge.get(key) or is_score and edge.get(key) is not None:
+            item[key] = edge[key]
+    item.update(_edge_role(edge))
+    # A shared page/parent can bind many leaves. Its other leaves are
+    # not sources for this particular edge to a specific child.
+    bound = [set(node["evidence_ids"]) for node in endpoints]
+    item["evidence_ids"] = own_ids or sorted(set.intersection(*bound) or set.union(*bound))
+    return item
+
+
+# Được gọi bởi: bind_graph_context
+def _prompt_order(edges):
+    """Xếp cạnh: quan hệ ngữ nghĩa, rồi mỗi loại một cạnh, rồi theo độ ưu tiên, cuối cùng là vị trí trên trang."""
+
+    def priority(edge):
+        return RELATION_PRIORITIES.get(edge["type"], 4)
+
+    spatial = [e for e in edges if e["role"] == "supplementary"]
+    semantic = [e for e in edges if e["type"] in SEMANTIC_EDGE_TYPES]
+    others = [e for e in edges if e["role"] != "supplementary" and e["type"] not in SEMANTIC_EDGE_TYPES]
+    first = {}
+    for edge in others:
+        first.setdefault(edge["type"], edge)
+    rest = [e for e in others if first[e["type"]] is not e]
+    return [
+        *semantic,
+        *sorted(first.values(), key=lambda e: (priority(e), e["type"])),
+        *sorted(rest, key=lambda e: 7 if e["role"] == "candidate" else priority(e)),
+        *spatial,
+    ]
+
+
 # Được gọi bởi: generate_checked_answer, answer_from_sources,
 #   contract_pipeline_service._graph_context, pilot_freeze.production_pods
-def bind_graph_context(contexts, evidence, max_chars=None, query=""):
+def bind_graph_context(contexts, evidence):
     """Chỉ giữ phần đồ thị nối với các nguồn thật sự gửi cho Qwen.
 
     Send only graph endpoints bound to evidence actually delivered to Qwen."""
-    import json
-
     by_leaf = {}
     for source in evidence:
         if source.get("evidence_kind") != "expert_opinion":
@@ -715,277 +935,129 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=""):
         edges=[],
         partial=False,
         omitted_edges=0,
-        filtered_spatial_edges=0,
         scope="source_bound_subgraph",
         unavailable_contexts=[],
         spatial_policy="limited_supplement_not_reading_order_or_semantic_support",
         policy="graph_navigation_not_independent_factual_evidence",
     )
-    meanings = {
-        "CONTAINS": "Structural parent to child; not reading order.",
-        "HAS_EVIDENCE": "Node to its source evidence; read the passage to establish facts.",
-        "APPEARS_IN": "Element to the page where it occurs.",
-        "NEXT": "Order within one reading stream only; not semantic continuation. Child-region streams and supplementary streams are separate.",
-        "HAS_VISUAL": "Link to the source visual region.",
-        "MENTIONS": "Source passage mentions the entity; not a predicate between entities.",
-        "HAS_ROW": "Table to a source row.",
-        "HAS_CELL": "Row or table to a source cell.",
-        "HAS_CAPTION": "Visual element to its caption; respect candidate/review status.",
-        "HAS_FIGURE_TEXT": "Surya-supplied figure-to-child text structure, unreviewed; not proof of a reference.",
-        "FIGURE_CAPTION_CANDIDATE": "Nearby caption or text is a layout candidate, not a verified caption for this image.",
-        "REFERENCES": "Source mention (quote) points to the target labelled target_quote, matched by kind and number only; "
-        'if the mention names a different item (e.g. "Figure 1 parts 2 & 3" vs "Fig. 3"), ignore the edge.',
-        "REFERENCES_UNCERTAIN": "Source may point to the target (matched by wording or similarity, no shared number); "
-        "not verified, may be wrong; do not rely on it unless the passages themselves agree.",
-        "SAME_AS_UNCERTAIN": "The two entity names look alike (spelling, accents, abbreviation) and may name the same "
-        "thing, but this was not verified. Treat them as different unless the passages that mention them show they "
-        "are the same; never move a fact from one to the other on this edge alone.",
-        "EXPLAINS": "Source proposes an explanation of the visual target; verify its cited passage.",
-        "RELATED": "Unspecified association; does not establish a specific predicate.",
-        "RELATED_PASSAGE": "Content similarity from retrieval only. Storage direction is not a reference direction. Read both passages; this is not a verified reference, entailment, identity or permission to transfer facts.",
-        "LEFT_OF": "Left-to-right spatial position only; not ownership or reading order.",
-        "ABOVE": "Vertical spatial position only; not ownership or reading order.",
-        "NEAR": "Spatial proximity only; does not prove the elements describe each other.",
-    }
-    present, pending, primary, aliases = {}, [], [], {}
-    # Smaller values admit edges earlier; this is not a factual-confidence score.
-    priorities = {
-        "HAS_EVIDENCE": 0,
-        "HAS_ROW": 0,
-        "HAS_CELL": 0,
-        "REFERENCES": 1,
-        "EXPLAINS": 1,
-        "CONTAINS": 2,
-        "HAS_CAPTION": 2,
-        "NEXT": 3,
-        "MENTIONS": 4,
-        "HAS_VISUAL": 5,
-        "APPEARS_IN": 5,
-        "RELATED": 6,
-        "RELATED_PASSAGE": 3,
-        "LEFT_OF": 8,
-        "ABOVE": 8,
-        "NEAR": 8,
-    }
-
-    def append(item, nodes, budget, count_omitted=True):
-        endpoints = [item["from_id"], item["to_id"]]
-        added = [nodes[key] for key in dict.fromkeys(endpoints) if key not in present]
-        candidate = dict(result, nodes=result["nodes"] + added, edges=result["edges"] + [item])
-        candidate["relation_legend"] = {
-            edge["type"]: meanings.get(
-                edge["type"], "Stored relationship; inspect its predicate and source."
-            )
-            for edge in candidate["edges"]
-        }
-        if budget is not None and len(json.dumps(candidate, ensure_ascii=False)) > budget:
-            if count_omitted:
-                result["omitted_edges"] += 1
-            return False
-        result["nodes"].extend(added)
-        present.update({node["id"]: node for node in added})
-        result["edges"].append(item)
-        result["relation_legend"] = candidate["relation_legend"]
-        return True
-
+    aliases, bound_nodes, edges, present = {}, {}, [], set()
     for context in contexts:
         if context.get("state") != "ready":
             if context.get("state"):
                 result["partial"] = True
                 result["unavailable_contexts"].append(
-                    {
-                        key: context[key]
-                        for key in ("state", "version_id", "run_id")
-                        if key in context
-                    }
+                    {k: context[k] for k in ("state", "version_id", "run_id") if k in context}
                 )
             continue
         result["partial"] |= context.get("partial", False)
         result["omitted_edges"] += context.get("omitted_edges", 0)
-        nodes = {}
-        for node in context.get("nodes", []):
-            identifiers = sorted(
-                {
-                    identifier
-                    for leaf in node.get("source_leaf_ids", [])
-                    for identifier in by_leaf.get((context.get("version_id"), leaf), [])
-                }
-            )
-            if not identifiers:
-                continue
-            item = {
-                key: node[key]
-                for key in (
-                    "id",
-                    "kind",
-                    "label",
-                    "bbox",
-                    "page_number",
-                    "image_path",
-                    "row",
-                    "column",
-                    "rowspan",
-                    "colspan",
-                    "reading_stream_id",
-                    "reading_stream_kind",
-                    "reading_stream_status",
-                    "reading_stream_position",
-                    "parent_reading_stream_id",
-                    "reading_document_position",
-                )
-                if key in node
+        nodes = _prompt_nodes(context, by_leaf, aliases)
+        for node in nodes.values():
+            # Every delivered passage is listed; other nodes only when an edge uses them, without geometry.
+            if node.get("kind") == "evidence" and node["id"] not in present:
+                present.add(node["id"])
+                result["nodes"].append(node)
+            bound_nodes[node["id"]] = {
+                k: v for k, v in node.items() if k not in {"bbox", "image_path"}
             }
-            # Prompt-local aliases preserve the actual graph topology without
-            # spending the context window repeating opaque database IDs.
-            key = (context.get("version_id"), node["id"])
-            item["id"] = aliases.setdefault(key, len(aliases) + 1)
-            if node.get("kind") == "evidence":
-                item["label"] = " ".join(f"[{identifier}]" for identifier in identifiers)
-            item["evidence_ids"] = identifiers
-            nodes[node["id"]] = item
-        if max_chars is None:
-            for item in nodes.values():
-                if item.get("kind") == "evidence" and item["id"] not in present:
-                    result["nodes"].append(item)
-                    present[item["id"]] = item
         for edge in sorted(
-            context.get("edges", []), key=lambda e: priorities.get(e.get("type"), 4)
+            context.get("edges", []), key=lambda e: RELATION_PRIORITIES.get(e.get("type"), 4)
         ):
-            endpoints = [edge.get("from_id"), edge.get("to_id")]
-            if any(key not in nodes for key in endpoints):
+            item = _prompt_edge(edge, nodes, context.get("version_id"), by_leaf)
+            if item is None:
                 result["omitted_edges"] += 1
-                continue
-            own_ids = sorted(
-                {
-                    identifier
-                    for leaf in edge.get("source_leaf_ids", [])
-                    for identifier in by_leaf.get((context.get("version_id"), leaf), [])
-                }
-            )
-            if edge.get("source_leaf_ids") and not own_ids:
-                result["omitted_edges"] += 1
-                continue
-            item = {
-                key: edge[key]
-                for key in (
-                    "from_id",
-                    "to_id",
-                    "type",
-                    "predicate",
-                    "origin",
-                    "quote",
-                    "target_quote",
-                    "relation_semantics",
-                    "score_semantics",
-                    "dense_similarity",
-                    "rerank_logit",
-                    "retrieval_rank",
-                    "mention",
-                )
-                if edge.get(key)
-                or key in {"dense_similarity", "rerank_logit", "retrieval_rank"}
-                and edge.get(key) is not None
-            }
-            if edge.get("review_status"):
-                item["review_status"] = edge["review_status"]
-            if edge.get("type") == "NEXT":
-                item["meaning"] = "reading_order_only_not_same_paragraph_or_semantic_relation"
-                item["role"] = "reading_order"
-            elif edge.get("type") == "RELATED_PASSAGE":
-                item.update(
-                    role="retrieval_candidate",
-                    meaning="content_similarity_only_not_verified_reference_or_factual_support",
-                    direction_semantics="undirected_navigation_storage_direction_is_not_reference_direction",
-                )
-            elif edge.get("type") == "HAS_FIGURE_TEXT":
-                item.update(
-                    role="source_structure", meaning="surya_parent_not_verified_semantic_reference"
-                )
-            elif edge.get("type") == "FIGURE_CAPTION_CANDIDATE":
-                item.update(
-                    role="retrieval_candidate", meaning="layout_proximity_only_not_verified_caption"
-                )
-            elif edge.get("type") in {"LEFT_OF", "ABOVE", "NEAR"}:
-                item.update(
-                    role="supplementary",
-                    meaning="bbox_position_only_not_reading_order_ownership_or_explanation",
-                )
-            elif edge.get("origin") == "surya_heading_sequence":
-                item.update(
-                    role="candidate",
-                    meaning="possible_section_scope_from_model_order_not_verified_ownership",
-                )
-            elif edge.get("type") == "REFERENCES_UNCERTAIN":
-                item.update(role="candidate", meaning="possible_reference_not_verified")
-            elif edge.get("type") == "SAME_AS_UNCERTAIN":
-                item.update(role="candidate", meaning="possible_same_entity_not_verified")
-            elif edge.get("predicate") == "caption_candidate":
-                item.update(
-                    role="candidate", meaning="possible_caption_not_verified_visual_description"
-                )
             else:
-                item["role"] = "primary"
-            endpoint_sources = [set(nodes[key]["evidence_ids"]) for key in endpoints]
-            # A shared page/parent can bind many leaves. Its other leaves are
-            # not sources for this particular edge to a specific child.
-            item["evidence_ids"] = own_ids or sorted(
-                set.intersection(*endpoint_sources) or set.union(*endpoint_sources)
+                edges.append(item)
+    result["edges"] = _prompt_order(edges)
+    for edge in result["edges"]:
+        for key in (edge["from_id"], edge["to_id"]):
+            if key not in present:
+                present.add(key)
+                result["nodes"].append(bound_nodes[key])
+    if result["edges"]:
+        result["relation_legend"] = {
+            edge["type"]: RELATION_MEANINGS.get(
+                edge["type"], "Stored relationship; inspect its predicate and source."
             )
-            item["from_id"], item["to_id"] = [nodes[key]["id"] for key in endpoints]
-            compact_nodes = {
-                node["id"]: {k: v for k, v in node.items() if k not in {"bbox", "image_path"}}
-                for node in nodes.values()
-            }
-            if item.get("role") == "supplementary":
-                pending.append((item, compact_nodes))
-            else:
-                primary.append(
-                    (
-                        7 if item.get("role") == "candidate" else priorities.get(item["type"], 4),
-                        item,
-                        compact_nodes,
-                    )
-                )
-    # Reserve a small allowance only when valid supplementary geometry exists.
-    # Across documents, hierarchy/table/source bindings get the first slots.
-    primary_budget = max_chars * 85 // 100 if pending and max_chars is not None else max_chars
-    # Direct source-backed semantic links must not be crowded out by a long
-    # heading tree. Reserve up to one third, then fill the remaining budget.
-    admitted = set()
-    for _, item, nodes in primary:
-        if item["type"] in SEMANTIC_EDGE_TYPES and append(
-            item,
-            nodes,
-            primary_budget // 3 if primary_budget is not None else None,
-            count_omitted=False,
-        ):
-            admitted.add(id(item))
-    # Give every available primary relation type a turn before filling the
-    # remaining graph budget. Unknown types are preserved, never remapped.
-    kinds = sorted(
-        {item["type"] for _, item, _ in primary}, key=lambda kind: (priorities.get(kind, 4), kind)
-    )
-    for relation in kinds:
-        for _, item, nodes in primary:
-            if item["type"] == relation and id(item) not in admitted:
-                if append(item, nodes, primary_budget, count_omitted=False):
-                    admitted.add(id(item))
-                    break
-    for _, item, nodes in sorted(primary, key=lambda row: row[0]):
-        if id(item) not in admitted:
-            append(item, nodes, primary_budget)
-    # Across ALL documents, primary edges are admitted before geometry. The
-    # supplemental additions may use at most 20% of the total graph budget.
-    spatial_budget = (
-        min(max_chars, len(json.dumps(result, ensure_ascii=False)) + max_chars // 5)
-        if max_chars is not None
-        else None
-    )
-    for item, nodes in pending:
-        if not append(item, nodes, spatial_budget):
-            result["filtered_spatial_edges"] += 1
+            for edge in result["edges"]
+        }
     result["partial"] |= bool(result["omitted_edges"])
     return result
+
+
+# Được gọi bởi: _table_grid, _records_table
+def _common_fields(records, exclude):
+    """Các trường có giá trị giống nhau ở mọi bản ghi."""
+    if not records:
+        return {}
+    return {
+        k: v
+        for k, v in records[0].items()
+        if k not in exclude and all(k in row and row[k] == v for row in records)
+    }
+
+
+# Được gọi bởi: _prompt_graph_tables
+def _table_branch(table, nodes, edges):
+    """Các hàng, ô và cạnh của một bảng trong đồ thị; trả về None nếu gộp lại sẽ mất thông tin.
+
+    Folding must never erase a reference, semantic proposal or extra parent."""
+    row_edges = [e for e in edges if e["type"] == "HAS_ROW" and e["from_id"] == table["id"]]
+    row_ids = {e["to_id"] for e in row_edges}
+    cell_edges = [e for e in edges if e["type"] == "HAS_CELL" and e["from_id"] in row_ids]
+    cell_ids = {e["to_id"] for e in cell_edges}
+    internal = row_ids | cell_ids
+    if not row_ids or not cell_ids or not internal <= nodes.keys():
+        return None
+    branch = row_edges + cell_edges
+    if any(e not in branch for e in edges if e["from_id"] in internal or e["to_id"] in internal):
+        return None
+    if len(row_edges) != len(row_ids) or len(cell_edges) != len(cell_ids):
+        return None
+    return [nodes[i] for i in row_ids], [nodes[i] for i in cell_ids], row_edges, cell_edges
+
+
+# Được gọi bởi: _prompt_graph_tables
+def _table_grid(table, rows, cells, row_edges, cell_edges):
+    """Viết nhánh hàng, ô của bảng thành lưới ngắn; trả về None nếu có thông tin riêng không ghi vào lưới được."""
+    row_fields, cell_fields = {"id", "row"}, {"id", "row", "column", "label", "rowspan", "colspan"}
+    edge_fields = {"from_id", "to_id", "type"}
+    owner = {e["to_id"]: e["from_id"] for e in cell_edges}
+    row_numbers = {n["id"]: n.get("row") for n in rows}
+    if (
+        any(n.get("kind") != "table_row" for n in rows)
+        or any(n.get("kind") != "table_cell" for n in cells)
+        or any(set(n) - row_fields - {"kind", "label", "evidence_ids"} for n in rows)
+        or any(set(n) - cell_fields - {"kind", "evidence_ids"} for n in cells)
+        or any(type(n.get("row")) is not int for n in rows + cells)
+        or any(type(n.get("column")) is not int for n in cells)
+        or len(set(row_numbers.values())) != len(rows)
+        or any(row_numbers[owner[c["id"]]] != c["row"] for c in cells)
+    ):
+        return None
+    shared = []
+    for records, own_fields in (
+        (rows, row_fields),
+        (cells, cell_fields),
+        (row_edges, edge_fields),
+        (cell_edges, edge_fields),
+    ):
+        common = _common_fields(records, own_fields)
+        if any(set(record) - own_fields != set(common) for record in records):
+            return None
+        shared.append(common)
+    grid = []
+    for row in sorted(rows, key=lambda n: n["row"]):
+        entries = []
+        own_cells = [c for c in cells if owner[c["id"]] == row["id"]]
+        for cell in sorted(own_cells, key=lambda n: n["column"]):
+            spans = [cell.get("rowspan", 1), cell.get("colspan", 1)]
+            entries.append(
+                [cell["column"], cell.get("label", "")] + (spans if spans != [1, 1] else [])
+            )
+        grid.append([row["row"], entries])
+    names = ("row_defaults", "cell_defaults", "HAS_ROW", "HAS_CELL")
+    return dict(table_id=table["id"], **dict(zip(names, shared)), rows=grid)
 
 
 # Được gọi bởi: model_graph_context
@@ -995,98 +1067,13 @@ def _prompt_graph_tables(graph):
     Fold isolated row/cell branches into grids; keep externally referenced cells explicit."""
     nodes = {node["id"]: node for node in graph.get("nodes", [])}
     edges = graph.get("edges", [])
-    removed = set()
-    grids = []
-
-    def common(records, exclude):
-        return (
-            {
-                k: v
-                for k, v in records[0].items()
-                if k not in exclude and all(k in row and row[k] == v for row in records)
-            }
-            if records
-            else {}
-        )
-
+    removed, grids = set(), []
     for table in nodes.values():
-        if table.get("kind") != "table":
-            continue
-        row_edges = [e for e in edges if e["type"] == "HAS_ROW" and e["from_id"] == table["id"]]
-        row_ids = {e["to_id"] for e in row_edges}
-        cell_edges = [e for e in edges if e["type"] == "HAS_CELL" and e["from_id"] in row_ids]
-        cell_ids = {e["to_id"] for e in cell_edges}
-        internal = row_ids | cell_ids
-        if not row_ids or not cell_ids or internal & removed or not internal <= nodes.keys():
-            continue
-        branch = row_edges + cell_edges
-        # Folding must never erase a reference, semantic proposal or extra parent.
-        if any(
-            e not in branch for e in edges if e["from_id"] in internal or e["to_id"] in internal
-        ):
-            continue
-        if len(row_edges) != len(row_ids) or len(cell_edges) != len(cell_ids):
-            continue
-        rows = [nodes[i] for i in row_ids]
-        cells = [nodes[i] for i in cell_ids]
-        if any(
-            n.get("kind") != "table_row" or set(n) - {"id", "kind", "label", "row", "evidence_ids"}
-            for n in rows
-        ):
-            continue
-        if any(
-            n.get("kind") != "table_cell"
-            or set(n)
-            - {"id", "kind", "label", "row", "column", "rowspan", "colspan", "evidence_ids"}
-            for n in cells
-        ):
-            continue
-        if any(type(n.get("row")) is not int for n in rows + cells):
-            continue
-        if len({n["row"] for n in rows}) != len(rows):
-            continue
-        if any(type(n.get("column")) is not int for n in cells):
-            continue
-        row_defaults = common(rows, {"id", "row"})
-        cell_defaults = common(cells, {"id", "row", "column", "label", "rowspan", "colspan"})
-        if any(set(n) - {"id", "row"} != set(row_defaults) for n in rows):
-            continue
-        if any(
-            set(n) - {"id", "row", "column", "label", "rowspan", "colspan"} != set(cell_defaults)
-            for n in cells
-        ):
-            continue
-        row_relation = common(row_edges, {"from_id", "to_id", "type"})
-        cell_relation = common(cell_edges, {"from_id", "to_id", "type"})
-        if any(set(e) - {"from_id", "to_id", "type"} != set(row_relation) for e in row_edges):
-            continue
-        if any(set(e) - {"from_id", "to_id", "type"} != set(cell_relation) for e in cell_edges):
-            continue
-        cell_owner = {e["to_id"]: e["from_id"] for e in cell_edges}
-        if any(nodes[cell_owner[c["id"]]]["row"] != c["row"] for c in cells):
-            continue
-        grid = []
-        for row in sorted(rows, key=lambda n: n["row"]):
-            entries = []
-            for cell in sorted(
-                (c for c in cells if cell_owner[c["id"]] == row["id"]), key=lambda n: n["column"]
-            ):
-                spans = [cell.get("rowspan", 1), cell.get("colspan", 1)]
-                entries.append(
-                    [cell["column"], cell.get("label", "")] + (spans if spans != [1, 1] else [])
-                )
-            grid.append([row["row"], entries])
-        grids.append(
-            dict(
-                table_id=table["id"],
-                row_defaults=row_defaults,
-                cell_defaults=cell_defaults,
-                HAS_ROW=row_relation,
-                HAS_CELL=cell_relation,
-                rows=grid,
-            )
-        )
-        removed.update(internal)
+        branch = _table_branch(table, nodes, edges) if table.get("kind") == "table" else None
+        grid = _table_grid(table, *branch) if branch else None
+        if grid:
+            grids.append(grid)
+            removed.update(n["id"] for n in [*branch[0], *branch[1]])
     return dict(
         graph,
         nodes=[n for n in nodes.values() if n["id"] not in removed],
@@ -1157,131 +1144,121 @@ def _share_graph_values(graph):
     )
 
 
+# Được gọi bởi: _shortest_groups
+def _records_table(records):
+    """Viết nhiều bản ghi thành một bảng: giá trị chung ghi một lần, còn lại theo cột."""
+    constants = _common_fields(records, {"id", "from_id", "to_id"})
+    columns = [k for k in dict.fromkeys(k for row in records for k in row) if k not in constants]
+    return dict(
+        columns=columns,
+        constants=constants,
+        rows=[[row.get(key) for key in columns] for row in records],
+    )
+
+
+# Được gọi bởi: model_graph_context
+def _shortest_groups(rows):
+    """Thử vài cách chia nhóm bản ghi, lấy cách viết ra ngắn nhất."""
+    groupings = [lambda row: 0]
+    for keys in [
+        ("evidence_ids",),
+        ("origin", "review_status", "role", "meaning"),
+        ("reading_stream_id",),
+        ("evidence_ids", "reading_stream_id"),
+        ("page_number", "kind"),
+    ]:
+        groupings.append(lambda row, keys=keys: _compact_json([row.get(key) for key in keys]))
+    groupings.append(lambda row: tuple(sorted(row)))
+    choices = []
+    for signature in groupings:
+        groups = {}
+        for row in rows:
+            groups.setdefault(signature(row), []).append(row)
+        choices.append([_records_table(group) for group in groups.values()])
+    return min(choices, key=lambda value: len(_compact_json(value)))
+
+
+# Được gọi bởi: model_graph_context
+def _adjacency(edges):
+    """Viết các cạnh cùng thông tin thành danh sách: từ nút nào tới những nút nào."""
+    groups = {}
+    for edge in edges:
+        fields = {k: v for k, v in edge.items() if k not in {"from_id", "to_id"}}
+        signature = json.dumps(fields, ensure_ascii=False, sort_keys=True)
+        constants, links = groups.setdefault(signature, (fields, {}))
+        links.setdefault(edge["from_id"], []).append(edge["to_id"])
+    return [
+        dict(constants=constants, links=[[a, bs] for a, bs in links.items()])
+        for constants, links in groups.values()
+    ]
+
+
+# Được gọi bởi: model_graph_context
+def _drop_implied_sources(graph):
+    """Bỏ danh sách nguồn của cạnh khi suy ra được từ hai đầu; trả về (đồ thị, có bỏ cạnh nào không)."""
+    nodes = {node["id"]: node for node in graph.get("nodes", [])}
+    edges, dropped = [], False
+    for edge in graph.get("edges", []):
+        bindings = [set(nodes.get(edge.get(k), {}).get("evidence_ids", [])) for k in ("from_id", "to_id")]
+        implied = sorted(set.intersection(*bindings) or set.union(*bindings))
+        if implied and edge.get("evidence_ids") == implied:
+            edge = {k: v for k, v in edge.items() if k != "evidence_ids"}
+            dropped = True
+        edges.append(edge)
+    return dict(graph, edges=edges), dropped
+
+
+# Được gọi bởi: model_graph_context
+def _point_to_sources(value, sources):
+    """Thay các câu dài chép từ nguồn bằng chỉ dẫn tới đúng đoạn trong nguồn đó."""
+    if isinstance(value, dict):
+        return {k: _point_to_sources(v, sources) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_point_to_sources(v, sources) for v in value]
+    if isinstance(value, str) and len(value) > 80:
+        for source in sources:
+            text = source.get("text", "")
+            start = text.find(value)
+            if start < 0:
+                continue
+            reference = dict(source=source["evidence_id"])
+            if value != text:
+                reference["span"] = [start, start + len(value)]
+            if len(json.dumps(reference)) < len(json.dumps(value, ensure_ascii=False)):
+                return reference
+    return value
+
+
 # Được gọi bởi: contract_pipeline_service._review_messages
-def model_graph_context(graph, sources=None):
+def model_graph_context(graph, sources):
     """Viết gọn phần đồ thị gửi cho Qwen mà không mất giá trị hay cạnh nào.
 
     Group repeated provenance and field names; preserve all values and edges."""
-
-    def table(records):
-        columns = list(dict.fromkeys(key for row in records for key in row))
-        constants = (
-            {
-                key: records[0][key]
-                for key in columns
-                if key not in {"id", "from_id", "to_id"}
-                and key in records[0]
-                and all(key in row and row[key] == records[0][key] for row in records)
-            }
-            if records
-            else {}
-        )
-        columns = [key for key in columns if key not in constants]
-        return dict(
-            columns=columns,
-            constants=constants,
-            rows=[[row.get(key) for key in columns] for row in records],
-        )
-
-    def shortest_groups(rows):
-        choices = [[table(rows)]]
-        for keys in [
-            ("evidence_ids",),
-            ("origin", "review_status", "role", "meaning"),
-            ("reading_stream_id",),
-            ("evidence_ids", "reading_stream_id"),
-            ("page_number", "kind"),
-        ]:
-            groups = {}
-            for row in rows:
-                signature = json.dumps(
-                    [row.get(key) for key in keys], ensure_ascii=False, sort_keys=True
-                )
-                groups.setdefault(signature, []).append(row)
-            choices.append([table(group) for group in groups.values()])
-        sparse = {}
-        for row in rows:
-            sparse.setdefault(tuple(sorted(row)), []).append(row)
-        choices.append([table(group) for group in sparse.values()])
-        return min(
-            choices,
-            key=lambda value: len(json.dumps(value, ensure_ascii=False, separators=(",", ":"))),
-        )
-
-    grids = []
-    encoded = False
-    inferred_bindings = False
-    if sources is not None:
-        graph, grids = _prompt_graph_tables(graph)
-        nodes_by_id = {node["id"]: node for node in graph.get("nodes", [])}
-        edges = []
-        for edge in graph.get("edges", []):
-            endpoints = [nodes_by_id.get(edge.get(k), {}) for k in ("from_id", "to_id")]
-            bindings = [set(node.get("evidence_ids", [])) for node in endpoints]
-            implied = sorted(set.intersection(*bindings) or set.union(*bindings))
-            if implied and edge.get("evidence_ids") == implied:
-                edge = {k: v for k, v in edge.items() if k != "evidence_ids"}
-                inferred_bindings = True
-            edges.append(edge)
-        graph = dict(graph, edges=edges)
-
-        def source_reference(value):
-            if isinstance(value, dict):
-                return {k: source_reference(v) for k, v in value.items()}
-            if isinstance(value, list):
-                return [source_reference(v) for v in value]
-            if isinstance(value, str) and len(value) > 80:
-                for source in sources:
-                    text = source.get("text", "")
-                    start = text.find(value)
-                    if start < 0:
-                        continue
-                    reference = dict(source=source["evidence_id"])
-                    if value != text:
-                        reference["span"] = [start, start + len(value)]
-                    if len(json.dumps(reference)) < len(json.dumps(value, ensure_ascii=False)):
-                        return reference
-            return value
-
-        referenced = source_reference(graph)
-        encoded = bool(grids) or referenced != graph
-        graph = referenced
-    by_kind = {}
+    graph, grids = _prompt_graph_tables(graph)
+    graph, inferred_bindings = _drop_implied_sources(graph)
+    referenced = _point_to_sources(graph, sources)
+    encoded = bool(grids) or referenced != graph
+    graph = referenced
+    edges_by_type = {}
     for edge in graph.get("edges", []):
-        by_kind.setdefault(edge["type"], []).append(
+        edges_by_type.setdefault(edge["type"], []).append(
             {key: value for key, value in edge.items() if key != "type"}
         )
-    relations = {kind: shortest_groups(edges) for kind, edges in by_kind.items()}
-    if sources is not None:
-        for kind, edges in by_kind.items():
-            groups = {}
-            for edge in edges:
-                fields = {k: v for k, v in edge.items() if k not in {"from_id", "to_id"}}
-                signature = json.dumps(fields, ensure_ascii=False, sort_keys=True)
-                constants, links = groups.setdefault(signature, (fields, {}))
-                links.setdefault(edge["from_id"], []).append(edge["to_id"])
-            adjacency = [
-                dict(constants=constants, links=[[a, bs] for a, bs in links.items()])
-                for constants, links in groups.values()
-            ]
-            size = lambda value: len(json.dumps(value, ensure_ascii=False, separators=(",", ":")))
-            if size(adjacency) < size(relations[kind]):
-                relations[kind] = adjacency
-                encoded = True
-    node_groups = {}
+    relations = {}
+    for kind, edges in edges_by_type.items():
+        relations[kind], linked = _shortest_groups(edges), _adjacency(edges)
+        if len(_compact_json(linked)) < len(_compact_json(relations[kind])):
+            relations[kind] = linked
+            encoded = True
+    nodes_by_kind = {}
     for node in graph.get("nodes", []):
-        node_groups.setdefault(node.get("kind"), []).append(node)
-    packed = []
-    for rows in node_groups.values():
-        packed.extend(shortest_groups(rows))
+        nodes_by_kind.setdefault(node.get("kind"), []).append(node)
     result = dict(
-        nodes=dict(groups=packed),
+        nodes=dict(groups=[g for rows in nodes_by_kind.values() for g in _shortest_groups(rows)]),
         relations=relations,
         relation_legend=graph.get("relation_legend", {}),
         coverage={
-            key: value
-            for key, value in graph.items()
-            if key not in {"nodes", "edges", "relation_legend"}
+            k: v for k, v in graph.items() if k not in {"nodes", "edges", "relation_legend"}
         },
     )
     if grids:
@@ -1300,8 +1277,7 @@ def model_graph_context(graph, sources=None):
             "Keep the native row/column numbers and merged cells. Row/cell defaults and HAS_ROW/HAS_CELL "
             "metadata apply throughout that grid. All other graph links remain explicit."
         )
-    result = _share_graph_values(result) if sources is not None else result
-    return result
+    return _share_graph_values(result)
 
 
 # ========================================================================================
@@ -1309,7 +1285,7 @@ def model_graph_context(graph, sources=None):
 # ========================================================================================
 
 
-# Được gọi bởi: focus_answer_sources, request_answer_with_context_retry
+# Được gọi bởi: _batch_payload
 def claim_verification_context(graph, sources, claims):
     """Lấy phần đồ thị và nguồn liên quan tới các ý cần kiểm tra lại.
 
@@ -1368,44 +1344,7 @@ def claim_verification_context(graph, sources, claims):
     return focused, passages
 
 
-# Được gọi bởi: answer_source_packets
-def focus_answer_sources(payload, parts, previous_claims=()):
-    """Khi sửa câu trả lời, chỉ giữ các nguồn cần cho phần đang sửa.
-
-    Limit a repair to its ranked sources and direct semantic dependencies."""
-    wanted = {identity for part in parts for identity in part.get("source_ids", [])}
-    part_ids = {part["id"] for part in parts}
-    wanted.update(
-        identity
-        for claim in previous_claims
-        if part_ids.intersection(claim.get("part_ids", []))
-        for identity in claim.get("evidence_ids", [])
-    )
-    if not wanted:
-        return payload
-    graph = payload.get("graph_context") or {}
-    nodes = {node["id"]: node for node in graph.get("nodes", [])}
-    seeds = set(wanted)
-    for edge in graph.get("edges", []):
-        if edge.get("type") not in set(SEMANTIC_EDGE_TYPES) | set(RETRIEVAL_EDGE_TYPES) | set(
-            VISUAL_SOURCE_EDGE_TYPES
-        ) | {"HAS_CAPTION"}:
-            continue
-        a = nodes.get(edge.get("from_id"), {}).get("evidence_ids", [])
-        b = nodes.get(edge.get("to_id"), {}).get("evidence_ids", [])
-        if seeds.intersection(a):
-            wanted.update(b)
-        if seeds.intersection(b):
-            wanted.update(a)
-    focused, sources = claim_verification_context(
-        graph, payload["evidence"], [dict(evidence_ids=sorted(wanted))]
-    )
-    if not sources:
-        return payload
-    return dict(payload, evidence=sources, graph_context=focused)
-
-
-# Được gọi bởi: request_answer_with_context_retry
+# Được gọi bởi: _answer_in_batches
 def split_linked_visual_sources(sources):
     """Chia nguồn thành hai phần, giữ hình và chữ liên quan ở cùng một phần; không chia được thì trả về None.
 
@@ -1436,319 +1375,144 @@ def split_linked_visual_sources(sources):
     return batches if all(batches) else None
 
 
-# Được gọi bởi: request_answer_with_context_retry, generate_checked_answer
-def answer_source_packets(sources, parts, graph):
-    """Đóng gói nguồn cho từng ý của câu hỏi, nguồn dùng chung chỉ ghi một lần.
-
-    Share source scopes once; question facets are requests, never source facts."""
-    scopes = []
-    by_scope = {}
-    source_scope = {}
-    nodes = {n["id"]: n for n in graph.get("nodes", [])}
-    owners = {}
-    for edge in graph.get("edges", []):
-        owner = nodes.get(edge.get("from_id"), {})
-        if (
-            not owner
-            or edge.get("type") != "HAS_EVIDENCE"
-            or owner.get("kind") in {"document", "page", "evidence"}
-        ):
-            continue
-        for identity in nodes.get(edge.get("to_id"), {}).get("evidence_ids", []):
-            owners.setdefault(identity, []).append(owner["id"])
-    for source in sources:
-        fields = {
-            k: source[k]
-            for k in (
-                "document_id",
-                "version_id",
-                "original_name",
-                "heading_path",
-                "reading_stream_id",
-                "reading_stream_kind",
-                "parent_reading_stream_id",
-            )
-            if source.get(k) is not None
-        }
-        if owners.get(source["evidence_id"]):
-            fields["owner_node_ids"] = owners[source["evidence_id"]]
-        # Missing structural ownership must not group all blocks on one page.
-        if not fields.get("heading_path") and not fields.get("reading_stream_id"):
-            fields["unresolved_source_scope"] = source.get("chunk_id", source["evidence_id"])
-        identity = json.dumps(fields, sort_keys=True, ensure_ascii=False)
-        if identity not in by_scope:
-            by_scope[identity] = len(scopes)
-            scopes.append(dict(id=f"S{len(scopes) + 1}", scope=fields, source_ids=[]))
-        scope = scopes[by_scope[identity]]
-        scope["source_ids"].append(source["evidence_id"])
-        source_scope[source["evidence_id"]] = scope["id"]
-    packets = []
-    available = set(source_scope)
-    for part in parts:
-        direct = [identity for identity in part.get("source_ids", []) if identity in available]
-        focused = (
-            focus_answer_sources(
-                dict(evidence=sources, graph_context=graph), [dict(part, source_ids=direct)]
-            )
-            if direct
-            else {}
-        )
-        related = [
-            s["evidence_id"] for s in focused.get("evidence", []) if s["evidence_id"] not in direct
-        ]
-        packets.append(
-            dict(
-                part_id=part["id"],
-                query_scope=part.get("query_scope", {}),
-                direct_source_ids=direct,
-                related_source_ids=related,
-                scope_ids=list(dict.fromkeys(source_scope[i] for i in [*direct, *related])),
-            )
-        )
-    documents = []
-    contexts = []
-
-    def reference(records, fields, prefix):
-        for record in records:
-            if record["fields"] == fields:
-                return record["id"]
-        identity = f"{prefix}{len(records) + 1}"
-        records.append(dict(id=identity, fields=fields))
-        return identity
-
-    compact = []
-    for scope in scopes:
-        fields = scope["scope"]
-        document = {
-            k: fields[k] for k in ("document_id", "version_id", "original_name") if k in fields
-        }
-        context = {
-            k: fields[k]
-            for k in (
-                "heading_path",
-                "reading_stream_id",
-                "reading_stream_kind",
-                "parent_reading_stream_id",
-            )
-            if k in fields
-        }
-        item = dict(
-            id=scope["id"],
-            document_ref=reference(documents, document, "D"),
-            context_ref=reference(contexts, context, "C"),
-            source_ids=scope["source_ids"],
-        )
-        if fields.get("owner_node_ids"):
-            item["owner_node_ids"] = fields["owner_node_ids"]
-        if "unresolved_source_scope" in fields:
-            item["scope_unknown"] = True
-        compact.append(item)
-    return dict(parts=packets, documents=documents, contexts=contexts, source_scopes=compact)
-
-
-# Được gọi bởi: generate_checked_answer, file pilot_mainflow
-def request_answer_with_context_retry(request_model, payload, *, parallel=True, synthesize=True):
-    """Gọi Qwen trả lời; quá dài hoặc máy chủ lỗi thì rút ngắn, rồi chia nguồn thành nhóm và gộp kết quả.
-
-    Retry shorter output, then map source-bound groups with bounded concurrency.
+# Được gọi bởi: _answer_batch, _draft_and_check, file pilot_mainflow
+def request_answer_with_context_retry(request_model, payload):
+    """Gọi Qwen trả lời; quá dài thì xin câu trả lời ngắn hơn, vẫn quá hoặc máy chủ lỗi thì chia đôi nguồn rồi gộp.
 
     Reducing output cannot fit a prompt larger than the entire context. In that
-    case split passages, never truncate them or substitute fabricated answers.
-    Reduce synthesizes mapped findings against their original cited sources.
-    """
+    case split passages, never truncate them or substitute fabricated answers."""
+    can_split = len(payload.get("evidence", [])) >= 2
     try:
         return request_model("contract_qa", payload)
     except QwenContextLimitError as error:
         overflow = error
-        retry = dict(
-            payload,
-            answer_detail="concise",
-            max_output_tokens=max(64, min(2048, error.output_tokens // 2)),
-        )
-        if not getattr(error, "preflight", False):
-            try:
-                return request_model("contract_qa", retry)
-            except QwenContextLimitError as second_error:
-                overflow = second_error
-        sources = retry["evidence"]
-        if len(sources) < 2:
-            raise overflow
     except QwenServerError:
         depth = int(payload.get("_server_split_depth", 0))
-        if depth >= 2 or len(payload.get("evidence", [])) < 2:
+        if depth >= 2 or not can_split:
             raise
         # A smaller source-bound request may avoid a server-side failure. Do
         # not assume the cause is context length or retry indefinitely.
-        retry = dict(
-            payload,
-            _server_split_depth=depth + 1,
-            max_output_tokens=payload.get(
-                "max_output_tokens", getattr(settings, "QWEN_ANSWER_MAX_TOKENS", 8192)
-            ),
+        limit = payload.get("max_output_tokens", getattr(settings, "QWEN_ANSWER_MAX_TOKENS", 8192))
+        return _answer_in_batches(
+            request_model, dict(payload, _server_split_depth=depth + 1, max_output_tokens=limit)
         )
-        sources = retry["evidence"]
-    enabled = getattr(settings, "A2_MAP_REDUCE_ENABLED", False)
-    # Keep independent documents apart: a condition in one document must not
-    # become a missing property of another simply because both share a keyword.
-    documents = {}
-    for source in sources:
-        identity = (
-            source.get("document_id") or source.get("version_id") or source.get("submission_id")
-        )
-        documents.setdefault(identity, []).append(source)
-    middle = len(sources) // 2
-    visual_batches = split_linked_visual_sources(sources) if retry.get("use_images") else None
-    batches = (
-        list(documents.values())
-        if enabled and len(documents) > 1
-        else (visual_batches or [sources[:middle], sources[middle:]])
+    shorter = dict(
+        payload,
+        answer_detail="concise",
+        max_output_tokens=max(64, min(2048, overflow.output_tokens // 2)),
     )
-    children = []
-    for batch in batches:
-        graph, _ = claim_verification_context(
-            retry.get("graph_context") or {},
-            sources,
-            [dict(evidence_ids=[s["evidence_id"] for s in batch])],
-        )
-        child = dict(
-            retry,
-            evidence=batch,
-            graph_context=dict(graph, partial=True),
-            coverage=dict(retry.get("coverage", {}), partial=True),
-            instruction=retry.get("instruction", "")
-            + (
-                " This is one source batch of a larger retrieval. Return only claims supported by this batch. "
-                "Do not claim that information is absent from the whole document or other batches. "
-                "Leave parts unsupported by this batch unanswered; other batches will be read separately."
-            ),
-        )
-        available = {s["evidence_id"] for s in batch}
-        parts = retry.get("answer_parts", [])
-        relevant = [
-            p for p in parts if not p.get("source_ids") or available.intersection(p["source_ids"])
-        ]
-        if parts:
-            child = dict(
-                child,
-                answer_parts=relevant,
-                coverage=dict(child["coverage"], requested_parts=[p["question"] for p in relevant]),
-            )
-        child["source_packets"] = answer_source_packets(batch, child.get("answer_parts", []), graph)
-        children.append(child)
-    # Only this level owns a pool. Recursive splits run inside these workers,
-    # so a long document cannot create unbounded requests or nested executors.
-    workers = (
-        min(len(children), max(1, int(getattr(settings, "A2_MAP_WORKERS", 2))))
-        if enabled and parallel
-        else 1
-    )
-
-    def read(child):
-        started = time.perf_counter()
+    if not getattr(overflow, "preflight", False):
         try:
-            response = request_answer_with_context_retry(
-                request_model, child, parallel=False, synthesize=False
-            )
-        except QwenGatewayError as error:
-            return dict(
-                answer="",
-                citation_claims=[],
-                _error=error,
-                qwen_outputs=getattr(error, "qwen_outputs", []),
-                answer_notes=[
-                    dict(
-                        text="Một nhóm nguồn chưa đọc được do lỗi dịch vụ; phần trả lời có thể chưa đầy đủ.",
-                        evidence_ids=[s["evidence_id"] for s in child["evidence"]],
-                    )
-                ],
-                generation_input=dict(
-                    state="map_failed",
-                    processed_source_ids=[],
-                    map_elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
-                    error_type=type(error).__name__,
-                ),
-            )
-        allowed = {s["evidence_id"] for s in child["evidence"]}
-        if any(
-            not set(c.get("evidence_ids", [])) <= allowed
-            for c in response.get("citation_claims", [])
-        ):
-            raise QwenGatewayError("A source map cited evidence outside its assigned source group.")
+            return request_model("contract_qa", shorter)
+        except QwenContextLimitError as error:
+            overflow = error
+    if not can_split:
+        raise overflow
+    return _answer_in_batches(request_model, shorter)
+
+
+BATCH_INSTRUCTION = (
+    " This is one source batch of a larger retrieval. Return only claims supported by this batch. "
+    "Do not claim that information is absent from the whole document or other batches. "
+    "Leave parts unsupported by this batch unanswered; other batches will be read separately."
+)
+
+
+# Được gọi bởi: _answer_in_batches
+def _batch_payload(payload, batch, parts):
+    """Yêu cầu gửi Qwen cho một nhóm nguồn, chỉ kèm phần đồ thị và những ý còn chưa trả lời."""
+    evidence_ids = [s["evidence_id"] for s in batch]
+    graph, _ = claim_verification_context(
+        payload.get("graph_context") or {}, payload["evidence"], [dict(evidence_ids=evidence_ids)]
+    )
+    child = dict(
+        payload,
+        evidence=batch,
+        graph_context=dict(graph, partial=True),
+        coverage=dict(payload.get("coverage", {}), partial=True),
+        instruction=payload.get("instruction", "") + BATCH_INSTRUCTION,
+    )
+    if parts:
+        child["answer_parts"] = parts
+        child["coverage"]["requested_parts"] = [p["question"] for p in parts]
+    return child
+
+
+# Được gọi bởi: _answer_in_batches
+def _answer_batch(request_model, payload):
+    """Hỏi Qwen trên một nhóm nguồn; lỗi thì trả về kết quả rỗng kèm ghi chú nhóm này chưa đọc được."""
+    evidence_ids = [s["evidence_id"] for s in payload["evidence"]]
+    try:
+        response = request_answer_with_context_retry(request_model, payload)
+    except QwenGatewayError as error:
         return dict(
-            response,
+            _error=error,
+            qwen_outputs=getattr(error, "qwen_outputs", []),
+            answer_notes=[
+                dict(
+                    text="Một nhóm nguồn chưa đọc được do lỗi dịch vụ; phần trả lời có thể chưa đầy đủ.",
+                    evidence_ids=evidence_ids,
+                )
+            ],
             generation_input=dict(
-                response.get("generation_input", {}),
-                map_elapsed_ms=round((time.perf_counter() - started) * 1000, 2),
+                state="batch_failed", processed_source_ids=[], error_type=type(error).__name__
             ),
         )
+    for claim in response.get("citation_claims", []):
+        if not set(claim.get("evidence_ids", [])) <= set(evidence_ids):
+            raise QwenGatewayError("A source batch cited evidence outside its assigned source group.")
+    return response
 
-    if workers > 1:
-        with ContextPool(max_workers=workers, thread_name_prefix="a2-source-map") as pool:
-            responses = list(pool.map(read, children))
-    else:
-        responses = []
-        for child in children:
-            if not enabled and retry.get("answer_parts"):
-                covered = {
-                    p
-                    for response in responses
-                    for claim in response.get("citation_claims", [])
-                    for p in claim.get("part_ids", [])
-                }
-                pending = [p for p in retry["answer_parts"] if p["id"] not in covered]
-                if not pending:
-                    break
-                child = dict(
-                    child,
-                    answer_parts=pending,
-                    source_packets=answer_source_packets(
-                        child["evidence"], pending, child["graph_context"]
-                    ),
-                )
-            responses.append(read(child))
-    if all("_error" in response for response in responses):
-        raise responses[0]["_error"]
-    processed = list(
-        dict.fromkeys(
-            identity
-            for batch, response in zip(batches, responses)
-            for identity in response.get("generation_input", {}).get(
-                "processed_source_ids", [s["evidence_id"] for s in batch]
-            )
-        )
-    )
-    claims = []
-    for response in responses:
+
+# Được gọi bởi: request_answer_with_context_retry
+def _answer_in_batches(request_model, payload):
+    """Chia nguồn làm hai nhóm, hỏi lần lượt rồi gộp các ý trả lời; đủ mọi ý thì không đọc nhóm còn lại."""
+    sources = payload["evidence"]
+    parts = payload.get("answer_parts", [])
+    middle = len(sources) // 2
+    batches = [sources[:middle], sources[middle:]]
+    if payload.get("use_images"):
+        batches = split_linked_visual_sources(sources) or batches
+    responses, claims = [], []
+    for batch in batches:
+        answered = {p for claim in claims for p in claim.get("part_ids", [])}
+        pending = [p for p in parts if p["id"] not in answered]
+        if parts and not pending:
+            break
+        response = _answer_batch(request_model, _batch_payload(payload, batch, pending))
+        responses.append(response)
         for claim in response.get("citation_claims", []):
             if claim not in claims:
                 claims.append(claim)
+    if all("_error" in response for response in responses):
+        raise responses[0]["_error"]
+    processed = []
+    for batch, response in zip(batches, responses):
+        read = response.get("generation_input", {}).get("processed_source_ids")
+        processed.extend([s["evidence_id"] for s in batch] if read is None else read)
+
+    def joined(key):
+        return [item for response in responses for item in response.get(key, [])]
+
     combined = dict(claims=claims)
     answer = render_cited_claims(combined, sources) if claims else ""
     claims = combined["claims"]
-    combined_result = dict(
+    answered = {p for claim in claims for p in claim.get("part_ids", [])}
+    return dict(
         answer=answer,
         citation_claims=claims,
         insufficient_evidence=not claims,
         answer_part_coverage=[
-            dict(
-                part,
-                status="answered"
-                if any(part["id"] in c.get("part_ids", []) for c in claims)
-                else "unavailable",
-            )
-            for part in retry.get("answer_parts", [])
+            dict(part, status="answered" if part["id"] in answered else "unavailable")
+            for part in parts
         ],
-        citation_analysis=[item for r in responses for item in r.get("citation_analysis", [])],
-        answer_notes=[item for r in responses for item in r.get("answer_notes", [])],
-        qwen_outputs=[item for r in responses for item in r.get("qwen_outputs", [])],
+        citation_analysis=joined("citation_analysis"),
+        answer_notes=joined("answer_notes"),
+        qwen_outputs=joined("qwen_outputs"),
         generation_input=dict(
             evidence_ids=[s["evidence_id"] for s in sources],
-            context_retry="parallel_source_maps"
-            if enabled
-            else "shorter_output_then_source_batches",
-            map_workers=workers,
-            reduce="source_bound_claim_merge",
-            requested_output_tokens=retry["max_output_tokens"],
+            context_retry="shorter_output_then_source_batches",
+            requested_output_tokens=payload["max_output_tokens"],
             processed_source_ids=processed,
             unread_source_ids=[
                 s["evidence_id"] for s in sources if s["evidence_id"] not in processed
@@ -1756,39 +1520,6 @@ def request_answer_with_context_retry(request_model, payload, *, parallel=True, 
             batches=[r.get("generation_input", {}) for r in responses],
         ),
     )
-    if enabled and synthesize and claims and payload.get("check_completeness"):
-        graph, selected = claim_verification_context(
-            payload.get("graph_context") or {}, sources, claims
-        )
-        reduction = dict(
-            retry,
-            evidence=selected,
-            graph_context=graph,
-            mapped_findings=claims,
-            source_packets=answer_source_packets(selected, retry.get("answer_parts", []), graph),
-            instruction=payload.get("instruction", "")
-            + (
-                " Synthesize the mapped findings against the original passages. Mapped findings are "
-                "unverified proposals, not evidence. Retain only details the cited source establishes "
-                "for the requested subject. Do not transfer a fact between documents without an explicit "
-                "applicability link. Reconcile duplicate findings and preserve source conditions. "
-                "For unsupported details, answer the supported portion and state what remains unknown."
-            ),
-        )
-        result = request_answer_with_context_retry(
-            request_model, reduction, parallel=False, synthesize=False
-        )
-        return dict(
-            result,
-            answer_notes=combined_result["answer_notes"] + result.get("answer_notes", []),
-            qwen_outputs=combined_result["qwen_outputs"] + result.get("qwen_outputs", []),
-            generation_input=dict(
-                combined_result["generation_input"],
-                reduce="model_synthesis_with_original_sources",
-                reduce_input=result.get("generation_input", {}),
-            ),
-        )
-    return combined_result
 
 
 # ========================================================================================
@@ -1799,7 +1530,7 @@ def request_answer_with_context_retry(request_model, payload, *, parallel=True, 
 NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 
-# Được gọi bởi: generate_checked_answer
+# Được gọi bởi: _accepted_answer
 def unsupported_values(claims, evidence):
     """Tìm các số trong câu trả lời không có trong nguồn được trích.
 
@@ -1842,45 +1573,38 @@ def unsupported_values(claims, evidence):
     return flagged
 
 
-# Được gọi bởi: answer_from_sources, contract_search_service.search_contract
-def generate_checked_answer(payload, request_model=None, progress=None):
-    """Cho Qwen viết câu trả lời rồi kiểm tra trích dẫn, số liệu và nội dung; chưa đạt thì sửa một lần, vẫn sai thì chỉ hiện nguồn.
-
-    One generation with inline caveats; validate source bindings without a judge call."""
-    model = request_model or request_qwen
-    evidence = [
-        s
-        for s in payload["evidence"]
-        if s.get("text", "").strip()
-        or (
-            s.get("layout_type") == "figure"
-            and (
-                s.get("caption_text")
-                or (s.get("structure_metadata") or {}).get("caption_text")
-                or (s.get("structure_metadata") or {}).get("in_image_text")
-                or (s.get("structure_metadata") or {}).get("summary_description")
-            )
-        )
-        or (payload.get("use_images") and s.get("image_path"))
-    ]
-    coverage = payload.get("coverage", {})
-    contexts = (
-        [coverage.get("graph_context", {})]
-        + coverage.get("graph_contexts", [])
-        + [
-            item.get("coverage", {}).get("graph_context", {})
-            for item in coverage.get("version_details", [])
-        ]
+# Được gọi bởi: generate_checked_answer
+def _has_content(source, use_images):
+    """Nguồn có gì để đọc không: có chữ, có mô tả hình, hoặc có ảnh sẽ được gửi."""
+    meta = source.get("structure_metadata") or {}
+    described = source.get("caption_text") or any(
+        meta.get(k) for k in ("caption_text", "in_image_text", "summary_description")
     )
-    evidence = graph_source_order(contexts, evidence)
-    graph = payload.get("graph_context")
-    if graph is None:
-        graph = bind_graph_context(contexts, evidence, query=payload.get("query", ""))
+    return bool(
+        source.get("text", "").strip()
+        or (source.get("layout_type") == "figure" and described)
+        or (use_images and source.get("image_path"))
+    )
+
+
+# Được gọi bởi: generate_checked_answer, answer_from_sources
+def _graph_contexts(coverage):
+    """Các phần đồ thị đã đọc khi tìm nguồn, của cả kho và của từng tài liệu."""
+    return [
+        item.get("graph_context", {})
+        for item in [coverage, *(d.get("coverage", {}) for d in coverage.get("version_details", []))]
+    ]
+
+
+# Được gọi bởi: generate_checked_answer
+def _answer_parts(coverage, evidence):
+    """Các ý của câu hỏi, đánh số P1, P2…, mỗi ý kèm mã nguồn tìm được cho nó theo thứ hạng."""
     planned = coverage.get("answer_parts") or [
         dict(question=q) for q in dict.fromkeys(coverage.get("requested_parts", []))
     ]
-    parts = [dict(p, id=f"P{i}") for i, p in enumerate(planned, 1)]
-    for ordinal, part in enumerate(parts, 1):
+    parts = []
+    for ordinal, planned_part in enumerate(planned, 1):
+        part = dict(planned_part, id=f"P{ordinal}")
         ranked = []
         for source in evidence:
             ranks = [
@@ -1892,17 +1616,239 @@ def generate_checked_answer(payload, request_model=None, progress=None):
                 ranked.append((min(ranks), source["evidence_id"]))
         if ranked:
             part["source_ids"] = [identity for _, identity in sorted(ranked)]
+        parts.append(part)
+    return parts
+
+
+# Được gọi bởi: _draft_and_check
+def _unsupported_claims(model, claims, evidence, qwen_outputs):
+    """Cho Qwen đọc lại từng đoạn trả lời cùng đúng các nguồn nó trích; trả về những đoạn nguồn không nói tới.
+
+    On 51 evaluation questions the answer cited Điều 39 for what Điều 42 says, and gave a reason
+    ("vì chúng vẫn còn hiệu lực") no passage states; matching numbers caught neither."""
+    if not getattr(settings, "A2_VERIFY_CLAIMS", True):
+        return []
+    by_id = {s["evidence_id"]: s for s in evidence}
+    unsupported = []
+    for claim in claims:
+        passages = [
+            dict(label=source_label(by_id[i]), text=by_id[i].get("text", ""))
+            for i in claim["evidence_ids"]
+            if i in by_id
+        ]
+        verdict = model("verify_claim", dict(claim=claim["text"], passages=passages))
+        qwen_outputs.extend(
+            dict(item, stage="verification") for item in verdict.get("qwen_outputs", [])
+        )
+        if not verdict.get("supported"):
+            unsupported.append(dict(claim=claim["text"], reason=verdict.get("reason", "")))
+    return unsupported
+
+
+# Được gọi bởi: _draft_and_check
+def _repair_feedback(numbers, unsupported):
+    """Lời nhắc Qwen sửa: số nào không có trong nguồn, đoạn nào nguồn không nói tới."""
+    feedback = []
+    if numbers:
+        feedback.append(
+            "Every number you write must appear in a passage that sentence cites, including article numbers: "
+            + ", ".join(numbers)
+            + " do not. Correct them from the cited passage or leave them out."
+        )
+    if unsupported:
+        feedback.append(
+            "These paragraphs are not supported by the passages they cite: "
+            + "; ".join(f'"{u["claim"][:300]}" ({u["reason"]})' for u in unsupported)
+            + ". Cite the passage that actually states each fact, or remove what no passage states. "
+            "Add no reason, legal status or condition the passages do not state."
+        )
+    return " ".join(feedback)
+
+
+# Được gọi bởi: _withheld_answer, _accepted_answer
+def _cited_ids(claims):
+    """Mã các nguồn được trích, theo thứ tự xuất hiện."""
+    return list(dict.fromkeys(identity for claim in claims for identity in claim["evidence_ids"]))
+
+
+# Được gọi bởi: _draft_and_check
+def _withheld_answer(claims, evidence, numbers, unsupported):
+    """Câu trả lời sửa rồi vẫn sai thì không hiện, thay bằng nguyên văn các điều luật liên quan.
+
+    Retrieval ranked the right article first in 40 of 40 evaluation questions; Qwen's own choice of
+    article was wrong in several, so the best-ranked articles lead and Qwen's citations follow."""
+
+    def rank(source):
+        # E1, E2… follow retrieval rank; graph ordering may have moved them.
+        number = source["evidence_id"][1:]
+        return int(number) if number.isdigit() else 10**6
+
+    cited = _cited_ids(claims)
+    ranked = sorted(evidence, key=rank)
+    leading = [*ranked[:3], *(s for s in ranked if s["evidence_id"] in cited)]
+    shown = list({s["evidence_id"]: s for s in leading}.values())[:5]
+    return dict(
+        answer=source_excerpt(shown),
+        answer_text="Câu trả lời tổng hợp có nội dung không tìm thấy trong nguồn được trích nên không được hiển thị. "
+        "Nguyên văn các điều luật liên quan:\n\n"
+        + "\n\n".join(f"{source_label(s)}\n{s.get('text', '')}" for s in shown),
+        generation_status="source_excerpt",
+        answer_source_ids=[s["evidence_id"] for s in shown],
+        generation_diagnostics=dict(
+            state="unsupported_content_withheld",
+            numbers=numbers,
+            unsupported=[u["reason"] for u in unsupported],
+        ),
+    )
+
+
+# Được gọi bởi: _draft_and_check
+def _accepted_answer(response, claims, evidence):
+    """Gói câu trả lời đạt kiểm tra: chữ hiển thị kèm tên nguồn, trích dẫn và các cảnh báo còn lại."""
+    labels = {s["evidence_id"]: source_label(s) for s in evidence}
+
+    def labelled(claim):
+        names = [n for n in dict.fromkeys(labels.get(i) for i in claim["evidence_ids"]) if n]
+        return claim["text"].strip() + (f" ({'; '.join(names)})" if names else "")
+
+    coverage = response.get("answer_part_coverage", [])
+    notes = response.get("answer_notes", [])
+    diagnostics = dict(
+        state="generated",
+        self_review="inline_model_uncertainty_not_verified",
+        claim_support="checked_by_model"
+        if getattr(settings, "A2_VERIFY_CLAIMS", True)
+        else "not_checked",
+    )
+    missing = [p["question"] for p in coverage if p.get("status") != "answered"]
+    if missing:
+        diagnostics["completeness_warning"] = dict(complete=False, missing_parts=missing)
+    values = unsupported_values(claims, evidence)
+    if values:
+        diagnostics["value_warning"] = dict(
+            claims=values, scope="numbers_not_found_in_cited_sources"
+        )
+    if notes:
+        diagnostics["review_warning"] = dict(
+            reason="\n".join(n["text"] for n in notes),
+            claim_checks=[],
+            unavailable=False,
+            scope="inline_model_uncertainty_not_proof_of_truth",
+        )
+    quotes = {(q["evidence_id"], q["quote"]): q for c in claims for q in c.get("quotes", [])}
+    cited = _cited_ids(claims)
+    return dict(
+        answer=response["answer"],
+        answer_text="\n\n".join(labelled(c) for c in claims)
+        if claims
+        else re.sub(r"\s*\[E\d+\]", "", response["answer"]),
+        generation_status="generated",
+        generation_diagnostics=diagnostics,
+        answer_notes=notes,
+        citation_analysis=response.get("citation_analysis", []),
+        answer_quotes=list(quotes.values()),
+        answer_source_ids=cited,
+        answer_source_labels={i: labels[i] for i in cited if i in labels},
+        answer_part_coverage=coverage,
+    )
+
+
+# Được gọi bởi: generate_checked_answer
+def _failure_diagnostics(error):
+    """Ghi lý do không có câu trả lời: mất kết nối, quá dài, hay Qwen trả lời sai khuôn."""
+    if isinstance(error, QwenIncompleteAnswerError):
+        state = "output_limit_reached"
+    elif isinstance(error, QwenContextLimitError):
+        state = "context_limit_exceeded"
+    elif getattr(error, "qwen_outputs", []):
+        state = "response_rejected"
+    else:
+        state = "gateway_unavailable"
+    diagnostics = dict(state=state, error_type=type(error).__name__, reason=str(error)[:500])
+    if isinstance(error, QwenContextLimitError):
+        diagnostics.update(
+            context_capacity=error.capacity,
+            prompt_tokens=error.prompt_tokens,
+            requested_output_tokens=error.output_tokens,
+        )
+    return diagnostics
+
+
+# Được gọi bởi: generate_checked_answer
+def _draft_and_check(model, payload, result, progress):
+    """Cho Qwen viết câu trả lời, kiểm tra trích dẫn, con số và nội dung; chưa đạt thì cho sửa một lần.
+
+    Ghi lượt gọi vào result và trả về phần kết quả cần cập nhật."""
+    evidence = payload["evidence"]
+    feedback = ""
+    response = {}
+    for attempt in range(2):
+        stage = "citation_repair" if attempt else "answer"
+        if progress:
+            progress("repairing_citations" if attempt else "generating")
+        sent = dict(payload, repair_feedback=feedback)
+        if attempt:
+            sent["previous_answer"] = response.get("answer", "")
+        response = request_answer_with_context_retry(model, sent)
+        result["qwen_outputs"].extend(
+            dict(item, stage=stage) for item in response.get("qwen_outputs", [])
+        )
+        delivered = response.get(
+            "generation_input", dict(evidence_ids=[s["evidence_id"] for s in evidence])
+        )
+        result["generation_calls"].append(dict(delivered, stage=stage))
+        answer = response["answer"]
+        if response.get("insufficient_evidence"):
+            if attempt or not evidence:
+                return dict(
+                    answer=answer,
+                    answer_text=answer,
+                    generation_status="abstained",
+                    generation_diagnostics=dict(state="insufficient_evidence"),
+                )
+            feedback = "Re-examine the supplied passages and table headers. If the exact entity, metric, or premise asked about is absent, keep claims=[] instead of substituting a different entity; otherwise answer only supported parts and state the remaining gaps."
+            continue
+        check = validate_answer(answer, evidence)
+        if not check["valid"]:
+            failures = check.get("failures", [])
+            feedback = "Repair source IDs/citation format only: " + ", ".join(failures)
+            continue
+        claims = response.get("citation_claims", [])
+        numbers = ungrounded_numbers(answer, evidence)
+        unsupported = (
+            [] if numbers else _unsupported_claims(model, claims, evidence, result["qwen_outputs"])
+        )
+        if not (numbers or unsupported):
+            break
+        feedback = _repair_feedback(numbers, unsupported)
+    result["citation_check"] = check
+    if not check["valid"]:
+        return dict(
+            generation_diagnostics=dict(state="citation_validation_failed", failures=failures)
+        )
+    if numbers or unsupported:
+        return _withheld_answer(claims, evidence, numbers, unsupported)
+    return _accepted_answer(response, claims, evidence)
+
+
+# Được gọi bởi: answer_from_sources, contract_search_service._answer_from_citations
+def generate_checked_answer(payload, request_model=None, progress=None):
+    """Cho Qwen viết câu trả lời rồi kiểm tra trích dẫn, số liệu và nội dung; chưa đạt thì sửa một lần, vẫn sai thì chỉ hiện nguồn."""
+    coverage = payload.get("coverage", {})
+    contexts = _graph_contexts(coverage)
+    evidence = [s for s in payload["evidence"] if _has_content(s, payload.get("use_images"))]
+    evidence = graph_source_order(contexts, evidence)
+    graph = payload.get("graph_context")
+    if graph is None:
+        graph = bind_graph_context(contexts, evidence)
     payload = dict(
         payload,
         evidence=evidence,
         coverage=generation_coverage(coverage),
         graph_context=graph,
-        answer_parts=parts,
-        source_packets=answer_source_packets(evidence, parts, graph),
+        answer_parts=_answer_parts(coverage, evidence),
         answer_format="cited_claims",
         answer_detail=payload.get("answer_detail", "explanatory"),
-        analyze_citations=False,
-        check_completeness=True,
         inline_review=True,
         source_pods=True,
     )
@@ -1915,275 +1861,57 @@ def generate_checked_answer(payload, request_model=None, progress=None):
         qwen_outputs=[],
         generation_diagnostics=dict(state="requested"),
     )
-
-    def support_check(response):
-        """Qwen checks each paragraph against only the passages it cites. On 51 evaluation questions the
-        answer cited Điều 39 for what Điều 42 says, and gave a reason ("vì chúng vẫn còn hiệu lực") no
-        passage states; matching numbers caught neither."""
-        claims = response.get("citation_claims", [])
-        if not getattr(settings, "A2_VERIFY_CLAIMS", True) or not claims:
-            return []
-        by_id = {s["evidence_id"]: s for s in evidence}
-        unsupported = []
-        for claim in claims:
-            verdict = model(
-                "verify_claim",
-                dict(
-                    claim=claim["text"],
-                    passages=[
-                        dict(label=source_label(by_id[i]), text=by_id[i].get("text", ""))
-                        for i in claim["evidence_ids"]
-                        if i in by_id
-                    ],
-                ),
-            )
-            result["qwen_outputs"].extend(
-                dict(item, stage="verification") for item in verdict.get("qwen_outputs", [])
-            )
-            if not verdict.get("supported"):
-                unsupported.append(dict(claim=claim["text"], reason=verdict.get("reason", "")))
-        return unsupported
-
     try:
-        # Malformed citations, a number absent from the cited sources or a paragraph its cited passages do
-        # not support get one repair. What survives the repair is withheld and the law itself is shown.
-        feedback = ""
-        numbers = []
-        unsupported = []
-        response = {}
-        for attempt in range(2):
-            stage = "citation_repair" if attempt else "answer"
-            if progress:
-                progress("repairing_citations" if attempt else "generating")
-            sent = dict(payload, repair_feedback=feedback)
-            if attempt:
-                sent["previous_answer"] = response.get("answer", "")
-            response = request_answer_with_context_retry(model, sent)
-            result["qwen_outputs"].extend(
-                dict(item, stage=stage) for item in response.get("qwen_outputs", [])
-            )
-            result["generation_calls"].append(
-                dict(
-                    response.get(
-                        "generation_input", dict(evidence_ids=[s["evidence_id"] for s in evidence])
-                    ),
-                    stage=stage,
-                )
-            )
-            answer = response["answer"]
-            if response.get("insufficient_evidence"):
-                if not attempt and evidence:
-                    feedback = "Re-examine the supplied passages and table headers. If the exact entity, metric, or premise asked about is absent, keep claims=[] instead of substituting a different entity; otherwise answer only supported parts and state the remaining gaps."
-                    continue
-                result.update(
-                    answer=answer,
-                    answer_text=answer,
-                    generation_status="abstained",
-                    generation_diagnostics=dict(state="insufficient_evidence"),
-                )
-                return result
-            check = validate_answer(answer, evidence)
-            if not check["valid"]:
-                if attempt:
-                    break
-                feedback = "Repair source IDs/citation format only: " + ", ".join(
-                    check.get("failures", [])
-                )
-                continue
-            numbers = ungrounded_numbers(answer, evidence)
-            unsupported = [] if numbers else support_check(response)
-            if attempt or not (numbers or unsupported):
-                break
-            feedback = " ".join(
-                part
-                for part in (
-                    "Every number you write must appear in a passage that sentence cites, including article numbers: "
-                    + ", ".join(numbers)
-                    + " do not. Correct them from the cited passage or leave them out."
-                    if numbers
-                    else "",
-                    "These paragraphs are not supported by the passages they cite: "
-                    + "; ".join(f'"{u["claim"][:300]}" ({u["reason"]})' for u in unsupported)
-                    + ". Cite the passage that actually states each fact, or remove what no passage states. "
-                    "Add no reason, legal status or condition the passages do not state."
-                    if unsupported
-                    else "",
-                )
-                if part
-            )
-        result["citation_check"] = check
-        if not check["valid"]:
-            result["generation_diagnostics"] = dict(
-                state="citation_validation_failed", failures=check.get("failures", [])
-            )
-            return result
-        claims = response.get("citation_claims", [])
-        cited = list(dict.fromkeys(identity for c in claims for identity in c["evidence_ids"]))
-        if numbers or unsupported:
-            # Content the cited sources do not hold survived one repair: show the law itself, not the prose.
-            # Retrieval ranked the right article first in 40 of 40 evaluation questions; Qwen's own choice of
-            # article was wrong in several, so the best-ranked articles lead and Qwen's citations follow.
-            # E1, E2… follow retrieval rank; graph ordering may have moved them.
-            ranked = sorted(
-                evidence,
-                key=lambda s: (
-                    int(s["evidence_id"][1:]) if s["evidence_id"][1:].isdigit() else 10**6
-                ),
-            )
-            shown = list(
-                {
-                    s["evidence_id"]: s
-                    for s in [*ranked[:3], *(s for s in ranked if s["evidence_id"] in cited)]
-                }.values()
-            )[:5]
-            result.update(
-                answer=source_excerpt(shown),
-                answer_text="Câu trả lời tổng hợp có nội dung không tìm thấy trong nguồn được trích nên không được hiển thị. "
-                "Nguyên văn các điều luật liên quan:\n\n"
-                + "\n\n".join(f"{source_label(s)}\n{s.get('text', '')}" for s in shown),
-                generation_status="source_excerpt",
-                answer_source_ids=[s["evidence_id"] for s in shown],
-                generation_diagnostics=dict(
-                    state="unsupported_content_withheld",
-                    numbers=numbers,
-                    unsupported=[u["reason"] for u in unsupported],
-                ),
-            )
-            return result
-        by_id = {s["evidence_id"]: s for s in evidence}
-
-        def labelled(claim):
-            labels = [
-                label
-                for label in dict.fromkeys(
-                    source_label(by_id[i]) for i in claim["evidence_ids"] if i in by_id
-                )
-                if label
-            ]
-            return claim["text"].strip() + (" (" + "; ".join(labels) + ")" if labels else "")
-
-        notes = response.get("answer_notes", [])
-        diagnostics = dict(
-            state="generated",
-            self_review="inline_model_uncertainty_not_verified",
-            claim_support="checked_by_model"
-            if getattr(settings, "A2_VERIFY_CLAIMS", True)
-            else "not_checked",
-        )
-        missing = [
-            p["question"]
-            for p in response.get("answer_part_coverage", [])
-            if p.get("status") != "answered"
-        ]
-        if missing:
-            diagnostics["completeness_warning"] = dict(complete=False, missing_parts=missing)
-        values = unsupported_values(claims, evidence)
-        if values:
-            diagnostics["value_warning"] = dict(
-                claims=values, scope="numbers_not_found_in_cited_sources"
-            )
-        if notes:
-            diagnostics["review_warning"] = dict(
-                reason="\n".join(n["text"] for n in notes),
-                claim_checks=[],
-                unavailable=False,
-                scope="inline_model_uncertainty_not_proof_of_truth",
-            )
-        result.update(
-            answer=answer,
-            answer_text="\n\n".join(labelled(c) for c in claims)
-            if claims
-            else re.sub(r"\s*\[E\d+\]", "", answer),
-            generation_status="generated",
-            generation_diagnostics=diagnostics,
-            answer_notes=notes,
-            citation_analysis=response.get("citation_analysis", []),
-            answer_quotes=list(
-                {
-                    (q["evidence_id"], q["quote"]): q for c in claims for q in c.get("quotes", [])
-                }.values()
-            ),
-            answer_source_ids=cited,
-            answer_source_labels={i: source_label(by_id[i]) for i in cited if i in by_id},
-            answer_part_coverage=response.get("answer_part_coverage", []),
-        )
+        result.update(_draft_and_check(request_model or request_qwen, payload, result, progress))
     except (QwenGatewayError, KeyError, TypeError) as error:
         result["qwen_outputs"].extend(
             dict(item, stage="failed") for item in getattr(error, "qwen_outputs", [])
         )
-        state = "gateway_unavailable"
-        if isinstance(error, QwenIncompleteAnswerError):
-            state = "output_limit_reached"
-        elif isinstance(error, QwenContextLimitError):
-            state = "context_limit_exceeded"
-        elif getattr(error, "qwen_outputs", []):
-            state = "response_rejected"
-        result["generation_diagnostics"] = dict(
-            state=state, error_type=type(error).__name__, reason=str(error)[:500]
-        )
-        if isinstance(error, QwenContextLimitError):
-            result["generation_diagnostics"].update(
-                context_capacity=error.capacity,
-                prompt_tokens=error.prompt_tokens,
-                requested_output_tokens=error.output_tokens,
-            )
+        result["generation_diagnostics"] = _failure_diagnostics(error)
     return result
+
+
+ANSWER_INSTRUCTION = "Answer each requested part with the relevant source-supported explanation and conditions. For a visual question, first read the text linked to each figure, including OCR, captions and nearby explanation, to understand the subject and answer in full; then check that the actual image supports the visual claim and the requested subject. Cite supporting text for factual details and the observed figure for visual claims. Keep documents, versions and subjects distinct; describe disagreements rather than merging them into one assertion. Nearby text and captions are only candidates; compare their positions and the actual source image and state uncertainty if unclear. RELATED_PASSAGE is similarity, not a proven reference. For a requested image cite its figure source ID; a text passage is not proof that an image was selected. Use the graph internally to interpret the sources; keep retrieval details out of the answer."
 
 
 # Được gọi bởi: file pilot_mainflow, pilot_mainflow.retrieve,
 #   knowledge_search_service._generate_answer
 def answer_from_sources(query, citations, coverage, progress=None, instruction=None):
     """Từ các đoạn đã tìm được, chuẩn bị prompt và lấy câu trả lời có trích dẫn."""
-    eligible = eligible_answer_sources(citations)
     # Retrieval already selected relevant, source-bound chunks and expansions.
     # Do not cut away their conditions again for generation.
-    evidence = [dict(c, text=c.get("text", "")) for c in distinct_document_passages(eligible)]
-    prompt_coverage = generation_coverage(coverage)
-    quality = dict(accepted=bool(evidence), scope="source_availability_not_semantic_verification")
+    evidence = [
+        dict(c, text=c.get("text", ""))
+        for c in distinct_document_passages(eligible_answer_sources(citations))
+    ]
     result = dict(
-        answer=source_excerpt(evidence)
-        if evidence
-        else "Chưa tìm thấy bằng chứng trong kho tài liệu đã trích xuất.",
-        generation_status="source_excerpt" if evidence else "abstained",
+        generation_status="abstained",
         generation_diagnostics={"state": "insufficient_evidence"},
-        quality_gate=quality,
+        quality_gate=dict(
+            accepted=bool(evidence), scope="source_availability_not_semantic_verification"
+        ),
         citation_check={"valid": False},
         generation_calls=[],
     )
     if not evidence:
-        return result
-    if all(c.get("evidence_kind") == "expert_question" for c in evidence):
-        result.update(
+        return dict(result, answer="Chưa tìm thấy bằng chứng trong kho tài liệu đã trích xuất.")
+    kinds = {c.get("evidence_kind") for c in evidence}
+    if kinds == {"expert_question"}:
+        return dict(
+            result,
             answer="Chỉ tìm thấy câu hỏi đã lưu, chưa có câu trả lời hoặc bằng chứng để kết luận.",
-            generation_status="abstained",
         )
-        return result
+    graph = bind_graph_context(_graph_contexts(coverage), evidence)
     payload = dict(
         query=query,
         evidence=evidence,
-        coverage=prompt_coverage,
-        answer_format="cited_claims",
-        answer_detail="explanatory",
+        coverage=generation_coverage(coverage),
+        graph_context=graph,
         use_images=needs_source_images(coverage.get("query_planning", {}), evidence),
-        instruction="Answer each requested part with the relevant source-supported explanation and conditions. For a visual question, first read the text linked to each figure, including OCR, captions and nearby explanation, to understand the subject and answer in full; then check that the actual image supports the visual claim and the requested subject. Cite supporting text for factual details and the observed figure for visual claims. Keep documents, versions and subjects distinct; describe disagreements rather than merging them into one assertion. Nearby text and captions are only candidates; compare their positions and the actual source image and state uncertainty if unclear. RELATED_PASSAGE is similarity, not a proven reference. For a requested image cite its figure source ID; a text passage is not proof that an image was selected. Use the graph internally to interpret the sources; keep retrieval details out of the answer.",
+        instruction=instruction or ANSWER_INSTRUCTION,
     )
-    if instruction:
-        payload["instruction"] = instruction
-    if any(
-        c.get("evidence_kind") in {"expert_opinion", "expert_question", "expert_unit"}
-        for c in evidence
-    ):
+    if kinds & {"expert_opinion", "expert_question", "expert_unit"}:
         payload["expert_policy"] = EXPERT_INSTRUCTION
-    graph_contexts = (
-        [coverage.get("graph_context", {})]
-        + coverage.get("graph_contexts", [])
-        + [
-            item.get("coverage", {}).get("graph_context", {})
-            for item in coverage.get("version_details", [])
-        ]
+    return dict(
+        result, graph_context=graph, **generate_checked_answer(payload, progress=progress)
     )
-    result["graph_context"] = payload["graph_context"] = bind_graph_context(
-        graph_contexts, evidence, query=query
-    )
-    result.update(generate_checked_answer(payload, progress=progress))
-    return result

@@ -39,8 +39,9 @@ def _load_language():
 
 # Được gọi bởi: contract_pipeline_service.query_in_document_language,
 #   contract_pipeline_service.request_qwen, surya_inference_service._layout_ocr_page,
-#   table_lines_service.read_physical_cells, table_lines_service.rescue_table_lines,
-#   table_lines_service.vietocr_table_cells, table_lines_service.vietocr_table_lines
+#   table_lines_service._prefer_vietocr, table_lines_service._read_vietnamese_cells,
+#   table_lines_service.rescue_table_lines, table_lines_service.vietocr_table_cells,
+#   table_lines_service.vietocr_table_lines
 def language(text):
     """Nhận biết ngôn ngữ của đoạn chữ.
 
@@ -89,7 +90,7 @@ def _load_orientation():
     return _orient_model[0]
 
 
-# Được gọi bởi: detect, inference_views.register_contract_rag
+# Được gọi bởi: detect, inference_views._add_ocr_routes
 def infer(image):
     """Phần chạy trên máy GPU: tìm góc xoay của trang.
 

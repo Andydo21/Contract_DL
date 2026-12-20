@@ -500,27 +500,6 @@ class PromptDeduplicationTests(SimpleTestCase):
         self.assertEqual(original, snapshot)
         self.assertLess(len(json.dumps(packed)), len(json.dumps(original)))
 
-    def test_repair_sources_preserve_direct_dependency_without_reading_unrelated_text(self):
-        from ai.legal_ai.services.knowledge_answer_service import focus_answer_sources
-
-        sources = [
-            dict(evidence_id="E1", text="Already answered"),
-            dict(evidence_id="E2", text="Missing fact"),
-            dict(evidence_id="E3", text="Only under these conditions"),
-            dict(evidence_id="E4", text="Unrelated condition"),
-        ]
-        graph = dict(
-            nodes=[dict(id=i, evidence_ids=["E" + str(i)]) for i in range(1, 5)],
-            edges=[
-                dict(from_id=2, to_id=3, type="REFERENCES"),
-                dict(from_id=3, to_id=4, type="REFERENCES"),
-            ],
-        )
-        payload = dict(evidence=sources, graph_context=graph)
-        result = focus_answer_sources(payload, [dict(id="P2", source_ids=["E2"])])
-        self.assertEqual([s["evidence_id"] for s in result["evidence"]], ["E2", "E3"])
-        self.assertEqual(payload["evidence"], sources)
-
 class RetrievalGroupingIntegrityTests(SimpleTestCase):
     def test_intent_comes_from_the_same_model_plan_without_an_extra_call(self):
         import json

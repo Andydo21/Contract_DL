@@ -247,8 +247,6 @@ A2_BATCH_RERANK = os.environ.get('A2_BATCH_RERANK', 'True').lower() == 'true'
 A2_TRANSLATE_QUERY = os.environ.get('A2_TRANSLATE_QUERY', 'True').lower() == 'true'
 A2_SECTION_CONTEXT_CHARS = int(os.environ.get('A2_SECTION_CONTEXT_CHARS', '12000'))
 A2_RERANK_CANDIDATES = int(os.environ.get('A2_RERANK_CANDIDATES', '20'))
-A2_MAP_WORKERS = int(os.environ.get('A2_MAP_WORKERS', '2'))
-A2_MAP_REDUCE_ENABLED = os.environ.get('A2_MAP_REDUCE_ENABLED', 'False').lower() == 'true'
 # Qwen checks each answer paragraph against the passages it cites; unsupported content gets one repair, then
 # the answer is replaced by the law itself. On 51 evaluation questions 9 answers were wrong without this check.
 A2_VERIFY_CLAIMS = os.environ.get('A2_VERIFY_CLAIMS', 'True').lower() == 'true'
