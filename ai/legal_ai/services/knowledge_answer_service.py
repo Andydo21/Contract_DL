@@ -30,7 +30,7 @@ DOCUMENT_FIELD_LABELS = dict(legal_status="Legal status", legal_note="Legal note
 # ========================================================================================
 
 
-# Được gọi bởi: answer_from_sources, knowledge_search_service.search_knowledge
+# Được gọi bởi: answer_from_sources, knowledge_search_service._retrieve
 def eligible_answer_sources(citations):
     """Bỏ các nguồn là dữ liệu mẫu, không cho dùng để trả lời.
 
@@ -2131,7 +2131,7 @@ def generate_checked_answer(payload, request_model=None, progress=None):
 
 
 # Được gọi bởi: file pilot_mainflow, pilot_mainflow.retrieve,
-#   knowledge_search_service.search_knowledge
+#   knowledge_search_service._generate_answer
 def answer_from_sources(query, citations, coverage, progress=None, instruction=None):
     """Từ các đoạn đã tìm được, chuẩn bị prompt và lấy câu trả lời có trích dẫn."""
     eligible = eligible_answer_sources(citations)

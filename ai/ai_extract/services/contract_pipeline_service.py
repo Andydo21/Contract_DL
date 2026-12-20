@@ -764,31 +764,18 @@ class HybridBackend:
             with_payload=True,
         ).points
 
-    # Được gọi bởi: knowledge_search_service.search_knowledge
-    def dense_knowledge(self, query, versions, runs, *, records=()):
+    # Được gọi bởi: knowledge_search_service._dense_sources
+    def dense_knowledge(self, query, versions, runs):
         """Tìm bằng vector trong nhiều tài liệu cùng lúc.
 
-        One search over document leaves and authorized expert text vectors."""
-        from qdrant_client.models import Filter, FieldCondition, MatchValue, MatchAny
+        One search over the leaves of every authorized document."""
+        from qdrant_client.models import Filter
 
         scopes = [
             self.scope_filter(version, runs[version.pk])
             for version in versions
             if version.pk in runs
         ]
-        if records:
-            scopes.append(
-                Filter(
-                    must=[
-                        FieldCondition(key="source_app", match=MatchValue(value="contract_dl")),
-                        FieldCondition(key="source_kind", match=MatchValue(value="knowledge_text")),
-                        FieldCondition(
-                            key="knowledge_key",
-                            match=MatchAny(any=[r["knowledge_key"] for r in records]),
-                        ),
-                    ]
-                )
-            )
         if not scopes:
             return []
         # Each branch binds company, contract, version and run together. Independent
@@ -806,8 +793,7 @@ class HybridBackend:
             .points
         )
 
-    # Được gọi bởi: document_graph_service._rerank_proposals,
-    #   knowledge_search_service.search_knowledge
+    # Được gọi bởi: document_graph_service._rerank_proposals, knowledge_search_service._rerank
     def rerank_many(self, groups):
         """Chấm điểm cho nhiều câu hỏi, cặp trùng chỉ chấm một lần.
 
@@ -882,7 +868,7 @@ class HybridBackend:
         return sorted(result, key=lambda c: c["neural_logit"], reverse=True)
 
 
-# Được gọi bởi: retrieve_hybrid_candidates, knowledge_search_service.search_knowledge
+# Được gọi bởi: retrieve_hybrid_candidates, knowledge_search_service._dense_sources
 def hydrate(points, leaves, version, run_id, visual=False, query="", visual_chunk_limit=3):
     """Đổi kết quả Qdrant thành các đoạn nguồn hiện có.
 
@@ -1266,7 +1252,7 @@ def confirm_described_references(tree, checks, request_model=None):
     return {checks[int(d["id"])] for d in decisions if d["refers"]}, state
 
 
-# Được gọi bởi: retrieve_hybrid, knowledge_search_service.search_knowledge
+# Được gọi bởi: retrieve_hybrid, knowledge_search_service._expand_in_documents
 def expand_retrieval_context(query, tree, version, candidates, coverage, backend=None):
     """Mở rộng từ đoạn tìm được sang đoạn cha, tham chiếu và quan hệ đồ thị.
 
@@ -2513,7 +2499,7 @@ def _verify_claim(base_url, payload):
     return dict(supported=result["supported"], reason=str(result.get("reason", ""))[:300])
 
 
-# Được gọi bởi: contract_search_service.search_contract, knowledge_search_service.search_knowledge
+# Được gọi bởi: contract_search_service.search_contract, knowledge_search_service._retrieve
 def plan_retrieval_questions(query):
     """Tách câu hỏi của người dùng thành các câu nhỏ để tìm kiếm.
 

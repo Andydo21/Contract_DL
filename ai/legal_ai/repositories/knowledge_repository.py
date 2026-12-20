@@ -129,7 +129,7 @@ def legal_note(document):
     return " ".join(notes)
 
 
-# Được gọi bởi: clause_risk_service.reference_reader, knowledge_search_service.search_knowledge
+# Được gọi bởi: clause_risk_service.reference_reader, knowledge_search_service._final_sources
 def legal_fields(versions):
     """Thông tin pháp lý của từng văn bản, tra theo mã phiên bản.
 

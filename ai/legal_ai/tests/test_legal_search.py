@@ -263,7 +263,7 @@ class Backend:
     def prime_embeddings(self, queries):
         pass
 
-    def dense_knowledge(self, query, versions, runs, records=()):
+    def dense_knowledge(self, query, versions, runs):
         if self.dense_error:
             raise self.dense_error
         payload = dict(

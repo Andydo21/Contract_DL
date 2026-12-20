@@ -7,7 +7,7 @@ from ai.ai_extract.services.document_graph_service import graph_scope
 from ai.retrieval.retrieval import evidence_identity, tokens
 
 
-# Được gọi bởi: knowledge_search_service.search_knowledge
+# Được gọi bởi: knowledge_search_service._retrieve
 def select_retrieval_seeds(candidates, limit=None):
     """Chọn các đoạn tốt nhất, sao cho mỗi ý của câu hỏi đều có nguồn và ít bị trùng.
 
@@ -53,7 +53,7 @@ def select_retrieval_seeds(candidates, limit=None):
     return selected
 
 
-# Được gọi bởi: knowledge_search_service.search_knowledge
+# Được gọi bởi: knowledge_search_service._expand_in_documents
 def visual_source_context(seeds, leaves):
     """Lấy thêm chữ bên trong và chú thích gần các hình được chọn.
 
@@ -105,7 +105,7 @@ def visual_source_context(seeds, leaves):
     return output
 
 
-# Được gọi bởi: knowledge_search_service.search_knowledge
+# Được gọi bởi: knowledge_search_service._final_sources, knowledge_search_service._retrieve
 def select_answer_sources(candidates, limit=None):
     """Giới hạn số đoạn chính và giữ đủ ngữ cảnh của chúng.
 
@@ -158,7 +158,7 @@ EXPERT_INSTRUCTION = (
 )
 
 
-# Được gọi bởi: contract_search_service.search_contract, knowledge_search_service.search_knowledge
+# Được gọi bởi: contract_search_service.search_contract, knowledge_search_service._matched_nodes
 def matched_structure_nodes(tree, citations, version, run=None):
     """Tìm các mục trong cây cấu trúc chứa những đoạn được trích.
 

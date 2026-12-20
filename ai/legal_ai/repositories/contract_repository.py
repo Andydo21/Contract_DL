@@ -56,7 +56,7 @@ def legal_contracts(user):
     return rows.filter(readable)
 
 
-# Được gọi bởi: knowledge_search_service.search_knowledge
+# Được gọi bởi: knowledge_search_service._searchable_versions
 def latest_visible_versions(user, indexed_only=False, *, limit=100, load_sources=True, legal=False):
     """Phiên bản mới nhất của từng tài liệu được xem, kèm tổng số tài liệu."""
     latest = (
@@ -110,7 +110,7 @@ def contract_version(contract, version_id=None):
 # Được gọi bởi: source_records, import_legal_documents.Command.handle,
 #   risk_review_service.contract_from_graph, contract_search_service.answer_with_knowledge,
 #   contract_search_service.compare_with_law, contract_search_service.search_contract,
-#   knowledge_search_service.refresh_snapshot, knowledge_search_service.search_knowledge
+#   knowledge_search_service._completed_runs, knowledge_search_service.refresh_snapshot
 def completed_extraction_run(version):
     """Lần trích xuất đã hoàn thành của phiên bản."""
     cached = getattr(version, "_prefetched_objects_cache", {}).get("layout_extraction_runs")
@@ -327,26 +327,15 @@ class IndexedCorpus:
 
     Search authorized postings; hydrate full trees only for admitted documents."""
 
-    def __init__(self, snapshots, knowledge, rebuilt=0):
+    def __init__(self, snapshots, rebuilt=0):
         """Gom các bản chỉ mục và tính số đoạn, độ dài trung bình để chấm điểm."""
-        from collections import Counter
-        from ai.retrieval.retrieval import tokens
         from threading import Lock
 
         self.load_lock = Lock()
         self.loaded, self.rebuilt = {}, rebuilt
         self.snapshots = snapshots
-        self.knowledge = []
-        for record in knowledge:
-            if not record.get("retrieval_excluded"):
-                counts = dict(
-                    Counter(tokens(record.get("text", "") + " " + record.get("original_name", "")))
-                )
-                self.knowledge.append((record, counts, sum(counts.values())))
-        self.count = sum(s.passage_count for s in self.snapshots.values()) + len(self.knowledge)
-        self.average = (
-            sum(s.token_count for s in self.snapshots.values()) + sum(r[2] for r in self.knowledge)
-        ) / max(1, self.count) or 1
+        self.count = sum(s.passage_count for s in snapshots.values())
+        self.average = sum(s.token_count for s in snapshots.values()) / max(1, self.count) or 1
 
     def __getitem__(self, version_id):
         """Lấy cây cấu trúc của một tài liệu, lần đầu mới tải."""
@@ -369,9 +358,9 @@ class IndexedCorpus:
             )
             .order_by("pk")
             .values_list("record", "token_counts", "length")
-        ) + [r for r in self.knowledge if terms.intersection(r[1])]
+        )
 
-    # Được gọi bởi: knowledge_search_service.search_knowledge
+    # Được gọi bởi: knowledge_search_service._find_candidates
     def keyword_search(self, query, limit=60):
         """Tìm các đoạn khớp từ khoá nhất với câu hỏi."""
         from ai.retrieval.retrieval import tokens, rank_indexed_records
@@ -379,7 +368,7 @@ class IndexedCorpus:
         terms = set(tokens(query))
         return rank_indexed_records(terms, self._matching(terms), self.count, self.average, limit)
 
-    # Được gọi bởi: knowledge_search_service.search_knowledge
+    # Được gọi bởi: knowledge_search_service._find_candidates
     def identifier_documents(self, requested):
         """Các tài liệu có đoạn chứa đủ mọi mã số được hỏi."""
         return {

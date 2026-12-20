@@ -15,16 +15,15 @@ from collections import Counter
 
 # Được gọi bởi: identifiers, query_policy, lexical_search, evidence_window,
 #   contract_pipeline_service.validate_answer, gliner_identity_classifier.find_similar_names,
-#   contract_repository.IndexedCorpus.__init__, contract_repository.IndexedCorpus.keyword_search,
-#   contract_repository.replace_snapshot, knowledge_search_service.cross_document_context,
-#   search_evidence_service.select_retrieval_seeds
+#   contract_repository.IndexedCorpus.keyword_search, contract_repository.replace_snapshot,
+#   knowledge_search_service.cross_document_context, search_evidence_service.select_retrieval_seeds
 def tokens(text):
     """Tách văn bản thành các từ viết thường."""
     text = unicodedata.normalize("NFC", str(text)).casefold()
     return re.findall(r"[^\W_]+(?:[-./][^\W_]+)*", text, re.UNICODE)
 
 
-# Được gọi bởi: query_policy, evidence_window, knowledge_search_service.search_knowledge
+# Được gọi bởi: query_policy, evidence_window, knowledge_search_service._find_candidates
 def identifiers(text):
     """Lấy các từ có cả chữ và số, ví dụ mã hợp đồng."""
     return {t for t in tokens(text) if any(c.isdigit() for c in t) and any(c.isalpha() for c in t)}
@@ -113,7 +112,7 @@ def rank_indexed_records(terms, rows, count, average, limit=60):
 
 
 # Được gọi bởi: LexicalOnlyReranker.reciprocal_rank_fusion,
-#   knowledge_search_service.search_knowledge, knowledge_search_service.whole_clauses,
+#   knowledge_search_service._merge_questions, knowledge_search_service.whole_clauses,
 #   search_evidence_service.select_answer_sources
 def evidence_identity(item):
     """Tạo mã nhận dạng cho một đoạn nguồn, để nhận ra đoạn trùng."""
@@ -126,14 +125,14 @@ def evidence_identity(item):
 
 
 # Được gọi bởi: contract_pipeline_service.retrieve_hybrid_candidates,
-#   knowledge_search_service.search_knowledge
+#   knowledge_search_service._find_candidates
 class LexicalOnlyReranker:
     """Gộp và xếp hạng kết quả tìm kiếm mà không cần mô hình.
 
     Explicit degraded mode for demos without neural runtime dependencies."""
 
     # Được gọi bởi: contract_pipeline_service.retrieve_hybrid_candidates,
-    #   knowledge_search_service.search_knowledge
+    #   knowledge_search_service._find_candidates
     @staticmethod
     def reciprocal_rank_fusion(ranked_lists, k=60, weights=None):
         """Gộp nhiều danh sách kết quả thành một theo thứ hạng (RRF)."""

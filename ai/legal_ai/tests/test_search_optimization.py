@@ -350,7 +350,7 @@ class DurableCorpusTests(TestCase):
         versions, _ = latest_visible_versions(self.user, limit=None, load_sources=False)
         from ai.legal_ai.services.knowledge_search_service import indexed_corpus
 
-        return indexed_corpus(versions, {v.pk: completed_extraction_run(v) for v in versions}, [])
+        return indexed_corpus(versions, {v.pk: completed_extraction_run(v) for v in versions})
 
     def test_warm_lookup_avoids_source_reconstruction_and_preserves_bm25(self):
         from ai.retrieval.retrieval import lexical_search
