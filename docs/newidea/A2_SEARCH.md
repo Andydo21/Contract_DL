@@ -11,8 +11,7 @@ an independent vector. A2 resolves headings from retrieved leaves rather than
 claiming every Neo4j node is independently embedded. Expert submission records
 share corpus retrieval; legacy approved cases also have a scoped BM25 lookup.
 
-Generation normally receives up to 24 selected sources, with up to 6 matches
-per document (`A2_SOURCES_PER_DOCUMENT`) and reserved expansion context.
+Generation normally receives up to 24 selected sources and reserved expansion context.
 Full selected passages are retained. Source-backed semantic relations have
 priority in Neo4j reads and reserved room in the 6000-character graph payload;
 their evidence IDs and unreviewed status remain attached.

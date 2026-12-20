@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import patch
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase
 from ai.legal_ai.services.search_evidence_service import (
     matched_structure_nodes,
     select_answer_sources,
@@ -183,7 +183,6 @@ class SearchEvidenceTests(SimpleTestCase):
         self.assertEqual(len(calls[0]["evidence"]), 16)
         self.assertEqual(calls[0]["evidence"][0]["text"], evidence[0]["text"])
 
-    @override_settings(A2_SOURCES_PER_DOCUMENT=2)
     def test_expanded_graph_context_survives_document_diversity_selection(self):
         sources = [
             dict(

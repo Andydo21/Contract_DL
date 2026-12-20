@@ -252,9 +252,6 @@ A2_MAP_REDUCE_ENABLED = os.environ.get('A2_MAP_REDUCE_ENABLED', 'False').lower()
 # Qwen checks each answer paragraph against the passages it cites; unsupported content gets one repair, then
 # the answer is replaced by the law itself. On 51 evaluation questions 9 answers were wrong without this check.
 A2_VERIFY_CLAIMS = os.environ.get('A2_VERIFY_CLAIMS', 'True').lower() == 'true'
-A2_INFERENCE_CACHE_ENABLED = False  # Enable only after cross-request caching is requested.
-A2_INFERENCE_CACHE_VERSION = os.environ.get('A2_INFERENCE_CACHE_VERSION', '1')
-A2_SOURCES_PER_DOCUMENT = max(2, int(os.environ.get("A2_SOURCES_PER_DOCUMENT", "6")))
 QDRANT_URL = os.environ.get("QDRANT_URL", "")
 QDRANT_API_KEY = os.environ.get("QDRANT_API_KEY", "")
 RAG_INFERENCE_URL = os.environ.get("RAG_INFERENCE_URL", "")
@@ -284,7 +281,6 @@ NEO4J_URI = os.environ.get("NEO4J_URI", "")
 NEO4J_USER = os.environ.get("NEO4J_USER", "neo4j")
 NEO4J_PASSWORD = os.environ.get("NEO4J_PASSWORD", "")
 NEO4J_DATABASE = os.environ.get("NEO4J_DATABASE", "neo4j")
-A3_VISUAL_NEAR_DISTANCE = float(os.environ.get("A3_VISUAL_NEAR_DISTANCE", "80"))
 
 A2_SEARCH_WORKERS = int(os.environ.get("A2_SEARCH_WORKERS", "2"))
 
