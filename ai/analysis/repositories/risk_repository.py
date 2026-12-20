@@ -1,11 +1,15 @@
 from contract.contracts.models import RiskRule
 
 
+# Được gọi bởi: risk_service.create_new_risk, risk_service.list_all_risks,
+#   risk_service.proposed_risks
 class RiskRepository:
+    # Được gọi bởi: risk_service.list_all_risks
     @staticmethod
     def get_all_risks():
         return RiskRule.objects.all().order_by("rule_name")
 
+    # Được gọi bởi: risk_service.create_new_risk
     @staticmethod
     def create_risk(name, description, severity_level):
         code = name.upper().replace(" ", "_").replace("-", "_")
@@ -13,6 +17,7 @@ class RiskRepository:
             rule_code=code, rule_name=name, description=description, severity=severity_level
         )
 
+    # Được gọi bởi: risk_service.proposed_risks
     @staticmethod
     def get_or_create_risk(name, defaults):
         name_clean = name.strip()[:255]

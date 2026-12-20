@@ -13,15 +13,22 @@ from collections import Counter
 # ========================================================================================
 
 
+# Được gọi bởi: identifiers, query_policy, lexical_search, evidence_window,
+#   contract_pipeline_service.validate_answer, gliner_identity_classifier.find_similar_names,
+#   contract_repository.IndexedCorpus.__init__, contract_repository.IndexedCorpus.keyword_search,
+#   contract_repository.replace_snapshot, knowledge_search_service.cross_document_context,
+#   search_evidence_service.select_retrieval_seeds
 def tokens(text):
     text = unicodedata.normalize("NFC", str(text)).casefold()
     return re.findall(r"[^\W_]+(?:[-./][^\W_]+)*", text, re.UNICODE)
 
 
+# Được gọi bởi: query_policy, evidence_window, knowledge_search_service.search_knowledge
 def identifiers(text):
     return {t for t in tokens(text) if any(c.isdigit() for c in t) and any(c.isalpha() for c in t)}
 
 
+# Được gọi bởi: contract_pipeline_service.retrieve_hybrid_candidates
 def query_policy(query):
     words = set(tokens(query))
     # Equal baseline until a held-out contract benchmark supports tuning.
@@ -35,6 +42,7 @@ def query_policy(query):
     return {"intent": intent, "weights": weights, "version": "equal-baseline-v2"}
 
 
+# Được gọi bởi: LexicalOnlyReranker.reciprocal_rank_fusion
 def fusion_rank(stream_name, record, ordinal):
     return ordinal
 
@@ -44,6 +52,9 @@ def fusion_rank(stream_name, record, ordinal):
 # ========================================================================================
 
 
+# Được gọi bởi: LexicalOnlyReranker.rerank, contract_pipeline_service._gate_similarity_neighbours,
+#   contract_pipeline_service.retrieve_hybrid_candidates,
+#   contract_pipeline_service.structural_retrieve
 def lexical_search(query, records, limit=30):
     """BM25 with token boundaries, IDF and length normalization over all chunks."""
     records = [r for r in records if not r.get("retrieval_excluded")]
@@ -71,6 +82,7 @@ def lexical_search(query, records, limit=30):
     return sorted(ranked, key=lambda r: r["lexical_score"], reverse=True)[:limit]
 
 
+# Được gọi bởi: contract_repository.IndexedCorpus.keyword_search
 def rank_indexed_records(terms, rows, count, average, limit=60):
     """BM25 over authorized postings supplied by a repository; no database access."""
     import math
@@ -92,6 +104,9 @@ def rank_indexed_records(terms, rows, count, average, limit=60):
     return sorted(ranked, key=lambda r: r["lexical_score"], reverse=True)[:limit]
 
 
+# Được gọi bởi: LexicalOnlyReranker.reciprocal_rank_fusion,
+#   knowledge_search_service.search_knowledge, knowledge_search_service.whole_clauses,
+#   search_evidence_service.select_answer_sources
 def evidence_identity(item):
     doc = item.get("document_id") or item.get("original_name") or "unknown"
     page = item.get("page_number", 1)
@@ -101,9 +116,13 @@ def evidence_identity(item):
     return f"{doc}:{page}:{chunk}"
 
 
+# Được gọi bởi: contract_pipeline_service.retrieve_hybrid_candidates,
+#   knowledge_search_service.search_knowledge
 class LexicalOnlyReranker:
     """Explicit degraded mode for demos without neural runtime dependencies."""
 
+    # Được gọi bởi: contract_pipeline_service.retrieve_hybrid_candidates,
+    #   knowledge_search_service.search_knowledge
     @staticmethod
     def reciprocal_rank_fusion(ranked_lists, k=60, weights=None):
         weights = weights or {}
@@ -120,6 +139,7 @@ class LexicalOnlyReranker:
                 item["retrieval_streams"].append(name)
         return sorted(fused.values(), key=lambda r: r["rrf_score"], reverse=True)
 
+    # Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
     @staticmethod
     def rerank(query, candidates, top_k=8, max_context_tokens=3000, **kwargs):
         ranked = lexical_search(query, candidates, limit=top_k)
@@ -140,6 +160,7 @@ class LexicalOnlyReranker:
 # ========================================================================================
 
 
+# Được gọi bởi: contract_pipeline_service.review_contract, contract_pipeline_service.validate_answer
 def check_citation_ids(answer, citations):
     valid = {c["evidence_id"] for c in citations}
     used = set(re.findall(r"\[(E\d+)\]", answer))
@@ -151,6 +172,8 @@ def check_citation_ids(answer, citations):
     }
 
 
+# Được gọi bởi: contract_search_service.search_contract,
+#   knowledge_answer_service.answer_from_sources, knowledge_answer_service.generate_checked_answer
 def source_excerpt(citations):
     lines = ["Chưa thể xác minh câu trả lời tổng hợp. Các đoạn nguồn để đối chiếu:"]
     for c in citations[:4]:
@@ -162,6 +185,7 @@ def source_excerpt(citations):
     return "\n\n".join(lines)
 
 
+# Được gọi bởi: contract_pipeline_service._rerank_passage
 def evidence_window(query, text, max_chars=2000):
     """A bounded, verbatim source window containing the best exact query term."""
     if len(text) <= max_chars:
@@ -184,6 +208,7 @@ def evidence_window(query, text, max_chars=2000):
 # ========================================================================================
 
 
+# Được gọi bởi: cached_inference, cache_inference
 def _inference_key(namespace, identity):
     return (
         "inference:v1:"
@@ -195,6 +220,7 @@ def _inference_key(namespace, identity):
     )
 
 
+# Được gọi bởi: chưa có chỗ nào trong hệ thống
 def cached_inference(namespace, identity):
     from django.core.cache import cache
 
@@ -204,6 +230,7 @@ def cached_inference(namespace, identity):
         return None
 
 
+# Được gọi bởi: chưa có chỗ nào trong hệ thống
 def cache_inference(namespace, identity, value, timeout=1800):
     from django.core.cache import cache
 

@@ -35,6 +35,7 @@ SKIPPED = "cancelled"
 # ========================================================================================
 
 
+# Được gọi bởi: job_path, jobs, latest_job, launch, cancel_extraction, _stop_cancelled
 def job_dir():
     """Thư mục lưu các tệp job."""
     path = Path(settings.MEDIA_ROOT) / "bulk_jobs"
@@ -42,6 +43,7 @@ def job_dir():
     return path
 
 
+# Được gọi bởi: read_job, write_job
 def job_path(job_id):
     """Đường dẫn tệp của một job; mã job sai định dạng thì báo lỗi."""
     if (
@@ -53,6 +55,7 @@ def job_path(job_id):
     return job_dir() / f"{job_id}.json"
 
 
+# Được gọi bởi: start, cancel_job, _cancelled, _run_job, run_job, layout_views.api_bulk_status
 def read_job(job_id):
     """Đọc job từ tệp."""
     path = job_path(job_id)
@@ -61,6 +64,8 @@ def read_job(job_id):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# Được gọi bởi: launch, active_job, start, cancel_contract, cancel_job, cancel_extraction,
+#   _stop_cancelled, _close_job, _run_risk, _run_staged_extract, _run_job
 def write_job(job):
     """Ghi job ra tệp tạm rồi thay tệp cũ, để không bao giờ đọc phải tệp dở dang."""
     job["updated_at"] = time.time()
@@ -70,6 +75,7 @@ def write_job(job):
     os.replace(temporary, path)
 
 
+# Được gọi bởi: active_job, waiting_contract, risk_job, cancel_contract, cancel_extraction
 def jobs():
     """Mọi job, cũ nhất trước.
 
@@ -78,6 +84,7 @@ def jobs():
     return sorted(rows, key=lambda job: job.get("created_at", 0))
 
 
+# Được gọi bởi: layout_views.api_bulk_status
 def latest_job(user):
     """Job gần nhất mà người dùng được xem."""
     for path in sorted(job_dir().glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -92,6 +99,7 @@ def latest_job(user):
 # ========================================================================================
 
 
+# Được gọi bởi: active_job, cancel_job, _stop_cancelled
 def alive(pid):
     """Tiến trình này còn chạy không."""
     try:
@@ -101,6 +109,7 @@ def alive(pid):
     return True
 
 
+# Được gọi bởi: active_job
 def runs_jobs():
     """Tiến trình này có nhiệm vụ chạy job không.
 
@@ -110,6 +119,7 @@ def runs_jobs():
     return not delegated()
 
 
+# Được gọi bởi: active_job
 def launch(job):
     """Mở một tiến trình riêng để chạy job."""
     job["status"] = "queued"
@@ -127,6 +137,7 @@ def launch(job):
     return job
 
 
+# Được gọi bởi: start, run_queue, _close_job, layout_views.api_bulk_status
 def active_job():
     """Job đang chạy; không có thì khởi động job chờ lâu nhất.
 
@@ -157,6 +168,8 @@ def active_job():
     return None
 
 
+# Được gọi bởi: extract_after_upload, analyze_after_extraction, admin.start_background_job,
+#   layout_views.api_start_bulk, analysis_service.analyze_contract
 def start(user, contract_ids, mode, options=None):
     """Tạo job mới cho các tài liệu và đưa vào hàng đợi.
 
@@ -212,6 +225,7 @@ def start(user, contract_ids, mode, options=None):
     return read_job(job["id"]) if running is None or running["id"] != job["id"] else running
 
 
+# Được gọi bởi: ai_jobs.Command.handle
 def run_queue(poll_seconds=3, once=False):
     """Vòng lặp lấy job chờ ra chạy, dùng trong container AI.
 
@@ -228,6 +242,9 @@ def run_queue(poll_seconds=3, once=False):
 # ========================================================================================
 
 
+# Được gọi bởi: administration_service.admin_create_legal,
+#   administration_service.admin_update_legal, contract_operations_service._extract_after_upload,
+#   legal_mark_service._extract_again
 def extract_after_upload(user, contract_id):
     """Tự trích xuất tài liệu vừa tải lên.
 
@@ -240,6 +257,7 @@ def extract_after_upload(user, contract_id):
         return None
 
 
+# Được gọi bởi: _run_extract
 def analyze_after_extraction(user_id, contract):
     """Trích xuất xong thì tự chạy tiếp tóm tắt và phân tích rủi ro.
 
@@ -267,6 +285,7 @@ def analyze_after_extraction(user_id, contract):
 # ========================================================================================
 
 
+# Được gọi bởi: layout_service.get_extraction_status, contract_operations_service.delete_contract
 def waiting_contract(contract_id):
     """Hợp đồng này còn nằm trong job chưa xong không.
 
@@ -279,6 +298,7 @@ def waiting_contract(contract_id):
     )
 
 
+# Được gọi bởi: layout_service.get_extraction_status
 def risk_job(contract_id):
     """Job phân tích rủi ro mới nhất của hợp đồng.
 
@@ -301,6 +321,7 @@ def risk_job(contract_id):
 # ========================================================================================
 
 
+# Được gọi bởi: contract_operations_service.purge_contract
 def cancel_contract(contract_id):
     """Bỏ hợp đồng sắp xoá ra khỏi các job đang chờ.
 
@@ -324,6 +345,7 @@ def cancel_contract(contract_id):
     return processing
 
 
+# Được gọi bởi: layout_views.api_cancel_bulk
 def cancel_job(user, job_id):
     """Huỷ một job; chỉ người tạo hoặc quản trị được huỷ.
 
@@ -350,6 +372,7 @@ def cancel_job(user, job_id):
     return job
 
 
+# Được gọi bởi: layout_views.api_cancel_extraction
 def cancel_extraction(user, contract_id):
     """Dừng việc trích xuất của một hợp đồng.
 
@@ -380,6 +403,7 @@ def cancel_extraction(user, contract_id):
     return found
 
 
+# Được gọi bởi: active_job
 def _stop_cancelled(job):
     """Dừng tiến trình của job đã bị huỷ.
 
@@ -403,6 +427,7 @@ def _stop_cancelled(job):
     return True
 
 
+# Được gọi bởi: _skip_gone_item
 def _cancelled(job_id, contract_id):
     """Tài liệu này vừa bị huỷ khỏi job không.
 
@@ -416,6 +441,7 @@ def _cancelled(job_id, contract_id):
         return False
 
 
+# Được gọi bởi: _run_staged_extract, _run_job
 def _clean_deleted(contract):
     """Dọn đồ thị và vector nếu hợp đồng bị xoá trong lúc đang xử lý.
 
@@ -436,6 +462,7 @@ def _clean_deleted(contract):
 # ========================================================================================
 
 
+# Được gọi bởi: _run_staged_extract, _run_job
 def _skip_gone_item(job_id, job, item):
     """Bỏ qua tài liệu đã bị huỷ hoặc đã xoá trước khi tới lượt.
 
@@ -452,6 +479,7 @@ def _skip_gone_item(job_id, job, item):
     return True
 
 
+# Được gọi bởi: _run_staged_extract, _run_job
 def _close_job(job, failed):
     """Ghi kết quả cuối của job rồi cho job kế tiếp chạy.
 
@@ -468,6 +496,7 @@ def _close_job(job, failed):
     active_job()  # the next job waiting in the queue
 
 
+# Được gọi bởi: _run_item
 def _run_risk(job, item, contract, run):
     """Chạy phân tích rủi ro cho một hợp đồng trong job."""
     from contract.contracts.services.contract_service import ContractService
@@ -484,6 +513,7 @@ def _run_risk(job, item, contract, run):
     )
 
 
+# Được gọi bởi: _run_item
 def _run_summary(job, contract):
     """Chạy tóm tắt cho một hợp đồng trong job."""
     from .summary_service import SummarizeService, select_version
@@ -496,6 +526,7 @@ def _run_summary(job, contract):
     SummarizeService().summarize_version(version)
 
 
+# Được gọi bởi: _run_item
 def _run_rerun(job, index, contract, run):
     """Dựng lại đồ thị và vector của một tài liệu, không đọc lại tệp.
 
@@ -509,6 +540,7 @@ def _run_rerun(job, index, contract, run):
     return waiting
 
 
+# Được gọi bởi: _run_item
 def _run_extract(job, contract):
     """Trích xuất một tài liệu, xong thì xếp hàng phân tích rủi ro."""
     from .layout_service import LayoutExtractionService
@@ -524,6 +556,7 @@ def _run_extract(job, contract):
     return run
 
 
+# Được gọi bởi: _run_job
 def _run_item(job, item, index, contract, finished):
     """Làm đúng việc của job cho một tài liệu: trích xuất, chạy lại, rủi ro hoặc tóm tắt.
 
@@ -542,6 +575,7 @@ def _run_item(job, item, index, contract, finished):
     item.update(status="complete", run_id=run.pk if run else None)
 
 
+# Được gọi bởi: _run_job
 def _run_staged_extract(job_id, job, contracts):
     """Trích xuất nhiều tài liệu theo từng pha, để mỗi mô hình chỉ nạp một lần.
 
@@ -628,6 +662,7 @@ def _run_staged_extract(job_id, job, contracts):
     return job
 
 
+# Được gọi bởi: run_job
 def _run_job(job_id):
     """Xử lý lần lượt từng tài liệu và ghi kết quả.
 
@@ -670,6 +705,7 @@ def _run_job(job_id):
     return job
 
 
+# Được gọi bởi: bulk_documents.Command.handle
 def run_job(job_id):
     """Chạy một job với mô hình mà người tạo đã chọn.
 

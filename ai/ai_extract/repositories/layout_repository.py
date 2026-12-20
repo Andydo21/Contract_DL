@@ -30,6 +30,8 @@ _workflow_state = local()
 # ========================================================================================
 
 
+# Được gọi bởi: sync_document_graph.Command.handle,
+#   contract_pipeline_service.LayoutExtractionService.extract_version, layout_service.delete_indexes
 @contextmanager
 def workflow_slot():
     """Khoá để mỗi lúc chỉ một lượt trích xuất dùng GPU.
@@ -115,6 +117,8 @@ def workflow_slot():
         thread.join(timeout=15)
 
 
+# Được gọi bởi: save_run, persist_rendered_page, contract_clause_service.prepare_contract_clauses,
+#   layout_service.PageExtractionSession._persist_page
 def ensure_write_connection():
     """Nối lại PostgreSQL nếu kết nối đã hết hạn trong lúc chờ mô hình.
 
@@ -141,6 +145,8 @@ def ensure_write_connection():
 # ========================================================================================
 
 
+# Được gọi bởi: bulk_service.cancel_extraction, bulk_service.start,
+#   layout_service.get_extraction_status, layout_service.inspect_page
 def contract_for(user, contract_id, *, include_layout=True):
     """Lấy hợp đồng mà người dùng được xem, có thể kèm trang và khối chữ."""
     rows = visible_contracts(user)
@@ -151,6 +157,7 @@ def contract_for(user, contract_id, *, include_layout=True):
     return rows.get(pk=contract_id)
 
 
+# Được gọi bởi: bulk_service._run_job
 def contracts_by_ids(contract_ids):
     """Lấy các hợp đồng của một job theo mã.
 
@@ -160,21 +167,27 @@ def contracts_by_ids(contract_ids):
     }
 
 
+# Được gọi bởi: bulk_service._clean_deleted, bulk_service._skip_gone_item
 def contract_exists(contract_id):
     """Hợp đồng còn tồn tại không."""
     return Contract.objects.filter(pk=contract_id).exists()
 
 
+# Được gọi bởi: bulk_service._run_risk, bulk_service._run_summary,
+#   bulk_service.analyze_after_extraction, ai_internal_views.knowledge_search
 def user_by_id(user_id):
     """Lấy người dùng theo mã."""
     return get_user_model().objects.get(pk=user_id)
 
 
+# Được gọi bởi: contract_pipeline_service.LayoutExtractionService._extract_version
 def latest_file(version):
     """Tệp tải lên mới nhất của phiên bản."""
     return version.files.order_by("-uploaded_at").first()
 
 
+# Được gọi bởi: bulk_service.analyze_after_extraction, bulk_service.start,
+#   passage_reference_service.link_documents
 def is_legal_contract(contract_id):
     """Tài liệu này có phải văn bản pháp luật không.
 
@@ -182,6 +195,7 @@ def is_legal_contract(contract_id):
     return LegalDocument.objects.filter(contract_id=contract_id).exists()
 
 
+# Được gọi bởi: passage_reference_service.library
 def legal_contract_ids(contract_ids):
     """Lọc ra những mã tài liệu là văn bản pháp luật."""
     return set(
@@ -191,6 +205,7 @@ def legal_contract_ids(contract_ids):
     )
 
 
+# Được gọi bởi: bulk_service.analyze_after_extraction
 def has_risk_analysis(version):
     """Phiên bản đã có phân tích rủi ro chưa."""
     return version.ai_analyses.exclude(model_name="N/A").exists()
@@ -201,6 +216,13 @@ def has_risk_analysis(version):
 # ========================================================================================
 
 
+# Được gọi bởi: admin.LegalDocumentAdmin.latest_run, admin.extraction_label, bulk_service._run_item,
+#   contract_pipeline_service.LayoutExtractionService._extract_version,
+#   contract_pipeline_service.expand_retrieval_context,
+#   contract_pipeline_service.retrieve_hybrid_candidates,
+#   document_structure_service.structure_for_version, layout_service.get_extraction_status,
+#   layout_service.inspect_page, analysis_service.analyze_contract,
+#   administration_service._legal_row
 def latest_run(version, completed=False, *, status_only=False):
     """Lần trích xuất mới nhất; completed=True thì chỉ lấy lần đã hoàn tất."""
     if not version:
@@ -220,16 +242,19 @@ def latest_run(version, completed=False, *, status_only=False):
     return rows.filter(status="COMPLETED").first() if completed else rows.first()
 
 
+# Được gọi bởi: layout_service.inspect_page
 def run_for_version(version, run_id):
     """Lấy một lần trích xuất của phiên bản theo mã."""
     return version.layout_extraction_runs.get(pk=run_id)
 
 
+# Được gọi bởi: contract_pipeline_service.LayoutExtractionService._index_plan_a_collections
 def indexed_run(run):
     """Đọc lại lần trích xuất kèm hợp đồng để tạo chỉ mục."""
     return LayoutExtractionRun.objects.select_related("version__contract").get(pk=run.pk)
 
 
+# Được gọi bởi: bulk_service._run_job, bulk_service._run_rerun
 def run_with_contract(run_id):
     """Lấy lần trích xuất kèm phiên bản và hợp đồng.
 
@@ -237,11 +262,13 @@ def run_with_contract(run_id):
     return LayoutExtractionRun.objects.select_related("version__contract").get(pk=run_id)
 
 
+# Được gọi bởi: export_layout_relation_dataset.Command.handle
 def first_completed_run(version_id):
     """Lần trích xuất hoàn tất gần nhất của phiên bản."""
     return LayoutExtractionRun.objects.filter(version_id=version_id, status="COMPLETED").first()
 
 
+# Được gọi bởi: sync_document_graph.Command.handle
 def completed_run(run_id, **scope):
     """Lấy một lần trích xuất đã hoàn tất.
 
@@ -253,6 +280,7 @@ def completed_run(run_id, **scope):
     )
 
 
+# Được gọi bởi: layout_service.rebuild_vector_indexes
 def completed_runs(version_id=None):
     """Duyệt các lần trích xuất hoàn tất theo từng lô, để tốn ít bộ nhớ."""
     rows = (
@@ -281,6 +309,7 @@ def completed_runs(version_id=None):
         cursor = batch[-1]
 
 
+# Được gọi bởi: passage_reference_service.library
 def latest_company_runs(company_id, exclude_contract_id=None):
     """Lần trích xuất mới nhất của từng tài liệu trong một công ty.
 
@@ -300,6 +329,7 @@ def latest_company_runs(company_id, exclude_contract_id=None):
     return list(latest.values())
 
 
+# Được gọi bởi: layout_service.delete_contract_indexes
 def graph_reset_runs(contract):
     """Các lần trích xuất của hợp đồng, dùng khi xoá đồ thị."""
     return (
@@ -315,6 +345,7 @@ def graph_reset_runs(contract):
 # ========================================================================================
 
 
+# Được gọi bởi: contract_pipeline_service.LayoutExtractionService._extract_version
 def create_run(version, pipeline_name):
     """Tạo một lần trích xuất mới ở trạng thái RUNNING."""
     return LayoutExtractionRun.objects.create(
@@ -322,12 +353,26 @@ def create_run(version, pipeline_name):
     )
 
 
+# Được gọi bởi: sync_document_graph.Command.handle,
+#   contract_pipeline_service.LayoutExtractionService._extract_version,
+#   contract_pipeline_service.LayoutExtractionService._index_plan_a_collections,
+#   extraction_service.ClauseExtractService.extract_version,
+#   layout_service.PageExtractionSession._close_failed,
+#   layout_service.PageExtractionSession._save_progress,
+#   layout_service.PageExtractionSession.finalize_graph, layout_service._review_entities,
+#   layout_service._stage_document_references, layout_service._stage_entities,
+#   layout_service._stage_headings, layout_service._stage_identity,
+#   layout_service._stage_layout_references, layout_service._stage_reading,
+#   layout_service.build_related_passages, layout_service.cleanup_old_run_data,
+#   layout_service.enrich_entity_graph, layout_service.finish_extraction_batch,
+#   layout_service.link_other_documents
 def save_run(run, fields):
     """Lưu các trường được nêu của lần trích xuất."""
     ensure_write_connection()
     run.save(update_fields=fields)
 
 
+# Được gọi bởi: layout_service.PageExtractionSession.start_page_image
 def persist_rendered_page(run, page_number, image_path, width, height):
     """Lưu ảnh trang trước khi đọc chữ.
 
@@ -338,6 +383,7 @@ def persist_rendered_page(run, page_number, image_path, width, height):
     )
 
 
+# Được gọi bởi: layout_service.PageExtractionSession._persist_page
 @transaction.atomic
 def persist_pages(run, result, *, incremental=False, cumulative=True):
     """Lưu các trang và khối chữ vừa đọc vào database."""
@@ -423,6 +469,7 @@ def persist_pages(run, result, *, incremental=False, cumulative=True):
     return records, total_blocks
 
 
+# Được gọi bởi: layout_service.cleanup_old_run_data
 def retire_old_page_contexts(run):
     """Xoá văn bản cũ theo trang khi đã có bản trích xuất mới hoàn tất.
 
@@ -447,6 +494,7 @@ def retire_old_page_contexts(run):
     return deleted
 
 
+# Được gọi bởi: bulk_service._stop_cancelled
 def fail_running_runs(contract_ids, message):
     """Chuyển các lần chạy dở sang FAILED khi job bị dừng.
 
@@ -456,6 +504,7 @@ def fail_running_runs(contract_ids, message):
     ).update(status="FAILED", error_message=message)
 
 
+# Được gọi bởi: apps.AiExtractConfig.ready
 def mark_snapshots_dirty(**lookup):
     """Đánh dấu bản chỉ mục tìm kiếm đã cũ, cần làm mới."""
     return RetrievalSnapshot.objects.filter(**lookup).update(dirty=True)
@@ -466,6 +515,7 @@ def mark_snapshots_dirty(**lookup):
 # ========================================================================================
 
 
+# Được gọi bởi: layout_service.inspect_page
 def page_for(run, page_number):
     """Một trang của lần trích xuất, kèm các khối chữ."""
     return LayoutExtractionPage.objects.prefetch_related("blocks").get(
@@ -473,16 +523,20 @@ def page_for(run, page_number):
     )
 
 
+# Được gọi bởi: document_graph_service.page_payload, layout_service.inspect_page
 def page_blocks(page):
     """Các khối chữ của trang."""
     return list(page.blocks.all())
 
 
+# Được gọi bởi: layout_service.inspect_page
 def page_numbers(run):
     """Danh sách số trang của lần trích xuất."""
     return list(run.pages.order_by("page_number").values_list("page_number", flat=True))
 
 
+# Được gọi bởi: export_layout_relation_dataset.Command.handle,
+#   contract_pipeline_service._leaves_to_index
 def pages_with_blocks(run, page_number=None):
     """Duyệt từng trang cùng các khối chữ, theo thứ tự trang.
 
@@ -496,6 +550,9 @@ def pages_with_blocks(run, page_number=None):
     ]
 
 
+# Được gọi bởi: sync_document_graph.Command.handle,
+#   contract_pipeline_service.LayoutExtractionService._resume_graph_publication,
+#   extraction_service.ClauseExtractService.extract_version
 def structure_records(run):
     """Các khối chữ đã lưu, ở dạng đầu vào để dựng cây mục."""
     return [
@@ -513,6 +570,7 @@ def structure_records(run):
     ]
 
 
+# Được gọi bởi: document_graph_service.graph_payload
 def graph_source_blocks(run, block_ids):
     """Lấy các khối chữ gốc để làm nhãn cho node đồ thị.
 

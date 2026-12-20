@@ -6,6 +6,7 @@ class AiExtractConfig(AppConfig):
     name = "ai.ai_extract"
     verbose_name = "AI Extract & Summarize"
 
+    # Được gọi bởi: Django tự gọi khi khởi động
     def ready(self):
         """Khi dữ liệu trích xuất đổi hoặc bị xoá, đánh dấu bản chỉ mục tìm kiếm là đã cũ."""
         from django.db.models.signals import post_save, post_delete

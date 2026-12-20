@@ -51,6 +51,7 @@ BLOCK_MIN_TOKENS = 128
 # ========================================================================================
 
 
+# Được gọi bởi: _page_regions, _read_figure_children
 def native_reading_order(blocks, scope="page", source="surya_layout_model"):
     """Kiểm tra và dùng thứ tự đọc do Surya đưa ra.
 
@@ -80,6 +81,7 @@ def native_reading_order(blocks, scope="page", source="surya_layout_model"):
     ]
 
 
+# Được gọi bởi: surya_page
 def _page_regions(blocks, source):
     """Các vùng bố cục và dòng chữ theo thứ tự đọc.
 
@@ -110,6 +112,7 @@ def _page_regions(blocks, source):
     return regions, lines
 
 
+# Được gọi bởi: surya_page
 def _read_full_page(image, predictor, high_resolution_image, manager):
     """Cho Surya đọc cả trang một lần.
 
@@ -134,6 +137,7 @@ def _read_full_page(image, predictor, high_resolution_image, manager):
     return result
 
 
+# Được gọi bởi: _layout_ocr_page
 def language_sample(text_boxes, page_area):
     """Chọn vài khối chữ ngắn để nhận biết ngôn ngữ của trang.
 
@@ -145,6 +149,7 @@ def language_sample(text_boxes, page_area):
     return (wordy or ordered[::-1])[:LANGUAGE_SAMPLE_BOXES]
 
 
+# Được gọi bởi: _layout_ocr_page
 def _read_with_surya(predictor, layout, image, sharp, boxes):
     """Cho Surya đọc chữ trong các khung đã biết.
 
@@ -175,6 +180,7 @@ def _read_with_surya(predictor, layout, image, sharp, boxes):
     ]
 
 
+# Được gọi bởi: _layout_ocr_page
 def _text_block(box, text):
     """Tạo một khối chữ theo định dạng của Surya."""
     return SimpleNamespace(
@@ -188,6 +194,7 @@ def _text_block(box, text):
     )
 
 
+# Được gọi bởi: surya_page
 def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     """Surya tìm bố cục, rồi chọn VietOCR hay Surya đọc chữ theo ngôn ngữ của trang.
 
@@ -272,6 +279,7 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     return SimpleNamespace(blocks=blocks, text_engine="vietocr+surya" if foreign else "vietocr")
 
 
+# Được gọi bởi: layout_extractor.read_page, inference_views.register_contract_rag
 def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"):
     """Đọc đầy đủ một trang: bố cục, chữ và chữ trong hình.
 
@@ -345,6 +353,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
 # ========================================================================================
 
 
+# Được gọi bởi: _page_text_boxes, _figure_roots, _read_figure_children
 def _valid_box(box, width, height):
     """Khung toạ độ có nằm trong ảnh và hợp lệ không."""
     return (
@@ -373,6 +382,7 @@ PAGE_TEXT_LABELS = {
 }
 
 
+# Được gọi bởi: surya_visual_page
 def _page_text_boxes(layout, image):
     """Các khung chữ của trang, để không đọc lặp khi đọc hình.
 
@@ -386,6 +396,7 @@ def _page_text_boxes(layout, image):
     ]
 
 
+# Được gọi bởi: _read_figure_children
 def _belongs_to_page_text(box, text_boxes):
     """Vùng này có nằm trong phần chữ của trang không (từ 90% diện tích)."""
     area = (box[2] - box[0]) * (box[3] - box[1])
@@ -398,6 +409,7 @@ def _belongs_to_page_text(box, text_boxes):
     )
 
 
+# Được gọi bởi: _read_figure_children
 def _masked_crop(sharp, sx, sy, text_boxes, box):
     """Cắt ảnh hình và tô trắng phần chữ của trang nằm đè lên.
 
@@ -423,6 +435,7 @@ def _masked_crop(sharp, sx, sy, text_boxes, box):
     return crop
 
 
+# Được gọi bởi: surya_visual_page
 def _figure_roots(layout, image):
     """Danh sách các hình cần đọc chữ bên trong.
 
@@ -455,6 +468,7 @@ def _figure_roots(layout, image):
     return roots, pending
 
 
+# Được gọi bởi: surya_visual_page
 def _root_status(root):
     """Trạng thái đọc chữ của một vùng hình."""
     incomplete = root["candidate_failures"] or root["candidate_rejections"]
@@ -473,6 +487,7 @@ def _root_status(root):
     )
 
 
+# Được gọi bởi: _read_figure_children
 def _visual_layout(crops, manager):
     """Tìm bố cục bên trong các vùng hình; ảnh nhỏ thì đặt lên nền trắng trước."""
     from surya.layout import LayoutPredictor
@@ -532,6 +547,7 @@ def _visual_layout(crops, manager):
     return results
 
 
+# Được gọi bởi: surya_visual_page
 def _read_figure_children(image, predictor, sharp, text_boxes, wave):
     """Tìm và đọc các vùng chữ bên trong hình.
 
@@ -642,6 +658,7 @@ def _read_figure_children(image, predictor, sharp, text_boxes, wave):
     return children
 
 
+# Được gọi bởi: surya_page
 def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resolution_image=None):
     """Đọc thêm một lượt chữ nằm trong hình của trang.
 
@@ -703,6 +720,7 @@ def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resol
 
 # A large figure can overlap an already extracted page text region.
 # Deduplicate only equal text at the same location, never by text alone.
+# Được gọi bởi: merge_visual_ocr
 def _duplicate_line(candidate, lines):
     """Dòng chữ này đã có rồi không (cùng chữ và chồng từ 80%)."""
     text = " ".join(candidate.get("text", "").casefold().split())
@@ -724,6 +742,7 @@ def _duplicate_line(candidate, lines):
     return False
 
 
+# Được gọi bởi: surya_page
 def merge_visual_ocr(page, supplemental):
     """Ghép chữ đọc được trong hình vào kết quả trang.
 
@@ -796,17 +815,20 @@ def merge_visual_ocr(page, supplemental):
 # ========================================================================================
 
 
+# Được gọi bởi: _html_text
 class _TextParser(HTMLParser):
     def __init__(self):
         """Bộ lấy chữ thuần từ HTML của Surya."""
         super().__init__(convert_charrefs=True)
         self.parts = []
 
+    # Được gọi bởi: thư viện HTMLParser, khi đọc từng thẻ HTML
     def handle_starttag(self, tag, attrs):
         """Gặp thẻ mở của khối thì xuống dòng."""
         if tag in {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
             self.parts.append("\n")
 
+    # Được gọi bởi: thư viện HTMLParser, khi đọc từng thẻ HTML
     def handle_endtag(self, tag):
         """Hết ô thì thêm tab, hết khối thì xuống dòng."""
         if tag in {"td", "th"}:
@@ -814,11 +836,15 @@ class _TextParser(HTMLParser):
         elif tag in {"p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
             self.parts.append("\n")
 
+    # Được gọi bởi: thư viện HTMLParser, khi đọc từng thẻ HTML
     def handle_data(self, data):
         """Gom phần chữ."""
         self.parts.append(data)
 
 
+# Được gọi bởi: _page_regions, _layout_ocr_page, _read_figure_children, source_html_metadata,
+#   table_lines_service._recheck_empty_cell, table_lines_service.read_physical_cells,
+#   table_lines_service.read_table_lines, table_lines_service.rescue_table_lines
 def _html_text(html):
     """Đổi HTML thành chữ thuần, bỏ dòng trống."""
     parser = _TextParser()
@@ -827,6 +853,7 @@ def _html_text(html):
     return "\n".join(line.strip() for line in "".join(parser.parts).splitlines() if line.strip())
 
 
+# Được gọi bởi: source_html_metadata
 class _StructureParser(HTMLParser):
     def __init__(self):
         """Bộ đọc bảng và tiêu đề từ HTML của Surya."""
@@ -838,6 +865,7 @@ class _StructureParser(HTMLParser):
         self.table_count = 0
         self.nested_table = False
 
+    # Được gọi bởi: thư viện HTMLParser, khi đọc từng thẻ HTML
     def handle_starttag(self, tag, attrs):
         """Gặp thẻ mở: bắt đầu bảng, hàng, ô hoặc tiêu đề."""
         attrs = dict(attrs)
@@ -873,6 +901,7 @@ class _StructureParser(HTMLParser):
         if tag in {"br", "p", "div", "li"} and self.cell is not None:
             self.handle_data("\n")
 
+    # Được gọi bởi: _StructureParser.handle_starttag, _StructureParser.handle_endtag
     def handle_data(self, data):
         """Gom chữ vào ô hoặc tiêu đề đang mở."""
         if self.cell is not None:
@@ -880,6 +909,7 @@ class _StructureParser(HTMLParser):
         if self.heading is not None:
             self.heading["parts"].append(data)
 
+    # Được gọi bởi: thư viện HTMLParser, khi đọc từng thẻ HTML
     def handle_endtag(self, tag):
         """Gặp thẻ đóng: lưu ô, hàng hoặc tiêu đề vừa xong."""
         if tag in {"p", "div", "li"} and self.cell is not None:
@@ -899,6 +929,7 @@ class _StructureParser(HTMLParser):
             self.header_depth = max(0, self.header_depth - 1)
 
 
+# Được gọi bởi: source_html_metadata
 def _html_grid(parser, metadata, strict_table):
     """Đặt các ô của bảng HTML vào lưới hàng và cột.
 
@@ -946,6 +977,7 @@ def _html_grid(parser, metadata, strict_table):
     return metadata
 
 
+# Được gọi bởi: _page_regions, _read_figure_children, table_lines_service.native_table_structure
 def source_html_metadata(html, *, strict_table=False):
     """Lấy bảng và tiêu đề từ HTML của Surya.
 
@@ -988,11 +1020,13 @@ def source_html_metadata(html, *, strict_table=False):
 # ========================================================================================
 
 
+# Được gọi bởi: SuryaStreamManager._token_budget, table_lines_service._read_line_boxes
 def block_token_cap(image):
     """Số token tối đa khi đọc một khối, theo diện tích ảnh."""
     return max(BLOCK_MIN_TOKENS, int(image.width * image.height / BLOCK_PIXELS_PER_TOKEN))
 
 
+# Được gọi bởi: SuryaStreamManager._stream
 def repeating_output(text):
     """Phát hiện mô hình đang lặp đi lặp lại một nội dung.
 
@@ -1007,6 +1041,9 @@ def repeating_output(text):
     return False
 
 
+# Được gọi bởi: SuryaStreamManager._read, table_lines_service._read_line_boxes,
+#   table_lines_service._recheck_empty_cell, table_lines_service._table_frame,
+#   table_lines_service.native_table_structure, table_lines_service.read_physical_cells
 def frame_text_crop(image, rescue=False):
     """Thêm lề cho ảnh chữ quá nhỏ hoặc quá hẹp.
 
@@ -1031,6 +1068,7 @@ def frame_text_crop(image, rescue=False):
 TRANSPORT_ERRORS = {"APITimeoutError", "APIConnectionError", "ReadError", "RemoteProtocolError"}
 
 
+# Được gọi bởi: _read_full_page, surya_page, surya_visual_page, create_surya_predictor
 class SuryaStreamManager:
     """Use Surya's prompts/parsers, cancel repetition before decoding a whole page again."""
 
@@ -1042,11 +1080,14 @@ class SuryaStreamManager:
         self.visual_phase = False
         self.begin_page()
 
+    # Được gọi bởi: surya_page, surya_visual_page, SuryaStreamManager.__init__,
+    #   inference_views.register_contract_rag
     def begin_page(self):
         """Bắt đầu đo thời gian cho một trang mới."""
         self.started = time.perf_counter()
         self.calls = []
 
+    # Được gọi bởi: SuryaStreamManager.generate
     def _read(self, item, handle, retry, retry_reason, rescue):
         """Đọc một ảnh, lỗi thì thử lại một lần.
 
@@ -1142,6 +1183,7 @@ class SuryaStreamManager:
             metadata=item.metadata,
         )
 
+    # Được gọi bởi: SuryaStreamManager._read
     @staticmethod
     def _messages(item, crop):
         """Tin nhắn chứa ảnh gửi cho Surya.
@@ -1170,6 +1212,7 @@ class SuryaStreamManager:
         ]
         return messages, submitted_image
 
+    # Được gọi bởi: SuryaStreamManager._read
     @staticmethod
     def _token_budget(item, retry, rescue):
         """Giới hạn độ dài và thời gian đọc cho một ảnh.
@@ -1197,6 +1240,7 @@ class SuryaStreamManager:
             token_budget = min(token_budget, area_cap)
         return token_budget, area_capped, read_timeout
 
+    # Được gọi bởi: SuryaStreamManager._read
     def _stream(self, options, item, started, limit, caps):
         """Nhận kết quả dần và dừng sớm nếu bị lặp.
 
@@ -1246,6 +1290,7 @@ class SuryaStreamManager:
             status = type(error).__name__
         return raw, status, tokens, logprobs
 
+    # Được gọi bởi: SuryaStreamManager._read
     @staticmethod
     def _retry_item(item, status):
         """Chuẩn bị ảnh cho lần đọc lại.
@@ -1268,6 +1313,8 @@ class SuryaStreamManager:
             replacement.max_tokens = min(4096, (item.max_tokens or 2048) * 2)
         return replacement
 
+    # Được gọi bởi: SuryaStreamManager._read, thư viện Surya, table_lines_service._read_line_boxes,
+    #   table_lines_service._recheck_empty_cell, table_lines_service.read_physical_cells
     def generate(self, batch, *, retry=False, retry_reason=None, rescue=False):
         """Đọc một lô ảnh, giữ đúng thứ tự."""
         if not batch:
@@ -1299,6 +1346,7 @@ class SuryaStreamManager:
 # ========================================================================================
 
 
+# Được gọi bởi: ManagedSuryaBackend.start
 def _bind_windows_child_lifetime(process):
     """Để Windows tự tắt Surya khi tiến trình cha dừng.
 
@@ -1376,6 +1424,7 @@ def _bind_windows_child_lifetime(process):
     return job
 
 
+# Được gọi bởi: ManagedSuryaBackend.suspend
 def _close_windows_child_job(job):
     """Đóng nhóm tiến trình con trên Windows."""
     if job is not None:
@@ -1389,6 +1438,7 @@ def _close_windows_child_job(job):
             raise ctypes.WinError(ctypes.get_last_error())
 
 
+# Được gọi bởi: create_surya_predictor
 class ManagedSuryaBackend:
     """Own the existing local binary, restart crashes without downloading weights."""
 
@@ -1403,6 +1453,7 @@ class ManagedSuryaBackend:
         self.port = parsed.port
         atexit.register(self.suspend)
 
+    # Được gọi bởi: ManagedSuryaBackend.start
     def ready(self):
         """Máy chủ Surya đã sẵn sàng chưa."""
         try:
@@ -1414,6 +1465,7 @@ class ManagedSuryaBackend:
         except (OSError, ValueError, KeyError):
             return False
 
+    # Được gọi bởi: SuryaStreamManager.generate
     def start(self):
         """Bật máy chủ Surya nếu chưa chạy và chờ tới khi sẵn sàng."""
         with self.lock:
@@ -1494,10 +1546,12 @@ class ManagedSuryaBackend:
                 )
             return self.backend.start()
 
+    # Được gọi bởi: SuryaStreamManager.generate
     def capacity(self):
         """Số yêu cầu Surya xử lý được cùng lúc."""
         return self.backend.capacity()
 
+    # Được gọi bởi: ManagedSuryaBackend.__init__, ManagedSuryaBackend.start, release_surya_backend
     def suspend(self):
         """Tắt máy chủ Surya để trả bộ nhớ GPU."""
         with self.lock:
@@ -1516,6 +1570,7 @@ class ManagedSuryaBackend:
                 print(json.dumps(dict(event="surya_backend", status="released")), flush=True)
 
 
+# Được gọi bởi: layout_extractor.local_predictor, inference_views.register_contract_rag
 def create_surya_predictor():
     """Tạo bộ đọc Surya.
 
@@ -1532,6 +1587,7 @@ def create_surya_predictor():
     return RecognitionPredictor(SuryaStreamManager(manager))
 
 
+# Được gọi bởi: inference_views._on_gpu, inference_views.register_contract_rag
 def release_surya_backend():
     """Tắt máy chủ Surya để lấy lại bộ nhớ GPU.
 

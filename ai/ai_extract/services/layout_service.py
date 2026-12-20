@@ -57,11 +57,13 @@ INCOMPLETE_MESSAGES = (
 # ========================================================================================
 
 
+# Được gọi bởi: inspect_page
 def image_url(path):
     """Đường dẫn web của một ảnh."""
     return f"/{settings.MEDIA_URL.strip('/')}/{path.lstrip('/')}" if path else ""
 
 
+# Được gọi bởi: layout_views.page_inspector
 def inspect_page(
     user,
     contract_id,
@@ -110,6 +112,7 @@ def inspect_page(
     )
 
 
+# Được gọi bởi: layout_views.api_extraction_status
 def get_extraction_status(user, contract_id):
     """Trạng thái và tiến độ trích xuất, để giao diện hỏi định kỳ."""
     from . import bulk_service
@@ -154,6 +157,7 @@ def get_extraction_status(user, contract_id):
 # ========================================================================================
 
 
+# Được gọi bởi: lúc nạp file, contract_operations_service.purge_contract
 def delete_contract_indexes(contract):
     """Xoá đồ thị và vector trước khi xoá hợp đồng.
 
@@ -175,6 +179,7 @@ def delete_contract_indexes(contract):
 purge_contract_index = delete_contract_indexes
 
 
+# Được gọi bởi: delete_contract_indexes, bulk_service._clean_deleted
 def delete_indexes(company_id, contract_id, keys=()):
     """Xoá đồ thị và vector của một hợp đồng.
 
@@ -188,6 +193,8 @@ def delete_indexes(company_id, contract_id, keys=()):
     return dict(graph=graph, vectors=vectors)
 
 
+# Được gọi bởi: PageExtractionSession._cleanup_and_link,
+#   contract_pipeline_service.LayoutExtractionService._index_plan_a_collections
 def cleanup_old_run_data(run):
     """Dọn vector và văn bản của các lần trích xuất cũ.
 
@@ -217,6 +224,7 @@ def cleanup_old_run_data(run):
 # ========================================================================================
 
 
+# Được gọi bởi: reindex_contract_versions.Command.handle, bulk_service._run_rerun
 def rebuild_vector_indexes(version_id=None, *, dense_only=False):
     """Tạo lại vector cho lần trích xuất mới nhất của mỗi phiên bản."""
     seen = set()
@@ -228,6 +236,8 @@ def rebuild_vector_indexes(version_id=None, *, dense_only=False):
         yield run
 
 
+# Được gọi bởi: enrich_entity_graph, PageExtractionSession._cleanup_and_link,
+#   finish_extraction_batch, bulk_service._run_job
 def link_other_documents(run, progress, deferred_contract_ids=()):
     """Nối trích dẫn giữa tài liệu này và các văn bản khác.
 
@@ -249,6 +259,7 @@ def link_other_documents(run, progress, deferred_contract_ids=()):
         layout_repository.save_run(run, ["structure"])
 
 
+# Được gọi bởi: sync_document_graph.Command.handle, bulk_service._run_rerun
 def enrich_entity_graph(run, deferred_contract_ids=()):
     """Dựng lại thực thể, quan hệ và đồ thị mà không đọc lại tệp.
 
@@ -312,6 +323,7 @@ TABLE_MARKUP_KEYS = (
 )
 
 
+# Được gọi bởi: extract_page_tables
 def _drop_table_markup(block, metadata):
     """Bỏ dữ liệu bảng ở khối không phải bảng.
 
@@ -324,6 +336,7 @@ def _drop_table_markup(block, metadata):
         block.structure_metadata = metadata
 
 
+# Được gọi bởi: extract_page_tables
 def _table_crop(page, block, metadata, root):
     """Cắt ảnh vùng bảng ra khỏi trang.
 
@@ -349,6 +362,7 @@ def _table_crop(page, block, metadata, root):
     return path, box, (width, height), crop
 
 
+# Được gọi bởi: _read_table_cells
 def validate_table_cells(result, image_size):
     """Kiểm tra lưới ô: không hở, không chồng, không tràn ra ngoài.
 
@@ -397,6 +411,7 @@ def validate_table_cells(result, image_size):
         raise ValueError("Physical grid contains holes")
 
 
+# Được gọi bởi: extract_page_tables
 def _read_table_cells(metadata, crop):
     """Gửi ảnh bảng sang máy GPU để đọc ô.
 
@@ -430,6 +445,7 @@ def _read_table_cells(metadata, crop):
     return result, hashlib.sha256(blob).hexdigest()
 
 
+# Được gọi bởi: extract_page_tables
 def _apply_table_cells(block, metadata, result, review):
     """Thay chữ của khối bằng các hàng, ô vừa đọc.
 
@@ -453,6 +469,7 @@ def _apply_table_cells(block, metadata, result, review):
     return metadata
 
 
+# Được gọi bởi: extract_page_tables
 def _mark_table_unresolved(block, metadata, error):
     """Đánh dấu bảng chưa đọc được.
 
@@ -472,6 +489,7 @@ def _mark_table_unresolved(block, metadata, error):
     return metadata
 
 
+# Được gọi bởi: PageExtractionSession.process_page
 def extract_page_tables(page, progress):
     """Đọc lại mọi bảng trên trang.
 
@@ -516,6 +534,7 @@ def extract_page_tables(page, progress):
 # ========================================================================================
 
 
+# Được gọi bởi: extract_clauses_stage, analyze_document
 def get_reusable_stages(previous, tree):
     """Dùng lại kết quả của bước không thay đổi khi chạy lại.
 
@@ -542,6 +561,7 @@ def get_reusable_stages(previous, tree):
     return previous, reuse
 
 
+# Được gọi bởi: analyze_document
 def _stage_reading(run, progress):
     """Bước chuẩn bị thứ tự đọc của tài liệu."""
     from .document_structure_service import prepare_reading
@@ -564,6 +584,7 @@ def _stage_reading(run, progress):
         layout_repository.save_run(run, ["structure"])
 
 
+# Được gọi bởi: analyze_document
 def _stage_entities(run, progress, reuse, stored_graph):
     """Bước tìm thực thể trong toàn tài liệu.
 
@@ -595,6 +616,7 @@ def _stage_entities(run, progress, reuse, stored_graph):
     return legal
 
 
+# Được gọi bởi: analyze_document
 def _stage_identity(run, progress, reuse, previous, contract):
     """Bước gộp hoặc tách các thực thể trùng tên."""
     from .gliner_identity_classifier import (
@@ -629,6 +651,7 @@ def _stage_identity(run, progress, reuse, previous, contract):
         layout_repository.save_run(run, ["structure"])
 
 
+# Được gọi bởi: extract_clauses_stage, analyze_document
 def _review_entities(run):
     """Bước LLM duyệt thực thể rồi đánh dấu tên quá phổ biến.
 
@@ -642,6 +665,7 @@ def _review_entities(run):
     layout_repository.save_run(run, ["structure"])
 
 
+# Được gọi bởi: analyze_document, finish_extraction_batch
 def extract_clauses_stage(run, progress, previous=None):
     """Bước tách điều khoản và duyệt thực thể.
 
@@ -672,6 +696,7 @@ def extract_clauses_stage(run, progress, previous=None):
     return clauses
 
 
+# Được gọi bởi: _stage_headings
 def _refresh_clause_entities(run, clauses, details):
     """Cập nhật thực thể của từng điều khoản trong database."""
     from ai.ai_extract.repositories.extraction_repository import replace_clause_entities
@@ -680,6 +705,7 @@ def _refresh_clause_entities(run, clauses, details):
     details.update(clause_entities=replace_clause_entities(run.version, clauses["clauses"], entities))
 
 
+# Được gọi bởi: analyze_document
 def _stage_headings(run, progress, reuse, previous):
     """Bước tìm tiêu đề phần, chương, mục và dựng lại cây mục.
 
@@ -722,6 +748,7 @@ def _stage_headings(run, progress, reuse, previous):
         layout_repository.save_run(run, ["structure"])
 
 
+# Được gọi bởi: analyze_document
 def _stage_layout_references(run, progress, reuse, stored_graph, legal):
     """Bước nối tham chiếu tới bảng, hình, chú thích.
 
@@ -767,6 +794,7 @@ def _stage_layout_references(run, progress, reuse, stored_graph, legal):
         layout_repository.save_run(run, ["structure"])
 
 
+# Được gọi bởi: analyze_document
 def _stage_document_references(run, progress, reuse, stored_graph, legal):
     """Bước nối tham chiếu "khoản 2 Điều 5" tới điều khoản trong tài liệu."""
     from .passage_reference_service import (
@@ -790,6 +818,7 @@ def _stage_document_references(run, progress, reuse, stored_graph, legal):
         layout_repository.save_run(run, ["structure"])
 
 
+# Được gọi bởi: analyze_document, _index_dense_stage
 def build_related_passages(run, progress, previous=None):
     """Tìm và lưu các đoạn có nội dung liên quan với nhau."""
     from .document_graph_service import infer_related_passages
@@ -820,6 +849,7 @@ def build_related_passages(run, progress, previous=None):
     layout_repository.save_run(run, ["structure"])
 
 
+# Được gọi bởi: enrich_entity_graph, PageExtractionSession.finish, finish_extraction_batch
 def analyze_document(
     run, progress, *, defer_related_passages=False, previous=None, skip_clauses=False
 ):
@@ -869,6 +899,7 @@ def analyze_document(
 # ========================================================================================
 
 
+# Được gọi bởi: PageExtractionSession.process_page
 def _ocr_gaps(records):
     """Đếm các vùng không đọc được chữ.
 
@@ -888,6 +919,7 @@ def _ocr_gaps(records):
     )
 
 
+# Được gọi bởi: PageExtractionSession.finish, finish_extraction_batch
 def _disable_graphs(run):
     """Đặt đồ thị về rỗng trước khi bước phân tích cả tài liệu điền vào."""
     run.structure["knowledge_graph"] = dict(
@@ -903,6 +935,7 @@ def _disable_graphs(run):
     )
 
 
+# Được gọi bởi: PageExtractionSession.finish, finish_extraction_batch
 def _index_dense_stage(run, session):
     """Bước tạo vector, rồi nối các đoạn liên quan nếu chưa có."""
     run.dense_index_status = "RUNNING"
@@ -920,6 +953,7 @@ def _index_dense_stage(run, session):
         build_related_passages(run, session.progress)
 
 
+# Được gọi bởi: PageExtractionSession.finish, finish_extraction_batch
 def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
     """Bước đưa đồ thị vào Neo4j và kết thúc lần trích xuất."""
     session.page_states = (run.structure.get("processing") or {}).get("pages", [])
@@ -936,6 +970,9 @@ def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
     session.finalize_graph(link_cross_documents=link_cross_documents)
 
 
+# Được gọi bởi: finish_extraction_batch,
+#   contract_pipeline_service.LayoutExtractionService._extract_version,
+#   contract_pipeline_service.LayoutExtractionService._resume_graph_publication
 class PageExtractionSession:
     def __init__(self, run, *, force_ocr=False):
         """Theo dõi một lượt trích xuất: trang đã xong, trang lỗi, tiến độ."""
@@ -956,6 +993,7 @@ class PageExtractionSession:
         """Không nuốt lỗi khi ra khỏi lệnh with."""
         return False
 
+    # Được gọi bởi: contract_pipeline_service.LayoutExtractionService._extract_version
     def start_page_image(self, page_number, image_path, width, height, *, total_pages=None):
         """Lưu ảnh trang và đánh dấu trang bắt đầu được đọc."""
         if page_number in self.completed_pages or any(
@@ -982,6 +1020,7 @@ class PageExtractionSession:
         )
         self._save_progress("pages")
 
+    # Được gọi bởi: contract_pipeline_service.LayoutExtractionService._extract_version
     def fail_page(self, page_number, error):
         """Ghi nhận một trang lỗi rồi đọc tiếp các trang khác."""
         self.failed_pages.append(
@@ -998,6 +1037,7 @@ class PageExtractionSession:
             error_type=type(error).__name__,
         )
 
+    # Được gọi bởi: contract_pipeline_service.LayoutExtractionService._extract_version
     def process_page(self, page):
         """Xử lý một trang vừa đọc: đọc bảng, lưu khối chữ, dựng cây mục."""
         from ai.ai_extract.services.document_structure_service import analyze_document_structure
@@ -1044,6 +1084,7 @@ class PageExtractionSession:
         )
         self.completed_pages.add(page.page_number)
 
+    # Được gọi bởi: PageExtractionSession.process_page
     def _persist_page(self, page):
         """Lưu một trang vào database."""
         layout_repository.ensure_write_connection()
@@ -1054,6 +1095,11 @@ class PageExtractionSession:
         self.records.extend(records)
         return records
 
+    # Được gọi bởi: _index_dense_stage, _finalize_graph_stage,
+    #   PageExtractionSession.start_page_image, PageExtractionSession.fail_page,
+    #   PageExtractionSession.process_page, PageExtractionSession._close_failed,
+    #   PageExtractionSession.finish, PageExtractionSession.finalize_graph,
+    #   contract_pipeline_service.LayoutExtractionService._extract_version
     def _save_progress(self, phase):
         """Lưu trạng thái từng trang và bước đang chạy."""
         self.run.structure["processing"] = dict(
@@ -1082,6 +1128,7 @@ class PageExtractionSession:
             ],
         )
 
+    # Được gọi bởi: PageExtractionSession.finish
     def _close_failed(self, message, phase, graph_index=None, **event):
         """Kết thúc lần trích xuất ở trạng thái lỗi, không xuất đồ thị.
 
@@ -1096,6 +1143,7 @@ class PageExtractionSession:
         layout_repository.save_run(run, ["status", "error_message", "completed_at"])
         self.progress.emit("pipeline", "partial", failed_pages=self.failed_pages, **event)
 
+    # Được gọi bởi: contract_pipeline_service.LayoutExtractionService._extract_version
     def finish(self):
         """Đọc hết các trang thì phân tích cả tài liệu, tạo vector và đồ thị; có trang lỗi thì dừng."""
         from .document_graph_service import sync_graph
@@ -1131,6 +1179,7 @@ class PageExtractionSession:
         _index_dense_stage(run, self)
         _finalize_graph_stage(run, self, sync_graph, link_cross_documents=True)
 
+    # Được gọi bởi: PageExtractionSession.finalize_graph
     def _processing_gaps(self):
         """Ghi lại những trang còn thiếu chữ hoặc thực thể.
 
@@ -1164,6 +1213,8 @@ class PageExtractionSession:
         relations["structure_review"] = {}
         return visual, body, entity, related.get("status") in {"unavailable", "partial"}
 
+    # Được gọi bởi: _finalize_graph_stage,
+    #   contract_pipeline_service.LayoutExtractionService._resume_graph_publication
     def finalize_graph(self, *, link_cross_documents=True):
         """Kết thúc lần trích xuất: ghi trạng thái, cảnh báo và dọn dữ liệu cũ.
 
@@ -1236,6 +1287,7 @@ class PageExtractionSession:
             graph=run.structure["graph_index"]["status"],
         )
 
+    # Được gọi bởi: PageExtractionSession.finalize_graph
     def _cleanup_and_link(self, graph_ready, link_cross_documents):
         """Dọn dữ liệu cũ, nối với văn bản khác và làm mới chỉ mục tìm kiếm."""
         from .document_graph_service import cleanup_old_run_graphs
@@ -1254,6 +1306,7 @@ class PageExtractionSession:
                 refresh_snapshot(run.version)
 
 
+# Được gọi bởi: bulk_service._run_staged_extract
 def finish_extraction_batch(runs, *, on_phase=None):
     """Làm các bước sau khi đọc chữ cho cả lô, lần lượt từng pha.
 

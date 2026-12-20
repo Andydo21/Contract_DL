@@ -7,6 +7,7 @@ from ai.ai_extract.services.document_graph_service import graph_scope
 from ai.retrieval.retrieval import evidence_identity, tokens
 
 
+# Được gọi bởi: knowledge_search_service.search_knowledge
 def select_retrieval_seeds(candidates, limit=None):
     """Cover requested parts, then balance ranked relevance and marginal information.
 
@@ -50,6 +51,7 @@ def select_retrieval_seeds(candidates, limit=None):
     return selected
 
 
+# Được gọi bởi: knowledge_search_service.search_knowledge
 def visual_source_context(seeds, leaves):
     """Keep Surya child text and nearby caption candidates with selected figures."""
     from ai.ai_extract.services.document_graph_service import figure_caption_candidates
@@ -99,6 +101,7 @@ def visual_source_context(seeds, leaves):
     return output
 
 
+# Được gọi bởi: knowledge_search_service.search_knowledge
 def select_answer_sources(candidates, limit=None):
     """Bound ranked seeds, preserving all source context of admitted seeds."""
     limit = limit if limit is not None else getattr(settings, "A2_ANSWER_SOURCE_LIMIT", 24)
@@ -149,6 +152,7 @@ EXPERT_INSTRUCTION = (
 )
 
 
+# Được gọi bởi: contract_search_service.search_contract, knowledge_search_service.search_knowledge
 def matched_structure_nodes(tree, citations, version, run=None):
     """Node lookup through authorized retrieved leaves, not unscoped graph names."""
     by_id = {n["id"]: n for n in tree.get("nodes", [])}

@@ -90,6 +90,7 @@ STORED_KEYS = (
 # ========================================================================================
 
 
+# Được gọi bởi: _save_region_crop, pdf_pages, image_records, document_records
 def image_directory():
     """Thư mục lưu ảnh trang."""
     directory = Path(settings.MEDIA_ROOT) / "extracted_images"
@@ -102,12 +103,14 @@ def image_directory():
 # ========================================================================================
 
 
+# Được gọi bởi: check_surya, read_page
 @functools.lru_cache(maxsize=1)
 def local_predictor():
     """Tạo bộ đọc Surya chạy ngay trên máy này."""
     return create_surya_predictor()
 
 
+# Được gọi bởi: document_records
 def check_surya():
     """Báo lỗi sớm nếu máy này không nạp được Surya.
 
@@ -122,6 +125,7 @@ def check_surya():
         ) from error
 
 
+# Được gọi bởi: read_page
 def _png_base64(image):
     """Đổi ảnh thành chuỗi PNG để gửi qua mạng."""
     buffer = io.BytesIO()
@@ -129,6 +133,7 @@ def _png_base64(image):
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
+# Được gọi bởi: _read_page_logged
 def read_page(image, sharp=None):
     """Đọc một trang (chữ và bố cục): gửi sang máy GPU, hoặc chạy Surya tại chỗ nếu không cấu hình máy GPU.
 
@@ -175,6 +180,7 @@ def read_page(image, sharp=None):
 # ========================================================================================
 
 
+# Được gọi bởi: page_records
 def _group_lines_by_region(regions, lines):
     """Gom các dòng chữ theo vùng chứa chúng.
 
@@ -195,6 +201,7 @@ def _group_lines_by_region(regions, lines):
     return by_region, unbound
 
 
+# Được gọi bởi: page_records
 def _region_metadata(region, region_order):
     """Thông tin kèm theo của một vùng.
 
@@ -236,6 +243,7 @@ def _region_metadata(region, region_order):
     return metadata
 
 
+# Được gọi bởi: page_records
 def _figure_text(region, by_region, caption_regions, page_num, metadata):
     """Chữ đại diện cho hình: chú thích và chữ trong hình.
 
@@ -268,6 +276,7 @@ def _figure_text(region, by_region, caption_regions, page_num, metadata):
     return text
 
 
+# Được gọi bởi: page_records
 def _save_region_crop(page_image_path, bbox_norm, crop_filename):
     """Cắt và lưu ảnh của một vùng.
 
@@ -289,6 +298,7 @@ def _save_region_crop(page_image_path, bbox_norm, crop_filename):
         return ""
 
 
+# Được gọi bởi: _read_page_logged
 def page_records(page, image, page_num, doc_id, image_path, image_url, first_id=1):
     """Đổi kết quả Surya của một trang thành các bản ghi.
 
@@ -356,6 +366,7 @@ def page_records(page, image, page_num, doc_id, image_path, image_url, first_id=
 # ========================================================================================
 
 
+# Được gọi bởi: pdf_pages, image_records
 def _read_page_logged(image, sharp, page_num, total_pages, doc_id, image_path, first_id=1):
     """Đọc một trang và ghi thời gian.
 
@@ -385,6 +396,7 @@ def _read_page_logged(image, sharp, page_num, total_pages, doc_id, image_path, f
         return records, page
 
 
+# Được gọi bởi: pdf_pages
 def _render(pdf_page, dpi):
     """Chuyển một trang PDF thành ảnh."""
     import fitz  # lazy: heavy PDF rasterizer
@@ -393,6 +405,7 @@ def _render(pdf_page, dpi):
     return Image.frombytes("RGB", [pixels.width, pixels.height], pixels.samples)
 
 
+# Được gọi bởi: document_records
 def pdf_pages(path, doc_id, on_page_image=None, on_page_error=None):
     """Đọc PDF từng trang từ ảnh, không dùng lớp chữ có sẵn trong PDF.
 
@@ -444,6 +457,7 @@ def pdf_pages(path, doc_id, on_page_image=None, on_page_error=None):
         gc.collect()
 
 
+# Được gọi bởi: document_records
 def image_records(path, doc_id, on_page_image=None):
     """Đọc một tệp ảnh như một trang.
 
@@ -458,6 +472,7 @@ def image_records(path, doc_id, on_page_image=None):
     return _read_page_logged(image, None, 1, 1, doc_id, image_path)[0]
 
 
+# Được gọi bởi: document_records
 def _text_records(path):
     """Đọc tệp chữ thuần.
 
@@ -482,6 +497,7 @@ def _text_records(path):
     ]
 
 
+# Được gọi bởi: contract_pipeline_service.A3ContractPipeline.extract
 def document_records(path, category, doc_id, on_page_image=None, on_page_error=None):
     """Chọn cách đọc theo loại tệp và trả về từng trang.
 
@@ -518,6 +534,7 @@ def document_records(path, category, doc_id, on_page_image=None, on_page_error=N
 # ========================================================================================
 
 
+# Được gọi bởi: contract_pipeline_service.A3ContractPipeline._page
 def extraction_metadata(record, media_root):
     """Chọn các thông tin của khối cần lưu, kèm đường dẫn ảnh an toàn."""
     metadata = {key: record[key] for key in STORED_KEYS if key in record}

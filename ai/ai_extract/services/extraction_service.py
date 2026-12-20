@@ -5,12 +5,14 @@ from contract.contracts.models import ContractVersion
 from ai.ai_extract.repositories import extraction_repository, layout_repository
 
 
+# Được gọi bởi: contract_service.ContractService.extract_clauses_from_a3
 class ClauseExtractService:
     """
     Materialize GLiNER clause boundaries into the web's Clause rows.
     Extraction and retrieval share the same source text.
     """
 
+    # Được gọi bởi: contract_service.ContractService.extract_clauses_from_a3
     def extract_version(self, version: ContractVersion, re_extract: bool = False) -> dict:
         """Tách điều khoản cho một phiên bản; đã có thì trả kết quả đã lưu.
 
@@ -66,6 +68,7 @@ class ClauseExtractService:
             raise ValueError("GLiNER found no contract clauses in this version.")
         return self._saved_result(version)
 
+    # Được gọi bởi: ClauseExtractService.extract_version
     def _saved_result(self, version):
         """Trả về các điều khoản đã lưu của phiên bản."""
         saved = list(extraction_repository.all_ai_extract_clauses_for_extract_version(version))
@@ -85,6 +88,14 @@ class ClauseExtractService:
         )
 
 
+# Được gọi bởi: summary_service.SummarizeService._preliminary,
+#   summary_service.SummarizeService.summarize_version, summary_service.SummaryBusy,
+#   summary_service.call_summary, summary_service.check_source_size, summary_service.export_docx,
+#   summary_service.guard, summary_service.select_version, summary_service.summary_lab_compare,
+#   summary_service.summary_lab_contract, summary_service.summary_lab_file,
+#   summary_service.summary_lab_read, summary_service.summary_lab_text,
+#   summary_service.version_file, extraction_views.api_summary_export,
+#   extraction_views.extraction_api
 class ExtractionError(ValueError):
     def __init__(self, message, status=400):
         """Lỗi báo cho người dùng, kèm mã trạng thái HTTP."""

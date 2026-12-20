@@ -48,11 +48,14 @@ WARNING = "row_alignment_unverified"
 # ========================================================================================
 
 
+# Được gọi bởi: text_bands, _merged_column, _visual_lines, body_bands, _place_values, _name_groups,
+#   align_band, band_row, header_grid
 def _center(box):
     """Toạ độ giữa theo chiều dọc của khung."""
     return (box[1] + box[3]) / 2
 
 
+# Được gọi bởi: body_bands, align_band, band_row
 def _column(box, x_cuts):
     """Khung này thuộc cột nào."""
     middle = (box[0] + box[2]) / 2
@@ -62,16 +65,19 @@ def _column(box, x_cuts):
     return 0 if middle < x_cuts[0] else len(x_cuts) - 2
 
 
+# Được gọi bởi: body_bands, _rebuild_from_lines
 def _pitch(lines):
     """Chiều cao dòng chữ thường gặp (trung vị)."""
     return statistics.median([line["bbox"][3] - line["bbox"][1] for line in lines] or [1])
 
 
+# Được gọi bởi: chưa có chỗ nào trong hệ thống
 def inside(cell, band, slack):
     """Ô có nằm trong dải ngang này không."""
     return band[0] - slack <= cell["bbox"][1] and cell["bbox"][3] <= band[1] + slack
 
 
+# Được gọi bởi: infer_table_structure
 def box_iou(a, b):
     """Tỉ lệ chồng nhau của hai khung (0 tới 1)."""
     w = min(a[2], b[2]) - max(a[0], b[0])
@@ -81,6 +87,7 @@ def box_iou(a, b):
     return inter / union if union > 0 else 0.0
 
 
+# Được gọi bởi: physical_table_grid
 def _cluster(values, distance=None, *, tolerance):
     """Gộp các toạ độ gần nhau thành một.
 
@@ -95,6 +102,7 @@ def _cluster(values, distance=None, *, tolerance):
     return [float(statistics.median(group)) for group in groups]
 
 
+# Được gọi bởi: physical_table_grid
 def _coverage(intervals, low, high, *, tolerance):
     """Đường kẻ phủ bao nhiêu phần của đoạn.
 
@@ -110,6 +118,7 @@ def _coverage(intervals, low, high, *, tolerance):
     return sum(b - a for a, b in merged) / max(1, high - low)
 
 
+# Được gọi bởi: table_line_boxes, vietocr_table_lines
 def split_at_columns(boxes, x_cuts):
     """Cắt dòng chữ chạy qua ranh giới cột.
 
@@ -123,6 +132,7 @@ def split_at_columns(boxes, x_cuts):
     return pieces
 
 
+# Được gọi bởi: text_bands
 def bands(horizontal, x_cuts, top, bottom):
     """Chia bảng thành các dải ngang theo những đường kẻ chạy hết chiều rộng."""
     width = x_cuts[-1] - x_cuts[0]
@@ -137,6 +147,7 @@ def bands(horizontal, x_cuts, top, bottom):
     return [(a, b) for a, b in zip(edges, edges[1:]) if b - a > 2]
 
 
+# Được gọi bởi: body_bands, _rebuilt_bands
 def text_bands(lines, x_cuts, horizontal, top, bottom):
     """Các dải ngang có chứa chữ."""
     return [
@@ -151,6 +162,7 @@ def text_bands(lines, x_cuts, horizontal, top, bottom):
 # ========================================================================================
 
 
+# Được gọi bởi: native_table_structure, _recognize_physical_table
 def table_rule_observations(image, column_boxes=None):
     """Tìm và đo các đường kẻ trong ảnh bảng.
 
@@ -220,6 +232,7 @@ def table_rule_observations(image, column_boxes=None):
     )
 
 
+# Được gọi bởi: physical_table_grid
 def _rectangular_cells(groups, xs, ys):
     """Tạo ô từ các nhóm gộp; nhóm không vuông vắn thì coi là chưa rõ.
 
@@ -244,6 +257,7 @@ def _rectangular_cells(groups, xs, ys):
     return cells
 
 
+# Được gọi bởi: _physical_rows, corroborated_table_grid, _recognize_physical_table
 def physical_table_grid(
     width,
     height,
@@ -444,6 +458,7 @@ _table_structure_lock = RLock()
 _table_structure_model = {}
 
 
+# Được gọi bởi: infer_table_structure
 def _table_structure():
     """Nạp mô hình Table Transformer, chỉ một lần.
 
@@ -466,6 +481,7 @@ def _table_structure():
         return _table_structure_model["processor"], _table_structure_model["model"]
 
 
+# Được gọi bởi: _recognize_physical_table, recognize_physical_table
 def infer_table_structure(image):
     """Dùng Table Transformer tìm cột và ô gộp.
 
@@ -506,6 +522,7 @@ def infer_table_structure(image):
     )
 
 
+# Được gọi bởi: corroborated_table_grid
 def _physical_rows(image, rules, columns, model_rows, prediction):
     """Ranh giới hàng theo đường kẻ; không dùng được thì trả None.
 
@@ -556,6 +573,7 @@ def _physical_rows(image, rules, columns, model_rows, prediction):
     return physical
 
 
+# Được gọi bởi: corroborated_table_grid
 def _choose_row_source(prediction, rules, physical, model_rows, source_rows):
     """Chọn nguồn để chia hàng: đường kẻ, mô hình hay chữ gốc.
 
@@ -613,6 +631,7 @@ def _choose_row_source(prediction, rules, physical, model_rows, source_rows):
     return origin, use_physical
 
 
+# Được gọi bởi: corroborated_table_grid
 def _snap_native_rows(ys, physical):
     """Chỉnh ranh giới hàng về đúng đường kẻ gần nhất.
 
@@ -641,6 +660,7 @@ def _snap_native_rows(ys, physical):
     return None
 
 
+# Được gọi bởi: corroborated_table_grid
 def _row_column_cuts(xs, ys, rules, native):
     """Vị trí chia cột của từng hàng.
 
@@ -665,6 +685,7 @@ def _row_column_cuts(xs, ys, rules, native):
     return row_xs
 
 
+# Được gọi bởi: corroborated_table_grid
 def _apply_spans(prediction, rules, xs, ys, row_xs):
     """Gộp các ô theo kết quả của mô hình.
 
@@ -718,6 +739,7 @@ def _apply_spans(prediction, rules, xs, ys, row_xs):
     return groups
 
 
+# Được gọi bởi: _recognize_physical_table
 def corroborated_table_grid(image, rules, prediction, source_cells):
     """Dựng lưới khi đường kẻ và mô hình khớp nhau; không khớp thì để chưa rõ.
 
@@ -825,6 +847,7 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
 # ========================================================================================
 
 
+# Được gọi bởi: recognize_physical_table
 def native_table_structure(image, predictor, original, source_cells):
     """Dùng lưới của Surya khi cách đầu tiên thất bại.
 
@@ -930,6 +953,7 @@ _line_detector_lock = RLock()
 _line_detector = []
 
 
+# Được gọi bởi: table_line_boxes
 def _table_line_detector():
     """Nạp bộ tìm dòng chữ của Surya, chỉ một lần.
 
@@ -952,6 +976,7 @@ def _table_line_detector():
         return _line_detector[0]
 
 
+# Được gọi bởi: _rebuild_from_lines
 def table_line_boxes(image, x_cuts, horizontal=(), vertical=(), detector=None):
     """Khung của mọi dòng chữ trong bảng.
 
@@ -1013,6 +1038,7 @@ def table_line_boxes(image, x_cuts, horizontal=(), vertical=(), detector=None):
     return pieces
 
 
+# Được gọi bởi: _rebuild_from_lines
 def vietocr_table_lines(image, x_cuts, horizontal=(), scale=1.0, vertical=()):
     """Đọc mọi dòng chữ trong bảng tiếng Việt.
 
@@ -1071,6 +1097,7 @@ def vietocr_table_lines(image, x_cuts, horizontal=(), scale=1.0, vertical=()):
     return lines
 
 
+# Được gọi bởi: rescue_table_lines, read_table_lines
 def _read_line_boxes(image, predictor, boxes, deadline):
     """Cho Surya đọc từng khung dòng.
 
@@ -1103,6 +1130,7 @@ def _read_line_boxes(image, predictor, boxes, deadline):
     return results
 
 
+# Được gọi bởi: _rebuild_from_lines
 def rescue_table_lines(image, predictor, lines):
     """Dòng VietOCR đọc không chắc thì cho Surya đọc lại.
 
@@ -1132,6 +1160,7 @@ def rescue_table_lines(image, predictor, lines):
     return lines
 
 
+# Được gọi bởi: _rebuild_from_lines
 def read_table_lines(image, predictor, boxes):
     """Cho Surya đọc mọi dòng chữ của bảng.
 
@@ -1153,6 +1182,7 @@ def read_table_lines(image, predictor, boxes):
 # ========================================================================================
 
 
+# Được gọi bởi: body_bands, align_band
 def _merged_column(lines, pitch, band, rows=None):
     """Cột này trong dải có phải một ô gộp không.
 
@@ -1167,6 +1197,7 @@ def _merged_column(lines, pitch, band, rows=None):
     return all(b - a <= pitch * 1.5 for a, b in zip(centers, centers[1:]))
 
 
+# Được gọi bởi: body_bands, align_band
 def _visual_lines(lines, pitch):
     """Gộp các khung cùng độ cao thành một dòng.
 
@@ -1198,6 +1229,7 @@ def _visual_lines(lines, pitch):
     return result
 
 
+# Được gọi bởi: table_line_boxes, vietocr_table_lines, _rebuild_from_lines
 def body_bands(lines, x_cuts, horizontal, top, bottom):
     """Các dải thân bảng chứa nhiều hàng.
 
@@ -1222,6 +1254,7 @@ def body_bands(lines, x_cuts, horizontal, top, bottom):
     return chosen
 
 
+# Được gọi bởi: align_band
 def _place_values(per_column, name, merged, tolerance):
     """Đặt giá trị vào hàng có tên ngang với nó.
 
@@ -1258,6 +1291,7 @@ def _place_values(per_column, name, merged, tolerance):
     return issues, joins, placed
 
 
+# Được gọi bởi: align_band
 def _name_groups(names, x_cuts, name, placed, joins):
     """Gom các dòng tên thành từng hàng.
 
@@ -1288,6 +1322,7 @@ def _name_groups(names, x_cuts, name, placed, joins):
     return groups
 
 
+# Được gọi bởi: _rebuilt_bands
 def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
     """Chia một dải thành các hàng thẳng nhau.
 
@@ -1372,6 +1407,7 @@ def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
     return rows, cells, issues
 
 
+# Được gọi bởi: header_grid
 def band_row(lines, x_cuts, band, *, ocr_engine="vietocr"):
     """Đọc cả dải như một hàng duy nhất.
 
@@ -1407,6 +1443,7 @@ def band_row(lines, x_cuts, band, *, ocr_engine="vietocr"):
     return [texts], cells, []
 
 
+# Được gọi bởi: header_grid
 def _header_edges(x_cuts, band, segments, slack):
     """Các ranh giới hàng bên trong phần tiêu đề bảng.
 
@@ -1437,6 +1474,7 @@ def _header_edges(x_cuts, band, segments, slack):
     return splits, merged_edges
 
 
+# Được gọi bởi: _rebuilt_bands
 def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine="vietocr"):
     """Dựng các ô của tiêu đề bảng theo đường kẻ.
 
@@ -1521,6 +1559,7 @@ def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine=
     return rows, cells, []
 
 
+# Được gọi bởi: _recognize_physical_table
 def assemble(grid_cells, chosen, aligned, columns):
     """Ghép phần lưới giữ lại với các hàng vừa dựng.
 
@@ -1550,6 +1589,7 @@ def assemble(grid_cells, chosen, aligned, columns):
     return rows, cells
 
 
+# Được gọi bởi: _rebuild_from_lines
 def _rebuilt_bands(image, grid, rules, lines, chosen, slack, pitch, engine):
     """Dựng lại từng dải của bảng từ các dòng chữ.
 
@@ -1578,6 +1618,7 @@ def _rebuilt_bands(image, grid, rules, lines, chosen, slack, pitch, engine):
     )
 
 
+# Được gọi bởi: _recognize_physical_table
 def _rebuild_from_lines(image, predictor, grid, rules, vietocr_scale):
     """Dựng lại hàng của bảng dựa trên dòng chữ thay vì đường kẻ.
 
@@ -1640,6 +1681,7 @@ def _rebuild_from_lines(image, predictor, grid, rules, vietocr_scale):
 # and was then retried at 4,096 stops near 128 instead.
 
 
+# Được gọi bởi: _cell_crops, read_physical_cells, _mark_image_cells
 def table_crop_has_text(ink):
     """Vùng này có chữ thật không, hay chỉ là đường kẻ.
 
@@ -1665,6 +1707,7 @@ def table_crop_has_text(ink):
     return np.count_nonzero(clean[2:-2, 2:-2] if min(clean.shape) > 4 else clean) > 2
 
 
+# Được gọi bởi: read_physical_cells, table_structure_warnings, _recognize_physical_table
 def normalize_table_ocr_comparison(text):
     """Chuẩn hoá chữ để so hai kết quả đọc, không sửa chữ gốc.
 
@@ -1714,6 +1757,7 @@ def normalize_table_ocr_comparison(text):
     return "".join(text.split()).casefold()
 
 
+# Được gọi bởi: read_physical_cells
 def vietocr_table_cells(image, cell_boxes, scale=1.0):
     """Đọc mọi ô của bảng tiếng Việt trong một lượt VietOCR.
 
@@ -1747,6 +1791,7 @@ def vietocr_table_cells(image, cell_boxes, scale=1.0):
     return dict(zip(order, read))
 
 
+# Được gọi bởi: _cell_crops, read_physical_cells
 def _cell_lines(box, boxes):
     """Các dòng chữ nằm trong một ô.
 
@@ -1760,6 +1805,7 @@ def _cell_lines(box, boxes):
     ]
 
 
+# Được gọi bởi: _recheck_empty_cell
 def _table_frame(crop, *, rescue=False):
     """Đặt ảnh ô lên khung để đọc chữ; lượt đọc lại thì phóng to ảnh nhỏ."""
     from PIL import Image  # lazy: GPU-side imaging
@@ -1774,6 +1820,7 @@ def _table_frame(crop, *, rescue=False):
     return frame_text_crop(crop, rescue=rescue)
 
 
+# Được gọi bởi: read_physical_cells
 def _cell_crops(image, cells, rules, boxes, force_cell_ocr):
     """Vùng ảnh của các ô có thể có chữ.
 
@@ -1813,6 +1860,7 @@ def _cell_crops(image, cells, rules, boxes, force_cell_ocr):
     return occupied, cell_boxes
 
 
+# Được gọi bởi: read_physical_cells
 def _recheck_empty_cell(image, predictor, box, lines, deadline):
     """Đọc lại ô trống một lần nữa cho chắc.
 
@@ -1849,6 +1897,7 @@ def _recheck_empty_cell(image, predictor, box, lines, deadline):
     return second
 
 
+# Được gọi bởi: _recognize_physical_table
 def read_physical_cells(
     image,
     predictor,
@@ -1958,6 +2007,7 @@ def read_physical_cells(
 TABLE_IMAGE_CELL = "[image]"
 
 
+# Được gọi bởi: _recognize_physical_table
 def _mark_image_cells(cells, rows, body, rules):
     """Đánh dấu ô chứa hình.
 
@@ -1989,6 +2039,7 @@ def _mark_image_cells(cells, rows, body, rules):
 TABLE_CELL_POLICY = "physical-cell-surya-ocr-v22-model-spans+text-line-rows"
 
 
+# Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
 def table_structure_warnings(cells, source_cells, reconstructed_columns):
     """Cảnh báo khi số cột không khớp với chữ gốc.
 
@@ -2020,6 +2071,7 @@ def table_structure_warnings(cells, source_cells, reconstructed_columns):
     return warnings
 
 
+# Được gọi bởi: recognize_physical_table
 def _recognize_physical_table(
     image,
     predictor,
@@ -2115,6 +2167,7 @@ def _recognize_physical_table(
     )
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def recognize_physical_table(
     image, predictor, source_cells=(), *, column_predictor=None, vietocr_scale=1.0
 ):

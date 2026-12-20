@@ -18,6 +18,12 @@ HEADING_KINDS = {"section", "article", "chapter", "clause", "point", "appendix",
 # ========================================================================================
 
 
+# Được gọi bởi: build_document_structure, _streams, _seed_headings, _leads_to_heading,
+#   continue_outline_numbers, apply_heading_hierarchy, process_hierarchical_chunks,
+#   gliner_entity_service.source_layout_excluded, layout_extractor.page_records,
+#   layout_service.extract_page_tables, surya_inference_service._figure_roots,
+#   surya_inference_service._layout_ocr_page, surya_inference_service._page_text_boxes,
+#   surya_inference_service._read_figure_children, surya_inference_service.surya_page
 def normalize_layout(label):
     """Đưa các tên loại khối khác nhau về một tên chung."""
     key = re.sub(r"[-_\s]", "", str(label or "")).lower()
@@ -40,6 +46,7 @@ def normalize_layout(label):
     }.get(key, key or "paragraph")
 
 
+# Được gọi bởi: build_document_structure
 def _segments(line, maximum):
     """Cắt dòng dài ở chỗ hết câu hoặc hết từ.
 
@@ -55,6 +62,7 @@ def _segments(line, maximum):
         offset = end
 
 
+# Được gọi bởi: build_document_structure
 def order_source_regions(records):
     """Sắp các khối theo thứ tự đọc của Surya.
 
@@ -124,6 +132,7 @@ def order_source_regions(records):
     return ordered
 
 
+# Được gọi bởi: build_document_structure
 def _pack_leaves(leaves, child_chars):
     """Gộp các dòng của một khối thành đoạn có độ dài giới hạn.
 
@@ -151,6 +160,7 @@ def _pack_leaves(leaves, child_chars):
     return packed
 
 
+# Được gọi bởi: build_document_structure
 def annotate_page_content(records):
     """Sao chép thông tin nguồn của khối, bỏ phần suy đoán cột và nhóm đoạn.
 
@@ -175,6 +185,8 @@ def annotate_page_content(records):
     return rows
 
 
+# Được gọi bởi: structure_for_version, analyze_document_structure,
+#   contract_pipeline_service._leaves_to_index
 def build_document_structure(records, title="Document", child_chars=900):
     """Dựng cây mục từ các khối chữ.
 
@@ -328,6 +340,7 @@ def build_document_structure(records, title="Document", child_chars=900):
 # ========================================================================================
 
 
+# Được gọi bởi: find_headings, continue_outline_numbers, apply_heading_hierarchy
 def reading_order(tree):
     """Các đoạn theo đúng thứ tự đọc của tài liệu.
 
@@ -337,6 +350,7 @@ def reading_order(tree):
     return sorted(tree["leaves"], key=lambda leaf: rank.get(leaf["chunk_id"], len(rank)))
 
 
+# Được gọi bởi: attach_reading_streams
 def _streams(tree):
     """Chia các khối thành từng luồng đọc theo trang.
 
@@ -390,6 +404,7 @@ def _streams(tree):
     return streams, regions, sources
 
 
+# Được gọi bởi: attach_reading_streams
 def _link_region_streams(streams, regions, sources):
     """Gắn luồng đọc của bảng, hình vào khối cha.
 
@@ -428,6 +443,7 @@ def _link_region_streams(streams, regions, sources):
             current = streams.get(current["parent_stream_id"])
 
 
+# Được gọi bởi: attach_reading_streams
 def _reading_sequence(tree, streams):
     """Danh sách mã đoạn theo thứ tự đọc.
 
@@ -461,6 +477,8 @@ def _reading_sequence(tree, streams):
     return sequence
 
 
+# Được gọi bởi: build_document_structure, prepare_reading, apply_heading_hierarchy,
+#   structure_for_version, sync_document_graph.Command.handle, layout_service.enrich_entity_graph
 def attach_reading_streams(tree):
     """Gắn thông tin luồng đọc vào cây.
 
@@ -480,6 +498,7 @@ def attach_reading_streams(tree):
 READING_ANALYSIS_SCHEMA = "surya-source-reading-v3"
 
 
+# Được gọi bởi: layout_service._stage_reading
 def prepare_reading(run):
     """Chuẩn bị thứ tự đọc từ kết quả của Surya.
 
@@ -537,6 +556,7 @@ WEAK_HEADING = 0.4
 MAX_CHARS = 220
 
 
+# Được gọi bởi: find_headings
 def candidate(leaf):
     """Khối này đủ ngắn để có thể là tiêu đề không.
 
@@ -550,6 +570,7 @@ def candidate(leaf):
     )
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def infer_roles(units, predictor=None, task="role"):
     """Phần chạy trên máy GPU: đoán vai trò của từng dòng chữ.
 
@@ -591,6 +612,7 @@ def infer_roles(units, predictor=None, task="role"):
     return dict(schema=SCHEMA, units=run_with_classifier(read, predictor) if units else [])
 
 
+# Được gọi bởi: find_headings
 def request_roles(units, task="role"):
     """Gọi máy GPU để phân loại dòng là tiêu đề hay nội dung."""
     from django.conf import settings
@@ -614,6 +636,7 @@ def request_roles(units, task="role"):
     return rows
 
 
+# Được gọi bởi: find_headings
 def is_heading_line(row):
     """Dòng này có đủ chắc chắn là tiêu đề không."""
     if not row:
@@ -625,11 +648,13 @@ def is_heading_line(row):
     )
 
 
+# Được gọi bởi: find_headings
 def accepted(row):
     """Vai trò mô hình đoán có vượt ngưỡng tin cậy không."""
     return row["role"] in THRESHOLDS and row["confidence"] >= THRESHOLDS[row["role"]]
 
 
+# Được gọi bởi: layout_service._stage_headings
 def find_headings(tree, requester=None):
     """Tìm tiêu đề phần, chương, mục và điều trong tài liệu.
 
@@ -717,6 +742,7 @@ ROMAN = re.compile(r"[ivxlcdm]+")
 OUTLINE_NUMBER = re.compile(r"\s*(\d{1,3}(?:\.\d{1,3})*)\.\s+\S")
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _seed_headings(tree, headings):
     """Tách các tiêu đề chắc chắn và chưa chắc chắn.
 
@@ -741,6 +767,7 @@ def _seed_headings(tree, headings):
     return headings, weak
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _leads_to_heading(headings, following, by_chunk, chunk, steps=4):
     """Dòng này có dẫn ngay tới một điều hoặc tiêu đề khác không.
 
@@ -764,6 +791,7 @@ def _leads_to_heading(headings, following, by_chunk, chunk, steps=4):
     return False
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _open_heading(headings, heading_nodes, chunk):
     """Phần, chương hoặc mục đang mở mà dòng kế tiếp có thể là tên của nó.
 
@@ -779,6 +807,7 @@ def _open_heading(headings, heading_nodes, chunk):
     )
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _append_title(tree, node, extra):
     """Nối thêm chữ vào tiêu đề mục và cập nhật các đoạn bên trong."""
     node["title"] = node["title"] + " " + extra
@@ -787,6 +816,7 @@ def _append_title(tree, node, extra):
             other["heading_path"] = other["heading_path"][:-1] + [node["title"]]
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _place_leaf(leaf, stack, node_id):
     """Gắn đoạn vào mục đang mở, kèm đường dẫn các tiêu đề cha."""
     leaf.update(
@@ -796,6 +826,7 @@ def _place_leaf(leaf, stack, node_id):
     )
 
 
+# Được gọi bởi: _heading_node, section_level, apply_heading_hierarchy
 def outline_marker(title):
     """Từ đứng trước số của tiêu đề, như "mục" trong "Mục 2".
 
@@ -809,6 +840,7 @@ def outline_marker(title):
     return ""
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _heading_node(found, level, depth, parent_id, ordinal):
     """Tạo một node tiêu đề trong cây mục."""
     kind, title = found[0], found[1]
@@ -828,6 +860,7 @@ def _heading_node(found, level, depth, parent_id, ordinal):
     )
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def _reparent_region(leaf, owner, nodes, kept_ids, placed, open_id):
     """Đặt bảng hoặc hình vào dưới tiêu đề đang mở.
 
@@ -849,6 +882,7 @@ def _reparent_region(leaf, owner, nodes, kept_ids, placed, open_id):
     )
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def section_level(title, stack, base):
     """Cấp của một mục so với các mục đang mở.
 
@@ -869,6 +903,7 @@ def section_level(title, stack, base):
     return open_sections[-1][0] + 0.1
 
 
+# Được gọi bởi: _seed_headings
 def continue_outline_numbers(tree, headings):
     """Nhận thêm tiêu đề đánh số nối tiếp, như "10." sau "9.".
 
@@ -908,6 +943,7 @@ def continue_outline_numbers(tree, headings):
             numbered.add(number)
 
 
+# Được gọi bởi: apply_heading_hierarchy
 def detach_heading_lines(tree, lines):
     """Bỏ dòng tiêu đề chương, mục khỏi cuối điều liền trước.
 
@@ -935,6 +971,7 @@ def detach_heading_lines(tree, lines):
         clause.update(source_ids=ids, content=content)
 
 
+# Được gọi bởi: layout_service._stage_headings
 def apply_heading_hierarchy(tree, headings, rank):
     """Dựng lại cây mục theo các tiêu đề tìm được: phần, chương, mục, điều.
 
@@ -1111,6 +1148,9 @@ def apply_heading_hierarchy(tree, headings, rank):
 # ========================================================================================
 
 
+# Được gọi bởi: structure_for_version, analyze_document_structure,
+#   sync_document_graph.Command.handle,
+#   contract_pipeline_service.LayoutExtractionService._resume_graph_publication
 def source_fingerprint(records):
     """Mã băm của nội dung gốc, để biết tài liệu có đổi không."""
     fields = [
@@ -1130,6 +1170,9 @@ def source_fingerprint(records):
     ).hexdigest()
 
 
+# Được gọi bởi: extraction_service.ClauseExtractService.extract_version,
+#   contract_search_service.answer_with_knowledge, contract_search_service.compare_with_law,
+#   contract_search_service.search_contract, knowledge_search_service.refresh_snapshot
 def structure_for_version(version, records, title):
     """Lấy cây mục đã lưu để tìm kiếm, không chạy mô hình.
 
@@ -1168,6 +1211,7 @@ def structure_for_version(version, records, title):
     return tree
 
 
+# Được gọi bởi: layout_extractor.document_records
 def process_hierarchical_chunks(raw_chunks, doc_title="Document"):
     """Đánh số và chuẩn hoá loại khối trước khi dựng cây mục."""
     chunks = [dict(record) for record in raw_chunks]
@@ -1183,6 +1227,7 @@ def process_hierarchical_chunks(raw_chunks, doc_title="Document"):
     return chunks
 
 
+# Được gọi bởi: layout_service.PageExtractionSession.process_page
 def analyze_document_structure(records, title):
     """Dựng cây mục của tài liệu, không dùng LLM.
 
@@ -1205,6 +1250,8 @@ def analyze_document_structure(records, title):
 # ========================================================================================
 
 
+# Được gọi bởi: context_text, knowledge_answer_service.answer_source_pods,
+#   knowledge_answer_service.distinct_document_passages
 def table_context(leaf):
     """Tiêu đề cột và nhãn hàng của một dòng bảng."""
     metadata = leaf.get("structure_metadata") or {}
@@ -1241,6 +1288,8 @@ def table_context(leaf):
     )
 
 
+# Được gọi bởi: contract_pipeline_service.LayoutExtractionService.index_dense,
+#   contract_pipeline_service._review_context, contract_pipeline_service._source_passages
 def context_text(leaf):
     """Viết ngữ cảnh bảng thành chữ; quá dài thì bỏ hẳn thay vì cắt ngang ô."""
     context = table_context(leaf)

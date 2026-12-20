@@ -29,6 +29,8 @@ from .search_evidence_service import (
 # ========================================================================================
 
 
+# Được gọi bởi: indexed_corpus, layout_service.PageExtractionSession._cleanup_and_link,
+#   layout_service.enrich_entity_graph
 def refresh_snapshot(version):
     """Build the source tree in the service; repository persists its index atomically."""
     from django.db import transaction
@@ -48,6 +50,7 @@ def refresh_snapshot(version):
         return contract_repository.replace_snapshot(snapshot, version, run, records, tree, scope)
 
 
+# Được gọi bởi: search_knowledge
 def indexed_corpus(versions, runs, knowledge):
     snapshots = contract_repository.retrieval_snapshots(versions)
     rebuilt = 0
@@ -65,11 +68,13 @@ def indexed_corpus(versions, runs, knowledge):
     return contract_repository.IndexedCorpus(snapshots, knowledge, rebuilt)
 
 
+# Được gọi bởi: search_knowledge
 class SearchBackend(HybridBackend):
     def __init__(self):
         self.embeddings = {}
         self.embedding_lock = Lock()
 
+    # Được gọi bởi: SearchBackend.embedding
     @staticmethod
     def _cached(cache, key, lock, operation, argument):
         # Shared by parallel document searches. Store failures too so an
@@ -85,6 +90,8 @@ class SearchBackend(HybridBackend):
             raise result
         return result
 
+    # Được gọi bởi: HybridBackend.dense, HybridBackend.dense_knowledge (class cha,
+    #   contract_pipeline_service)
     def embedding(self, texts, purpose="query"):
         # This backend embeds only questions and their planned parts.
         parent = super().embedding
@@ -96,6 +103,7 @@ class SearchBackend(HybridBackend):
             texts,
         )
 
+    # Được gọi bởi: search_knowledge
     def prime_embeddings(self, queries):
         """One BGE batch for the question and all model-planned parts."""
         with self.embedding_lock:
@@ -125,6 +133,7 @@ CROSS_DOCUMENT_LIMIT = 6
 PER_ENTITY = 3
 
 
+# Được gọi bởi: search_knowledge
 def cross_document_context(query, candidates, trees, runs, backend):
     """Passages of other documents reached from the seeds, kept only when the reranker finds them relevant.
 
@@ -225,6 +234,7 @@ def cross_document_context(query, candidates, trees, runs, backend):
     )
 
 
+# Được gọi bởi: search_knowledge
 def whole_clauses(sources, runs):
     """One source per clause the clause step found, holding the clause's full text. Passages of one
     article otherwise fill the seeds: four of six for a birth-registration question were Điều 16,
@@ -269,6 +279,7 @@ def whole_clauses(sources, runs):
 # ========================================================================================
 
 
+# Được gọi bởi: search_knowledge
 def rerank_query(query, focused):
     """The part being answered leads; the whole request follows so a passage about another subject
     still ranks lower. Led by the whole request, "where is it filed" ranked the competent-authority
@@ -276,6 +287,7 @@ def rerank_query(query, focused):
     return query if focused == query else f"{focused}\nPart of the request: {query}"
 
 
+# Được gọi bởi: search_knowledge
 def collect_questions(queries, collect):
     """Bound corpus I/O, preserve question order and close worker DB connections."""
     workers = min(2, max(1, int(getattr(settings, "A2_SEARCH_WORKERS", 1))))
@@ -295,6 +307,7 @@ def collect_questions(queries, collect):
         return list(pool.map(run, queries))
 
 
+# Được gọi bởi: search_knowledge
 def _log_retrieval(query, citations, latency_ms, search_id):
     lines = [
         f"[RETRIEVAL #{search_id}] {len(citations)} sources ({latency_ms:.0f} ms) | query={str(query or '')[:160]!r}"
@@ -315,6 +328,10 @@ def _log_retrieval(query, citations, latency_ms, search_id):
     logger.info("\n".join(lines))
 
 
+# Được gọi bởi: ai_internal_views.knowledge_search, clause_risk_service.review_version,
+#   pilot_freeze.retrieve, pilot_mainflow.retrieve, contract_search_service.answer_with_knowledge,
+#   contract_search_service.compare_with_law, search_job_service._process_job,
+#   knowledge_views.search_knowledge
 def search_knowledge(
     user,
     query,

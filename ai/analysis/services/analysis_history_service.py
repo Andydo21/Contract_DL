@@ -2,10 +2,12 @@ from ai.analysis.repositories import analysis_history_data_repository as data_re
 from ai.analysis.repositories.ai_analysis_repository import AIAnalysisRepository
 
 
+# Được gọi bởi: file analysis_service
 class AnalysisHistoryService:
     def __init__(self):
         self.analysis_repo = AIAnalysisRepository()
 
+    # Được gọi bởi: analysis_service.analyses_list
     def list_all_analyses(self, company=None):
         if company:
             analyses = data_repository.order_by_ai_analysis_for_list_all_analyses(company)

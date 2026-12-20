@@ -18,10 +18,13 @@ logger = logging.getLogger(__name__)
 # ========================================================================================
 
 
+# Được gọi bởi: enqueue_search, finish_search, _process_job
 def access_snapshot(user):
     return dict(company_id=user.company_id, is_superuser=user.is_superuser)
 
 
+# Được gọi bởi: enqueue_comparison, enqueue_search, contract_search_service.search_contract,
+#   knowledge_search_service.search_knowledge
 def reserve_search(user, query, version=None, generated=False, scope="version"):
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 2000:
         raise ValueError("Câu hỏi cần từ 1 đến 2000 ký tự.")
@@ -34,6 +37,7 @@ def reserve_search(user, query, version=None, generated=False, scope="version"):
         return knowledge_repository.create_search(user, query.strip(), version, generated, scope)
 
 
+# Được gọi bởi: enqueue_search
 def enqueue_comparison(user, data):
     from .contract_search_service import COMPARE_QUERY
 
@@ -58,6 +62,7 @@ def enqueue_comparison(user, data):
     return dict(success=True, search_id=receipt.pk, status="QUEUED")
 
 
+# Được gọi bởi: knowledge_views.search_jobs
 def enqueue_search(user, data):
     if data.get("scope") == "legal_compare":
         return enqueue_comparison(user, data)
@@ -132,6 +137,8 @@ def enqueue_search(user, data):
 # ========================================================================================
 
 
+# Được gọi bởi: contract_search_service.compare_with_law, contract_search_service.search_contract,
+#   knowledge_search_service.search_knowledge
 def update_progress(receipt, stage, **details):
     """Persist a small phase marker; final results include advisory review notes."""
     if not hasattr(receipt, "_progress_started"):
@@ -145,6 +152,7 @@ def update_progress(receipt, stage, **details):
     knowledge_repository.save_search(receipt, "result")
 
 
+# Được gọi bởi: contract_search_service.search_contract, knowledge_search_service.search_knowledge
 def finish_search(log, data):
     citations = data.get("citations", data.get("results", []))
     log.result = dict(
@@ -180,6 +188,7 @@ def finish_search(log, data):
     knowledge_repository.save_search(log, "result", "status")
 
 
+# Được gọi bởi: process_next_job
 def _process_job(receipt, search):
     try:
         data = receipt.result["request"]
@@ -235,6 +244,7 @@ def _process_job(receipt, search):
     return True
 
 
+# Được gọi bởi: knowledge_worker.process_one
 def process_next_job(search):
     with transaction.atomic():
         receipt = knowledge_repository.next_queued_search()
@@ -246,6 +256,7 @@ def process_next_job(search):
         return _process_job(receipt, search)
 
 
+# Được gọi bởi: knowledge_worker.Command.handle
 def recover_stale_jobs():
     return knowledge_repository.fail_stale_searches()
 
@@ -255,6 +266,7 @@ def recover_stale_jobs():
 # ========================================================================================
 
 
+# Được gọi bởi: knowledge_views.search_jobs
 def read_job(user, search_id):
     from contract.core.services.access_service import is_manager
 
@@ -269,6 +281,7 @@ def read_job(user, search_id):
     )
 
 
+# Được gọi bởi: knowledge_views.evidence_sources
 def available_sources(user, version_id):
     version = contract_repository.get_visible_version(user, version_id)
     return dict(

@@ -34,14 +34,17 @@ AUTO_SLOTS = threading.BoundedSemaphore(int(os.environ.get("AI_SUMMARY_AUTO_PARA
 # ========================================================================================
 
 
+# Được gọi bởi: SummaryCancelled, SummarizeService.summarize_version, _auto_summary, _worker_run
 class SummaryBusy(ExtractionError):
     """A run for this version is already in progress."""
 
 
+# Được gọi bởi: SummarizeService.summarize_version
 class SummaryCancelled(SummaryBusy):
     """The person cancelled the run while the model was working: its answer is thrown away."""
 
 
+# Được gọi bởi: call_summary
 def _summary_answer(path, payload, files, form):
     """Gọi đúng hàm của ai_summary theo đường dẫn.
 
@@ -125,6 +128,9 @@ def _summary_answer(path, payload, files, form):
     raise ValueError(f"Unknown ai_summary route {path}")
 
 
+# Được gọi bởi: model_info, SummarizeService._run, SummarizeService._preliminary,
+#   changes_from_previous, clause_sections, read_suggestions, summary_lab_contract,
+#   summary_lab_read, summary_lab_text, summary_lab_file, summary_lab_compare, summary_lab_health
 def call_summary(path, payload=None, files=None, form=None):
     """Gọi dịch vụ tóm tắt và đổi lỗi về loại thống nhất.
 
@@ -149,6 +155,7 @@ def call_summary(path, payload=None, files=None, form=None):
     return json.loads(json.dumps(data, cls=DjangoJSONEncoder, ensure_ascii=False))
 
 
+# Được gọi bởi: retry_failed_runs
 def model_info():
     """Thông tin mô hình tóm tắt, nếu đang hoạt động.
 
@@ -165,6 +172,8 @@ def model_info():
 # ========================================================================================
 
 
+# Được gọi bởi: _summary_answer, render_options, summarize, summary_lab_text, summary_lab_file,
+#   summary_lab_compare
 def flag(value):
     """Đổi giá trị từ form hoặc JSON thành đúng hoặc sai.
 
@@ -176,6 +185,8 @@ def flag(value):
     )
 
 
+# Được gọi bởi: form_fields, summarize, summary_lab_text, summary_lab_file, summary_lab_compare,
+#   extraction_views.api_summary_export
 def render_options(data):
     """Đọc tuỳ chọn hiển thị của bản tóm tắt.
 
@@ -190,6 +201,7 @@ def render_options(data):
 DEFAULT_OPTIONS = dict(length="detailed", explain_terms=False)
 
 
+# Được gọi bởi: SummarizeService._run, changes_from_previous, summary_lab_file, summary_lab_compare
 def form_fields(options, force=False, metadata=None):
     """Chuẩn bị các trường gửi cho dịch vụ tóm tắt.
 
@@ -204,6 +216,8 @@ def form_fields(options, force=False, metadata=None):
     return fields
 
 
+# Được gọi bởi: SummarizeService.summarize_version, changes_from_previous, clause_sections,
+#   metadata_suggestions, summary_lab_contract, summary_lab_compare
 def version_file(version, from_upload=False):
     """Nội dung dùng để tóm tắt: văn bản đã trích, hoặc tệp gốc."""
     source = ContractSummaryRepository.source_file(version, from_upload)
@@ -214,6 +228,7 @@ def version_file(version, from_upload=False):
     return source
 
 
+# Được gọi bởi: SummarizeService.summarize_version, changes_from_previous
 def check_source_size(source):
     """Từ chối nội dung quá lớn trước khi gọi mô hình.
 
@@ -232,6 +247,8 @@ def check_source_size(source):
         raise ExtractionError(str(error), error.status) from error
 
 
+# Được gọi bởi: summarize, changes_from_previous, summary_lab_read, summary_lab_text,
+#   summary_lab_file, summary_lab_compare
 def guard(user, **limits):
     """Kiểm tra dung lượng, quyền và số lượt gọi.
 
@@ -244,6 +261,9 @@ def guard(user, **limits):
         raise ExtractionError(str(error), error.status) from error
 
 
+# Được gọi bởi: summarize, cancel, summary, changes_from_previous, clause_sections,
+#   metadata_suggestions, export_docx, summary_lab_contract, summary_lab_compare,
+#   bulk_service._run_summary
 def select_version(user, contract_id, version_id=None):
     """Lấy hợp đồng và phiên bản mà người dùng được xem."""
     contract = extraction_repository.contract_for(user, contract_id)
@@ -259,16 +279,20 @@ def select_version(user, contract_id, version_id=None):
 
 
 # Status of the automatic summary started after an upload: running / done / failed (+ error).
+# Được gọi bởi: _status_of, SummarizeService.summarize_version
 def run_lease():
     """Số giây tối đa của một lượt tóm tắt trước khi bị coi là đã mất."""
     return getattr(settings, "AI_SUMMARY_TIMEOUT", 600) + 60
 
 
+# Được gọi bởi: SummarizeService.summarize_version, schedule_auto_summary, _auto_summary,
+#   _worker_run
 def set_status(version_id, state, error=""):
     """Lưu trạng thái của lượt tóm tắt."""
     ContractSummaryRepository.set_run_status(version_id, state, error)
 
 
+# Được gọi bởi: summary
 def _run_row(row):
     """Phần trạng thái trong một dòng tóm tắt.
 
@@ -282,6 +306,7 @@ def _run_row(row):
     }
 
 
+# Được gọi bởi: get_status, summary, summary_overview
 def _status_of(row):
     """Trạng thái để hiển thị; chạy quá hạn thì coi là lỗi.
 
@@ -306,6 +331,7 @@ def _status_of(row):
     return status
 
 
+# Được gọi bởi: cancel, summary_lab_contract
 def get_status(version_id):
     """Trạng thái tóm tắt của một phiên bản."""
     return _status_of(ContractSummaryRepository.run_status(version_id))
@@ -316,9 +342,11 @@ def get_status(version_id):
 # ========================================================================================
 
 
+# Được gọi bởi: _auto_summary, _worker_run, summarize, export_docx, bulk_service._run_summary
 class SummarizeService:
     """Send a version's original file to ai_summary and persist the result."""
 
+    # Được gọi bởi: _auto_summary, _worker_run, summarize, export_docx, bulk_service._run_summary
     def summarize_version(
         self, version, force=False, options=None, refresh=False, cached_only=False
     ) -> dict:
@@ -447,6 +475,7 @@ class SummarizeService:
             **data,
         }
 
+    # Được gọi bởi: SummarizeService.summarize_version
     def _run(self, version, source, force, options, metadata, tracked, default_view):
         """Gọi mô hình và trả về bản để hiển thị cùng bản để lưu.
 
@@ -465,11 +494,13 @@ class SummarizeService:
             )
         return data, None
 
+    # Được gọi bởi: SummarizeService.summarize_version
     @staticmethod
     def _live(version_id, started_at):
         """Lượt tóm tắt này còn hiệu lực không (chưa bị huỷ hay thay bằng lượt khác)."""
         return started_at is None or ContractSummaryRepository.still_running(version_id, started_at)
 
+    # Được gọi bởi: SummarizeService.summarize_version
     @staticmethod
     def _preliminary(source):
         """Bản tóm tắt sơ bộ không cần LLM, dùng khi mô hình lỗi."""
@@ -485,6 +516,7 @@ class SummarizeService:
 # ========================================================================================
 
 
+# Được gọi bởi: resume_after_extraction, contract_service._attach_document
 def schedule_auto_summary(version, requested=None):
     """Đặt lịch tự tóm tắt sau khi tải lên.
 
@@ -510,6 +542,7 @@ def schedule_auto_summary(version, requested=None):
     )
 
 
+# Được gọi bởi: bulk_service.analyze_after_extraction
 def resume_after_extraction(version):
     """Trích xuất xong thì xếp hàng lại bản tóm tắt còn thiếu.
 
@@ -521,6 +554,7 @@ def resume_after_extraction(version):
             schedule_auto_summary(version, True)
 
 
+# Được gọi bởi: _auto_summary, _worker_run
 def _recycle_connection():
     """Đóng kết nối database đã cũ trước và sau việc chạy nền.
 
@@ -530,6 +564,7 @@ def _recycle_connection():
         close_old_connections()
 
 
+# Được gọi bởi: _cancelled, cancel
 def _source_fingerprint(version_id):
     """Mã băm của nội dung sẽ được tóm tắt.
 
@@ -541,6 +576,7 @@ def _source_fingerprint(version_id):
     )
 
 
+# Được gọi bởi: _auto_summary, _worker_run
 def _cancelled(version_id):
     """Người dùng đã huỷ tóm tắt cho đúng nội dung này chưa.
 
@@ -554,6 +590,7 @@ def _cancelled(version_id):
     )
 
 
+# Được gọi bởi: schedule_auto_summary
 def _auto_summary(version_id):
     """Tự tóm tắt ở nền, giới hạn số lượt chạy cùng lúc, và ghi lỗi nếu có."""
     with AUTO_SLOTS:  # a bulk upload waits as 'queued' instead of flooding the single model
@@ -573,6 +610,7 @@ def _auto_summary(version_id):
             _recycle_connection()
 
 
+# Được gọi bởi: retry_summaries.Command.handle
 class SettleTracker:
     """Text arrives page by page, so a version is ready only once its text stayed the same for a while."""
 
@@ -580,6 +618,7 @@ class SettleTracker:
         """Theo dõi văn bản đã ngừng thay đổi bao lâu."""
         self.seconds, self.clock, self.seen = seconds, clock, {}
 
+    # Được gọi bởi: retry_failed_runs
     def ready(self, fingerprints):
         """Các phiên bản có chữ đã ổn định đủ lâu để tóm tắt."""
         now = self.clock()
@@ -599,6 +638,7 @@ class SettleTracker:
         ]
 
 
+# Được gọi bởi: retry_failed_runs
 def _worker_run(version_id):
     """Một lượt tóm tắt do worker chạy; trả True nếu thành công."""
     _recycle_connection()
@@ -621,6 +661,7 @@ def _worker_run(version_id):
         _recycle_connection()
 
 
+# Được gọi bởi: retry_summaries.Command.handle
 def retry_failed_runs(settle=None, parallel=1):
     """Tóm tắt các phiên bản còn chờ, bị lỗi hoặc đã cũ.
 
@@ -649,6 +690,7 @@ def retry_failed_runs(settle=None, parallel=1):
 # ========================================================================================
 
 
+# Được gọi bởi: extraction_views.api_summarize_contract
 def summarize(user, contract_id, data):
     """Xử lý yêu cầu tóm tắt của người dùng: kiểm tra quyền rồi chạy."""
     _, version = select_version(user, contract_id, data.get("version_id"))
@@ -661,6 +703,7 @@ def summarize(user, contract_id, data):
 CANCELLED_MESSAGE = "Đã hủy tóm tắt theo yêu cầu."
 
 
+# Được gọi bởi: extraction_views.api_cancel_summary
 def cancel(user, contract_id, data):
     """Huỷ lượt tóm tắt của một phiên bản.
 
@@ -672,6 +715,7 @@ def cancel(user, contract_id, data):
     return {"version_id": version.id, "cancelled": cancelled, "status": get_status(version.id)}
 
 
+# Được gọi bởi: stored_vs_document, export_docx
 def _display_date(value):
     """Đổi ngày sang dạng ngày/tháng/năm."""
     try:
@@ -680,6 +724,7 @@ def _display_date(value):
         return str(value)
 
 
+# Được gọi bởi: summary
 def stored_vs_document(contract, version, result, versions):
     """So giá trị, ngày đã nhập với những gì đọc được trong tài liệu.
 
@@ -708,6 +753,7 @@ def stored_vs_document(contract, version, result, versions):
     return out
 
 
+# Được gọi bởi: extraction_views.api_get_summary
 def summary(user, contract_id, version_id=None):
     """Bản tóm tắt đã lưu và trạng thái của nó.
 
@@ -753,6 +799,7 @@ def summary(user, contract_id, version_id=None):
     )
 
 
+# Được gọi bởi: extraction_views.api_summary_changes
 def changes_from_previous(user, contract_id, version_id=None, against_id=None):
     """Những thay đổi so với phiên bản trước.
 
@@ -782,6 +829,7 @@ def changes_from_previous(user, contract_id, version_id=None, against_id=None):
     )
 
 
+# Được gọi bởi: extraction_views.api_summary_sections
 def clause_sections(user, contract_id, version_id=None):
     """Các mục của hợp đồng để hiện bên cạnh bản tóm tắt."""
     _, version = select_version(user, contract_id, version_id)
@@ -794,6 +842,7 @@ def clause_sections(user, contract_id, version_id=None):
 # ========================================================================================
 
 
+# Được gọi bởi: summary_overview
 def _days_until(value, today):
     """Số ngày từ hôm nay tới một ngày.
 
@@ -804,6 +853,7 @@ def _days_until(value, today):
         return None
 
 
+# Được gọi bởi: extraction_views.api_summary_overview
 def summary_overview(user):
     """Tình trạng tóm tắt của các hợp đồng và hợp đồng sắp hết hạn.
 
@@ -881,6 +931,7 @@ def summary_overview(user):
 # ========================================================================================
 
 
+# Được gọi bởi: metadata_suggestions, contract_operations_service.fields_from_document
 def read_suggestions(name, data):
     """Đọc thông tin hợp đồng từ tệp bằng quy tắc, không gọi mô hình.
 
@@ -888,6 +939,7 @@ def read_suggestions(name, data):
     return call_summary("/api/v1/read", files={"file": (name, data)}).get("suggest") or {}
 
 
+# Được gọi bởi: extraction_views.api_summary_suggest
 def metadata_suggestions(user, contract_id, version_id=None):
     """Gợi ý thông tin hợp đồng đọc từ tài liệu, để người dùng duyệt.
 
@@ -907,6 +959,7 @@ LENGTHS = dict(detailed="", short="bản ngắn", one_sentence="bản một câu
 CHECKLIST_STATUS = dict(partial="thiếu một phần", missing="không thấy")
 
 
+# Được gọi bởi: extraction_views.api_summary_export
 def export_docx(user, contract_id, version_id=None, options=None):
     """Xuất bản tóm tắt ra Word.
 
@@ -980,6 +1033,7 @@ def export_docx(user, contract_id, version_id=None, options=None):
 # ========================================================================================
 
 
+# Được gọi bởi: layout_views.summary_lab
 def summary_lab_page(user):
     """Dữ liệu cho trang phòng thử tóm tắt.
 
@@ -992,6 +1046,7 @@ def summary_lab_page(user):
     )
 
 
+# Được gọi bởi: extraction_views.api_summary_lab_contract
 def summary_lab_contract(user, contract_id):
     """Phòng thử: nội dung và cách chia phần của một hợp đồng.
 
@@ -1031,6 +1086,7 @@ def summary_lab_contract(user, contract_id):
     )
 
 
+# Được gọi bởi: extraction_views.api_summary_lab_read
 def summary_lab_read(user, upload, text=None):
     """Đọc thử thông tin từ tệp để điền sẵn form tải lên.
 
@@ -1047,6 +1103,7 @@ def summary_lab_read(user, upload, text=None):
     return dict(suggest=data["suggest"], source=data["source"])
 
 
+# Được gọi bởi: extraction_views.api_summary_lab_text
 def summary_lab_text(user, data):
     """Phòng thử: tóm tắt đoạn chữ dán vào, không lưu.
 
@@ -1068,6 +1125,7 @@ def summary_lab_text(user, data):
     )
 
 
+# Được gọi bởi: extraction_views.api_summary_lab_file
 def summary_lab_file(user, upload, data):
     """Phòng thử: tóm tắt tệp tải lên, không lưu.
 
@@ -1082,6 +1140,7 @@ def summary_lab_file(user, upload, data):
     )
 
 
+# Được gọi bởi: extraction_views.api_summary_lab_compare
 def summary_lab_compare(user, data):
     """Phòng thử: so hai phiên bản hoặc hai đoạn chữ.
 
@@ -1123,6 +1182,7 @@ def summary_lab_compare(user, data):
     )
 
 
+# Được gọi bởi: extraction_views.api_summary_lab_health
 def summary_lab_health(user):
     """Tình trạng dịch vụ tóm tắt; ẩn địa chỉ nội bộ với người không phải quản trị."""
     from contract.core.services.access_service import is_admin

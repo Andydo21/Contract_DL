@@ -4,6 +4,7 @@ from contract.core.views.access import api_login_required
 from ai.analysis.services import risk_service
 
 
+# Được gọi bởi: đường dẫn web "api/risks/"
 @api_login_required
 @service_errors
 def api_risks_list(request):
@@ -13,6 +14,7 @@ def api_risks_list(request):
     )
 
 
+# Được gọi bởi: đường dẫn web "api/risks/proposed/"
 @api_login_required
 @service_errors
 def api_proposed_risks(request):

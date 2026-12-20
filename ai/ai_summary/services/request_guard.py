@@ -6,16 +6,20 @@ from contract.core.services import rate_limit_service
 from contract.core.services.access_service import is_manager
 
 
+# Được gọi bởi: check_size, check, summary_service.check_source_size, summary_service.guard,
+#   summary_views.summary_api
 class GuardError(Exception):
     def __init__(self, message, status):
         super().__init__(message)
         self.status = status
 
 
+# Được gọi bởi: check_size
 def max_upload_bytes():
     return int(getattr(settings, 'AI_SUMMARY_MAX_UPLOAD_MB', 25)) * 1024 * 1024
 
 
+# Được gọi bởi: check, summary_service.check_source_size
 def check_size(texts=(), uploads=()):
     """texts: strings to summarize; uploads: files (anything with .size and .name)."""
     limit = int(getattr(settings, 'AI_SUMMARY_MAX_TEXT_CHARS', 500_000))
@@ -28,6 +32,8 @@ def check_size(texts=(), uploads=()):
             raise GuardError(f'File {upload.name} vượt quá {cap // (1024 * 1024)} MB.', 413)
 
 
+# Được gọi bởi: summary_service.guard, summary_views.guard, summary_views.prepare_contract,
+#   summary_views.read_upload
 def check(user, *, force=False, texts=(), uploads=(), model_call=True):
     """texts, uploads: what the request itself carries (see check_size).
     model_call: whether the request may call the model (and so counts against the per-minute budget)."""

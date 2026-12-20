@@ -32,6 +32,7 @@ PREAMBLE_TITLE = "Thông tin các bên"
 # ========================================================================================
 
 
+# Được gọi bởi: find_clause_numbers
 def _read_spans(network, texts, labels, threshold):
     """Cho mô hình đọc văn bản và trả về các cụm khớp với nhãn."""
     return network.inference(
@@ -48,6 +49,7 @@ def _read_spans(network, texts, labels, threshold):
     )
 
 
+# Được gọi bởi: infer_contract_clauses
 def find_clause_numbers(text, units, network):
     """Dùng GLiNER2 tìm các cụm đánh số điều khoản, đọc từng khối một.
 
@@ -75,6 +77,7 @@ def find_clause_numbers(text, units, network):
     return sorted(found.values(), key=lambda item: item["start"])
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def infer_contract_clauses(text, units=None, network=None):
     """Phần chạy trên máy GPU: trả về các cụm đánh số của tài liệu.
 
@@ -107,6 +110,9 @@ def infer_contract_clauses(text, units=None, network=None):
 # ========================================================================================
 
 
+# Được gọi bởi: clause_starts, gliner_entity_service._clause_labels,
+#   passage_reference_service._article_part, passage_reference_service._clause_index,
+#   passage_reference_service.link_references, passage_reference_service.target_leaves
 def _number_value(text):
     """Đổi "5", "IV" hoặc số chữ Hán thành con số.
 
@@ -136,6 +142,7 @@ def _number_value(text):
     return None
 
 
+# Được gọi bởi: passage_reference_service._cites_clause
 def numbering_word(text):
     """Từ đứng trước số, để phân biệt "Điều 5" với "tháng 5".
 
@@ -144,6 +151,7 @@ def numbering_word(text):
     return re.sub(r"[\d\W_]", "", HAN_NUMBER.sub("", words[0])).casefold() if words else ""
 
 
+# Được gọi bởi: _opens_line, clause_segments
 def _heading_start(text, span):
     """Vị trí bắt đầu thật của tiêu đề, gồm cả chữ "Điều" đứng trước số.
 
@@ -161,12 +169,14 @@ def _heading_start(text, span):
     return cursor
 
 
+# Được gọi bởi: clause_starts
 def _opens_line(text, span):
     """Cụm này có đứng ở đầu dòng không."""
     start = _heading_start(text, span)
     return not text[text.rfind("\n", 0, start) + 1 : start].strip()
 
 
+# Được gọi bởi: build_clauses
 def clause_starts(spans, text, title_ranges=()):
     """Chọn dãy số điều tăng dần hợp lý nhất, bỏ các số không phải tiêu đề điều.
 
@@ -206,6 +216,7 @@ def clause_starts(spans, text, title_ranges=()):
 # ========================================================================================
 
 
+# Được gọi bởi: clause_segments
 def _title(text, span, start, end):
     """Lấy tiêu đề điều khoản: từ cụm đánh số tới hết tên điều."""
     cursor = span["end"]
@@ -217,11 +228,13 @@ def _title(text, span, start, end):
     return " ".join(text[start:stop].split())[:255]
 
 
+# Được gọi bởi: clause_segments
 def _source_ids(sources, start, end):
     """Các khối chữ gốc nằm trong đoạn từ start tới end."""
     return [identity for a, b, identity in sources if a < end and start < b]
 
 
+# Được gọi bởi: build_clauses
 def clause_segments(text, sources, starts):
     """Cắt văn bản thành từng điều; phần trước điều đầu tiên là phần mở đầu.
 
@@ -252,6 +265,7 @@ def clause_segments(text, sources, starts):
     return clauses
 
 
+# Được gọi bởi: extract_from_text
 def build_clauses(text, sources, result, title_ranges=()):
     """Từ các cụm đánh số, tạo ra danh sách điều khoản.
 
@@ -262,6 +276,7 @@ def build_clauses(text, sources, result, title_ranges=()):
     return dict(status="complete", clauses=clause_segments(text, sources, starts), parties=[])
 
 
+# Được gọi bởi: extract_from_text
 def request_contract_clauses(text, units=None):
     """Gọi máy GPU để tìm các cụm đánh số điều khoản."""
     import requests
@@ -279,6 +294,7 @@ def request_contract_clauses(text, units=None):
     return result
 
 
+# Được gọi bởi: prepare_contract_clauses
 def extract_from_text(text, sources=(), requester=None, heading_units=None, title_ranges=()):
     """Tách một văn bản thành các điều khoản."""
     if not text.strip():
@@ -297,6 +313,8 @@ def extract_from_text(text, sources=(), requester=None, heading_units=None, titl
 # ========================================================================================
 
 
+# Được gọi bởi: prepare_contract_clauses, contract_search_service._contract_review_sources,
+#   contract_search_service.compare_with_law
 def source_text(tree):
     """Nối các đoạn thành một văn bản và nhớ vị trí của từng đoạn.
 
@@ -316,6 +334,7 @@ def source_text(tree):
     return "\n".join(parts), sources
 
 
+# Được gọi bởi: prepare_contract_clauses
 def attach_clause_headings(tree, clauses):
     """Gắn tên điều vào từng đoạn bên trong điều đó.
 
@@ -335,6 +354,8 @@ def attach_clause_headings(tree, clauses):
         leaf["heading_path"] = path
 
 
+# Được gọi bởi: extraction_service.ClauseExtractService.extract_version,
+#   layout_service.extract_clauses_stage
 def prepare_contract_clauses(tree, version, requester=None):
     """Bước tách điều khoản: lưu vào cây mục và database.
 
@@ -382,6 +403,7 @@ def prepare_contract_clauses(tree, version, requester=None):
 VALUE_LABELS = {"số tiền", "tỉ lệ phần trăm", "thời hạn", "ngày tháng", "địa chỉ", "mã số hoặc liên lạc", "tên địa danh"}
 
 
+# Được gọi bởi: layout_service._review_entities
 def mark_common_names(tree):
     """Đánh dấu tên quá phổ biến để không dùng nối các điều khoản.
 

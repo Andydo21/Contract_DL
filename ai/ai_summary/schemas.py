@@ -5,11 +5,15 @@ from pydantic import BaseModel, Field
 Length = Literal['one_sentence', 'short', 'detailed']
 
 
+# Được gọi bởi: SummarizeRequest, CompareRequest, summary_service._summary_answer,
+#   summary_views.form_options
 class RenderOptions(BaseModel):
     length: Length = 'detailed'
     explain_terms: bool = False
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.prepare_contract,
+#   summary_views.summarize_contract
 class SummarizeRequest(RenderOptions):
     model_config = {'protected_namespaces': ()}
 
@@ -35,6 +39,7 @@ class SummarizeResponse(BaseModel):
     elapsed_ms: int
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.compare_versions
 class CompareRequest(RenderOptions):
     model_config = {'protected_namespaces': ()}
 
@@ -106,6 +111,7 @@ FIELD_GROUPS = (
 LABOUR_PAYMENT_ITEMS = 2  # how and when the salary is paid; the amounts are in salary and benefits
 
 
+# Được gọi bởi: summary_service.analyze
 def summary_schema(labour, parties=MAX_PARTIES, fields=None):
     """The schema of one call. A labour contract has no contract value (the model wrote the monthly salary there) and
     a short payment list; any other contract has no labour fields. parties: the slots for the parties the contract

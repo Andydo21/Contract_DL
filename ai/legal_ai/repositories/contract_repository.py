@@ -11,6 +11,11 @@ from django.urls import reverse
 # ========================================================================================
 
 
+# Được gọi bởi: get_visible_contract, latest_visible_versions, get_visible_version,
+#   extraction_repository.contract_for, extraction_repository.visible_contract_rows,
+#   extraction_repository.visible_contracts_with_versions, layout_repository.contract_for,
+#   knowledge_repository.get_visible_search, ledger_api_repository.operations_for,
+#   ledger_api_repository.version_for, ledger_api_repository.workspace_version
 def visible_contracts(user):
     if not user.is_authenticated:
         return Contract.objects.none()
@@ -21,10 +26,12 @@ def visible_contracts(user):
     return Contract.objects.filter(company_id=user.company_id)
 
 
+# Được gọi bởi: contract_search_service.search_contract, search_job_service.enqueue_comparison
 def get_visible_contract(user, contract_id):
     return visible_contracts(user).get(pk=contract_id)
 
 
+# Được gọi bởi: latest_visible_versions, provision_references
 def legal_contracts(user):
     """Readable legal texts. A document repealed in full is never evidence; one not yet in force counts from its start date."""
     from datetime import date
@@ -45,6 +52,7 @@ def legal_contracts(user):
     return rows.filter(readable)
 
 
+# Được gọi bởi: knowledge_search_service.search_knowledge
 def latest_visible_versions(user, indexed_only=False, *, limit=100, load_sources=True, legal=False):
     latest = (
         ContractVersion.objects.filter(contract_id=OuterRef("contract_id"))
@@ -75,10 +83,14 @@ def latest_visible_versions(user, indexed_only=False, *, limit=100, load_sources
     return list(versions[:limit] if limit is not None else versions), total
 
 
+# Được gọi bởi: search_job_service._process_job, search_job_service.available_sources,
+#   search_job_service.enqueue_search
 def get_visible_version(user, version_id):
     return ContractVersion.objects.filter(contract__in=visible_contracts(user)).get(pk=version_id)
 
 
+# Được gọi bởi: layout_service.inspect_page, contract_search_service.search_contract,
+#   search_job_service.enqueue_comparison
 def contract_version(contract, version_id=None):
     return contract.versions.get(pk=version_id) if version_id else contract.latest_version
 
@@ -88,6 +100,10 @@ def contract_version(contract, version_id=None):
 # ========================================================================================
 
 
+# Được gọi bởi: source_records, import_legal_documents.Command.handle,
+#   risk_review_service.contract_from_graph, contract_search_service.answer_with_knowledge,
+#   contract_search_service.compare_with_law, contract_search_service.search_contract,
+#   knowledge_search_service.refresh_snapshot, knowledge_search_service.search_knowledge
 def completed_extraction_run(version):
     cached = getattr(version, "_prefetched_objects_cache", {}).get("layout_extraction_runs")
     if cached is not None:
@@ -95,6 +111,7 @@ def completed_extraction_run(version):
     return version.layout_extraction_runs.filter(status="COMPLETED").first()
 
 
+# Được gọi bởi: version_sources
 def source_records(version):
     """Prefer verified page blocks; preserve clause/context provenance as fallback."""
     records = []
@@ -174,10 +191,14 @@ def source_records(version):
     return records
 
 
+# Được gọi bởi: contract_search_service.answer_with_knowledge,
+#   contract_search_service.compare_with_law, contract_search_service.search_contract,
+#   knowledge_search_service.refresh_snapshot, search_job_service.available_sources
 def version_sources(version):
     return source_records(version)
 
 
+# Được gọi bởi: clause_risk_service.reference_reader
 def provision_references(user, version_ids=(), run_ids=()):
     """{run id: dict(version, relations, clauses, links)} for the latest completed extraction of each legal version named
     and for the runs named (targets of cross-document citations), limited to legal texts the user may read. Only the
@@ -219,6 +240,7 @@ def provision_references(user, version_ids=(), run_ids=()):
 
 
 # Derived retrieval data stays in the repository; source facts remain in A3.
+# Được gọi bởi: replace_snapshot, knowledge_search_service.indexed_corpus
 def metadata_key(version):
     return repr(
         (
@@ -231,6 +253,7 @@ def metadata_key(version):
     )
 
 
+# Được gọi bởi: knowledge_search_service.refresh_snapshot
 def lock_snapshot(version):
     from ai.ai_extract.models import RetrievalSnapshot
 
@@ -240,6 +263,7 @@ def lock_snapshot(version):
     return snapshot, version
 
 
+# Được gọi bởi: knowledge_search_service.refresh_snapshot
 def replace_snapshot(snapshot, version, run, records, tree, scope):
     from collections import Counter
     from ai.ai_extract.models import RetrievalPassage
@@ -268,6 +292,7 @@ def replace_snapshot(snapshot, version, run, records, tree, scope):
     return snapshot
 
 
+# Được gọi bởi: knowledge_search_service.indexed_corpus
 def retrieval_snapshots(versions):
     from ai.ai_extract.models import RetrievalSnapshot
 
@@ -279,6 +304,7 @@ def retrieval_snapshots(versions):
     }
 
 
+# Được gọi bởi: knowledge_search_service.indexed_corpus
 class IndexedCorpus:
     """Search authorized postings; hydrate full trees only for admitted documents."""
 
@@ -308,6 +334,7 @@ class IndexedCorpus:
                 self.loaded[version_id] = self.snapshots[version_id].tree
             return self.loaded[version_id]
 
+    # Được gọi bởi: IndexedCorpus.keyword_search, IndexedCorpus.identifier_documents
     def _matching(self, terms):
         from ai.ai_extract.models import RetrievalPassage
 
@@ -322,12 +349,14 @@ class IndexedCorpus:
             .values_list("record", "token_counts", "length")
         ) + [r for r in self.knowledge if terms.intersection(r[1])]
 
+    # Được gọi bởi: knowledge_search_service.search_knowledge
     def keyword_search(self, query, limit=60):
         from ai.retrieval.retrieval import tokens, rank_indexed_records
 
         terms = set(tokens(query))
         return rank_indexed_records(terms, self._matching(terms), self.count, self.average, limit)
 
+    # Được gọi bởi: knowledge_search_service.search_knowledge
     def identifier_documents(self, requested):
         return {
             r["document_id"]

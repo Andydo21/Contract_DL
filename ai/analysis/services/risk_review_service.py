@@ -178,10 +178,12 @@ VERIFY_SCHEMA = dict(
 # ========================================================================================
 
 
+# Được gọi bởi: contract_from_graph, contract_service.ContractService._run_ai_analysis_via_api
 class RiskReviewUnavailable(ValueError):
     """The contract has no current graph to read; the message is safe to show."""
 
 
+# Được gọi bởi: clause_risk_service.review_version
 def contract_from_graph(version):
     """Read the published graph, then bind each clause to its extraction text and fingerprint."""
     from ai.ai_extract.repositories import document_graph_repository
@@ -260,10 +262,12 @@ def contract_from_graph(version):
 # ========================================================================================
 
 
+# Được gọi bởi: _grounded, _finding, run_check
 def _plain(text):
     return " ".join(text.split())
 
 
+# Được gọi bởi: run_check
 def _call(ask, instruction, content, schema, tokens):
     return ask(
         "contract_risk_review",
@@ -271,6 +275,7 @@ def _call(ask, instruction, content, schema, tokens):
     )
 
 
+# Được gọi bởi: run_check
 def _grounded(evidence, by_id, min_clauses):
     """Keep literal quotes only: OCR line breaks may differ, the words may not."""
     kept = [
@@ -287,6 +292,7 @@ def _grounded(evidence, by_id, min_clauses):
     )
 
 
+# Được gọi bởi: run_check
 def _finding(check, explanation, evidence, by_id, party, laws):
     cited = "; ".join(
         f"“{_plain(row['quote'])}” ({by_id[row['clause_id']]['title']})" for row in evidence
@@ -313,6 +319,7 @@ def _finding(check, explanation, evidence, by_id, party, laws):
     )
 
 
+# Được gọi bởi: analyze_contract
 def run_check(check, contract, by_id, laws, ask):
     """Return the confirmed findings of one checklist question and how many proposals failed verification."""
     legal_text = "\n\n".join(laws[key] for key in check.get("laws", ()) if laws.get(key))
@@ -396,6 +403,7 @@ def run_check(check, contract, by_id, laws, ask):
 # ========================================================================================
 
 
+# Được gọi bởi: analyze_contract
 def _summary(findings, rejected, unresolved):
     counts = {
         level: [f["risk_category"] for f in findings if f["risk_level"] == level]
@@ -419,6 +427,7 @@ def _summary(findings, rejected, unresolved):
     return text + " Đây là kết quả hỗ trợ từ mô hình, cần người có chuyên môn xem lại."
 
 
+# Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
 def analyze_contract(clauses, lookup_law, ask, title="", parties=()):
     """A question the model cannot answer is reported, never treated as clean; a Qwen outage stops the review."""
     from ai.ai_extract.services.contract_pipeline_service import (

@@ -24,6 +24,7 @@ PROCESSES = {
 class Command(BaseCommand):
     help = "Run the AI service: internal API, job loop and AI workers."
 
+    # Được gọi bởi: lệnh python manage.py run_ai_service
     def handle(self, *args, **options):
         """Bật các tiến trình của container AI và tự bật lại khi một tiến trình dừng."""
         if getattr(settings, "AI_SERVICE_ROLE", "web") != "ai":

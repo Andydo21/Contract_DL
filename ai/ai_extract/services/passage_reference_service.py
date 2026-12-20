@@ -63,6 +63,7 @@ THIS_DOCUMENT = re.compile(
 # ========================================================================================
 
 
+# Được gọi bởi: infer_mentions
 def _spans(model, text, label, threshold):
     """Dùng GLiNER2 tìm các cụm khớp một nhãn trong văn bản."""
     found = model.extract_entities(
@@ -79,6 +80,7 @@ def _spans(model, text, label, threshold):
     ]
 
 
+# Được gọi bởi: infer_mentions
 def _law_spans(model, text):
     """Tìm tên văn bản pháp luật được nêu trong đoạn.
 
@@ -108,6 +110,7 @@ def _law_spans(model, text):
     ]
 
 
+# Được gọi bởi: infer_mentions
 def outermost(spans):
     """Các cụm chồng nhau thì chỉ giữ cụm dài nhất.
 
@@ -122,6 +125,7 @@ def outermost(spans):
     return kept
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def infer_mentions(units, predictor=None):
     """Phần chạy trên máy GPU: tìm cụm tham chiếu và tên luật.
 
@@ -157,6 +161,7 @@ def infer_mentions(units, predictor=None):
 # ========================================================================================
 
 
+# Được gọi bởi: link_references
 def request_mentions(units):
     """Nhờ máy GPU tìm các cụm tham chiếu điều luật."""
     import requests
@@ -174,6 +179,7 @@ def request_mentions(units):
     return result["units"]
 
 
+# Được gọi bởi: match_documents, gliner_identity_classifier.find_similar_names
 def request_rerank(pairs):
     """Nhờ máy GPU chấm điểm liên quan của các cặp văn bản."""
     import requests
@@ -202,6 +208,7 @@ SELF = object()
 OUTSIDE_LAW_GAP = 12
 
 
+# Được gọi bởi: cited_numbers, link_references
 def _article_part(mention):
     """Phần chỉ điều trong cụm: "khoản 2 Điều 68" là điều 68, không phải 2.
 
@@ -225,6 +232,7 @@ LIST_JOINERS = {"và", "and", "hoặc", "or", ","}
 PARAGRAPH_WORDS = {"khoản", "paragraph", "paragraphs", "para"}
 
 
+# Được gọi bởi: cited_numbers
 def _numbers_after(words, index):
     """Các số đi sau một từ: "Điều 26, 27 và 28" là ba số.
 
@@ -240,6 +248,7 @@ def _numbers_after(words, index):
     return found
 
 
+# Được gọi bởi: link_references
 def cited_numbers(mention):
     """Đọc ra số điều và số khoản của một tham chiếu.
 
@@ -265,6 +274,7 @@ CITED_NUMBERS = re.compile(
 )
 
 
+# Được gọi bởi: link_references
 def numbers_end(mention):
     """Chỗ kết thúc phần số của tham chiếu.
 
@@ -282,6 +292,7 @@ def numbers_end(mention):
 # ========================================================================================
 
 
+# Được gọi bởi: link_references
 def _cites_clause(mention, title, passage):
     """Cụm này có thật sự nhắc tới điều khác không, hay chỉ là số đầu đoạn.
 
@@ -295,6 +306,7 @@ def _cites_clause(mention, title, passage):
     return word == numbering_word(title) or word in CLAUSE_WORDS
 
 
+# Được gọi bởi: link_references
 def _is_outside(mention, laws):
     """Tham chiếu này có gắn với tên một văn bản khác không.
 
@@ -313,6 +325,7 @@ def _is_outside(mention, laws):
     return False
 
 
+# Được gọi bởi: link_references
 def _law_inside(mention, after, text):
     """Tên luật nằm ngay trong cụm tham chiếu.
 
@@ -325,6 +338,7 @@ def _law_inside(mention, after, text):
     return dict(text=name, start=start, end=start + len(name))
 
 
+# Được gọi bởi: link_references
 def _law_after(mention, laws):
     """Tên luật đứng sau số điều.
 
@@ -338,6 +352,7 @@ def _law_after(mention, laws):
     return min(following, key=lambda law: law["start"], default=None)
 
 
+# Được gọi bởi: link_references
 def _names_this_document(law, text):
     """"Luật này" là nói về chính văn bản đang đọc.
 
@@ -352,11 +367,13 @@ def _names_this_document(law, text):
 # ========================================================================================
 
 
+# Được gọi bởi: _clause_index
 def _plain(text):
     """Gộp khoảng trắng thừa."""
     return " ".join(text.split())
 
 
+# Được gọi bởi: link_references
 def _clause_index(clauses, leaves):
     """Bảng tra: đoạn nào thuộc điều nào, điều số mấy.
 
@@ -382,6 +399,7 @@ def _clause_index(clauses, leaves):
     return owners, body, numbered, units
 
 
+# Được gọi bởi: link_references, target_leaves
 def paragraph_leaf(leaf_ids, leaves, number):
     """Tìm đoạn mở đầu bằng số khoản được nhắc tới.
 
@@ -393,6 +411,7 @@ def paragraph_leaf(leaf_ids, leaves, number):
     return None
 
 
+# Được gọi bởi: link_references
 def _link(leaves, source, mention, target, kind):
     """Tạo liên kết từ đoạn có tham chiếu tới đoạn đích."""
     return dict(
@@ -415,6 +434,7 @@ def _link(leaves, source, mention, target, kind):
     )
 
 
+# Được gọi bởi: link_references
 def _citation(source, mention, law, articles, paragraphs):
     """Ghi lại một trích dẫn văn bản khác: tên luật, số điều, số khoản."""
     # Kept for linking to other documents: a citation names its target by law and number, never by a
@@ -433,6 +453,7 @@ def _citation(source, mention, law, articles, paragraphs):
     )
 
 
+# Được gọi bởi: attach_document_references
 def link_references(tree, requester=None):
     """Nối từng tham chiếu tới đoạn đích và ghi lý do những cái không nối được.
 
@@ -523,6 +544,8 @@ def link_references(tree, requester=None):
     )
 
 
+# Được gọi bởi: extraction_service.ClauseExtractService.extract_version,
+#   layout_service._stage_document_references
 def attach_document_references(tree, requester=None, legal=True):
     """Thay các tham chiếu cũ bằng tham chiếu mới trong cây.
 
@@ -565,6 +588,7 @@ LAW_MATCH_MARGIN = 1.5
 DOCUMENT_NUMBER = re.compile(r"\b\d{1,4}/\d{4}/[A-ZĐ0-9-]+\b", re.IGNORECASE)
 
 
+# Được gọi bởi: link_documents
 def library(run):
     """Các văn bản luật khác trong kho có thể nối tới.
 
@@ -584,18 +608,21 @@ def library(run):
     return [other for other in others if other.version.contract_id in legal]
 
 
+# Được gọi bởi: _outgoing_edges, _incoming_edges
 def citations(run):
     """Các trích dẫn tới văn bản khác có nêu tên luật."""
     document = ((run.structure or {}).get("knowledge_graph") or {}).get("document_relations") or {}
     return [c for c in document.get("outside_citations", []) if c.get("law")]
 
 
+# Được gọi bởi: match_documents, _outgoing_edges, _incoming_edges
 def year(title):
     """Năm trong số hiệu văn bản, ví dụ 45/2019/QH14 là 2019."""
     numbers = DOCUMENT_NUMBER.findall(title or "")
     return int(numbers[0].split("/")[1]) if numbers else None
 
 
+# Được gọi bởi: match_documents
 def _versions_of_one_law(documents):
     """Các văn bản này có phải là những phiên bản của cùng một luật không.
 
@@ -609,6 +636,7 @@ def _versions_of_one_law(documents):
     return len(names) == 1
 
 
+# Được gọi bởi: _outgoing_edges, _incoming_edges
 def match_documents(laws, documents, reranker=None, citing_year=None, citing=None):
     """Tìm văn bản trong kho ứng với tên luật được nhắc, chọn đúng năm.
 
@@ -658,6 +686,7 @@ def match_documents(laws, documents, reranker=None, citing_year=None, citing=Non
     return matched
 
 
+# Được gọi bởi: links_between
 def target_leaves(citation, tree):
     """Đoạn đích trong văn bản được trích dẫn.
 
@@ -680,6 +709,7 @@ def target_leaves(citation, tree):
     return list(dict.fromkeys(found))
 
 
+# Được gọi bởi: _outgoing_edges, _incoming_edges
 def links_between(source_run, cited, target_run):
     """Tạo cạnh từ tài liệu này tới một văn bản được trích dẫn.
 
@@ -712,6 +742,7 @@ def links_between(source_run, cited, target_run):
     return edges
 
 
+# Được gọi bởi: link_documents
 def _outgoing_edges(run, candidates, deferred, reranker):
     """Cạnh cho những gì tài liệu này trích dẫn.
 
@@ -734,6 +765,7 @@ def _outgoing_edges(run, candidates, deferred, reranker):
     return edges, unresolved
 
 
+# Được gọi bởi: link_documents
 def _incoming_edges(run, others, candidates, reranker):
     """Cạnh cho những gì tài liệu khác trích dẫn tới tài liệu này.
 
@@ -761,6 +793,7 @@ def _incoming_edges(run, others, candidates, reranker):
 ENTITY_PAIR_LIMIT = 400
 
 
+# Được gọi bởi: confirm_shared_entities
 def entity_sides(run):
     """Lần nhắc đầu tiên của mỗi tên, kèm đoạn xung quanh.
 
@@ -779,6 +812,7 @@ def entity_sides(run):
     return sides
 
 
+# Được gọi bởi: link_documents
 def confirm_shared_entities(run, others, requester=None):
     """Xác nhận tên trùng nhau ở hai văn bản có cùng một đối tượng không.
 
@@ -812,6 +846,7 @@ def confirm_shared_entities(run, others, requester=None):
     return links, len(pairs)
 
 
+# Được gọi bởi: layout_service.link_other_documents
 def link_documents(run, reranker=None, writer=None, identity=None, deferred_contract_ids=()):
     """Dựng lại mọi cạnh trích dẫn giữa tài liệu này và cả kho, hai chiều.
 

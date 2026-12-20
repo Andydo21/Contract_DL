@@ -13,6 +13,8 @@ from django.conf import settings
 from shared.ai_provider import current
 
 
+# Được gọi bởi: bulk_service.runs_jobs, contract_pipeline_service.request_qwen,
+#   knowledge_views.search_knowledge
 def delegated():
     """Tiến trình này có chuyển việc AI sang container AI không.
 
@@ -23,10 +25,12 @@ def delegated():
     )
 
 
+# Được gọi bởi: call, rebuild
 class AIServiceError(RuntimeError):
     pass
 
 
+# Được gọi bởi: contract_pipeline_service.request_qwen, knowledge_views.search_knowledge
 def call(name, payload, timeout=None):
     """Gọi sang container AI; lỗi bên đó được báo lại đúng loại.
 
@@ -55,6 +59,7 @@ def call(name, payload, timeout=None):
     )
 
 
+# Được gọi bởi: call
 def rebuild(error):
     """Dựng lại đúng loại lỗi mà container AI đã báo.
 

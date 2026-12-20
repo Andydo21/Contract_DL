@@ -17,6 +17,7 @@ _driver_lock = Lock()
 # ========================================================================================
 
 
+# Được gọi bởi: lúc nạp file
 def close_driver():
     """Đóng kết nối Neo4j."""
     global _driver, _driver_settings
@@ -29,6 +30,9 @@ def close_driver():
 atexit.register(close_driver)
 
 
+# Được gọi bởi: replace_snapshot, replace_cross_document_links, reset_contract_graph,
+#   prune_old_runs, identity_status, contract_outline, neighbors, context_edges, visualization,
+#   pilot_freeze.export_graphs
 @contextmanager
 def connection():
     """Mở một phiên làm việc với Neo4j, dùng chung bộ kết nối.
@@ -64,6 +68,7 @@ def connection():
 # ========================================================================================
 
 
+# Được gọi bởi: validate_passage_links, document_graph_service._admit_proposals
 def passage_pair_rejection(source_id, target_id, quote, target_quote, pairs, targets):
     """Lý do từ chối một cặp đoạn liên quan (trùng, tự nối...), nếu có.
 
@@ -81,6 +86,8 @@ def passage_pair_rejection(source_id, target_id, quote, target_quote, pairs, tar
     return None
 
 
+# Được gọi bởi: replace_snapshot, document_graph_service._related_passage_edges,
+#   document_graph_service.infer_related_passages
 def validate_passage_links(links, from_field="from_id", to_field="to_id"):
     """Từ chối cả lô nếu có liên kết đoạn văn bị trùng.
 
@@ -111,11 +118,13 @@ EDGE_TEXT_FIELDS = (
 )
 
 
+# Được gọi bởi: replace_snapshot
 def without_text(rows, fields):
     """Bỏ các trường được nêu khỏi từng dòng dữ liệu."""
     return [{k: v for k, v in row.items() if k not in fields} for row in rows]
 
 
+# Được gọi bởi: replace_snapshot
 def _check_snapshot(scope, nodes, edges):
     """Kiểm tra node và cạnh trước khi ghi: khoá không trùng và thuộc cùng một tài liệu."""
     if len({n["key"] for n in nodes}) != len(nodes):
@@ -137,6 +146,7 @@ def _check_snapshot(scope, nodes, edges):
         )
 
 
+# Được gọi bởi: replace_snapshot
 def _write_snapshot(tx, scope, nodes, edges):
     """Ghi toàn bộ node và cạnh của một tài liệu vào Neo4j, thay bản cũ."""
     tx.run(
@@ -203,6 +213,7 @@ def _write_snapshot(tx, scope, nodes, edges):
     ).consume()
 
 
+# Được gọi bởi: document_graph_service._publish_snapshot
 def replace_snapshot(scope, nodes, edges):
     """Thay toàn bộ đồ thị của một tài liệu trong một lần ghi.
 
@@ -229,6 +240,7 @@ def replace_snapshot(scope, nodes, edges):
         session.execute_write(lambda tx: _write_snapshot(tx, scope, nodes, edges))
 
 
+# Được gọi bởi: passage_reference_service.link_documents
 def replace_cross_document_links(snapshot_key, edges):
     """Thay các cạnh trích dẫn giữa tài liệu này với tài liệu khác.
 
@@ -268,6 +280,7 @@ def replace_cross_document_links(snapshot_key, edges):
 # ========================================================================================
 
 
+# Được gọi bởi: layout_service.delete_indexes
 def reset_contract_graph(company_id, contract_id, known_keys=(), strict=True):
     """Xoá đồ thị của một hợp đồng, không đụng tới tài liệu khác.
 
@@ -346,6 +359,7 @@ def reset_contract_graph(company_id, contract_id, known_keys=(), strict=True):
         return session.execute_write(write)
 
 
+# Được gọi bởi: document_graph_service.cleanup_old_run_graphs
 def prune_old_runs(scope):
     """Chỉ giữ đồ thị hoàn tất mới nhất của phiên bản.
 
@@ -397,6 +411,7 @@ def prune_old_runs(scope):
 # ========================================================================================
 
 
+# Được gọi bởi: layout_service.get_extraction_status
 def identity_status(scope):
     """Trạng thái gộp thực thể trùng tên của đồ thị đã lưu."""
     with connection() as session:
@@ -415,6 +430,7 @@ def identity_status(scope):
         return result
 
 
+# Được gọi bởi: risk_review_service.contract_from_graph
 def contract_outline(scope):
     """Dàn ý hợp đồng từ đồ thị: điều khoản, các bên, thực thể, liên kết.
 
@@ -466,6 +482,7 @@ def contract_outline(scope):
         return session.execute_read(read)
 
 
+# Được gọi bởi: document_graph_service.expand_graph
 def neighbors(scope, seed_ids, limit=None):
     """Các đoạn lân cận trong đồ thị của những đoạn đã chọn.
 
@@ -556,6 +573,7 @@ def neighbors(scope, seed_ids, limit=None):
         )
 
 
+# Được gọi bởi: document_graph_service._context_graph
 def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
     """Đọc các cạnh nối với những đoạn đang dùng làm căn cứ.
 
@@ -659,6 +677,7 @@ def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
     )
 
 
+# Được gọi bởi: document_graph_service._stored_graph
 def visualization(scope, kinds, page=None, offset=0, limit=60, focus=None):
     """Đọc một phần đồ thị để vẽ lên giao diện.
 

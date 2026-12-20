@@ -32,6 +32,7 @@ CONTRACT_KNOWLEDGE_INSTRUCTION = (
 # ========================================================================================
 
 
+# Được gọi bởi: answer_with_knowledge
 def _contract_review_sources(version, tree, title, query=None):
     from ai.ai_extract.services.contract_clause_service import source_text
 
@@ -69,6 +70,7 @@ def _contract_review_sources(version, tree, title, query=None):
     ]
 
 
+# Được gọi bởi: search_job_service._process_job
 def answer_with_knowledge(receipt, corpus="knowledge"):
     """Answer a user question about the selected contract using both the contract and the knowledge base."""
     from .knowledge_search_service import search_knowledge
@@ -97,6 +99,7 @@ def answer_with_knowledge(receipt, corpus="knowledge"):
 # ========================================================================================
 
 
+# Được gọi bởi: search_job_service._process_job
 def compare_with_law(receipt):
     """Worker entry. Qwen reads the contract and plans the questions; retrieval and the checked answer are the usual ones."""
     from ai.ai_extract.services.contract_clause_service import source_text
@@ -146,6 +149,7 @@ def compare_with_law(receipt):
 # ========================================================================================
 
 
+# Được gọi bởi: knowledge_worker.process_one, knowledge_views.ask, knowledge_views.search_contract
 def search_contract(user, contract_id, data, existing_receipt=None):
     contract = contract_repository.get_visible_contract(user, contract_id)
     started = time.perf_counter()

@@ -28,10 +28,16 @@ _served = {}
 # ========================================================================================
 
 
+# Được gọi bởi: chat_json, entity_review_service.ask, entity_review_service.review_entities,
+#   summary_service.call_summary, summary_service._extract_group, summary_service._unusable,
+#   summary_service.analyze, summary_views.summary_api
 class LLMError(RuntimeError):
     pass
 
 
+# Được gọi bởi: endpoint, is_connected, chat_json, summary_service._summary_answer,
+#   summary_service._cache_key, summary_service.analysis_version, summary_service.analyze,
+#   summary_views.health_check
 def model_id():
     if current() == 'gemini':
         return gemini_model()
@@ -39,12 +45,14 @@ def model_id():
     return os.getenv('SUMMARY_MODEL_ID') or DEFAULT_MODEL
 
 
+# Được gọi bởi: endpoint
 def _servers():
     """(url, dedicated) to try in order: the summary's own server, then the shared gateway."""
     own, shared = (os.getenv(name, '').rstrip('/') for name in ('SUMMARY_LLM_URL', 'VLLM_BASE_URL'))
     return [(url, url == own) for url in dict.fromkeys(u for u in (own, shared) if u)]
 
 
+# Được gọi bởi: endpoint, is_connected
 def _serves(url, model):
     hit = _served.get((url, model))
     if hit and time.monotonic() - hit[1] < PROBE_SECONDS:
@@ -58,6 +66,7 @@ def _serves(url, model):
     return ok
 
 
+# Được gọi bởi: base_url, is_dedicated, is_connected, chat_json, summary_service.workers
 def endpoint(model=None):
     """(url, dedicated) of the server to call: the first serving the model, else the first configured."""
     if current() == 'gemini':
@@ -67,15 +76,19 @@ def endpoint(model=None):
     return next(((url, own) for url, own in servers if _serves(url, model)), servers[0] if servers else ('', False))
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.health_check
 def base_url():
     return endpoint()[0]
 
 
+# Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
 def is_dedicated():
     """Whether requests go to the summary's own server, which batches parallel chunks."""
     return endpoint()[1]
 
 
+# Được gọi bởi: entity_review_service.ask, summary_service._summary_answer,
+#   summary_views.health_check
 def is_connected(model=None):
     if current() == 'off':
         return False
@@ -90,6 +103,7 @@ def is_connected(model=None):
 # ========================================================================================
 
 
+# Được gọi bởi: chat_json
 def _parse(content):
     fenced = re.search(r'```(?:json)?\s*(.*?)\s*```', content, re.DOTALL)
     if fenced:
@@ -103,6 +117,7 @@ def _parse(content):
 TRAILING_SPACE = re.compile(r'\s{20,}$')
 
 
+# Được gọi bởi: chat_json
 def close_json(content):
     """The object an answer cut off in a run of whitespace was writing, or None. The grammar lets the model put any
     whitespace between tokens, and it sometimes writes nothing else until max_tokens once a value is done (10/12:
@@ -135,6 +150,7 @@ def close_json(content):
     return data if isinstance(data, dict) else None
 
 
+# Được gọi bởi: entity_review_service.ask, summary_service._extract_chunk
 def chat_json(system, user, schema, max_tokens, model=None):
     """One schema-constrained call; a malformed reply is retried once before failing.
 

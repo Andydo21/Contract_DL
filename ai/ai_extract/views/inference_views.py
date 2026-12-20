@@ -32,6 +32,7 @@ MAX_IMAGE_BASE64 = 16000000
 # ========================================================================================
 
 
+# Được gọi bởi: _fail, _check_rerank_request, _tokenizer_request, register_contract_rag
 def _http_error(status, detail, headers=None):
     """Tạo lỗi HTTP của máy GPU."""
     from fastapi import HTTPException  # lazy: only the gateway container has fastapi
@@ -41,6 +42,7 @@ def _http_error(status, detail, headers=None):
     return HTTPException(status, detail)
 
 
+# Được gọi bởi: register_contract_rag
 def _fail(error, log, unavailable, *, invalid=None, busy=None, with_message=False):
     """Chọn mã lỗi HTTP phù hợp và ghi log.
 
@@ -55,6 +57,7 @@ def _fail(error, log, unavailable, *, invalid=None, busy=None, with_message=Fals
     return _http_error(503, detail)
 
 
+# Được gọi bởi: register_contract_rag
 def _on_gpu(call, *args, autocast=False, **kwargs):
     """Chạy mô hình khi đã giành được GPU.
 
@@ -73,6 +76,7 @@ def _on_gpu(call, *args, autocast=False, **kwargs):
 # ========================================================================================
 
 
+# Được gọi bởi: decode_visual_source, register_contract_rag
 def _decode_image(encoded, max_pixels, too_large, *, rgb=True):
     """Giải mã ảnh gửi lên và chặn ảnh quá lớn."""
     from PIL import Image
@@ -85,6 +89,7 @@ def _decode_image(encoded, max_pixels, too_large, *, rgb=True):
     return image
 
 
+# Được gọi bởi: register_contract_rag
 def decode_visual_source(data):
     """Giải mã ảnh nét hơn của cùng trang, nếu có.
 
@@ -97,6 +102,7 @@ def decode_visual_source(data):
     return _decode_image(encoded, 24000000, "Visual source image too large")
 
 
+# Được gọi bởi: register_contract_rag
 def _check_gliner_units(units, batch_size):
     """Kiểm tra lô văn bản gửi cho GLiNER."""
     if (
@@ -114,6 +120,7 @@ def _check_gliner_units(units, batch_size):
         raise ValueError("Invalid GLiNER source batch")
 
 
+# Được gọi bởi: register_contract_rag
 def _check_table_request(encoded, source_cells, vietocr_scale):
     """Kiểm tra yêu cầu đọc bảng."""
     if type(vietocr_scale) not in (int, float) or not 0.25 <= vietocr_scale <= 1:
@@ -138,6 +145,7 @@ def _check_table_request(encoded, source_cells, vietocr_scale):
         raise ValueError("Invalid table crop")
 
 
+# Được gọi bởi: register_contract_rag
 def _check_rerank_request(pairs, query, passages):
     """Kiểm tra yêu cầu chấm điểm liên quan."""
     valid_pairs = (
@@ -160,6 +168,7 @@ def _check_rerank_request(pairs, query, passages):
         raise _http_error(400, "Invalid reranking batch")
 
 
+# Được gọi bởi: register_contract_rag
 def _tokenizer_request(data):
     """Kiểm tra yêu cầu đếm token.
 
@@ -191,6 +200,7 @@ def _tokenizer_request(data):
 # ========================================================================================
 
 
+# Được gọi bởi: register_contract_rag
 def _bge_vectors(tokenizer, network, texts):
     """Chạy BGE-M3 để đổi văn bản thành vector."""
     import torch
@@ -202,6 +212,7 @@ def _bge_vectors(tokenizer, network, texts):
     return vectors.cpu().float().tolist()
 
 
+# Được gọi bởi: file inference_app
 def register_contract_rag(app):
     """Khai báo mọi API /rag/... của máy GPU."""
     from ai.ai_extract.services.surya_inference_service import create_surya_predictor, surya_page

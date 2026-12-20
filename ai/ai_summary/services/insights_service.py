@@ -22,6 +22,7 @@ LABOR_ROLES = ((re.compile(r'^\W*nguoi\s*su\s*dung\s*lao\s*dong\W*[:：]'), 'Ng�
 # ========================================================================================
 
 
+# Được gọi bởi: _first_date, key_dates
 def _date(parts):
     try:
         return date(parts[2], parts[1], parts[0])
@@ -29,11 +30,13 @@ def _date(parts):
         return None
 
 
+# Được gọi bởi: key_dates, suggest
 def _first_date(text):
     found = dates_in(text or '')
     return _date(found[0][0]) if found else None
 
 
+# Được gọi bởi: key_dates
 def _after(start, number, unit):
     """Last day of a term starting on start: 12 tháng from 01/03/2025 ends 28/02/2026."""
     if unit in MONTHS:
@@ -49,6 +52,7 @@ def _after(start, number, unit):
     return date.fromordinal(following.toordinal() - 1)
 
 
+# Được gọi bởi: summary_service.summarize
 def key_dates(structured, source):
     """Start, end and notice period; an end date worked out from a duration is marked computed."""
     term, items = structured.get('term', ''), []
@@ -76,6 +80,7 @@ def key_dates(structured, source):
 # ========================================================================================
 
 
+# Được gọi bởi: preliminary
 def _labor_parties(source):
     found = []
     for line in source.splitlines():
@@ -85,6 +90,7 @@ def _labor_parties(source):
     return found
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.read_file
 def preliminary(text):
     """Values copied from the source by regex, shown when the model is unreachable. Not a summary of meaning."""
     source = normalize(text)
@@ -110,6 +116,7 @@ def preliminary(text):
 # ========================================================================================
 
 
+# Được gọi bởi: suggest
 def _contract_type(title):
     """'HỢP ĐÔNG LAO ĐỘNG' -> 'Lao động', by position because OCR may have damaged the first words."""
     words = title.split()
@@ -117,11 +124,13 @@ def _contract_type(title):
     return ' '.join(words[start:]).capitalize()
 
 
+# Được gọi bởi: suggest
 def _sentence_with(source, part):
     """The sentence of source that contains part (a regex match or a copied phrase), or part itself."""
     return next((s.strip() for s in sentences(source) if part.strip() and part.strip() in s), part.strip())
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.read_file
 def suggest(text):
     """Upload form values read from the document; the person reviews them before saving."""
     source = normalize(text)

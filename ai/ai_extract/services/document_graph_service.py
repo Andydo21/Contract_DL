@@ -137,6 +137,7 @@ LAYOUT_KIND_NAMES = {
 # ========================================================================================
 
 
+# Được gọi bởi: infer_related_passages
 def _check_retrieval_policy(candidate_limit, link_limit, min_logit):
     """Kiểm tra các ngưỡng dùng để nối đoạn liên quan."""
     if (
@@ -150,6 +151,7 @@ def _check_retrieval_policy(candidate_limit, link_limit, min_logit):
         raise ValueError("Invalid related-passage retrieval policy")
 
 
+# Được gọi bởi: infer_related_passages
 def _related_policy(candidate_limit, link_limit, min_logit):
     """Cấu hình đã dùng để nối đoạn liên quan, lưu kèm kết quả."""
     return dict(
@@ -169,6 +171,7 @@ def _related_policy(candidate_limit, link_limit, min_logit):
     )
 
 
+# Được gọi bởi: infer_related_passages
 def _related_fingerprint(policy, leaves):
     """Mã băm của cấu hình và nội dung, để biết có cần tính lại không."""
     return hashlib.sha256(
@@ -186,6 +189,7 @@ def _related_fingerprint(policy, leaves):
     ).hexdigest()
 
 
+# Được gọi bởi: infer_related_passages
 def _candidate_groups(leaves, backend, candidate_limit):
     """Với mỗi đoạn, tìm các đoạn gần nghĩa nhất bằng vector.
 
@@ -226,6 +230,7 @@ def _candidate_groups(leaves, backend, candidate_limit):
     return groups, bindings
 
 
+# Được gọi bởi: infer_related_passages
 def _rerank_proposals(backend, groups, bindings, link_limit, min_logit):
     """Chấm lại điểm các cặp ứng viên bằng reranker.
 
@@ -257,6 +262,7 @@ def _rerank_proposals(backend, groups, bindings, link_limit, min_logit):
     return proposals
 
 
+# Được gọi bởi: infer_related_passages
 def _admit_proposals(proposals, policy):
     """Chọn cặp mạnh nhất, bỏ cặp trùng hoặc tự nối.
 
@@ -297,6 +303,7 @@ def _admit_proposals(proposals, policy):
     return pending, rejected
 
 
+# Được gọi bởi: infer_related_passages
 def _review_pending(pending, reviewer):
     """Cho GLiNER2 xét lại chủ đề của từng cặp.
 
@@ -346,6 +353,7 @@ def _review_pending(pending, reviewer):
     return links, reviews
 
 
+# Được gọi bởi: layout_service.build_related_passages
 def infer_related_passages(
     tree,
     backend=None,
@@ -415,6 +423,7 @@ def infer_related_passages(
 # ========================================================================================
 
 
+# Được gọi bởi: sync_graph
 def validate_prepared(tree):
     """Chỉ cho xuất đồ thị khi mọi bước phân tích tài liệu đã xong."""
     proof = tree.get("pregraph_analysis", {})
@@ -459,6 +468,7 @@ def validate_prepared(tree):
 # ========================================================================================
 
 
+# Được gọi bởi: spatial_relations
 def valid_bbox(box):
     """Kiểm tra khung toạ độ hợp lệ (0 tới 1000, không rỗng, không ngược)."""
     if not isinstance(box, list) or len(box) != 4:
@@ -476,6 +486,7 @@ def valid_bbox(box):
     return box
 
 
+# Được gọi bởi: _directional_rank, _scan_boxes
 def _blocked(boxes, source, target, corridor):
     """Có khối nào chắn giữa hai khối trên trang không."""
     return any(
@@ -486,6 +497,7 @@ def _blocked(boxes, source, target, corridor):
     )
 
 
+# Được gọi bởi: _scan_boxes
 def _directional_rank(boxes, objects, near_distance, source, target, kind):
     """Độ gần của một khối theo hướng phải hoặc dưới; bị chắn thì bỏ.
 
@@ -509,6 +521,7 @@ def _directional_rank(boxes, objects, near_distance, source, target, kind):
     return (gap, -overlap, str(objects[target]["key"]))
 
 
+# Được gọi bởi: _scan_boxes
 def _facing_pairs(a, b, i, j):
     """Hai khối có nằm cạnh hoặc trên dưới nhau không.
 
@@ -525,6 +538,7 @@ def _facing_pairs(a, b, i, j):
     return pairs
 
 
+# Được gọi bởi: spatial_relations
 def _scan_boxes(boxes, objects, near_distance):
     """Tìm khối gần nhất theo từng hướng và các khối ở gần của mỗi khối."""
     nearest, nearby = {}, {i: [] for i in range(len(objects))}
@@ -547,6 +561,7 @@ def _scan_boxes(boxes, objects, near_distance):
     return nearest, nearby
 
 
+# Được gọi bởi: figure_caption_candidates, _spatial_edges
 def spatial_relations(objects, near_distance=80):
     """Quan hệ vị trí giữa các khối trên trang.
 
@@ -585,6 +600,7 @@ def spatial_relations(objects, near_distance=80):
     ]
 
 
+# Được gọi bởi: _figure_edges, search_evidence_service.visual_source_context
 def figure_caption_candidates(leaves):
     """Đoạn chữ gần hình có thể là chú thích, chưa xác nhận.
 
@@ -642,6 +658,7 @@ def figure_caption_candidates(leaves):
 # ========================================================================================
 
 
+# Được gọi bởi: _image_node, _layout_block, _table_row, append_layout_edges
 def _add_once(created, node, identity, **props):
     """Chỉ thêm node lần đầu gặp.
 
@@ -651,11 +668,13 @@ def _add_once(created, node, identity, **props):
         created.add(identity)
 
 
+# Được gọi bởi: _table_row, append_layout_edges
 def _leaf_page_image(leaf):
     """Số trang và ảnh trang của một đoạn."""
     return leaf.get("page_number", 1), leaf.get("page_image_path") or leaf.get("image_path")
 
 
+# Được gọi bởi: append_layout_edges
 def _image_node(leaf, page, image, created, node, edge):
     """Node ảnh trang chứa đoạn này.
 
@@ -668,6 +687,7 @@ def _image_node(leaf, page, image, created, node, edge):
     return image_id
 
 
+# Được gọi bởi: append_layout_edges
 def _valid_layout_box(box):
     """Khung toạ độ của khối có dùng được không."""
     return (
@@ -678,6 +698,7 @@ def _valid_layout_box(box):
     )
 
 
+# Được gọi bởi: append_layout_edges
 def _layout_block(leaf, page, image, image_id, identity, box, created, node, edge):
     """Node của khối chữ và cạnh tới ảnh trang.
 
@@ -712,6 +733,7 @@ def _layout_block(leaf, page, image, image_id, identity, box, created, node, edg
     return block
 
 
+# Được gọi bởi: append_layout_edges
 def _reading_key(leaf, page, image):
     """Nhóm thứ tự đọc: theo trang hoặc bên trong từng hình.
 
@@ -725,6 +747,7 @@ def _reading_key(leaf, page, image):
     return (page, image or "", leaf.get("reading_stream_id") or scope)
 
 
+# Được gọi bởi: append_layout_edges
 def _table_rows(metadata):
     """Các hàng của bảng; không tin cậy được thì trả None.
 
@@ -744,6 +767,7 @@ def _table_rows(metadata):
     return rows if isinstance(rows, list) and rows else None
 
 
+# Được gọi bởi: append_layout_edges
 def _table_provenance(metadata):
     """Nguồn gốc của dữ liệu bảng.
 
@@ -764,6 +788,7 @@ def _table_provenance(metadata):
     return dict(origin=origin, review_status="unreviewed" if model_cells else "source_extracted")
 
 
+# Được gọi bởi: _table_row
 def _row_cells(metadata, values, row_index):
     """Các ô của một hàng trong bảng."""
     explicit = metadata.get("table_cells")
@@ -772,6 +797,7 @@ def _row_cells(metadata, values, row_index):
     return [dict(column=col, text=value) for col, value in enumerate(values, 1)]
 
 
+# Được gọi bởi: append_layout_edges
 def _table_row(leaf, metadata, table_id, row_id, row_index, values, provenance, created, node, edge):
     """Tạo node hàng, node ô và các cạnh nối chúng.
 
@@ -804,6 +830,7 @@ def _table_row(leaf, metadata, table_id, row_id, row_index, values, provenance, 
         edge(row_id, cell_id, "HAS_CELL", **provenance)
 
 
+# Được gọi bởi: append_layout_edges
 def _next_edges(pages, edge):
     """Cạnh "tiếp theo" theo thứ tự đọc.
 
@@ -834,6 +861,7 @@ def _next_edges(pages, edge):
             edge(a["key"], b["key"], "NEXT", origin=provider, reading_stream_id=a.get("stream_id"))
 
 
+# Được gọi bởi: append_layout_edges
 def _spatial_edges(spatial_groups, edge):
     """Tạo cạnh vị trí (trái, trên, gần) giữa các khối cùng trang."""
     for group in spatial_groups.values():
@@ -847,6 +875,7 @@ def _spatial_edges(spatial_groups, edge):
             )
 
 
+# Được gọi bởi: projection
 def append_layout_edges(tree, node, edge):
     """Tạo node và cạnh cho ảnh, khối chữ, bảng và thứ tự đọc.
 
@@ -917,6 +946,11 @@ def append_layout_edges(tree, node, edge):
 # ========================================================================================
 
 
+# Được gọi bởi: projection, cleanup_old_run_graphs, read_context_graph, expand_graph, _stored_graph,
+#   layout_service.delete_contract_indexes, layout_service.get_extraction_status,
+#   passage_reference_service.link_documents, passage_reference_service.links_between,
+#   risk_review_service.contract_from_graph, pilot_freeze.export_graphs,
+#   knowledge_search_service.refresh_snapshot, search_evidence_service.matched_structure_nodes
 def graph_scope(run, tree):
     """Phạm vi và khoá của đồ thị: công ty, hợp đồng, phiên bản, lần trích xuất."""
     contract = run.version.contract
@@ -933,11 +967,13 @@ def graph_scope(run, tree):
     return scope
 
 
+# Được gọi bởi: projection
 def _record_node(nodes, scope_key, logical, **props):
     """Thêm một node vào danh sách."""
     nodes.append(dict(key=scope_key + ":" + logical, snapshot_key=scope_key, **props))
 
 
+# Được gọi bởi: projection
 def _record_edge(
     edges, seen_edges, scope_key, a, b, kind, predicate="", quote="", source="", origin="source_structure", **metadata
 ):
@@ -960,6 +996,7 @@ def _record_edge(
         seen_edges.add(identity)
 
 
+# Được gọi bởi: projection
 def _structure_nodes(tree, node_ids, node, edge):
     """Tạo node cho các mục và cạnh cha - con giữa chúng."""
     for n in tree["nodes"]:
@@ -981,6 +1018,7 @@ def _structure_nodes(tree, node_ids, node, edge):
             )
 
 
+# Được gọi bởi: _leaf_nodes
 def _leaf_properties(leaf):
     """Các thuộc tính của một đoạn để lưu vào node."""
     meta = leaf.get("structure_metadata") or {}
@@ -1003,6 +1041,7 @@ def _leaf_properties(leaf):
     return props
 
 
+# Được gọi bởi: projection
 def _leaf_nodes(tree, node_ids, node, edge):
     """Tạo node cho các đoạn và nối vào mục chứa nó."""
     for leaf in tree["leaves"]:
@@ -1033,6 +1072,7 @@ def _leaf_nodes(tree, node_ids, node, edge):
             )
 
 
+# Được gọi bởi: projection
 def _figure_edges(tree, edge):
     """Nối hình với chú thích và chữ thuộc về hình đó."""
     # Surya-supplied parent bindings are structural evidence, not semantic
@@ -1080,6 +1120,7 @@ def _figure_edges(tree, edge):
         )
 
 
+# Được gọi bởi: _entity_nodes
 def _mention_edges(logical, occurrences, leaf_ids, originals, edge):
     """Nối đoạn văn với thực thể được nhắc trong đoạn."""
     for entity in occurrences:
@@ -1102,6 +1143,7 @@ def _mention_edges(logical, occurrences, leaf_ids, originals, edge):
                 )
 
 
+# Được gọi bởi: projection
 def _entity_nodes(entities, leaf_ids, originals, node, edge):
     """Tạo một node cho mỗi thực thể và nối với các đoạn nhắc tới nó.
 
@@ -1137,6 +1179,7 @@ def _entity_nodes(entities, leaf_ids, originals, node, edge):
     return entity_nodes
 
 
+# Được gọi bởi: projection
 def _look_alike_edges(tree, entity_nodes, edge):
     """Nối hai tên gần giống mà hệ thống chưa chắc là một, ở dạng ứng viên."""
     # Look-alike names the identity stage could not settle stay two nodes, joined by a candidate edge that the
@@ -1158,6 +1201,7 @@ def _look_alike_edges(tree, entity_nodes, edge):
             )
 
 
+# Được gọi bởi: projection
 def _source_relation_edges(knowledge, entities, leaf_ids, edge):
     """Tạo cạnh cho các tham chiếu trong tài liệu, như "xem Bảng 1"."""
     for link in knowledge.get("source_relations", []):
@@ -1198,6 +1242,7 @@ def _source_relation_edges(knowledge, entities, leaf_ids, edge):
             )
 
 
+# Được gọi bởi: projection
 def _related_passage_edges(tree, edge):
     """Tạo cạnh giữa các đoạn có nội dung liên quan."""
     leaf_map = {leaf["chunk_id"]: leaf for leaf in tree.get("leaves", [])}
@@ -1241,6 +1286,7 @@ def _related_passage_edges(tree, edge):
         )
 
 
+# Được gọi bởi: projection
 def compact_relations(edges):
     """Bỏ các cạnh thừa mà không làm mất thông tin.
 
@@ -1264,6 +1310,7 @@ def compact_relations(edges):
     ]
 
 
+# Được gọi bởi: _clause_nodes
 def _clause_link(edges, scope_key, a, b, kind, **metadata):
     """Thêm một cạnh của điều khoản vào danh sách."""
     edges.append(
@@ -1280,6 +1327,7 @@ def _clause_link(edges, scope_key, a, b, kind, **metadata):
     )
 
 
+# Được gọi bởi: projection
 def _clause_nodes(contract, node_ids, leaf_ids, originals, scope_key, nodes, edges, node):
     """Tạo node điều khoản và nối với các đoạn bên trong.
 
@@ -1308,6 +1356,7 @@ def _clause_nodes(contract, node_ids, leaf_ids, originals, scope_key, nodes, edg
                     _clause_link(edges, scope_key, block, f"clause:{ordinal}", "CONTAINS")
 
 
+# Được gọi bởi: sync_graph, _context_graph
 def projection(run, tree):
     """Dựng toàn bộ node và cạnh của đồ thị từ kết quả trích xuất."""
     scope = graph_scope(run, tree)
@@ -1341,6 +1390,7 @@ def projection(run, tree):
 # ========================================================================================
 
 
+# Được gọi bởi: sync_graph
 def _identity_scope(identity):
     """Ghi lại rằng thực thể trùng tên đã được xử lý.
 
@@ -1367,6 +1417,7 @@ def _identity_scope(identity):
     )
 
 
+# Được gọi bởi: sync_graph
 def _publish_snapshot(scope, nodes, edges):
     """Ghi đồ thị vào Neo4j, thử tối đa 3 lần khi mất kết nối."""
     from neo4j.exceptions import ServiceUnavailable, SessionExpired, TransientError  # lazy: optional driver
@@ -1386,6 +1437,12 @@ def _publish_snapshot(scope, nodes, edges):
             time.sleep(2**attempt)
 
 
+# Được gọi bởi: sync_document_graph.Command.handle,
+#   contract_pipeline_service.LayoutExtractionService._index_plan_a_collections,
+#   contract_pipeline_service.LayoutExtractionService._resume_graph_publication,
+#   extraction_service.ClauseExtractService.extract_version,
+#   layout_service.PageExtractionSession.finish, layout_service.enrich_entity_graph,
+#   layout_service.finish_extraction_batch
 def sync_graph(run):
     """Đưa đồ thị của lần trích xuất vào Neo4j và trả về trạng thái."""
     tree = run.structure
@@ -1415,6 +1472,8 @@ def sync_graph(run):
         return dict(status="unavailable", error_type=type(exc).__name__)
 
 
+# Được gọi bởi: sync_document_graph.Command.handle,
+#   layout_service.PageExtractionSession._cleanup_and_link
 def cleanup_old_run_graphs(run):
     """Xoá đồ thị của các lần trích xuất cũ.
 
@@ -1437,6 +1496,7 @@ def cleanup_old_run_graphs(run):
 # ========================================================================================
 
 
+# Được gọi bởi: _current_edges
 def _edge_identity(edge):
     """Khoá nhận diện một cạnh, để so hai cạnh có trùng nhau không."""
     return (
@@ -1448,6 +1508,7 @@ def _edge_identity(edge):
     )
 
 
+# Được gọi bởi: _context_graph
 def _current_edges(stored, edges):
     """Chỉ giữ các cạnh đã lưu còn khớp với dữ liệu hiện tại.
 
@@ -1470,6 +1531,7 @@ def _current_edges(stored, edges):
     return accepted
 
 
+# Được gọi bởi: _source_bindings
 def _binding_pairs(edge, node_map):
     """Cặp node mà qua đó một cạnh gắn được với đoạn nguồn.
 
@@ -1486,6 +1548,7 @@ def _binding_pairs(edge, node_map):
     )
 
 
+# Được gọi bởi: _context_graph
 def _source_bindings(nodes, edges, node_map, selected_ids):
     """Mỗi node ứng với những đoạn nguồn nào.
 
@@ -1509,6 +1572,7 @@ def _source_bindings(nodes, edges, node_map, selected_ids):
             return bindings
 
 
+# Được gọi bởi: _context_graph
 def _context_node(node, alias, sources):
     """Rút gọn một node để đưa vào ngữ cảnh cho LLM."""
     item = dict(
@@ -1537,6 +1601,7 @@ def _context_node(node, alias, sources):
     return item
 
 
+# Được gọi bởi: _context_graph
 def _context_edge(edge, aliases, selected_ids):
     """Rút gọn một cạnh để đưa vào ngữ cảnh cho LLM."""
     item = dict(
@@ -1564,6 +1629,7 @@ def _context_edge(edge, aliases, selected_ids):
     return item
 
 
+# Được gọi bởi: read_context_graph
 def _context_graph(run, tree, scope, selected_ids, seed_leaf_ids):
     """Phần đồ thị quanh các đoạn đã chọn, dùng làm ngữ cảnh khi trả lời."""
     stored = repository.context_edges(scope, sorted(selected_ids), seed_ids=seed_leaf_ids)
@@ -1608,6 +1674,7 @@ def _context_graph(run, tree, scope, selected_ids, seed_leaf_ids):
     )
 
 
+# Được gọi bởi: contract_pipeline_service.expand_retrieval_context, pilot_freeze.production_pods
 def read_context_graph(run, tree, selected, seed_ids=None):
     """Lấy quan hệ đồ thị cho các đoạn đã chọn, nội dung lấy từ PostgreSQL.
 
@@ -1631,6 +1698,7 @@ def read_context_graph(run, tree, selected, seed_ids=None):
         return dict(empty, state="unavailable", error_type=type(error).__name__)
 
 
+# Được gọi bởi: contract_pipeline_service.expand_retrieval_context
 def expand_graph(run, tree, seeds):
     """Tìm thêm các đoạn lân cận qua đồ thị.
 
@@ -1696,6 +1764,7 @@ def expand_graph(run, tree, seeds):
 # ========================================================================================
 
 
+# Được gọi bởi: _describe_node
 def source_text(node, leaves):
     """Chữ mà một node đại diện, đọc từ PostgreSQL.
 
@@ -1721,6 +1790,7 @@ def source_text(node, leaves):
     return node.get("text", "")
 
 
+# Được gọi bởi: graph_payload
 def _check_graph_request(page, relation, offset, focus):
     """Kiểm tra tham số khi xem đồ thị trên giao diện."""
     if focus and (not isinstance(focus, str) or len(focus) > 256):
@@ -1733,6 +1803,7 @@ def _check_graph_request(page, relation, offset, focus):
         raise ValueError("Vị trí graph không hợp lệ.")
 
 
+# Được gọi bởi: graph_payload
 def _stored_graph(run, relation, page, offset, focus):
     """Đọc một phần đồ thị đã lưu trong Neo4j."""
     result = dict(
@@ -1768,6 +1839,7 @@ def _stored_graph(run, relation, page, offset, focus):
     return result
 
 
+# Được gọi bởi: _describe_node, graph_payload
 def _source_url(contract_id, version_id, page_number, source_id=""):
     """Đường dẫn mở đúng trang và khối chữ nguồn."""
     if not page_number:
@@ -1776,6 +1848,7 @@ def _source_url(contract_id, version_id, page_number, source_id=""):
     return url + ("#block-" + source_id.split(":", 1)[1] if source_id.startswith("block:") else "")
 
 
+# Được gọi bởi: graph_payload
 def _block_source_ids(nodes):
     """Mã khối chữ gốc của từng node.
 
@@ -1790,6 +1863,7 @@ def _block_source_ids(nodes):
     return source_ids
 
 
+# Được gọi bởi: graph_payload
 def _describe_node(node, leaves, original, contract_id, version_id):
     """Điền chữ, nhãn và link nguồn cho node hiển thị.
 
@@ -1828,6 +1902,7 @@ def _describe_node(node, leaves, original, contract_id, version_id):
         )
 
 
+# Được gọi bởi: layout_service.inspect_page
 def graph_payload(
     run, contract_id, version_id, page=None, relation="structure", offset=0, focus=None
 ):
@@ -1870,6 +1945,7 @@ def graph_payload(
     return result
 
 
+# Được gọi bởi: contract_search_service.search_contract
 def tree_payload(tree, contract_id, version_id):
     """Dữ liệu cây mục cho giao diện."""
     nodes = [
@@ -1946,6 +2022,7 @@ def tree_payload(tree, contract_id, version_id):
     )
 
 
+# Được gọi bởi: page_payload
 def _page_block(block, page_blocks, region_blocks, tree, nodes):
     """Dữ liệu một khối chữ trên trang cho giao diện."""
     leaves = [
@@ -1986,6 +2063,7 @@ def _page_block(block, page_blocks, region_blocks, tree, nodes):
     )
 
 
+# Được gọi bởi: layout_service.inspect_page
 def page_payload(run, page):
     """Dữ liệu một trang cho màn hình Page Inspector."""
     tree = run.structure or {}

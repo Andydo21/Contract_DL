@@ -5,10 +5,12 @@ from ai.ai_extract.services import bulk_service
 class Command(BaseCommand):
     help = "Process one bulk job of the AI Extract dashboard: rerun or extract its documents in order (started by the dashboard)."
 
+    # Được gọi bởi: lệnh python manage.py bulk_documents
     def add_arguments(self, parser):
         """Khai báo tham số: mã job cần chạy."""
         parser.add_argument("--job", required=True)
 
+    # Được gọi bởi: lệnh python manage.py bulk_documents
     def handle(self, **options):
         """Chạy một job và in số tài liệu hoàn tất."""
         try:

@@ -18,6 +18,7 @@ from ai.legal_ai.services.errors import KnowledgeError
 # ========================================================================================
 
 
+# Được gọi bởi: search_knowledge, search_jobs, search_contract, ask
 def json_body(request):
     data = json.loads(request.body)
     if not isinstance(data, dict):
@@ -25,6 +26,7 @@ def json_body(request):
     return data
 
 
+# Được gọi bởi: search_knowledge, search_jobs, evidence_sources, search_contract, ask
 def knowledge_api(view):
     @wraps(view)
     def adapter(request, *args, **kwargs):
@@ -53,6 +55,7 @@ def knowledge_api(view):
 # ========================================================================================
 
 
+# Được gọi bởi: đường dẫn web "api/legal-ai/search/"
 @require_POST
 @knowledge_api
 def search_knowledge(request):
@@ -81,6 +84,7 @@ def search_knowledge(request):
     )
 
 
+# Được gọi bởi: đường dẫn web "api/legal-ai/jobs/"
 @require_http_methods(["GET", "POST"])
 @knowledge_api
 def search_jobs(request):
@@ -91,6 +95,7 @@ def search_jobs(request):
     )
 
 
+# Được gọi bởi: đường dẫn web "api/legal-ai/versions/<int:version_id>/sources/"
 @require_http_methods(["GET"])
 @knowledge_api
 def evidence_sources(request, version_id):
@@ -102,6 +107,7 @@ def evidence_sources(request, version_id):
 # ========================================================================================
 
 
+# Được gọi bởi: đường dẫn web "api/legal-ai/contracts/<int:contract_id>/search/"
 @require_POST
 @knowledge_api
 def search_contract(request, contract_id):
@@ -109,6 +115,7 @@ def search_contract(request, contract_id):
     return JsonResponse(dict(result, search_engine="legal_ai_a3"))
 
 
+# Được gọi bởi: đường dẫn web "api/legal-ai/ask/"
 @require_POST
 @knowledge_api
 def ask(request):

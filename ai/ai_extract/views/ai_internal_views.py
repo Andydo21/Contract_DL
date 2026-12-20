@@ -15,6 +15,7 @@ from django.views.decorators.http import require_POST
 from shared.ai_provider import using
 
 
+# Được gọi bởi: internal
 def error_body(error):
     """Thông tin lỗi để phía web dựng lại đúng loại lỗi.
 
@@ -35,6 +36,7 @@ def error_body(error):
     )
 
 
+# Được gọi bởi: qwen, knowledge_search
 def internal(view):
     """Bọc API nội bộ: chỉ nhận yêu cầu có đúng token của dịch vụ AI."""
     @csrf_exempt
@@ -57,6 +59,7 @@ def internal(view):
     return wrapped
 
 
+# Được gọi bởi: đường dẫn web "qwen/"
 @internal
 def qwen(data):
     """API nội bộ: gọi Qwen thay cho web."""
@@ -65,6 +68,7 @@ def qwen(data):
     return request_qwen(data["task"], data["payload"])
 
 
+# Được gọi bởi: đường dẫn web "knowledge-search/"
 @internal
 def knowledge_search(data):
     """API nội bộ: tìm kiếm và trả lời câu hỏi thay cho web."""

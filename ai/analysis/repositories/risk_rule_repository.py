@@ -5,10 +5,12 @@ from contract.contracts.models import RiskFinding, RiskRule
 OTHER_CODE = "OTHER"
 
 
+# Được gọi bởi: clause_risk_service.review_version
 def active_rules():
     return list(RiskRule.objects.exclude(rule_code=OTHER_CODE).order_by("rule_code"))
 
 
+# Được gọi bởi: contract_service.ContractService._run_ai_analysis_via_api
 def rule_for(code):
     """The rule with this code, or the catch-all rule for a risk no rule describes."""
     rule = RiskRule.objects.filter(rule_code=code).first() if code and code != OTHER_CODE else None
@@ -25,6 +27,7 @@ def rule_for(code):
     return rule
 
 
+# Được gọi bởi: risk_service.proposed_risks
 def proposed_findings():
     """Risks filed under OTHER that carry the model's name for them: what an administrator may approve as rules."""
     return (
@@ -34,6 +37,7 @@ def proposed_findings():
     )
 
 
+# Được gọi bởi: risk_service.proposed_risks
 def refile_proposed(name, rule):
     """Every finding proposed under this name goes to the approved rule."""
     return RiskFinding.objects.filter(

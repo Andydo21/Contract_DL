@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 from ai.ai_extract.repositories import layout_repository
 
 
+# Được gọi bởi: build_page
 def validate_page(page, require_labels=False):
     """Kiểm tra một trang dữ liệu: mã không trùng, toạ độ hợp lệ, nhãn phải ghi rõ người gán."""
     blocks = {b["id"]: b for b in page["blocks"]}
@@ -31,6 +32,7 @@ def validate_page(page, require_labels=False):
     return page
 
 
+# Được gọi bởi: Command.handle
 def build_page(run, page, page_blocks, image):
     """Tạo dữ liệu một trang: các khối chữ, vùng hình và các cặp chưa gán nhãn."""
     blocks = [
@@ -65,11 +67,13 @@ def build_page(run, page, page_blocks, image):
 class Command(BaseCommand):
     help = "Export source pages and unlabeled text/figure pairs for human review."
 
+    # Được gọi bởi: lệnh python manage.py export_layout_relation_dataset
     def add_arguments(self, parser):
         """Khai báo tham số: mã phiên bản và thư mục xuất."""
         parser.add_argument("--version-id", type=int, required=True)
         parser.add_argument("--output", required=True)
 
+    # Được gọi bởi: lệnh python manage.py export_layout_relation_dataset
     def handle(self, **options):
         """Xuất ảnh trang và các cặp chữ - hình chưa gán nhãn ra thư mục."""
         run = layout_repository.first_completed_run(options["version_id"])

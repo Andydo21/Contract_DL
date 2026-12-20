@@ -12,6 +12,7 @@ from django.db import connection, close_old_connections
 logger = logging.getLogger(__name__)
 
 
+# Được gọi bởi: Command.handle
 def process_one():
     if not connection.in_atomic_block:
         close_old_connections()
@@ -21,9 +22,11 @@ def process_one():
 class Command(BaseCommand):
     help = "Process queued contract knowledge searches."
 
+    # Được gọi bởi: lệnh python manage.py knowledge_worker
     def add_arguments(self, parser):
         parser.add_argument("--once", action="store_true")
 
+    # Được gọi bởi: lệnh python manage.py knowledge_worker
     def handle(self, *args, **options):
         # A crashed worker must not leave jobs polling forever. Avoid automatic
         # retries that could repeat expensive inference; the user can resubmit.

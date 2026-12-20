@@ -14,12 +14,15 @@ LABOR_CONTRACT = r'hợp đồng lao động|người sử dụng lao động'
 # ========================================================================================
 
 
+# Được gọi bởi: tolerant_search, insights_service._contract_type, insights_service._labor_parties,
+#   insights_service.suggest
 def fold(text):
     """Lowercase without Vietnamese marks: OCR reads 'LAO ĐỘNG' as 'LAO DONG' or 'bảo hiểm' as 'bao hiem'."""
     marks = unicodedata.normalize('NFD', text.replace('đ', 'd').replace('Đ', 'D'))
     return ''.join(c for c in marks if unicodedata.category(c) != 'Mn').lower()
 
 
+# Được gọi bởi: is_labor_contract, labor_checklist
 def tolerant_search(pattern, text, exact_only=False):
     """Exact wording first, then ignoring marks and lost spaces ('sửdụng'), so a scan is not reported as missing clauses."""
     if re.search(pattern, text, re.I):
@@ -65,11 +68,14 @@ LABOR_ARTICLE_21 = [
 ]
 
 
+# Được gọi bởi: insights_service.preliminary, insights_service.suggest, summary_service._verify,
+#   summary_service.analyze
 def is_labor_contract(title, text):
     return bool(tolerant_search(LABOR_CONTRACT, title or '') or
                 (tolerant_search(r'người lao động', text) and tolerant_search(r'người sử dụng lao động', text)))
 
 
+# Được gọi bởi: insights_service.preliminary, summary_service.analyze
 def labor_checklist(sections):
     """Each Article 21(1) item with status found/partial/missing and the clause where its wording appears."""
     results = []
@@ -126,6 +132,7 @@ GLOSSARY = [
 ]
 
 
+# Được gọi bởi: summary_service.compare, summary_service.render
 def explain_terms(lines):
     """Append a plain-language explanation after the first use of each glossary term."""
     used = set()

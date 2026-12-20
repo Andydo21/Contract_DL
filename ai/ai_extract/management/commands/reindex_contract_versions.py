@@ -5,6 +5,7 @@ from ai.ai_extract.services import layout_service
 class Command(BaseCommand):
     help = "Reindex dense text vectors for the latest completed extraction per version; preserve source files."
 
+    # Được gọi bởi: lệnh python manage.py reindex_contract_versions
     def add_arguments(self, parser):
         """Khai báo tham số: mã phiên bản và cờ chỉ dựng lại vector."""
         parser.add_argument("--version-id", type=int)
@@ -14,6 +15,7 @@ class Command(BaseCommand):
             help="Retry only text vectors; preserve OCR and graph.",
         )
 
+    # Được gọi bởi: lệnh python manage.py reindex_contract_versions
     def handle(self, **options):
         """Dựng lại chỉ mục vector cho một hoặc mọi phiên bản."""
         if options["version_id"] is not None and options["version_id"] <= 0:

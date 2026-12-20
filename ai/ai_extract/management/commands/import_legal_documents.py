@@ -21,6 +21,7 @@ LAW_COMPANY = dict(tax_code="SYSTEM-LEGAL", company_name="Kho pháp luật")
 FONT = "LegalText"
 
 
+# Được gọi bởi: register
 def render_pdf(text, font_path):
     """Đổi văn bản thuần thành PDF, vì luồng trích xuất đọc PDF.
 
@@ -35,6 +36,7 @@ def render_pdf(text, font_path):
     return buffer
 
 
+# Được gọi bởi: register
 def _date(value):
     """Đổi chuỗi ngày/tháng/năm thành ngày; sai định dạng thì trả None."""
     try:
@@ -43,6 +45,7 @@ def _date(value):
         return None
 
 
+# Được gọi bởi: Command.handle
 def register(row, company, font_path):
     """Tạo hoặc cập nhật một văn bản luật trong kho từ một dòng dữ liệu."""
     code = f"LAW-{row['id']}"
@@ -78,6 +81,7 @@ def register(row, company, font_path):
 class Command(BaseCommand):
     help = "Register legal documents from a JSON Lines file and run the normal extraction on each."
 
+    # Được gọi bởi: lệnh python manage.py import_legal_documents
     def add_arguments(self, parser):
         """Khai báo tham số: tệp dữ liệu, phông chữ và các số hiệu cần lấy."""
         parser.add_argument("path")
@@ -88,6 +92,7 @@ class Command(BaseCommand):
             "--numbers", help="Comma separated document numbers; translations are left out."
         )
 
+    # Được gọi bởi: lệnh python manage.py import_legal_documents
     def handle(self, *args, **options):
         """Nạp từng văn bản luật từ tệp, trích xuất và in kết quả."""
         wanted = (

@@ -18,6 +18,7 @@ LETTER = re.compile(r"[^\W\d_]")
 # ========================================================================================
 
 
+# Được gọi bởi: language
 def _load_language():
     """Nạp mô hình nhận diện ngôn ngữ fastText, chỉ một lần."""
     with _lang_lock:
@@ -36,6 +37,10 @@ def _load_language():
     return _lang_model[0]
 
 
+# Được gọi bởi: contract_pipeline_service.query_in_document_language,
+#   contract_pipeline_service.request_qwen, surya_inference_service._layout_ocr_page,
+#   table_lines_service.read_physical_cells, table_lines_service.rescue_table_lines,
+#   table_lines_service.vietocr_table_cells, table_lines_service.vietocr_table_lines
 def language(text):
     """Nhận biết ngôn ngữ của đoạn chữ.
 
@@ -62,6 +67,7 @@ _orient_lock = threading.Lock()
 _orient_model = []
 
 
+# Được gọi bởi: infer
 def _load_orientation():
     """Nạp mô hình nhận biết trang bị xoay, chỉ một lần."""
     with _orient_lock:
@@ -83,6 +89,7 @@ def _load_orientation():
     return _orient_model[0]
 
 
+# Được gọi bởi: detect, inference_views.register_contract_rag
 def infer(image):
     """Phần chạy trên máy GPU: tìm góc xoay của trang.
 
@@ -95,6 +102,7 @@ def infer(image):
     return dict(angle=int(angles[0]) % 360, confidence=float(confidences[0]), model=MODEL_ID)
 
 
+# Được gọi bởi: upright
 def detect(image):
     """Tìm góc xoay của trang; có máy GPU thì gửi sang đó."""
     from django.conf import settings
@@ -122,6 +130,7 @@ def detect(image):
     return result
 
 
+# Được gọi bởi: layout_extractor.image_records, layout_extractor.pdf_pages
 def upright(image, *companions):
     """Xoay trang cho thẳng.
 
@@ -161,6 +170,7 @@ LINE_BATCH = 64
 CELL_PIECE = 8  # pixels: a line is cut at a cell edge only into pieces this wide
 
 
+# Được gọi bởi: read_lines, read_blocks
 def _load_vietocr():
     """Nạp VietOCR và bộ tìm dòng chữ, chỉ một lần."""
     with _vietocr_lock:
@@ -199,6 +209,7 @@ def _load_vietocr():
     return _vietocr_models["detector"], _vietocr_models["reader"]
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def unload():
     """Gỡ VietOCR khỏi bộ nhớ GPU."""
     with _vietocr_lock:
@@ -211,6 +222,7 @@ def unload():
         torch.cuda.empty_cache()
 
 
+# Được gọi bởi: _read_crops
 def restore_vietocr_quotes(text):
     """Sửa dấu ngoặc kép bị VietOCR đọc thành dấu hỏi.
 
@@ -238,6 +250,7 @@ def restore_vietocr_quotes(text):
     return "".join(chars)
 
 
+# Được gọi bởi: read_lines, read_blocks
 def _read_crops(reader, image, boxes, with_prob):
     """Cho VietOCR đọc từng ô ảnh, theo lô.
 
@@ -265,6 +278,7 @@ def _read_crops(reader, image, boxes, with_prob):
     return read, probability
 
 
+# Được gọi bởi: table_lines_service.vietocr_table_lines
 def read_lines(image, split=None, models=None):
     """Tìm và đọc mọi dòng chữ trong ảnh, kèm độ tin cậy.
 
@@ -282,6 +296,7 @@ def read_lines(image, split=None, models=None):
     ]
 
 
+# Được gọi bởi: read_blocks
 def lines_in_blocks(lines, blocks, width):
     """Xếp từng dòng chữ vào khối chứa nó.
 
@@ -303,6 +318,7 @@ def lines_in_blocks(lines, blocks, width):
     return grouped
 
 
+# Được gọi bởi: read_blocks
 def split_at_cell_edges(lines, blocks):
     """Cắt dòng chữ chạy từ khối này sang khối bên cạnh.
 
@@ -324,6 +340,7 @@ def split_at_cell_edges(lines, blocks):
     return pieces
 
 
+# Được gọi bởi: surya_inference_service._layout_ocr_page, table_lines_service.vietocr_table_cells
 def read_blocks(image, blocks, models=None, confidence=False, split_lines=False):
     """Đọc chữ của từng khối bằng VietOCR.
 

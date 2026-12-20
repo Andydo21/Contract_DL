@@ -25,12 +25,15 @@ logger = logging.getLogger('ai_summary')
 # ========================================================================================
 
 
+# Được gọi bởi: summary_api, json_body, read_upload
 class RequestError(Exception):
     def __init__(self, message, status):
         super().__init__(message)
         self.status = status
 
 
+# Được gọi bởi: summarize_contract, compare_versions, prepare_contract, read_file, file_sections,
+#   summarize_file, compare_files
 def summary_api(view):
     """Map the service's errors to JSON responses ({'detail': ...} with the status codes listed above)."""
     def wrapped(request, *args, **kwargs):
@@ -52,6 +55,7 @@ def summary_api(view):
     return wrapped
 
 
+# Được gọi bởi: summarize_contract, compare_versions, prepare_contract
 def json_body(request):
     try:
         return json.loads(request.body or b'{}')
@@ -59,6 +63,7 @@ def json_body(request):
         raise RequestError('Body must be JSON.', 400)
 
 
+# Được gọi bởi: read_file, file_sections, summarize_file, compare_files
 def read_upload(request, field):
     upload = request.FILES.get(field)
     if upload is None:
@@ -67,20 +72,24 @@ def read_upload(request, field):
     return services.read_document(upload.read(), upload.name or '')
 
 
+# Được gọi bởi: summarize_contract, compare_versions, summarize_file, compare_files
 def guard(request, force=False, texts=(), fields=()):
     """Size, force and per-minute limits for a route that may call the model; checked before any work."""
     request_guard.check(request.user, force=force, texts=texts, uploads=[request.FILES.get(f) for f in fields])
 
 
+# Được gọi bởi: summarize_file, compare_files
 def form_options(request):
     return RenderOptions(length=request.POST.get('length', 'detailed'),
                          explain_terms=request.POST.get('explain_terms', 'false').lower() in ('1', 'true', 'yes', 'on'))
 
 
+# Được gọi bởi: summarize_file, compare_files
 def form_flag(request, name):
     return request.POST.get(name, 'false').lower() in ('1', 'true', 'yes', 'on')
 
 
+# Được gọi bởi: read_file, summarize_file, compare_files
 def source_info(document):
     """What was read from the file, without the text itself."""
     return {k: v for k, v in document.items() if k != 'text'}
@@ -91,6 +100,7 @@ def source_info(document):
 # ========================================================================================
 
 
+# Được gọi bởi: đường dẫn web "api/ai/summary/summarize/"
 @require_POST
 @api_login_required
 @summary_api
@@ -102,6 +112,7 @@ def summarize_contract(request):
                                            payload.length, payload.explain_terms))
 
 
+# Được gọi bởi: đường dẫn web "api/ai/summary/compare/"
 @require_POST
 @api_login_required
 @summary_api
@@ -113,6 +124,7 @@ def compare_versions(request):
                                          payload.length, payload.explain_terms))
 
 
+# Được gọi bởi: đường dẫn web "api/ai/summary/prepare/"
 @require_POST
 @api_login_required
 @summary_api
@@ -128,6 +140,7 @@ def prepare_contract(request):
 # ========================================================================================
 
 
+# Được gọi bởi: đường dẫn web "api/ai/summary/read/"
 @require_POST
 @api_login_required
 @summary_api
@@ -139,6 +152,7 @@ def read_file(request):
                          'preliminary': insights.preliminary(document['text']), 'suggest': insights.suggest(document['text'])})
 
 
+# Được gọi bởi: đường dẫn web "api/ai/summary/sections/"
 @require_POST
 @api_login_required
 @summary_api
@@ -147,6 +161,7 @@ def file_sections(request):
     return JsonResponse({'sections': services.sections_by_label(read_upload(request, 'file')['text'])})
 
 
+# Được gọi bởi: đường dẫn web "api/ai/summary/summarize-file/"
 @require_POST
 @api_login_required
 @summary_api
@@ -161,6 +176,7 @@ def summarize_file(request):
     return JsonResponse({**result, 'source': source_info(document)})
 
 
+# Được gọi bởi: đường dẫn web "api/ai/summary/compare-files/"
 @require_POST
 @api_login_required
 @summary_api
@@ -178,6 +194,7 @@ def compare_files(request):
 # ========================================================================================
 
 
+# Được gọi bởi: đường dẫn web "api/ai/summary/health/"
 @require_GET
 def health_check(request):
     connected = llm.is_connected()

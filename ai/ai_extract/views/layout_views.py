@@ -15,6 +15,8 @@ from ai.ai_extract.services import bulk_service, layout_service
 # ========================================================================================
 
 
+# Được gọi bởi: page_inspector, summary_lab, api_extraction_status, api_cancel_extraction,
+#   api_start_bulk, api_bulk_status, api_cancel_bulk
 def page_errors(view):
     """Bọc view: đổi lỗi thành trang 404 hoặc JSON 400."""
     @wraps(view)
@@ -34,6 +36,7 @@ def page_errors(view):
 # ========================================================================================
 
 
+# Được gọi bởi: đường dẫn web "ai-extract/contracts/<int:contract_id>/pages/<int:page_number>/"
 @login_required
 @page_errors
 def page_inspector(request, contract_id, page_number):
@@ -54,6 +57,7 @@ def page_inspector(request, contract_id, page_number):
     )
 
 
+# Được gọi bởi: đường dẫn web "ai-extract/summary-lab/"
 @login_required
 @page_errors
 def summary_lab(request):
@@ -76,6 +80,7 @@ def summary_lab(request):
 # ========================================================================================
 
 
+# Được gọi bởi: đường dẫn web "contracts/<int:contract_id>/extraction-status/"
 @require_GET
 @login_required
 @page_errors
@@ -84,6 +89,7 @@ def api_extraction_status(request, contract_id):
     return JsonResponse(layout_service.get_extraction_status(request.user, contract_id))
 
 
+# Được gọi bởi: đường dẫn web "contracts/<int:contract_id>/extraction/cancel/"
 @require_POST
 @login_required
 @page_errors
@@ -103,6 +109,7 @@ def api_cancel_extraction(request, contract_id):
 # ========================================================================================
 
 
+# Được gọi bởi: api_start_bulk, api_bulk_status, api_cancel_bulk
 def bulk_payload(job):
     """Thông tin job trả về cho giao diện.
 
@@ -119,6 +126,7 @@ def bulk_payload(job):
     )
 
 
+# Được gọi bởi: đường dẫn web "bulk/"
 @require_POST
 @login_required
 @page_errors
@@ -137,6 +145,7 @@ def api_start_bulk(request):
     return JsonResponse(bulk_payload(job), status=202)
 
 
+# Được gọi bởi: đường dẫn web "bulk/<str:job_id>/", đường dẫn web "bulk/status/"
 @require_GET
 @login_required
 @page_errors
@@ -152,6 +161,7 @@ def api_bulk_status(request, job_id=None):
     return JsonResponse(bulk_payload(job))
 
 
+# Được gọi bởi: đường dẫn web "bulk/<str:job_id>/cancel/"
 @require_POST
 @login_required
 @page_errors

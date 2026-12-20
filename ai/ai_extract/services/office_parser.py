@@ -23,6 +23,7 @@ NS = {
 # ========================================================================================
 
 
+# Được gọi bởi: embedded_chunk, extract_docx
 def save_embedded_image(blob, directory, document_key):
     """Kiểm tra rồi lưu ảnh nhúng trong tệp Office."""
     if len(blob) > 30 * 1024 * 1024:
@@ -48,6 +49,7 @@ def save_embedded_image(blob, directory, document_key):
     return path
 
 
+# Được gọi bởi: extract_pptx, extract_spreadsheet
 def embedded_chunk(blob, directory, document_key, chunk_id, page_number, location, location_kind):
     """Tạo một đoạn cho ảnh nhúng trong tệp Office."""
     chunk = dict(
@@ -81,6 +83,7 @@ def embedded_chunk(blob, directory, document_key, chunk_id, page_number, locatio
 DOCX_NS = dict(NS, w="http://schemas.openxmlformats.org/wordprocessingml/2006/main")
 
 
+# Được gọi bởi: extract_docx
 def _docx_styles(archive):
     """Cấp tiêu đề của từng kiểu chữ trong Word.
 
@@ -97,6 +100,7 @@ def _docx_styles(archive):
     return styles
 
 
+# Được gọi bởi: extract_docx
 def _docx_paragraph(element, location, styles, add):
     """Đổi một đoạn Word thành tiêu đề hoặc đoạn văn.
 
@@ -118,6 +122,7 @@ def _docx_paragraph(element, location, styles, add):
         )
 
 
+# Được gọi bởi: extract_docx
 def _docx_table(element, index, location, add):
     """Đổi mỗi hàng của bảng Word thành một đoạn.
 
@@ -144,6 +149,7 @@ def _docx_table(element, index, location, add):
         )
 
 
+# Được gọi bởi: layout_extractor.document_records
 def extract_docx(path, image_directory, document_key):
     """Đọc đoạn văn, bảng và ảnh của tệp Word theo đúng thứ tự.
 
@@ -214,6 +220,7 @@ def extract_docx(path, image_directory, document_key):
 # ========================================================================================
 
 
+# Được gọi bởi: extract_pptx
 def _slide_shape_text(shape):
     """Chữ của một khung trong slide.
 
@@ -237,6 +244,7 @@ def _slide_shape_text(shape):
     return "\n".join(" | ".join(row) for row in rows), "table"
 
 
+# Được gọi bởi: layout_extractor.document_records
 def extract_pptx(path, image_directory=None, document_key=None):
     """Đọc chữ, bảng và ảnh của từng slide PowerPoint."""
     chunks = []
@@ -321,6 +329,7 @@ def extract_pptx(path, image_directory=None, document_key=None):
 # ========================================================================================
 
 
+# Được gọi bởi: row_chunks, extract_spreadsheet
 def column_name(number):
     """Đổi số cột thành chữ như Excel (1 thành A, 27 thành AA)."""
     name = ""
@@ -330,6 +339,7 @@ def column_name(number):
     return name
 
 
+# Được gọi bởi: extract_spreadsheet
 def row_chunks(sheet_name, rows, sheet_number):
     """Đổi mỗi hàng của sheet thành một đoạn, kèm tiêu đề cột."""
     first = next((i for i, row in enumerate(rows) if any(str(c).strip() for c in row)), None)
@@ -371,6 +381,7 @@ def row_chunks(sheet_name, rows, sheet_number):
     return result
 
 
+# Được gọi bởi: layout_extractor.document_records
 def extract_spreadsheet(path, image_directory=None, document_key=None):
     """Đọc các sheet của tệp Excel hoặc CSV."""
     suffix = Path(path).suffix.lower()

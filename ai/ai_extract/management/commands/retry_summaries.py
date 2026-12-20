@@ -15,6 +15,7 @@ logger = logging.getLogger("ai_extract")
 class Command(BaseCommand):
     help = "Summarize waiting text and retry runs that failed while the Kaggle model was offline. --watch keeps checking."
 
+    # Được gọi bởi: lệnh python manage.py retry_summaries
     def add_arguments(self, parser):
         """Khai báo tham số: chạy liên tục, chu kỳ, thời gian chờ chữ ổn định và số lượt song song."""
         parser.add_argument(
@@ -31,6 +32,7 @@ class Command(BaseCommand):
             "--parallel", type=int, default=int(os.environ.get("AI_SUMMARY_AUTO_PARALLEL", "2"))
         )
 
+    # Được gọi bởi: lệnh python manage.py retry_summaries
     def handle(self, *args, **options):
         """Tóm tắt các phiên bản còn thiếu hoặc bị lỗi; có --watch thì lặp mãi."""
         settle = summary_service.SettleTracker(options["settle"]) if options["watch"] else None

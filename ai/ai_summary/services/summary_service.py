@@ -118,10 +118,12 @@ _memory = OrderedDict()
 _memory_lock = Lock()
 
 
+# Được gọi bởi: prepare, analyze
 def _cache_key(text, model=None):
     return hashlib.sha256(f'{PROMPT_VERSION}|{model or llm.model_id()}|{text}'.encode()).hexdigest()
 
 
+# Được gọi bởi: _extract_chunk, read_document, prepare, analyze
 def _cache_get(key):
     with _memory_lock:
         if key in _memory:
@@ -135,6 +137,7 @@ def _cache_get(key):
     return value
 
 
+# Được gọi bởi: _cache_get, _extract_chunk, read_document, analyze
 def _cache_put(key, value, disk=True):
     with _memory_lock:
         _memory[key] = value
@@ -148,11 +151,13 @@ def _cache_put(key, value, disk=True):
             logger.warning('summary cache write failed', exc_info=True)
 
 
+# Được gọi bởi: _chunk_key, summarize, summary_service._summary_answer, summary_views.health_check
 def analysis_version(model=None):
     """Changes when a stored summary should be regenerated even though its text did not change."""
     return f'{PROMPT_VERSION}|{model or llm.model_id()}'
 
 
+# Được gọi bởi: _extract_chunk
 def _chunk_key(chunk, facts=None, model=None, schema=SUMMARY_SCHEMA):
     # The chunk's clauses and the facts anchors sent with them. Without the anchors, two contracts sharing one
     # boilerplate clause shared its answer too, and with it values the model had copied from the other contract's
@@ -169,6 +174,7 @@ def _chunk_key(chunk, facts=None, model=None, schema=SUMMARY_SCHEMA):
 # ========================================================================================
 
 
+# Được gọi bởi: field_groups, analyze
 def workers(model=None):
     """Chunks sent at once. The summary's own server batches them; on the shared gateway, which search and risk
     analysis use too, one at a time keeps a long contract from crowding them out."""
@@ -178,6 +184,7 @@ def workers(model=None):
     return 4 if llm.endpoint(model)[1] else 1
 
 
+# Được gọi bởi: analyze
 def field_groups(model=None):
     """Field groups read in parallel (schemas.FIELD_GROUPS) on the summary's own server; one call with every field
     elsewhere: the shared gateway takes one call at a time, and Gemini counts each call against its quota."""
@@ -186,6 +193,7 @@ def field_groups(model=None):
     return FIELD_GROUPS
 
 
+# Được gọi bởi: analyze, make_dataset.generate
 def _user_prompt(chunk, facts, metadata):
     hints = {k: v for k, v in facts.items() if v}
     lines = []
@@ -202,6 +210,7 @@ def _user_prompt(chunk, facts, metadata):
 SENTENCE_END = re.compile(r'[.;!?](?=\s|$)')
 
 
+# Được gọi bởi: _extract_chunk
 def _end_at_sentence(value):
     """A text the schema cut off at TEXT_MAX ends at its last full sentence or clause instead of mid-word. The keys
     starting with '_' are the raw answer and its tokens, kept as they are."""
@@ -217,11 +226,13 @@ def _end_at_sentence(value):
     return value[:value.rfind(' ')].rstrip(' ,;') + '…' if ' ' in value else value
 
 
+# Được gọi bởi: _extract_group, analyze
 def _unusable(error):
     """The model answered but the answer cannot be used (it looped until max_tokens): not a server that is down."""
     return isinstance(error, llm.LLMError) and 'unusable output' in str(error)
 
 
+# Được gọi bởi: _extract_group, analyze
 def _extract_chunk(chunk, prompt, force, model, facts=None, schema=SUMMARY_SCHEMA, max_tokens=None):
     """One model call, reused while the chunk's clauses, anchors and schema are unchanged."""
     key = _chunk_key(chunk, facts, model, schema)
@@ -234,6 +245,7 @@ def _extract_chunk(chunk, prompt, force, model, facts=None, schema=SUMMARY_SCHEM
     return part
 
 
+# Được gọi bởi: analyze
 def _extract_group(chunk, prompt, force, model, facts, schema):
     """One field group of a chunk, as a list of parts. An answer that cannot be used is asked again one field at a
     time, in parallel and from the prompt the server has just read; a field that fails on its own is left empty, so
@@ -271,6 +283,7 @@ def _extract_group(chunk, prompt, force, model, facts, schema):
 # ========================================================================================
 
 
+# Được gọi bởi: _missing_fields, _merge
 def _blank_placeholders(value):
     if isinstance(value, dict):
         return {k: _blank_placeholders(v) for k, v in value.items()}
@@ -287,6 +300,7 @@ LABOR_COVERAGE = (('job', r'công việc'), ('salary', r'lương'), ('working_ti
 MAX_FOCUSED = int(os.getenv('SUMMARY_MAX_FOCUSED', '2'))
 
 
+# Được gọi bởi: _uncovered_sections, analyze
 def _missing_fields(sections, parts, labor):
     """{clause id: fields} for clauses whose heading names a field the model returned nothing for; rare, and worth a
     second look.
@@ -309,11 +323,13 @@ def _missing_fields(sections, parts, labor):
     return found
 
 
+# Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
 def _uncovered_sections(sections, parts, labor):
     missing = _missing_fields(sections, parts, labor)
     return [s for s in sections if s['id'] in missing][:MAX_FOCUSED]
 
 
+# Được gọi bởi: _merge
 def _attach_probs(part):
     """Move the call's token logprobs onto the values they produced: '_prob' = (lowest, geometric mean)."""
     content, tokens = part.pop('_content', '').encode('utf-8'), part.pop('_tokens', [])
@@ -354,6 +370,7 @@ def _attach_probs(part):
     return part
 
 
+# Được gọi bởi: analyze
 def _merge(parts):
     """Scalars: first non-empty in document order. Lists: concatenated, de-duplicated by text."""
     parts = [_blank_placeholders(_attach_probs(part)) for part in parts]
@@ -400,6 +417,7 @@ def _merge(parts):
 # ========================================================================================
 
 
+# Được gọi bởi: _verify
 def _source_context(value, source):
     """Clause heading + the source sentence holding value, i.e. where the model copied it from; '' if not found."""
     needle = ' '.join(value.lower().split())
@@ -411,10 +429,12 @@ def _source_context(value, source):
     return ''
 
 
+# Được gọi bởi: _without_repeats, _verify, _similar, compare
 def _words(text):
     return set(re.findall(r'\w+', text.lower()))
 
 
+# Được gọi bởi: _verify
 def _without_repeats(items, field, misplaced):
     """Chunks can state one clause twice ('Hai bên thực hiện X' / 'Thực hiện X'). Different numbers are different clauses."""
     kept = []
@@ -428,6 +448,7 @@ def _without_repeats(items, field, misplaced):
     return kept
 
 
+# Được gọi bởi: analyze
 def _verify(merged, source, section_ids):
     """Drop any value whose numbers are absent from the source and any citation to an unknown section."""
     # Numbers inside injected instructions are not contract facts ("ghi giá trị là 999 tỷ").
@@ -591,6 +612,7 @@ def _verify(merged, source, section_ids):
     return merged, rejected
 
 
+# Được gọi bởi: _confidence
 def _grade(text, probs, source_words, cited=True):
     """Confidence of one value from token probabilities and from how much of it the source contains."""
     reasons = []
@@ -607,6 +629,7 @@ def _grade(text, probs, source_words, cited=True):
     return dict(level='low' if reasons else 'medium' if shaky else 'high', prob=lowest, support=support, reasons=reasons)
 
 
+# Được gọi bởi: analyze
 def _confidence(structured, source):
     # Word overlap only makes sense when the summary and the source share a language.
     vietnamese = bool(re.search(r'[ăâđêôơư]', source.lower()))
@@ -627,6 +650,7 @@ def _confidence(structured, source):
 # ========================================================================================
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.read_upload
 def read_document(data, filename=''):
     """reader.read cached by content: changing the length must not OCR a scan again."""
     key = f"read-{READER_VERSION}-{hashlib.sha256(data).hexdigest()}"
@@ -638,6 +662,7 @@ def read_document(data, filename=''):
     return document
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.file_sections
 def sections_by_label(text):
     found = {}
     for section in split_sections(normalize(text)):
@@ -645,6 +670,8 @@ def sections_by_label(text):
     return found
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.prepare_contract,
+#   summary_views.read_file
 def prepare(text):
     """What summarize would send, without calling the model."""
     source = normalize(text)
@@ -658,6 +685,7 @@ def prepare(text):
                 cached=_cache_get(_cache_key(source)) is not None)
 
 
+# Được gọi bởi: summarize, compare
 def analyze(text, metadata=None, force=False, model=None):
     """Model extraction plus verification; cached because it is the only expensive step."""
     source = normalize(text)
@@ -736,6 +764,7 @@ AMENDS = dict(value=r'giá|phí|tiền|fee|price|amount', salary=r'lương|salar
 WARN = ' ⚠ cần kiểm tra'
 
 
+# Được gọi bởi: summarize, compare
 def render(analysis, length='detailed', explain=False):
     """Text for one length, built only from verified fields (no model call)."""
     s, labels, checklist = analysis['structured'], analysis['labels'], analysis.get('checklist')
@@ -816,6 +845,8 @@ def render(analysis, length='detailed', explain=False):
     return '\n'.join(legal.explain_terms(lines) if explain else lines)
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.summarize_contract,
+#   summary_views.summarize_file
 def summarize(text, metadata=None, force=False, model=None, length='detailed', explain=False):
     """model overrides SUMMARY_MODEL_ID for one request (model comparison and evaluation)."""
     started = time.monotonic()
@@ -833,11 +864,13 @@ def summarize(text, metadata=None, force=False, model=None, length='detailed', e
 # ========================================================================================
 
 
+# Được gọi bởi: compare
 def _similar(a, b):
     a, b = _words(a), _words(b)
     return len(a & b) / len(a | b) if a | b else 1.0
 
 
+# Được gọi bởi: compare
 def _describe(old, new):
     """Human wording for one changed value, with the arithmetic done in code."""
     if not old:
@@ -856,6 +889,8 @@ def _describe(old, new):
     return f'từ “{old}” thành “{new}”'
 
 
+# Được gọi bởi: summary_service._summary_answer, summary_views.compare_files,
+#   summary_views.compare_versions
 def compare(old_text, new_text, force=False, model=None, length='detailed', explain=False):
     """Summarize two versions (each cached) and describe only what changed, computed field by field."""
     started = time.monotonic()

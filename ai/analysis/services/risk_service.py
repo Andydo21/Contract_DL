@@ -9,6 +9,7 @@ from contract.core.services.results import ServiceResult
 SEVERITIES = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 
 
+# Được gọi bởi: risk_views.api_risks_list
 def risks_list(user, method, data):
     """GET: every risk rule with the user's contracts it was found in. POST (managers): a new risk rule."""
     if method == "GET":
@@ -38,6 +39,7 @@ def risks_list(user, method, data):
     return ServiceResult({"error": "Method not allowed."}, status=405)
 
 
+# Được gọi bởi: risks_list
 def list_all_risks(user):
     result = []
     for rule in RiskRepository.get_all_risks():
@@ -59,6 +61,7 @@ def list_all_risks(user):
     return result
 
 
+# Được gọi bởi: risks_list
 def create_new_risk(name, description, severity_level, user):
     if not name:
         raise ValueError("Risk name is required.")
@@ -72,6 +75,7 @@ def create_new_risk(name, description, severity_level, user):
 LEVEL_ORDER = ("LOW", "MEDIUM", "HIGH")
 
 
+# Được gọi bởi: risk_views.api_proposed_risks
 def proposed_risks(user, method, data):
     """Risks the analysis named itself because no rule describes them (admins). GET: grouped by name. POST: approve
     one name as a rule (or into the existing rule of that name); its findings move under it."""

@@ -40,6 +40,9 @@ PARTY_LETTER = re.compile(r'\b[Bb][Êê][Nn][ \t]+([A-ZĐ])\b')
 # ========================================================================================
 
 
+# Được gọi bởi: split_sections, extract_facts, insights_service.preliminary,
+#   insights_service.suggest, summary_service.analyze, summary_service.prepare,
+#   summary_service.sections_by_label, summary_service.summarize, make_dataset.generate
 def normalize(text):
     """NFC plus collapsed spacing; OCR output often mixes decomposed accents and stray blanks."""
     text = unicodedata.normalize('NFC', text or '').replace('\r\n', '\n').replace('\r', '\n')
@@ -47,6 +50,9 @@ def normalize(text):
     return re.sub(r'\n{3,}', '\n\n', text).strip()
 
 
+# Được gọi bởi: effective_dates, signing_effective_date, stated_term, stated_amounts,
+#   stated_insurance, insights_service._sentence_with, insights_service.suggest,
+#   summary_service._source_context, summary_service._verify
 def sentences(text):
     """Sentences, with lines rejoined where a scan or PDF broke one ("kể từ ngày\\n01/03/2025"): a line that does not
     end in punctuation continues on the next when that starts with a lowercase letter, a digit or '('. A line starting
@@ -57,6 +63,9 @@ def sentences(text):
     return [s.strip() for s in re.split(r'(?<=[.;])\s+|\n', joined) if s.strip()]
 
 
+# Được gọi bởi: stated_term, insights_service.preliminary, summary_service._source_context,
+#   summary_service._verify, summary_service.analyze, summary_service.prepare,
+#   summary_service.sections_by_label, make_dataset.labels_for
 def split_sections(text, fallback_size=2500):
     """Split on Điều/Article headings; S0 is the preamble with title and parties."""
     text = normalize(text)
@@ -81,6 +90,7 @@ def split_sections(text, fallback_size=2500):
     return sections
 
 
+# Được gọi bởi: summary_service.analyze
 def party_slots(source, most):
     """How many parties the contract names by letter (Bên A, Bên B, Bên C), between 2 and most; most when it uses
     other names (Bên bán, Bên mua). The model filled every free slot: a two-party labour contract came back with its
@@ -89,6 +99,7 @@ def party_slots(source, most):
     return len(letters) if 2 <= len(letters) <= most else most
 
 
+# Được gọi bởi: summary_service._verify
 def party_details(source, names):
     """Tax code and representative read from the source block of each party.
 
@@ -126,6 +137,7 @@ def party_details(source, names):
 # ========================================================================================
 
 
+# Được gọi bởi: chunk_sections, unsent_sections, summary_service.analyze
 def split_long(sections, max_chars):
     """Sections cut into parts of at most max_chars, at a line or sentence end when there is one. A part keeps its
     section's id, so citations still point to the clause; the parts after the first repeat the clause's heading."""
@@ -148,6 +160,7 @@ def split_long(sections, max_chars):
     return parts
 
 
+# Được gọi bởi: chunk_sections
 def _pack(sections, max_chars):
     chunks, current, size = [], [], 0
     for section in sections:
@@ -161,6 +174,7 @@ def _pack(sections, max_chars):
     return chunks
 
 
+# Được gọi bởi: summary_service.analyze, summary_service.prepare, make_dataset.labels_for
 def chunk_sections(sections, max_chars, max_chunks):
     """Group sections (long ones in parts, see split_long) into chunks; over the cap, keep the preamble and priority
     sections first. unsent_sections tells what was left out."""
@@ -180,6 +194,7 @@ def chunk_sections(sections, max_chars, max_chunks):
         keep.discard(next(i for i in reversed(ranked) if i in keep))
 
 
+# Được gọi bởi: summary_service.analyze, summary_service.prepare
 def unsent_sections(sections, chunks, max_chars):
     """[{'id', 'label', 'partial'}] for the sections the chunks do not hold in full."""
     sent = {(s['id'], s['part']) for chunk in chunks for s in chunk}
@@ -196,6 +211,7 @@ def unsent_sections(sections, chunks, max_chars):
 # ========================================================================================
 
 
+# Được gọi bởi: extract_facts
 def _unique(values, limit=12):
     seen, result = set(), []
     for value in values:
@@ -206,6 +222,8 @@ def _unique(values, limit=12):
     return result[:limit]
 
 
+# Được gọi bởi: insights_service.preliminary, insights_service.suggest, summary_service.analyze,
+#   summary_service.prepare, make_dataset.generate
 def extract_facts(text):
     """Exact values copied from the source; the model gets them as anchors, never as claims to invent from."""
     text = normalize(text)
@@ -229,11 +247,14 @@ DATE_PARTS = re.compile(r'\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})\b|(?:ngày[ \t
 EFFECTIVE = re.compile(r'hiệu lực|effective', re.I)
 
 
+# Được gọi bởi: effective_dates, signing_effective_date, insights_service._first_date,
+#   insights_service.key_dates, summary_service._verify, summary_service.render
 def dates_in(text):
     """(day, month, year) for each numeric or spelled-out Vietnamese date, with its source text."""
     return [((int(m[1] or m[4]), int(m[2] or m[5]), int(m[3] or m[6])), m.group(0)) for m in DATE_PARTS.finditer(text)]
 
 
+# Được gọi bởi: summary_service._verify
 def effective_dates(source):
     """Dates stated in sentences about when the contract takes effect, and whether signing is the trigger."""
     stating = [s for s in sentences(source) if EFFECTIVE.search(s)]
@@ -244,6 +265,7 @@ def effective_dates(source):
 SIGNED_ON = re.compile(r'ngày ký(?:[ \t]+(?:kết[ \t]+)?hợp đồng(?:[ \t]+này)?)?[ \t]*(?:là|:|,)?[ \t]*(?=\S)', re.I)
 
 
+# Được gọi bởi: summary_service._verify
 def signing_effective_date(source):
     """The date written right after "ngày ký" in a sentence about when the contract takes effect ("có hiệu lực kể
     từ ngày ký 10/03/2026"), as ((day, month, year), text); None when no such date is written. A date further on in
@@ -262,6 +284,7 @@ DURATION_PARTS = re.compile(r'(\d+)[ \t]*(ngày|tháng|năm|tuần|days?|months?
 UNITS = {'day': 'ngày', 'days': 'ngày', 'month': 'tháng', 'months': 'tháng', 'year': 'năm', 'years': 'năm'}
 
 
+# Được gọi bởi: insights_service.key_dates, summary_service._describe
 def durations_in(text):
     """[(number, unit)] with English units mapped to Vietnamese."""
     return [(int(n), UNITS.get(u.lower(), u.lower())) for n, u in DURATION_PARTS.findall(text or '')]
@@ -275,6 +298,7 @@ TERM_SENTENCE = re.compile(r'thời hạn (?:của )?hợp đồng|thời gian (
 TERM_HEADING = re.compile(r'thời hạn(?! (?:thanh toán|bảo hành|giao hàng|bảo mật))|thời gian (?:thực hiện|thi công)|\bterm\b|duration', re.I)
 
 
+# Được gọi bởi: insights_service.preliminary, insights_service.suggest, summary_service._verify
 def stated_term(source):
     """'180 ngày kể từ ngày bàn giao mặt bằng' from the sentence that states the contract's duration, or ''."""
     for sentence in sentences(source):
@@ -301,10 +325,13 @@ AMOUNT = re.compile(r'(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)[ \t]*(tỷ|triệu
 SCALE = {'tỷ': 10 ** 9, 'triệu': 10 ** 6, 'nghìn': 10 ** 3, 'ngàn': 10 ** 3}
 
 
+# Được gọi bởi: summary_service._describe
 def money(value):
     return f'{value:,}'.replace(',', '.')
 
 
+# Được gọi bởi: summary_service.stored_vs_document, insights_service.suggest,
+#   summary_service._describe, summary_service._verify
 def amount_in(text):
     """First money-sized amount in text: '12.500.000 đ' -> 12500000, '1,5 tỷ' -> 1500000000; None if absent."""
     for match in AMOUNT.finditer(text or ''):
@@ -322,6 +349,7 @@ def amount_in(text):
 CURRENCY_FIRST = re.compile(r'\b(?:USD|EUR|VND|US\$)[ \t]*\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?', re.I)
 
 
+# Được gọi bởi: summary_service.analyze
 def stated_amounts(sections, mentioned, skip=None, limit=5):
     """[{'text', 'section'}] for source sentences stating an amount of money whose number no summary field has.
 
@@ -338,11 +366,15 @@ def stated_amounts(sections, mentioned, skip=None, limit=5):
     return found[:limit]
 
 
+# Được gọi bởi: stated_amounts, unsupported_numbers, summary_service._verify,
+#   summary_service._without_repeats, summary_service.analyze, summary_service.compare,
+#   make_dataset.generate
 def number_tokens(text):
     """Numbers without grouping separators or leading zeros: '1.500.000' -> '1500000', '03' -> '3'."""
     return {re.sub(r'[.,]', '', token).lstrip('0') or '0' for token in NUMBER.findall(text or '')}
 
 
+# Được gọi bởi: summary_service._verify, make_dataset.generate
 def unsupported_numbers(text, source_numbers):
     return sorted(number_tokens(text) - source_numbers)
 
@@ -358,6 +390,7 @@ AMENDMENT = re.compile(r'(?:điều chỉnh|sửa đổi|thay đổi|gia hạn|b
 APPENDIX_LINE = re.compile(r'^\s*(?:phụ lục|appendix|annex|amendment)\b', re.I)
 
 
+# Được gọi bởi: summary_service.analyze
 def stated_amendments(sections, limit=5):
     """[{'text', 'section'}] for sentences that change a stated term; section '' when they sit in an appendix."""
     found = []
@@ -374,6 +407,7 @@ def stated_amendments(sections, limit=5):
 INSURANCE_SENTENCE = re.compile(r'bảo hiểm (?:xã hội|y tế|thất nghiệp)|\bBH(?:XH|YT|TN)\b', re.I)
 
 
+# Được gọi bởi: summary_service._verify
 def stated_insurance(source):
     """The sentence stating social insurance, or ''; a clause heading alone says nothing."""
     for sentence in sentences(source):
@@ -385,6 +419,7 @@ def stated_insurance(source):
 TERMINATION_HEADING = re.compile(r'chấm dứt|thanh lý hợp đồng|termination', re.I)
 
 
+# Được gọi bởi: summary_service._verify
 def stated_termination(sections, limit=3):
     """[{'text', 'section'}] copied from the clause whose heading is about ending the contract; [] if there is none."""
     for section in sections:

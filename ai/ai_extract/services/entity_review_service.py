@@ -46,16 +46,19 @@ SCHEMA = {
 }
 
 
+# Được gọi bởi: name_label, review_entities
 def flat(name):
     """Gộp khoảng trắng thừa trong tên."""
     return " ".join(str(name or "").split())
 
 
+# Được gọi bởi: review_entities
 def name_label(entity):
     """Cặp (tên, nhãn) để nhận diện một thực thể."""
     return flat(entity["name"]), entity.get("label") or "?"
 
 
+# Được gọi bởi: review_entities
 def parts(leaves):
     """Chia tài liệu thành các phần vừa sức đọc của LLM.
 
@@ -70,6 +73,7 @@ def parts(leaves):
     return out + [("\n".join(text), ids)] if text else out
 
 
+# Được gọi bởi: review_entities
 def ask(user):
     """Hỏi Qwen; Qwen không chạy thì hỏi Gemini.
 
@@ -89,6 +93,7 @@ def ask(user):
     raise llm.LLMError("; ".join(errors) or "no model server answers")
 
 
+# Được gọi bởi: layout_service._review_entities
 def review_entities(tree):
     """LLM duyệt thực thể: bỏ từ chung, gán vai trò, nối "Bên A" với tên thật.
 

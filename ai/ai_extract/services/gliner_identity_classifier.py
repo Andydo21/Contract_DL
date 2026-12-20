@@ -38,6 +38,9 @@ LABELS = {
 # ========================================================================================
 
 
+# Được gọi bởi: infer_passage_links, infer_pairs, document_structure_service.infer_roles,
+#   gliner_entity_service.infer_entities, gliner_entity_service.infer_reference_entities,
+#   passage_reference_service.infer_mentions
 def run_with_classifier(operation, predictor=None):
     """Chạy một việc với mô hình GLiNER2 dùng chung.
 
@@ -49,6 +52,8 @@ def run_with_classifier(operation, predictor=None):
     return run_with_gliner25(operation)
 
 
+# Được gọi bởi: inference_runtime_service.TextModelRuntime.park,
+#   inference_runtime_service.TextModelRuntime.unload_all, inference_runtime_service.make_room
 def release_classifier():
     """Gỡ GLiNER2 khỏi GPU.
 
@@ -60,6 +65,7 @@ def release_classifier():
         release_gliner25()
 
 
+# Được gọi bởi: infer_passage_links, infer_pairs
 def read_scores(result, task="entity_identity", labels=LABELS):
     """Đọc điểm của từng nhãn và kiểm tra hợp lệ."""
     rows = result.get(task)
@@ -88,6 +94,7 @@ def read_scores(result, task="entity_identity", labels=LABELS):
 # ========================================================================================
 
 
+# Được gọi bởi: infer_passage_links, document_graph_service._review_pending
 def passage_pair_digest(pair):
     """Mã băm của một cặp đoạn văn."""
     return hashlib.sha256(
@@ -95,6 +102,7 @@ def passage_pair_digest(pair):
     ).hexdigest()
 
 
+# Được gọi bởi: infer_passage_links, document_graph_service._review_pending
 def passage_link_supported(decision):
     """Hai đoạn có thật sự cùng nói về một đối tượng không, xét cả hai chiều."""
     scores = decision.get("scores")
@@ -116,6 +124,7 @@ def passage_link_supported(decision):
     )
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def infer_passage_links(pairs, predictor=None):
     """Dùng GLiNER2 xét các cặp đoạn có liên quan thật không."""
     if (
@@ -168,6 +177,7 @@ def infer_passage_links(pairs, predictor=None):
     return run_with_classifier(review, predictor) if pairs else review(None)
 
 
+# Được gọi bởi: document_graph_service._review_pending
 def request_passage_links(pairs):
     """Nhờ máy GPU xét các cặp đoạn văn."""
     import requests
@@ -194,6 +204,8 @@ def request_passage_links(pairs):
 # ========================================================================================
 
 
+# Được gọi bởi: infer_pairs, _assign, resolve_identities, document_graph_service.validate_prepared,
+#   passage_reference_service.entity_sides, knowledge_search_service.cross_document_context
 def identity_name_key(name):
     """Khoá để biết hai tên có giống nhau không.
 
@@ -201,6 +213,7 @@ def identity_name_key(name):
     return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
 
 
+# Được gọi bởi: infer_pairs, _ask, resolve_identities
 def identity_context_available(value):
     """Quanh cái tên còn chữ nào khác để so sánh không."""
     # This is an evidence-sufficiency check, not a lexical entity classifier.
@@ -209,6 +222,7 @@ def identity_context_available(value):
     return any(character.isalnum() for character in context)
 
 
+# Được gọi bởi: infer_pairs
 def identity_text(pair, reverse=False):
     """Ghép hai đoạn chứa tên thành đầu vào cho mô hình so.
 
@@ -278,6 +292,7 @@ SAME_MARGIN = 0.0
 DIFFERENT_MARGIN = -0.2
 
 
+# Được gọi bởi: decision_supported, infer_pairs
 def decide(scores):
     """Kết luận hai tên là một, khác nhau hay chưa rõ, từ điểm của hai chiều so."""
     if any(max(s, key=s.get) == "uncertain" for s in scores):
@@ -292,6 +307,7 @@ def decide(scores):
     return "unresolved", "insufficient_confidence"
 
 
+# Được gọi bởi: resolve_identities
 def decision_supported(row, status):
     """Kết luận đã lưu có khớp với điểm của nó không.
 
@@ -319,6 +335,7 @@ def decision_supported(row, status):
 IDENTITY_BATCH = 128
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def infer_pairs(pairs, predictor=None):
     """Dùng GLiNER2 chấm các cặp tên có cùng một đối tượng không.
 
@@ -387,6 +404,7 @@ def infer_pairs(pairs, predictor=None):
 # ========================================================================================
 
 
+# Được gọi bởi: resolve_identities, passage_reference_service.confirm_shared_entities
 def request_identity_pairs(pairs):
     """Nhờ máy GPU xét các cặp tên có cùng một đối tượng không."""
     import requests
@@ -426,6 +444,7 @@ LOOK_ALIKE_MERGE = 10.0
 LOOK_ALIKE_NEIGHBOURS = 3
 
 
+# Được gọi bởi: lúc nạp file
 def find_similar_names(names):
     """Tìm các cặp tên gần giống nhau để xét tiếp.
 
@@ -465,6 +484,7 @@ def find_similar_names(names):
     ]
 
 
+# Được gọi bởi: _pair, resolve_identities, passage_reference_service.confirm_shared_entities
 def renamed(side, name):
     """Viết tên trong đoạn theo cùng một kiểu, để mô hình chỉ so ngữ cảnh.
 
@@ -478,6 +498,7 @@ def renamed(side, name):
     )
 
 
+# Được gọi bởi: resolve_identities
 def _mentions(run, tree, entities):
     """Mỗi lần nhắc tới thực thể: tên, đoạn xung quanh và khoá riêng.
 
@@ -543,6 +564,7 @@ def _mentions(run, tree, entities):
     return mentions
 
 
+# Được gọi bởi: resolve_identities
 def _pair(left, right, pairs, bindings):
     """Tạo một cặp tên cần so; cặp có nội dung giống nhau chỉ hỏi một lần."""
     a, b = left, right
@@ -565,6 +587,7 @@ def _pair(left, right, pairs, bindings):
     return identity
 
 
+# Được gọi bởi: resolve_identities
 def _ask(batch, request_model, run, pairs, verdicts):
     """Gửi các cặp theo lô và ghi lại kết luận."""
     for offset in range(0, len(batch), IDENTITY_BATCH):
@@ -601,6 +624,7 @@ def _ask(batch, request_model, run, pairs, verdicts):
         )
 
 
+# Được gọi bởi: _assign, resolve_identities
 def _find(parent, key):
     """Tìm nhóm chứa một tên (cấu trúc union-find)."""
     while key != parent[key]:
@@ -609,6 +633,7 @@ def _find(parent, key):
     return key
 
 
+# Được gọi bởi: resolve_identities
 def _assign(nodes, parent, bindings, contract):
     """Gán mỗi lần nhắc vào nhóm đối tượng của nó.
 
@@ -645,6 +670,7 @@ def _assign(nodes, parent, bindings, contract):
     return assignments, groups
 
 
+# Được gọi bởi: layout_service._stage_identity
 def resolve_identities(run, tree, request_model=None, propose_names=find_similar_names, contract=False):
     """Gộp các lần nhắc cùng một đối tượng, tách các đối tượng trùng tên."""
     request_model = request_model or request_identity_pairs

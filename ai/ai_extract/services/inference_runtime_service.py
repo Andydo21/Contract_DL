@@ -28,6 +28,7 @@ _idle_seconds = 120.0
 # ========================================================================================
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def configure_idle_model_cleanup(callback, seconds=120):
     """Cài đặt tự giải phóng mô hình sau một lúc không dùng.
 
@@ -39,6 +40,7 @@ def configure_idle_model_cleanup(callback, seconds=120):
         _idle_cleanup, _idle_seconds = callback, float(seconds)
 
 
+# Được gọi bởi: gpu_stage
 def _invalidate_idle_timer():
     """Huỷ hẹn giờ dọn mô hình vì vừa có yêu cầu mới."""
     global _idle_generation, _idle_timer
@@ -49,6 +51,7 @@ def _invalidate_idle_timer():
             _idle_timer = None
 
 
+# Được gọi bởi: gpu_stage
 def _schedule_idle_cleanup():
     """Hẹn giờ giải phóng mô hình khi không còn ai dùng."""
     global _idle_timer, _idle_generation
@@ -82,6 +85,7 @@ def _schedule_idle_cleanup():
 # ========================================================================================
 
 
+# Được gọi bởi: configure_gateway_logging
 class DockerLogStream:
     """Send the host GPU gateway's console to an existing Docker container."""
 
@@ -91,6 +95,7 @@ class DockerLogStream:
         self.process = None
         self.lock = RLock()
 
+    # Được gọi bởi: Python, mỗi khi máy GPU in ra màn hình (thay cho sys.stdout)
     def write(self, text):
         """Ghi log vào container; không được thì ghi ra nơi dự phòng."""
         if not text:
@@ -116,6 +121,7 @@ class DockerLogStream:
                 self.fallback.flush()
         return len(text)
 
+    # Được gọi bởi: DockerLogStream.write, Python (thay cho sys.stdout)
     def flush(self):
         """Đẩy log còn trong bộ đệm."""
         with self.lock:
@@ -126,6 +132,7 @@ class DockerLogStream:
                 self.close()
             self.fallback.flush()
 
+    # Được gọi bởi: DockerLogStream.write, DockerLogStream.flush, lúc thoát chương trình
     def close(self):
         """Đóng tiến trình ghi log."""
         with self.lock:
@@ -136,6 +143,7 @@ class DockerLogStream:
                 except (OSError, ValueError):
                     pass
 
+    # Được gọi bởi: Python và thư viện khi dùng sys.stdout
     def isatty(self):
         """Báo rằng đây không phải màn hình terminal."""
         return False
@@ -145,6 +153,7 @@ class DockerLogStream:
         return getattr(self.fallback, name)
 
 
+# Được gọi bởi: file inference_app
 def configure_gateway_logging():
     """Chuyển log của máy GPU vào Docker.
 
@@ -174,6 +183,7 @@ def configure_gateway_logging():
 GPU_QUEUE_SECONDS = float(os.getenv("GPU_QUEUE_SECONDS", "100"))
 
 
+# Được gọi bởi: rerank_pairs, inference_views._on_gpu, inference_views.register_contract_rag
 @contextmanager
 def gpu_stage(timeout=None):
     """Xếp hàng dùng GPU; chờ quá lâu thì từ chối.
@@ -198,6 +208,7 @@ ACTIVATION_BYTES = int(1e9)
 _cuda_runtimes = weakref.WeakSet()
 
 
+# Được gọi bởi: TextModelRuntime.get, gliner_entity_service.run_with_gliner25
 def make_room(name=None, weights=0):
     """Giải phóng bộ nhớ GPU khi cần chỗ cho mô hình mới.
 
@@ -221,6 +232,7 @@ def make_room(name=None, weights=0):
         text_runtime._park_text(except_name=name)
 
 
+# Được gọi bởi: TextModelRuntime.get
 def stream_checkpoint(factory, location, options, device, torch):
     """Nạp mô hình từng phần nhỏ khi Windows không đủ bộ nhớ.
 
@@ -318,6 +330,7 @@ def stream_checkpoint(factory, location, options, device, torch):
     return network
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 class TextModelRuntime:
     """Cache checkpoints; text models stay on CUDA until memory runs short or OCR needs the GPU."""
 
@@ -330,6 +343,7 @@ class TextModelRuntime:
         if device != "cpu":
             _cuda_runtimes.add(self)
 
+    # Được gọi bởi: TextModelRuntime.get
     def _device(self, torch):
         """Chọn chạy trên GPU hay CPU."""
         requested = (self.device or os.getenv("RAG_TEXT_DEVICE", "cuda")).lower()
@@ -343,6 +357,7 @@ class TextModelRuntime:
             return "cpu"
         return "cuda"
 
+    # Được gọi bởi: rerank_pairs, inference_views.register_contract_rag
     def get(self, name, classification=False):
         """Lấy mô hình; chưa nạp thì giải phóng chỗ trên GPU rồi nạp."""
         import torch
@@ -403,6 +418,7 @@ class TextModelRuntime:
         )
         return self.models[name]
 
+    # Được gọi bởi: inference_views.register_contract_rag
     def park(self, except_name=None):
         """Nhường GPU cho bước đọc chữ.
 
@@ -412,6 +428,7 @@ class TextModelRuntime:
         release_classifier()
         self._park_text(except_name)
 
+    # Được gọi bởi: make_room, TextModelRuntime.park
     def _park_text(self, except_name=None):
         """Chuyển mô hình văn bản sang RAM hoặc bỏ để nhường GPU.
 
@@ -442,6 +459,7 @@ class TextModelRuntime:
 
             torch.cuda.empty_cache()
 
+    # Được gọi bởi: inference_views.register_contract_rag
     def unload_all(self):
         """Gỡ mọi mô hình văn bản khỏi bộ nhớ."""
         from .gliner_identity_classifier import release_classifier
@@ -456,6 +474,7 @@ class TextModelRuntime:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
+    # Được gọi bởi: inference_views.register_contract_rag
     def health(self):
         """Tình trạng các mô hình đã nạp, cho trang kiểm tra."""
         return dict(
@@ -473,6 +492,7 @@ class TextModelRuntime:
 # ========================================================================================
 
 
+# Được gọi bởi: rerank_pairs, inference_views._bge_vectors
 def model_inputs(batch, network):
     """Đưa dữ liệu vào cùng thiết bị với mô hình.
 
@@ -480,6 +500,7 @@ def model_inputs(batch, network):
     return {key: tensor.to(network.device) for key, tensor in batch.items()}
 
 
+# Được gọi bởi: rerank_pairs, inference_views.register_contract_rag
 def run_batches(items, batch_size, operation, torch):
     """Chạy theo lô; hết bộ nhớ GPU thì chia lô nhỏ hơn.
 
@@ -500,6 +521,7 @@ def run_batches(items, batch_size, operation, torch):
     return result
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def rerank_pairs(runtime, pairs):
     """Chấm điểm nhiều cặp câu hỏi - đoạn văn.
 
@@ -559,6 +581,7 @@ LATER_STAGES = (
 PAGE_SHARE = 70
 
 
+# Được gọi bởi: save_progress, read_progress
 def progress_path(run_id):
     """Đường dẫn tệp tiến độ của một lần trích xuất."""
     folder = Path(settings.MEDIA_ROOT) / "progress"
@@ -566,6 +589,7 @@ def progress_path(run_id):
     return folder / f"run_{int(run_id)}.json"
 
 
+# Được gọi bởi: PipelineProgress.emit
 def save_progress(run_id, stage, event, fields):
     """Lưu bước hiện tại để hiện thanh tiến độ.
 
@@ -587,6 +611,7 @@ def save_progress(run_id, stage, event, fields):
         pass
 
 
+# Được gọi bởi: layout_service.get_extraction_status
 def read_progress(run_id, status):
     """Đọc bước và phần trăm đã xong.
 
@@ -617,12 +642,25 @@ def read_progress(run_id, status):
     )
 
 
+# Được gọi bởi: bulk_service._run_job,
+#   contract_pipeline_service.LayoutExtractionService._extract_version,
+#   contract_pipeline_service.LayoutExtractionService.index_dense,
+#   layout_extractor._read_page_logged, layout_extractor.document_records,
+#   layout_service.PageExtractionSession.__init__, layout_service.enrich_entity_graph
 class PipelineProgress:
     def __init__(self, run_id):
         """Theo dõi tiến độ của một lần trích xuất."""
         value = str(run_id).removeprefix("contract_run_")
         self.run_id = int(value) if value.isdigit() else value
 
+    # Được gọi bởi: PipelineProgress.stage,
+    #   contract_pipeline_service.LayoutExtractionService._extract_version,
+    #   contract_pipeline_service.LayoutExtractionService._resume_graph_publication,
+    #   layout_service.PageExtractionSession._close_failed,
+    #   layout_service.PageExtractionSession.fail_page,
+    #   layout_service.PageExtractionSession.finalize_graph,
+    #   layout_service.PageExtractionSession.process_page,
+    #   layout_service.PageExtractionSession.start_page_image
     def emit(self, stage, event, **fields):
         """Ghi một sự kiện tiến độ ra log và tệp."""
         record = dict(run=self.run_id, stage=stage, event=event, **fields)
@@ -639,6 +677,16 @@ class PipelineProgress:
         logger.log(level, "AI Extract %s", json.dumps(record, ensure_ascii=False))
         save_progress(self.run_id, stage, event, fields)
 
+    # Được gọi bởi: contract_pipeline_service.LayoutExtractionService.index_dense,
+    #   contract_pipeline_service._embed, layout_extractor._read_page_logged,
+    #   layout_extractor.document_records, layout_service.PageExtractionSession._cleanup_and_link,
+    #   layout_service.PageExtractionSession.process_page, layout_service._finalize_graph_stage,
+    #   layout_service._index_dense_stage, layout_service._stage_document_references,
+    #   layout_service._stage_entities, layout_service._stage_headings,
+    #   layout_service._stage_identity, layout_service._stage_layout_references,
+    #   layout_service._stage_reading, layout_service.build_related_passages,
+    #   layout_service.enrich_entity_graph, layout_service.extract_clauses_stage,
+    #   layout_service.extract_page_tables, layout_service.link_other_documents
     @contextmanager
     def stage(self, name, *, heartbeat_seconds=15, **fields):
         """Bao quanh một bước: báo bắt đầu, báo đang chạy định kỳ, báo xong kèm thời gian."""

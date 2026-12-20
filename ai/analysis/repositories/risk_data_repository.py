@@ -3,6 +3,7 @@
 from contract.contracts.models import RiskFinding, Contract
 
 
+# Được gọi bởi: risk_service.list_all_risks
 def distinct_risk_finding_for_list_all_risks(r):
     return (
         RiskFinding.objects.filter(rule=r)
@@ -11,6 +12,7 @@ def distinct_risk_finding_for_list_all_risks(r):
     )
 
 
+# Được gọi bởi: risk_service.list_all_risks, risk_service.proposed_risks
 def only_contract_for_list_all_risks(user, contract_ids):
     contracts = Contract.objects.filter(id__in=contract_ids)
     if not user.is_superuser:

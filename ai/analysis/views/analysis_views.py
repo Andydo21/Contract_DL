@@ -6,6 +6,7 @@ from contract.core.views.http_results import respond
 from ai.analysis.services import analysis_service
 
 
+# Được gọi bởi: đường dẫn web "api/contracts/<int:contract_id>/analyze/"
 @api_login_required
 @service_errors
 def api_analyze_contract(request, contract_id):
@@ -22,6 +23,7 @@ def api_analyze_contract(request, contract_id):
     )
 
 
+# Được gọi bởi: đường dẫn web "api/analyses/<int:analysis_id>/review/"
 @api_login_required
 @service_errors
 def api_submit_review(request, analysis_id):
@@ -33,6 +35,7 @@ def api_submit_review(request, analysis_id):
     )
 
 
+# Được gọi bởi: đường dẫn web "api/analyses/"
 @api_manager_required
 @service_errors
 def api_analyses_list(request):
@@ -44,6 +47,7 @@ def api_analyses_list(request):
     )
 
 
+# Được gọi bởi: đường dẫn web "analyses/"
 @manager_required
 def analysis_history(request):
     """Render the AI analysis history page."""

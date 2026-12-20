@@ -29,19 +29,24 @@ DOCX_SKIPPED = {'del', 'moveFrom', 'Fallback', 'pPr', 'rPr', 'instrText', 'delTe
 # ========================================================================================
 
 
+# Được gọi bởi: _read_pdf, _pdf, _docx, _txt, read, summary_service.call_summary,
+#   summary_views.summary_api
 class ReadError(ValueError):
     """The file cannot be turned into text; the message is shown to the user as is."""
 
 
+# Được gọi bởi: _read_pdf, summary_service._summary_answer, summary_views.health_check
 def ocr_available():
     return shutil.which('tesseract') is not None
 
 
+# Được gọi bởi: _read_pdf, _docx, _txt
 def _result(kind, text, pages=None, ocr_pages=(), unreadable_pages=(), warnings=()):
     return dict(text=text, kind=kind, pages=pages, ocr_pages=list(ocr_pages),
                 unreadable_pages=list(unreadable_pages), warnings=list(warnings))
 
 
+# Được gọi bởi: _read_pdf, read
 def looks_garbled(text):
     """Text layers in legacy Vietnamese encodings (TCVN3, VNI) or broken fonts extract as symbols, not words."""
     visible = [c for c in text if not c.isspace()]
@@ -56,6 +61,7 @@ def looks_garbled(text):
 # ========================================================================================
 
 
+# Được gọi bởi: _read_pdf
 def _ocr_page(page):
     try:
         textpage = page.get_textpage_ocr(language=OCR_LANGUAGES, dpi=OCR_DPI, full=True)
@@ -65,6 +71,7 @@ def _ocr_page(page):
         return ''
 
 
+# Được gọi bởi: _read_pdf
 def _ranges(numbers):
     """[1, 2, 3, 7] -> '1-3, 7'."""
     spans, start = [], None
@@ -77,6 +84,7 @@ def _ranges(numbers):
     return ', '.join(spans)
 
 
+# Được gọi bởi: _pdf
 def _read_pdf(document):
     if document.needs_pass:
         raise ReadError('PDF có mật khẩu; hãy gỡ mật khẩu rồi tải lên lại.')
@@ -113,6 +121,7 @@ def _read_pdf(document):
     return _result('pdf', '\n\n'.join(t for t in texts if t), document.page_count, ocr_pages, unreadable, warnings)
 
 
+# Được gọi bởi: read
 def _pdf(data):
     import pymupdf
 
@@ -132,6 +141,7 @@ def _pdf(data):
 # ========================================================================================
 
 
+# Được gọi bởi: read
 def _is_docx(data):
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -140,6 +150,7 @@ def _is_docx(data):
         return False
 
 
+# Được gọi bởi: _docx_blocks
 def _xml_text(element):
     """Visible text of a paragraph from the XML: python-docx's Paragraph.text misses tracked insertions and text boxes."""
     parts = []
@@ -158,6 +169,7 @@ def _xml_text(element):
     return ''.join(parts)
 
 
+# Được gọi bởi: _docx_table, _docx
 def _docx_blocks(parent):
     """Paragraphs and tables in document order, also inside content controls (w:sdt)."""
     lines = []
@@ -172,6 +184,7 @@ def _docx_blocks(parent):
     return lines
 
 
+# Được gọi bởi: _docx_table
 def _children(element, *tags):
     """Direct children with these tags, looking through content-control wrappers."""
     found = []
@@ -184,6 +197,7 @@ def _children(element, *tags):
     return found
 
 
+# Được gọi bởi: _docx_blocks
 def _docx_table(table):
     lines = []
     for row in _children(table, 'tr', 'sdt', 'sdtContent'):
@@ -197,6 +211,7 @@ def _docx_table(table):
     return lines
 
 
+# Được gọi bởi: read
 def _docx(data):
     import docx
 
@@ -207,6 +222,7 @@ def _docx(data):
     return _result('docx', '\n'.join(line.rstrip() for line in _docx_blocks(document.element.body)))
 
 
+# Được gọi bởi: read
 def _txt(data):
     encoding = 'utf-16' if data[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig'
     try:
@@ -223,6 +239,7 @@ def _txt(data):
 # ========================================================================================
 
 
+# Được gọi bởi: summary_service.read_document
 def read(data: bytes, filename: str = '') -> dict:
     """{'text', 'kind', 'pages', 'ocr_pages', 'unreadable_pages', 'chars', 'warnings'} for one file."""
     if not data:

@@ -10,6 +10,7 @@ contract_service = ContractService()
 analysis_history_service = AnalysisHistoryService()
 
 
+# Được gọi bởi: analysis_views.api_analyze_contract
 def analyze_contract(contract_id, user, method, data, form, query):
     """
     POST: Queue the risk analysis of the contract's latest version as a background job.
@@ -49,6 +50,7 @@ def analyze_contract(contract_id, user, method, data, form, query):
     return ServiceResult({"error": "Method not allowed."}, status=405)
 
 
+# Được gọi bởi: analysis_views.api_submit_review
 def submit_review(analysis_id, method, data, user=None):
     """
     POST: Submit legal expert review.
@@ -82,6 +84,7 @@ def submit_review(analysis_id, method, data, user=None):
     return ServiceResult({"error": "Method not allowed."}, status=405)
 
 
+# Được gọi bởi: analysis_views.api_analyses_list
 def analyses_list(user, method, data):
     """
     GET: Return full list of all AI analyses ordered by most recent.

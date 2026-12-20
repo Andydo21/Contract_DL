@@ -8,11 +8,13 @@ from ai.legal_ai.repositories import knowledge_repository
 class Command(BaseCommand):
     help = "Mark contracts by code as legal documents."
 
+    # Được gọi bởi: lệnh python manage.py mark_legal_document
     def add_arguments(self, parser):
         """Khai báo tham số: các mã hợp đồng và cờ bỏ đánh dấu."""
         parser.add_argument("codes", nargs="+")
         parser.add_argument("--unmark", action="store_true")
 
+    # Được gọi bởi: lệnh python manage.py mark_legal_document
     def handle(self, *args, **options):
         """Đánh dấu hoặc bỏ đánh dấu tài liệu là văn bản pháp luật."""
         contracts = command_repository.contracts_by_codes(options["codes"])

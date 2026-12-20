@@ -1,7 +1,9 @@
 from contract.contracts.models import RiskFinding
 
 
+# Được gọi bởi: contract_service.ContractService.__init__
 class RiskFindingRepository:
+    # Được gọi bởi: contract_service.ContractService._run_ai_analysis_via_api
     @staticmethod
     def create_finding(
         analysis,

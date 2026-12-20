@@ -11,6 +11,7 @@ from ai.legal_ai.repositories.contract_repository import visible_contracts
 # ========================================================================================
 
 
+# Được gọi bởi: summary_service.select_version
 def contract_for(user, contract_id):
     """Lấy hợp đồng mà người dùng được xem, kèm các điều khoản."""
     return (
@@ -18,11 +19,13 @@ def contract_for(user, contract_id):
     )
 
 
+# Được gọi bởi: summary_service.summary_lab_page
 def visible_contracts_with_versions(user):
     """Các hợp đồng người dùng được xem, kèm phiên bản, mới nhất trước."""
     return list(visible_contracts(user).prefetch_related("versions").order_by("-created_at", "-pk"))
 
 
+# Được gọi bởi: summary_service.summary_overview
 def visible_contract_rows(user):
     """Danh sách hợp đồng người dùng được xem, không gồm văn bản luật.
 
@@ -31,11 +34,13 @@ def visible_contract_rows(user):
     return list(rows.values("id", "contract_code", "title", "end_date"))
 
 
+# Được gọi bởi: summary_service.select_version
 def version_for(contract, version_id=None):
     """Phiên bản được chọn, hoặc phiên bản mới nhất nếu không chỉ định."""
     return contract.versions.get(pk=version_id) if version_id else contract.latest_version
 
 
+# Được gọi bởi: layout_service._stage_entities
 def is_legal_document(version):
     """Tài liệu này có phải văn bản pháp luật trong kho không."""
     from ai.ai_extract.models import LegalDocument
@@ -48,6 +53,7 @@ def is_legal_document(version):
 # ========================================================================================
 
 
+# Được gọi bởi: contract_clause_service.prepare_contract_clauses
 def replace_contract_clauses(version, clauses):
     """Xoá các điều khoản cũ và lưu điều khoản mới của phiên bản.
 
@@ -71,6 +77,7 @@ def replace_contract_clauses(version, clauses):
     return saved
 
 
+# Được gọi bởi: layout_service._refresh_clause_entities
 def replace_clause_entities(version, clauses, entities):
     """Lưu thực thể vào đúng điều khoản chứa nó.
 
@@ -133,6 +140,7 @@ def replace_clause_entities(version, clauses, entities):
     return len(found)
 
 
+# Được gọi bởi: layout_service._stage_headings
 def update_clause_contents(version, clauses):
     """Cập nhật nội dung điều khoản mà giữ nguyên mã, để kết quả rủi ro không mất liên kết.
 
@@ -158,31 +166,37 @@ def update_clause_contents(version, clauses):
 # ========================================================================================
 
 
+# Được gọi bởi: extraction_service.ClauseExtractService.extract_version
 def first_layout_extraction_runs_for_extract_version(version):
     """Lần trích xuất hoàn tất gần nhất của phiên bản."""
     return version.layout_extraction_runs.filter(status="COMPLETED").first()
 
 
+# Được gọi bởi: extraction_service.ClauseExtractService.extract_version
 def exists_contexts_for_extract_version(version):
     """Phiên bản đã có văn bản gốc chưa."""
     return version.contexts.filter(context_type="raw_text").exists()
 
 
+# Được gọi bởi: extraction_service.ClauseExtractService.extract_version
 def exists_files_for_extract_version(version):
     """Phiên bản có tệp đính kèm không."""
     return version.files.exclude(file_path="").exists()
 
 
+# Được gọi bởi: extraction_service.ClauseExtractService.extract_version
 def exists_ai_extract_clauses_for_extract_version(version):
     """Phiên bản đã có điều khoản chưa."""
     return version.ai_extract_clauses.exists()
 
 
+# Được gọi bởi: extraction_service.ClauseExtractService.extract_version
 def order_by_contexts_for_extract_version(version):
     """Các đoạn văn bản gốc của phiên bản, theo thứ tự lưu."""
     return version.contexts.filter(context_type="raw_text").order_by("id")
 
 
+# Được gọi bởi: extraction_service.ClauseExtractService._saved_result
 def all_ai_extract_clauses_for_extract_version(version):
     """Mọi điều khoản đã trích của phiên bản."""
     return version.ai_extract_clauses.all()

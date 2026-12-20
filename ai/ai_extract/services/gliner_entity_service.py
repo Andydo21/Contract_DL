@@ -80,6 +80,8 @@ ENTITY_LABELS = dict.fromkeys(
 # ========================================================================================
 
 
+# Được gọi bởi: source_retrieval_eligible, extract_graph_entities, enrich_layout_references,
+#   document_graph_service._mention_edges
 def source_layout_excluded(leaf):
     """Khối này là đầu trang, chân trang nên không tạo liên kết nhắc tới.
 
@@ -89,6 +91,7 @@ def source_layout_excluded(leaf):
     return normalize_layout(leaf.get("layout_type")) in {"page_header", "page_footer"}
 
 
+# Được gọi bởi: source_retrieval_eligible, extract_graph_entities, enrich_layout_references
 def source_text_eligible(leaf):
     """Khối này có phải chữ gốc dùng được không.
 
@@ -103,6 +106,8 @@ def source_text_eligible(leaf):
     )
 
 
+# Được gọi bởi: contract_pipeline_service._leaves_to_index,
+#   contract_pipeline_service.prune_old_run_points, document_graph_service.infer_related_passages
 def source_retrieval_eligible(leaf):
     """Đoạn này có được đưa vào tìm kiếm không.
 
@@ -117,6 +122,7 @@ def source_retrieval_eligible(leaf):
 # ========================================================================================
 
 
+# Được gọi bởi: infer_entities, contract_clause_service.infer_contract_clauses
 class Gliner2Spans:
     """GLiNER2 answering GLiNER's flat-NER call, so callers keep reading spans the same way."""
 
@@ -125,6 +131,7 @@ class Gliner2Spans:
         self.model = model
         self.device = getattr(model, "device", "cuda")
 
+    # Được gọi bởi: infer_entities, contract_clause_service._read_spans
     def inference(self, texts, labels, threshold, **_):
         """Tìm thực thể trong từng văn bản, bỏ các cụm chồng lên nhau."""
         results = []
@@ -157,6 +164,7 @@ class Gliner2Spans:
         return results
 
 
+# Được gọi bởi: infer_entities
 class ContractSpans:
     """Contract NER by gliner2.5 with its own labels and overlap policy; overlaps across windows are settled by
     flat_source_entities."""
@@ -168,6 +176,7 @@ class ContractSpans:
         self.model = gliner25
         self.device = getattr(gliner25, "device", "cuda")
 
+    # Được gọi bởi: infer_entities
     def inference(self, texts, labels, threshold, **_):
         """Đọc nhiều khối liền nhau cùng lúc để tên không bị cắt, rồi chia kết quả về từng khối."""
         from bisect import bisect_right
@@ -195,6 +204,8 @@ class ContractSpans:
 _gliner25 = None
 
 
+# Được gọi bởi: infer_entities, contract_clause_service.infer_contract_clauses,
+#   gliner_identity_classifier.run_with_classifier
 def run_with_gliner25(operation):
     """Chạy một việc với mô hình GLiNER2.5, giữ mô hình trong GPU cho lần sau.
 
@@ -227,6 +238,7 @@ def run_with_gliner25(operation):
         return operation(_gliner25)
 
 
+# Được gọi bởi: unload, gliner_identity_classifier.release_classifier
 def release_gliner25():
     """Gỡ mô hình khỏi bộ nhớ GPU."""
     global _gliner25
@@ -240,6 +252,7 @@ def release_gliner25():
         torch.cuda.empty_cache()
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def unload():
     """Gỡ GLiNER2 khỏi bộ nhớ.
 
@@ -254,6 +267,8 @@ def unload():
 # ========================================================================================
 
 
+# Được gọi bởi: validate_mentions, _check_entity_batch,
+#   gliner_identity_classifier.decision_supported
 def valid_score(value, threshold):
     """Điểm tin cậy có hợp lệ và đạt ngưỡng không."""
     return (
@@ -264,6 +279,7 @@ def valid_score(value, threshold):
     )
 
 
+# Được gọi bởi: infer_entities, contract_clause_service.find_clause_numbers
 def text_windows(text, words_per_window=160, overlap=24):
     """Cắt văn bản dài thành các cửa sổ chồng lên nhau.
 
@@ -281,6 +297,7 @@ def text_windows(text, words_per_window=160, overlap=24):
         start = stop - overlap
 
 
+# Được gọi bởi: infer_entities, extract_graph_entities
 def mention_key(item):
     """Mã nhận diện một lần nhắc tới thực thể, theo vị trí và loại."""
     return hashlib.sha256(
@@ -290,6 +307,7 @@ def mention_key(item):
     ).hexdigest()
 
 
+# Được gọi bởi: infer_entities, extract_graph_entities
 def even_parts(items, most):
     """Chia danh sách thành các phần gần bằng nhau.
 
@@ -300,6 +318,7 @@ def even_parts(items, most):
     return [items[i : i + size] for i in range(0, len(items), size)] if items else []
 
 
+# Được gọi bởi: infer_entities
 def validate_mentions(text, mentions, threshold=0.65):
     """Chỉ giữ thực thể khớp đúng chữ trong văn bản gốc.
 
@@ -334,6 +353,7 @@ def validate_mentions(text, mentions, threshold=0.65):
     return accepted
 
 
+# Được gọi bởi: infer_entities
 def flat_source_entities(items):
     """Bỏ các thực thể chồng nhau, giữ cái có điểm cao hơn.
 
@@ -358,6 +378,7 @@ def flat_source_entities(items):
     return result
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def infer_entities(units, predictor=None, *, contract=False):
     """Chạy mô hình trên máy GPU để tìm thực thể, chia văn bản dài thành từng cửa sổ."""
     started = time.perf_counter()
@@ -459,6 +480,7 @@ def infer_entities(units, predictor=None, *, contract=False):
 # ========================================================================================
 
 
+# Được gọi bởi: request_entities, request_reference_entities
 def _request_runtime(route, payload, timeout=600, *, expected_model=MODEL_ID):
     """Gọi một API của máy GPU và kiểm tra đúng mô hình."""
     import requests
@@ -478,6 +500,7 @@ def _request_runtime(route, payload, timeout=600, *, expected_model=MODEL_ID):
     return result
 
 
+# Được gọi bởi: extract_graph_entities
 def request_entities(units, contract=False):
     """Nhờ máy GPU tìm thực thể và kiểm tra đúng phiên bản nhãn."""
     result = _request_runtime(
@@ -493,6 +516,7 @@ def request_entities(units, contract=False):
     return result
 
 
+# Được gọi bởi: extract_graph_entities
 def _check_entity_batch(result, sources, contract):
     """Kiểm tra kết quả thực thể từ máy GPU.
 
@@ -530,6 +554,7 @@ def _check_entity_batch(result, sources, contract):
             )
 
 
+# Được gọi bởi: extract_graph_entities
 def complete_cut_names(items, texts):
     """Sửa tên bị đọc thiếu, dựa vào chỗ khác đọc đủ tên đó.
 
@@ -557,6 +582,7 @@ def complete_cut_names(items, texts):
     return items
 
 
+# Được gọi bởi: layout_service._stage_entities
 def extract_graph_entities(tree, request_model=None, contract=False):
     """Tìm thực thể trong toàn tài liệu, theo từng lô đoạn văn."""
     if len({l["chunk_id"] for l in tree["leaves"]}) != len(tree["leaves"]):
@@ -702,6 +728,7 @@ REFERENCE_MENTION_LABELS = [
 REFERENCE_MENTION_THRESHOLD = 0.4
 
 
+# Được gọi bởi: _reference_span
 def extract_json(model, text, structures, threshold):
     """Cho GLiNER2 trả kết quả dạng JSON mà không bịa trường bị thiếu.
 
@@ -750,6 +777,7 @@ CJK_CHARACTER = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
 FOOTNOTE_MARK = re.compile(r"(?<![\w)\]^*†‡])[*†‡]\s?(\d{1,2})(?!\d)")
 
 
+# Được gọi bởi: infer_reference_entities, request_reference_entities, enrich_layout_references
 def layout_reference_policy(contract=False):
     """Cấu hình nhãn và ngưỡng dùng để tìm tham chiếu bảng, hình, mục."""
     from .gliner_identity_classifier import MODEL_ID as model, REVISION
@@ -770,6 +798,7 @@ def layout_reference_policy(contract=False):
     )
 
 
+# Được gọi bởi: infer_reference_entities
 def cjk_aware_splitter(default):
     """Tách từng chữ Trung, Nhật, Hàn thành một từ.
 
@@ -793,6 +822,7 @@ def cjk_aware_splitter(default):
     return split
 
 
+# Được gọi bởi: _read_reference_spans
 def _reference_span(model, block, span, entity_type, identities, contract):
     """Tạo bản ghi cho một cụm tham chiếu; không phải tham chiếu thì trả None.
 
@@ -887,6 +917,7 @@ def _reference_span(model, block, span, entity_type, identities, contract):
     return item
 
 
+# Được gọi bởi: infer_reference_entities
 def _read_reference_spans(model, blocks, policy, contract):
     """Dùng GLiNER2 tìm các cụm tham chiếu trong từng khối."""
     identities = {}
@@ -927,6 +958,7 @@ def _read_reference_spans(model, blocks, policy, contract):
     )
 
 
+# Được gọi bởi: inference_views.register_contract_rag
 def infer_reference_entities(blocks, predictor=None, contract=False):
     """Phần chạy trên máy GPU: tìm cụm tham chiếu và nhãn của bảng, hình.
 
@@ -974,6 +1006,7 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
 # ========================================================================================
 
 
+# Được gọi bởi: enrich_layout_references
 def request_reference_entities(blocks, contract=False):
     """Nhờ máy GPU tìm các cụm tham chiếu."""
     policy = layout_reference_policy(contract)
@@ -994,6 +1027,7 @@ def request_reference_entities(blocks, contract=False):
     return result
 
 
+# Được gọi bởi: enrich_layout_references
 def footnote_mark_spans(blocks):
     """Tìm dấu chú thích như "*1".
 
@@ -1017,6 +1051,7 @@ def footnote_mark_spans(blocks):
     ]
 
 
+# Được gọi bởi: enrich_layout_references
 def _clause_labels(tree, texts):
     """Nhãn số của từng điều khoản, để "Điều 8" nối được tới đúng điều."""
     # A contract's clause headings are the targets of "Điều 8" / "Section 19": GLiNER2 reads references, not the heading
@@ -1042,6 +1077,7 @@ def _clause_labels(tree, texts):
     return clause_labels, clause_blocks
 
 
+# Được gọi bởi: link_reference_entities
 def _register_labels(spans, layout, texts):
     """Ghi lại khối nào mang nhãn nào, ví dụ "Bảng 3".
 
@@ -1085,6 +1121,7 @@ def _register_labels(spans, layout, texts):
     return registry, label_blocks, labelled
 
 
+# Được gọi bởi: link_reference_entities
 def _reference_link(span, target, label, method):
     """Tạo một liên kết từ chỗ tham chiếu tới đích."""
     return dict(
@@ -1108,6 +1145,7 @@ def _reference_link(span, target, label, method):
     )
 
 
+# Được gọi bởi: enrich_layout_references
 def link_reference_entities(blocks, spans, embed=None):
     """Nối tham chiếu với đích: có số thì theo số, không có số thì theo độ giống nghĩa.
 
@@ -1189,6 +1227,7 @@ def link_reference_entities(blocks, spans, embed=None):
     return list(links.values()), len(registry)
 
 
+# Được gọi bởi: layout_service._stage_layout_references
 def enrich_layout_references(tree, knowledge, request_model=None, embedding=None, clauses=False):
     """Bước nối tham chiếu tới bảng, hình, chú thích.
 

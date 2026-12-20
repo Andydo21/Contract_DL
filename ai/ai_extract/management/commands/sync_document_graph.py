@@ -8,6 +8,7 @@ from ai.ai_extract.services.document_graph_service import sync_graph
 class Command(BaseCommand):
     help = "Sync a completed AI Extract run into Neo4j; optionally extract source-backed knowledge."
 
+    # Được gọi bởi: lệnh python manage.py sync_document_graph
     def add_arguments(self, parser):
         """Khai báo tham số: lần chạy cần đồng bộ và có phân tích lại quan hệ hay không."""
         parser.add_argument("--run-id", type=int, required=True)
@@ -17,6 +18,7 @@ class Command(BaseCommand):
             help="Extract entities, local relations and whole-document GLiNER reference proposals.",
         )
 
+    # Được gọi bởi: lệnh python manage.py sync_document_graph
     def handle(self, *args, **options):
         """Đưa lại đồ thị của một lần trích xuất vào Neo4j rồi dọn đồ thị cũ."""
         run = layout_repository.completed_run(options["run_id"])
