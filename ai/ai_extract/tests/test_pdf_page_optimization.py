@@ -10,7 +10,7 @@ from django.test import SimpleTestCase, override_settings
 from PIL import Image
 
 from ai.ai_extract.services.contract_pipeline_service import A3ContractPipeline
-from ai.ai_extract.services.layout_extractor import pdf_pages, remote_page
+from ai.ai_extract.services.layout_extractor import pdf_pages, read_page
 
 EXTRACTOR = "ai.ai_extract.services.layout_extractor."
 
@@ -104,4 +104,4 @@ class PDFPageOptimizationTests(SimpleTestCase):
     def test_a_slow_runtime_is_reported_with_its_reason(self):
         with patch(EXTRACTOR + "requests.post", side_effect=requests.ReadTimeout()):
             with self.assertRaisesRegex(RuntimeError, "Surya OCR chưa trả kết quả"):
-                remote_page(Image.new("RGB", (20, 20)))
+                read_page(Image.new("RGB", (20, 20)))

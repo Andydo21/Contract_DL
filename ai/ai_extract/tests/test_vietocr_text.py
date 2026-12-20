@@ -308,14 +308,14 @@ class VietOCRPageTests(SimpleTestCase):
 
 class EngineRequestTests(SimpleTestCase):
     def extract(self):
-        from ai.ai_extract.services.layout_extractor import remote_page
+        from ai.ai_extract.services.layout_extractor import read_page
 
         response = Mock(status_code=200)
         response.json.return_value = dict(model="surya-ocr-v2", ocr_lines=[], layout=[], metrics={})
         with patch(
             "ai.ai_extract.services.layout_extractor.requests.post", return_value=response
         ) as post:
-            remote_page(Image.new("RGB", (10, 10)))
+            read_page(Image.new("RGB", (10, 10)))
         return post.call_args.kwargs["json"]
 
     @override_settings(RAG_INFERENCE_URL="http://inference")

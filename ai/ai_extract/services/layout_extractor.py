@@ -116,27 +116,17 @@ def check_surya():
 
 
 def read_page(image, sharp=None):
-    """Đọc một trang: chữ và bố cục.
+    """Đọc một trang (chữ và bố cục): gửi sang máy GPU, hoặc chạy Surya tại chỗ nếu không cấu hình máy GPU.
 
     {ocr_lines, layout, metrics, ...} of one page; sharp is the same page at 300 dpi, for text inside figures."""
-    if getattr(settings, "RAG_INFERENCE_URL", ""):
-        return remote_page(image, sharp)
-    return local_page(image, sharp)
-
-
-def local_page(image, sharp=None):
-    """Đọc một trang bằng Surya trên máy này."""
-    try:
-        with _surya_lock:
-            return surya_page(image, local_predictor(), high_resolution_image=sharp)
-    except Exception as error:
-        raise RuntimeError(
-            "AI Extract Surya OCR failed; no extracted text can be confirmed."
-        ) from error
-
-
-def remote_page(image, sharp=None):
-    """Gửi ảnh trang sang máy GPU để đọc."""
+    if not getattr(settings, "RAG_INFERENCE_URL", ""):
+        try:
+            with _surya_lock:
+                return surya_page(image, local_predictor(), high_resolution_image=sharp)
+        except Exception as error:
+            raise RuntimeError(
+                "AI Extract Surya OCR failed; no extracted text can be confirmed."
+            ) from error
     request_data = dict(image_base64=_png_base64(image))
     if sharp is not None:
         request_data["high_resolution_image_base64"] = _png_base64(sharp)

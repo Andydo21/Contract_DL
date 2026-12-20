@@ -6,7 +6,7 @@ from unittest import skipUnless
 from unittest.mock import Mock, patch
 from django.test import SimpleTestCase, override_settings
 from PIL import Image
-from ai.ai_extract.services.layout_extractor import page_records, read_page, remote_page
+from ai.ai_extract.services.layout_extractor import page_records, read_page
 from ai.ai_extract.services.surya_inference_service import surya_page
 
 
@@ -1608,4 +1608,4 @@ class SuryaOCRTests(SimpleTestCase):
             "ai.ai_extract.services.layout_extractor.requests.post", return_value=response
         ):
             with self.assertRaises(ValueError):
-                remote_page(Image.new("RGB", (20, 20)))
+                read_page(Image.new("RGB", (20, 20)))
