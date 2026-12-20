@@ -46,7 +46,7 @@ govern nothing here are mixed in. Labels follow from the generated values, so th
 
 ## Data version 3: what the run time really supplies
 - **Governing provision absent** (`group: absent`, ~5%): retrieval missed it; only same-subject provisions that set no
-  rule and other subjects are supplied, so no legal risk may be reported. Evaluated as `governing_absent`.
+  rule and other subjects are supplied, so no legal risk may be reported.
 - **Amended law** (`group: amended`, ~6%): the original article, partly repealed with the run time's note
   ("Tình trạng: Hết hiệu lực một phần … Đã được sửa đổi hoặc bổ sung bởi: …"), next to the amending article (in force)
   with another limit; the clause value lies between the two, so the answer must follow the amending one. Evaluated as
@@ -82,8 +82,8 @@ named another L-number, so the quote check rejected them; it also found none of 
   checks. `--real` adds samples on real provisions from the knowledge base (BLDS Điều 468, Luật Thương mại Điều 301)
   with their numbers moved.
 - `evaluate.py`: replays each evaluation brief (same catalog, provisions and related clauses) through `review_clause`
-  against the served model and reports conflict recall, false legal risks, vague clauses reported as suggestions,
-  changed-law twins answered right, two-risk clauses, cross-clause risks, rule codes, and the holdout topics.
+  against the served model and reports conflict recall, false legal risks, changed-law twins
+  answered right and amended-law clauses.
 - `data/risk-skill-data.zip`: `train.jsonl` and `valid.jsonl`, to upload as the Kaggle dataset `risk-skill-data`.
 - `data/eval_results_qwen3-8b-base_v1-data.json`: the base model on the first data version (no catalog in most briefs,
   one risk per clause); not comparable with the current evaluation set.
