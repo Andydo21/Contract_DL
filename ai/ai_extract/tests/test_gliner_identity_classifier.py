@@ -1,13 +1,16 @@
 from unittest import TestCase
 from unittest.mock import Mock
 from ai.ai_extract.services.gliner_identity_classifier import (
-    classify_pair,
     identity_text,
     read_scores,
     infer_pairs,
     MODEL_ID,
     SCHEMA,
 )
+
+
+def classify_pair(pair, predictor):
+    return infer_pairs([pair], predictor)["decisions"][0]
 
 
 def output(same, different, uncertain):

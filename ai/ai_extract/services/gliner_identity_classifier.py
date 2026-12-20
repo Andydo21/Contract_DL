@@ -4,10 +4,12 @@ This module does not write to the graph. Scores are uncalibrated model outputs;
 passing the operational threshold is not a claim of measured accuracy.
 """
 
-import math
-import json
-import unicodedata
 import hashlib
+import json
+import math
+import unicodedata
+from collections import defaultdict
+from uuid import NAMESPACE_URL, uuid5
 
 # Multilingual GLiNER2 (mDeBERTa-v3). The English base (deberta-v3) read Vietnamese contexts poorly: it kept
 # "Bộ Ngoại giao" apart from itself and flipped its verdict when the two passages swapped places.
@@ -23,6 +25,8 @@ PASSAGE_LINK_LABELS = {
     "different_subjects": "The passages refer to different subjects or meanings, without a grounded topical connection.",
     "uncertain": "The fragments provide too little information to establish a specific subject connection.",
 }
+
+
 def passage_link_supported(decision):
     scores = decision.get("scores")
     return (
@@ -49,54 +53,6 @@ def passage_pair_digest(pair):
     ).hexdigest()
 
 
-def _passage_decision(model, pair):
-    texts = [
-        "Passage A:\n" + a + "\n\nPassage B:\n" + b
-        for a, b in ((pair["source"], pair["target"]), (pair["target"], pair["source"]))
-    ]
-    if any(len(text.split()) > 1800 for text in texts):
-        return dict(
-            id=pair["id"],
-            pair_digest=passage_pair_digest(pair),
-            accepted=False,
-            reason="context_budget_exceeded",
-            scores=[],
-        )
-    raw = [
-        model.classify_text(
-            text,
-            {
-                "passage_link": dict(
-                    labels=PASSAGE_LINK_LABELS,
-                    multi_label=True,
-                    class_act="softmax",
-                    cls_threshold=0.0,
-                    top_k=4,
-                )
-            },
-            include_confidence=True,
-            max_len=2048,
-        )
-        for text in texts
-    ]
-    decision = dict(
-        id=pair["id"],
-        pair_digest=passage_pair_digest(pair),
-        scores=[
-            read_scores(value, task="passage_link", labels=PASSAGE_LINK_LABELS)
-            for value in raw
-        ],
-        raw_outputs=raw,
-    )
-    decision.update(accepted=passage_link_supported(decision))
-    decision["reason"] = (
-        "specific_subject_link"
-        if decision["accepted"]
-        else "no_consistent_specific_subject_support"
-    )
-    return decision
-
-
 def infer_passage_links(pairs, predictor=None):
     if (
         not isinstance(pairs, list)
@@ -111,18 +67,41 @@ def infer_passage_links(pairs, predictor=None):
         )
     ):
         raise ValueError("Invalid passage review batch")
+    task = dict(
+        labels=PASSAGE_LINK_LABELS, multi_label=True, class_act="softmax", cls_threshold=0.0, top_k=4
+    )
 
     def review(model):
-        decisions = [_passage_decision(model, pair) for pair in pairs]
+        decisions = []
+        for pair in pairs:
+            row = dict(id=pair["id"], pair_digest=passage_pair_digest(pair))
+            decisions.append(row)
+            texts = [
+                "Passage A:\n" + a + "\n\nPassage B:\n" + b
+                for a, b in ((pair["source"], pair["target"]), (pair["target"], pair["source"]))
+            ]
+            if any(len(text.split()) > 1800 for text in texts):
+                row.update(accepted=False, reason="context_budget_exceeded", scores=[])
+                continue
+            raw = [
+                model.classify_text(text, {"passage_link": task}, include_confidence=True, max_len=2048)
+                for text in texts
+            ]
+            row["scores"] = [
+                read_scores(value, task="passage_link", labels=PASSAGE_LINK_LABELS) for value in raw
+            ]
+            row["raw_outputs"] = raw
+            row["accepted"] = passage_link_supported(row)
+            row["reason"] = (
+                "specific_subject_link"
+                if row["accepted"]
+                else "no_consistent_specific_subject_support"
+            )
         return dict(
             schema=PASSAGE_REVIEW_SCHEMA, model=MODEL_ID, revision=REVISION, decisions=decisions
         )
 
-    return (
-        run_with_classifier(review, predictor)
-        if pairs
-        else dict(schema=PASSAGE_REVIEW_SCHEMA, model=MODEL_ID, revision=REVISION, decisions=[])
-    )
+    return run_with_classifier(review, predictor) if pairs else review(None)
 
 
 def request_passage_links(pairs):
@@ -157,34 +136,6 @@ LABELS = {
 }
 
 
-def identity_occurrence(value):
-    """Resolve the exact occurrence inside the supplied, unmodified quotation."""
-    name = value.get("name")
-    context = value.get("context")
-    if (
-        not isinstance(name, str)
-        or not name.strip()
-        or not isinstance(context, str)
-        or name not in context
-    ):
-        raise ValueError("Identity name must occur exactly in its quoted source")
-    if len(context) > 2500:
-        raise ValueError("Source context exceeds identity limit")
-    scope = value.get("scope") or {}
-    if any(k in scope for k in ("mention_start", "mention_end", "quote_start")):
-        start, end, base = (scope.get(k) for k in ("mention_start", "mention_end", "quote_start"))
-        if (
-            any(type(v) is not int for v in (start, end, base))
-            or base < 0
-            or not 0 <= start - base < end - base <= len(context)
-            or context[start - base : end - base] != name
-        ):
-            raise ValueError("Identity occurrence offsets do not match its source quotation")
-        return start - base, end - base
-    start = context.index(name)
-    return start, start + len(name)
-
-
 def identity_context_available(value):
     # This is an evidence-sufficiency check, not a lexical entity classifier.
     # Repeating the same name and punctuation adds no disambiguating evidence.
@@ -198,9 +149,28 @@ def identity_text(pair, reverse=False):
     parts = []
     for index, side in enumerate(sides, 1):
         value = pair.get(side, {})
-        start, end = identity_occurrence(value)
-        name = value["name"]
-        context = value["context"]
+        name = value.get("name")
+        context = value.get("context")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or not isinstance(context, str)
+            or name not in context
+        ):
+            raise ValueError("Identity name must occur exactly in its quoted source")
+        if len(context) > 2500:
+            raise ValueError("Source context exceeds identity limit")
+        start = context.index(name)
+        end = start + len(name)
+        scope = value.get("scope") or {}
+        offsets = [scope.get(k) for k in ("mention_start", "mention_end", "quote_start")]
+        if any(k in scope for k in ("mention_start", "mention_end", "quote_start")):
+            if any(type(v) is not int for v in offsets):
+                raise ValueError("Identity occurrence offsets do not match its source quotation")
+            base = offsets[2]
+            start, end = offsets[0] - base, offsets[1] - base
+            if base < 0 or not 0 <= start < end <= len(context) or context[start:end] != name:
+                raise ValueError("Identity occurrence offsets do not match its source quotation")
         parts.append(f"Mention {index}: {name}\nSource quotation {index}: {context}")
         parts.append(
             f"Mention character range {index}: [{start}, {end}) within source quotation {index}"
@@ -261,14 +231,10 @@ SAME_MARGIN = 0.0
 DIFFERENT_MARGIN = -0.2
 
 
-def margins(scores):
-    return [s["same_entity"] - s["different_entity"] for s in scores]
-
-
 def decide(scores):
     if any(max(s, key=s.get) == "uncertain" for s in scores):
         return "unresolved", "model_uncertain"
-    values = margins(scores)
+    values = [s["same_entity"] - s["different_entity"] for s in scores]
     if min(values) >= SAME_MARGIN:
         return "same", "bidirectional_model_decision"
     if max(values) <= DIFFERENT_MARGIN:
@@ -299,44 +265,6 @@ def decision_supported(row, status):
     )
 
 
-def classify_pair(pair, predictor):
-    identity_text(pair)
-    if identity_name_key(pair["left"]["name"]) != identity_name_key(pair["right"]["name"]):
-        raise ValueError("Identity comparison requires the same entity name")
-    tasks = {
-        "entity_identity": dict(
-            labels=LABELS, multi_label=True, class_act="softmax", cls_threshold=0.0, top_k=3
-        )
-    }
-    raw = [
-        predictor.classify_text(
-            identity_text(pair, reverse=reverse), tasks, include_confidence=True, max_len=1024
-        )
-        for reverse in (False, True)
-    ]
-    scores = [read_scores(r) for r in raw]
-    status, reason = decide(scores)
-    checks = [
-        dict(side=side, context_available=identity_context_available(pair[side]))
-        for side in ("left", "right")
-    ]
-    if not all(check["context_available"] for check in checks):
-        status = "unresolved"
-        reason = "insufficient_source_context"
-    return dict(
-        id=pair["id"],
-        status=status,
-        reason=reason,
-        model=MODEL_ID,
-        revision=REVISION,
-        scores_forward=scores[0],
-        scores_reverse=scores[1],
-        raw_outputs=raw,
-        reference_checks=checks,
-        policy="unvalidated_model_proposal_no_graph_write",
-    )
-
-
 # Each request loads GLiNER2 and releases it again, so a request carries as many pairs as passage review does.
 IDENTITY_BATCH = 128
 
@@ -355,19 +283,47 @@ def infer_pairs(pairs, predictor=None):
         if identity_name_key(pair["left"]["name"]) != identity_name_key(pair["right"]["name"]):
             raise ValueError("Identity comparison requires the same entity name")
 
+    tasks = {
+        "entity_identity": dict(
+            labels=LABELS, multi_label=True, class_act="softmax", cls_threshold=0.0, top_k=3
+        )
+    }
+
     # One text at a time: on 64 real pairs batches of 2 to 16 ran no faster (9.5 to 38.6 s against 10.0 s),
     # because each pair text already fills the GPU and batching only adds padding.
     def classify_all(model):
         decisions = []
         for pair in pairs:
-            row = classify_pair(pair, model)
-            row["same"] = min(
-                s["same_entity"] for s in (row["scores_forward"], row["scores_reverse"])
+            raw = [
+                model.classify_text(
+                    identity_text(pair, reverse=reverse), tasks, include_confidence=True, max_len=1024
+                )
+                for reverse in (False, True)
+            ]
+            forward, reverse = scores = [read_scores(r) for r in raw]
+            status, reason = decide(scores)
+            checks = [
+                dict(side=side, context_available=identity_context_available(pair[side]))
+                for side in ("left", "right")
+            ]
+            if not all(check["context_available"] for check in checks):
+                status, reason = "unresolved", "insufficient_source_context"
+            decisions.append(
+                dict(
+                    id=pair["id"],
+                    status=status,
+                    reason=reason,
+                    model=MODEL_ID,
+                    revision=REVISION,
+                    scores_forward=forward,
+                    scores_reverse=reverse,
+                    raw_outputs=raw,
+                    reference_checks=checks,
+                    policy="unvalidated_model_proposal_no_graph_write",
+                    same=min(s["same_entity"] for s in scores),
+                    different=max(s["different_entity"] for s in scores),
+                )
             )
-            row["different"] = max(
-                s["different_entity"] for s in (row["scores_forward"], row["scores_reverse"])
-            )
-            decisions.append(row)
         return dict(model=MODEL_ID, revision=REVISION, schema=SCHEMA, decisions=decisions)
 
     return run_with_classifier(classify_all, predictor) if pairs else classify_all(predictor)
@@ -412,9 +368,6 @@ def request_identity_pairs(pairs):
         raise ValueError("Invalid GLiNER2 identity runtime response")
     return result
 
-
-from collections import defaultdict
-from uuid import uuid5, NAMESPACE_URL
 
 PREGRAPH_IDENTITY_SCHEMA = "generic-entity-local-compaction-v2-grounded-context"
 # A contract uses one name for one thing: its equal names join without GLiNER2, which on contract 1000312 called 42
@@ -606,10 +559,6 @@ def _find(parent, key):
     return key
 
 
-def _names_in(nodes, parent, root):
-    return {identity_name_key(nodes[k]["group_name"]) for k in nodes if _find(parent, k) == root}
-
-
 def _assign(nodes, parent, bindings, contract):
     """(assignments, groups): canonical key and link status of every mention, and the groups they form."""
     components = defaultdict(list)
@@ -789,7 +738,11 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
             rejections.append(dict(pair_id=identity, reason="contradictory_model_difference"))
             continue
         # No chains: "A"~"B" and "B"~"C" do not make "A"~"C"; every two names in a node need their own approval.
-        if any(x != y and frozenset((x, y)) not in approved for x in _names_in(nodes, parent, ra) for y in _names_in(nodes, parent, rb)):
+        names_a, names_b = (
+            {identity_name_key(nodes[k]["group_name"]) for k in nodes if _find(parent, k) == root}
+            for root in (ra, rb)
+        )
+        if any(x != y and frozenset((x, y)) not in approved for x in names_a for y in names_b):
             rejections.append(dict(pair_id=identity, reason="look_alike_chain_not_approved"))
             continue
         parent[max(ra, rb)] = min(ra, rb)
