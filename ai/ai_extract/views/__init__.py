@@ -19,6 +19,7 @@ __all__ = [
 
 
 def __getattr__(name):
+    """Chỉ nạp views khi có nơi gọi tới."""
     if name in __all__:
         from . import extraction_views
 

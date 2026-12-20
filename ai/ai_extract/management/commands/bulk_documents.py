@@ -6,9 +6,11 @@ class Command(BaseCommand):
     help = "Process one bulk job of the AI Extract dashboard: rerun or extract its documents in order (started by the dashboard)."
 
     def add_arguments(self, parser):
+        """Khai báo tham số: mã job cần chạy."""
         parser.add_argument("--job", required=True)
 
     def handle(self, **options):
+        """Chạy một job và in số tài liệu hoàn tất."""
         try:
             job = bulk_service.run_job(options["job"])
         except ValueError as error:

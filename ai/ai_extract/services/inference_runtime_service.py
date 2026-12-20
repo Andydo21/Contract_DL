@@ -33,6 +33,7 @@ def configure_idle_model_cleanup(callback, seconds=120):
 
 
 def _invalidate_idle_timer():
+    """Huỷ hẹn giờ dọn mô hình vì vừa có yêu cầu mới."""
     global _idle_generation, _idle_timer
     with _idle_lock:
         _idle_generation += 1
@@ -42,6 +43,7 @@ def _invalidate_idle_timer():
 
 
 def _schedule_idle_cleanup():
+    """Hẹn giờ giải phóng mô hình khi không còn ai dùng."""
     global _idle_timer, _idle_generation
     with _idle_lock:
         if _idle_cleanup is None:
@@ -72,11 +74,13 @@ class DockerLogStream:
     """Send the host GPU gateway's console to an existing Docker container."""
 
     def __init__(self, container, fallback):
+        """Tạo luồng ghi log vào container Docker, có nơi dự phòng."""
         self.container, self.fallback = container, fallback
         self.process = None
         self.lock = RLock()
 
     def write(self, text):
+        """Ghi log vào container; không được thì ghi ra nơi dự phòng."""
         if not text:
             return 0
         with self.lock:
@@ -101,6 +105,7 @@ class DockerLogStream:
         return len(text)
 
     def flush(self):
+        """Đẩy log còn trong bộ đệm."""
         with self.lock:
             try:
                 if self.process is not None:
@@ -110,6 +115,7 @@ class DockerLogStream:
             self.fallback.flush()
 
     def close(self):
+        """Đóng tiến trình ghi log."""
         with self.lock:
             process, self.process = self.process, None
             if process is not None:
@@ -119,9 +125,11 @@ class DockerLogStream:
                     pass
 
     def isatty(self):
+        """Báo rằng đây không phải màn hình terminal."""
         return False
 
     def __getattr__(self, name):
+        """Thuộc tính khác thì lấy từ luồng dự phòng."""
         return getattr(self.fallback, name)
 
 
@@ -289,6 +297,7 @@ class TextModelRuntime:
     """Cache checkpoints; text models stay on CUDA until memory runs short or OCR needs the GPU."""
 
     def __init__(self, device=None):
+        """Nơi giữ các mô hình văn bản (BGE-M3, reranker) đã nạp."""
         self.models = {}
         self.loads = {}
         # A fixed device, such as 'cpu' for short query embeddings, overrides RAG_TEXT_DEVICE.
@@ -297,6 +306,7 @@ class TextModelRuntime:
             _cuda_runtimes.add(self)
 
     def _device(self, torch):
+        """Chọn chạy trên GPU hay CPU."""
         requested = (self.device or os.getenv("RAG_TEXT_DEVICE", "cuda")).lower()
         if requested not in {"auto", "cpu", "cuda"}:
             raise ValueError("RAG_TEXT_DEVICE must be auto, cpu or cuda")
@@ -309,6 +319,7 @@ class TextModelRuntime:
         return "cuda"
 
     def get(self, name, classification=False):
+        """Lấy mô hình; chưa nạp thì giải phóng chỗ trên GPU rồi nạp."""
         import torch
 
         if self._device(torch) == "cuda":
@@ -403,6 +414,7 @@ class TextModelRuntime:
             torch.cuda.empty_cache()
 
     def unload_all(self):
+        """Gỡ mọi mô hình văn bản khỏi bộ nhớ."""
         from .gliner_identity_classifier import release_classifier
 
         release_classifier()
@@ -416,6 +428,7 @@ class TextModelRuntime:
             torch.cuda.empty_cache()
 
     def health(self):
+        """Tình trạng các mô hình đã nạp, cho trang kiểm tra."""
         return dict(
             device_policy=os.getenv("RAG_TEXT_DEVICE", "cuda"),
             residency_policy="resident_until_memory_short"
@@ -507,6 +520,7 @@ PAGE_SHARE = 70
 
 
 def progress_path(run_id):
+    """Đường dẫn tệp tiến độ của một lần trích xuất."""
     folder = Path(settings.MEDIA_ROOT) / "progress"
     folder.mkdir(parents=True, exist_ok=True)
     return folder / f"run_{int(run_id)}.json"
@@ -561,10 +575,12 @@ def read_progress(run_id, status):
 
 class PipelineProgress:
     def __init__(self, run_id):
+        """Theo dõi tiến độ của một lần trích xuất."""
         value = str(run_id).removeprefix("contract_run_")
         self.run_id = int(value) if value.isdigit() else value
 
     def emit(self, stage, event, **fields):
+        """Ghi một sự kiện tiến độ ra log và tệp."""
         record = dict(run=self.run_id, stage=stage, event=event, **fields)
         level = (
             logging.ERROR if event == "failed" or fields.get("status") == "FAILED" else logging.INFO
@@ -581,6 +597,7 @@ class PipelineProgress:
 
     @contextmanager
     def stage(self, name, *, heartbeat_seconds=15, **fields):
+        """Bao quanh một bước: báo bắt đầu, báo đang chạy định kỳ, báo xong kèm thời gian."""
         started = time.perf_counter()
         stopped = Event()
         result = dict(fields)

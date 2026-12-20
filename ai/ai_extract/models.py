@@ -58,10 +58,12 @@ class ContractSummary(models.Model):
         verbose_name_plural = "Contract Summaries"
 
     def __str__(self):
+        """Tên hiển thị của bản tóm tắt."""
         return f"Summary – {self.version.contract.contract_code} v{self.version.version_number}"
 
     @property
     def contract(self):
+        """Hợp đồng của bản tóm tắt."""
         return self.version.contract
 
 
@@ -91,10 +93,12 @@ class Clause(models.Model):
         verbose_name_plural = "Clauses"
 
     def __str__(self):
+        """Tên hiển thị của điều khoản."""
         return f"{self.clause_title} (v{self.version.version_number})"
 
     @property
     def contract(self):
+        """Hợp đồng chứa điều khoản."""
         return self.version.contract
 
 
@@ -116,6 +120,7 @@ class ExtractedEntity(models.Model):
         verbose_name_plural = "Extracted Entities"
 
     def __str__(self):
+        """Tên hiển thị của thực thể."""
         return f"{self.entity_type}: {self.entity_value[:30]}"
 
 
@@ -156,6 +161,7 @@ class LayoutExtractionRun(models.Model):
         ordering = ["-started_at"]
 
     def __str__(self):
+        """Tên hiển thị của lần trích xuất."""
         return f"{self.version} - {self.pipeline_name} ({self.status})"
 
 
@@ -239,6 +245,7 @@ class LayoutExtractionPage(models.Model):
         ]
 
     def __str__(self):
+        """Tên hiển thị của trang."""
         return f"{self.run.version} - page {self.page_number}"
 
 
@@ -260,4 +267,5 @@ class LayoutExtractionBlock(models.Model):
         ]
 
     def __str__(self):
+        """Tên hiển thị của khối chữ."""
         return f"Page {self.page.page_number} block {self.block_order}"

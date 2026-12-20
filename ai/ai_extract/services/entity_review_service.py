@@ -47,10 +47,12 @@ SCHEMA = {
 
 
 def flat(name):
+    """Gộp khoảng trắng thừa trong tên."""
     return " ".join(str(name or "").split())
 
 
 def name_label(entity):
+    """Cặp (tên, nhãn) để nhận diện một thực thể."""
     return flat(entity["name"]), entity.get("label") or "?"
 
 

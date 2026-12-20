@@ -29,6 +29,7 @@ MAX_IMAGE_BASE64 = 16000000
 
 
 def _http_error(status, detail, headers=None):
+    """Tạo lỗi HTTP của máy GPU."""
     from fastapi import HTTPException  # lazy: only the gateway container has fastapi
 
     if headers:
@@ -60,6 +61,7 @@ def _on_gpu(call, *args, autocast=False, **kwargs):
 
 
 def _decode_image(encoded, max_pixels, too_large, *, rgb=True):
+    """Giải mã ảnh gửi lên và chặn ảnh quá lớn."""
     from PIL import Image
 
     image = Image.open(io.BytesIO(base64.b64decode(encoded, validate=True)))
@@ -81,6 +83,7 @@ def decode_visual_source(data):
 
 
 def _check_gliner_units(units, batch_size):
+    """Kiểm tra lô văn bản gửi cho GLiNER."""
     if (
         not isinstance(units, list)
         or len(units) > batch_size
@@ -97,6 +100,7 @@ def _check_gliner_units(units, batch_size):
 
 
 def _check_table_request(encoded, source_cells, vietocr_scale):
+    """Kiểm tra yêu cầu đọc bảng."""
     if type(vietocr_scale) not in (int, float) or not 0.25 <= vietocr_scale <= 1:
         raise ValueError("Invalid VietOCR scale")
     if (
@@ -120,6 +124,7 @@ def _check_table_request(encoded, source_cells, vietocr_scale):
 
 
 def _check_rerank_request(pairs, query, passages):
+    """Kiểm tra yêu cầu chấm điểm liên quan."""
     valid_pairs = (
         isinstance(pairs, list)
         and 0 < len(pairs) <= 120
@@ -165,6 +170,7 @@ def _tokenizer_request(data):
 
 
 def _bge_vectors(tokenizer, network, texts):
+    """Chạy BGE-M3 để đổi văn bản thành vector."""
     import torch
 
     batch = tokenizer(texts, padding=True, truncation=True, max_length=1024, return_tensors="pt")
@@ -175,6 +181,7 @@ def _bge_vectors(tokenizer, network, texts):
 
 
 def register_contract_rag(app):
+    """Khai báo mọi API /rag/... của máy GPU."""
     from ai.ai_extract.services.surya_inference_service import create_surya_predictor, surya_page
 
     ocr_lock = threading.Lock()

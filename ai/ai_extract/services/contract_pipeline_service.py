@@ -85,6 +85,7 @@ class LayoutExtractionService:
     pipeline_name = "plan-a-surya-dense"
 
     def extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
+        """Trích xuất một phiên bản hợp đồng; mỗi lúc chỉ cho một lượt chạy."""
         with layout_repository.workflow_slot() as available:
             if not available:
                 raise WorkflowBusyError(
@@ -93,6 +94,7 @@ class LayoutExtractionService:
             return self._extract_version(version, force_ocr=force_ocr, ocr_only=ocr_only)
 
     def _extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
+        """Các bước thật: giải mã tệp, đọc từng trang, lưu, rồi phân tích cả tài liệu."""
         contract_file = layout_repository.latest_file(version)
         if not contract_file or not contract_file.file_path:
             raise ValueError("No file is available for this contract version.")
@@ -237,6 +239,7 @@ class LayoutExtractionService:
 
     @staticmethod
     def _physical_path(file_path: str) -> Path:
+        """Đổi đường dẫn lưu trong database thành đường dẫn tệp trên đĩa."""
         relative = urllib.parse.unquote(file_path).lstrip("/\\")
         media_prefix = settings.MEDIA_URL.strip("/\\")
         if media_prefix and relative.startswith(f"{media_prefix}/"):
@@ -277,6 +280,7 @@ class A3ContractPipeline:
 
     @staticmethod
     def _page(path, document_key, category, page_number, records):
+        """Gom các khối chữ của một trang thành kết quả trang."""
         image_name = (
             f"pdf_page_{document_key}_p{page_number}.png"
             if category == "pdf"
@@ -326,6 +330,7 @@ class IndexResult:
     error: str = ""
 
     def apply_to(self, run):
+        """Ghi kết quả tạo vector vào lần trích xuất; trả về tên các trường đã đổi."""
         run.dense_index_status = self.status
         run.dense_points_count = self.indexed_count
         run.dense_index_error = self.error
@@ -390,6 +395,7 @@ def _leaves_to_index(run):
 
 
 def _embed(texts, progress):
+    """Đổi các đoạn văn thành vector BGE-M3, mỗi lần 16 đoạn."""
     vectors = []
     for offset in range(0, len(texts), 16):
         batch = texts[offset : offset + 16]
@@ -405,6 +411,7 @@ def _embed(texts, progress):
 
 
 def _points(run, leaves, vectors, by_block):
+    """Ghép vector với thông tin nguồn thành điểm dữ liệu Qdrant."""
     from qdrant_client.models import PointStruct
 
     points = []
@@ -434,6 +441,7 @@ def _points(run, leaves, vectors, by_block):
 
 
 def _ensure_dense_collection(client):
+    """Tạo bảng vector trong Qdrant nếu chưa có; có rồi thì kiểm tra đúng kích thước."""
     from qdrant_client.models import Distance, VectorParams
 
     if DENSE_COLLECTION not in _collection_names(client):
@@ -452,6 +460,7 @@ def _ensure_dense_collection(client):
 
 
 def _collection_names(client):
+    """Tên các bảng vector đang có trong Qdrant."""
     return {item.name for item in client.get_collections().collections}
 
 
@@ -541,6 +550,7 @@ def prune_old_run_points(run) -> dict:
 
 
 def _payload(run, page, block, text: str) -> dict:
+    """Thông tin nguồn lưu kèm mỗi vector: hợp đồng, phiên bản, trang, khối chữ."""
     contract = run.version.contract
     return {
         "source_app": "contract_dl",
@@ -596,6 +606,7 @@ def _rerank_passage(query, candidate):
 
 class HybridBackend:
     def scope_filter(self, version, run_id):
+        """Bộ lọc chỉ tìm trong đúng công ty, hợp đồng, phiên bản và lần trích xuất."""
         from qdrant_client.models import Filter, FieldCondition, MatchValue
 
         return Filter(
@@ -623,6 +634,7 @@ class HybridBackend:
         return [cached[text] for text in texts]
 
     def _embedding_uncached(self, texts, purpose=None):
+        """Gọi máy GPU đổi chữ thành vector và kiểm tra kết quả."""
         url = getattr(settings, "RAG_INFERENCE_URL", "").rstrip("/")
         if not url:
             raise RuntimeError("Dense inference is not configured")
@@ -660,6 +672,7 @@ class HybridBackend:
         return vectors
 
     def dense(self, query, version, run_id):
+        """Tìm 25 đoạn có nghĩa gần câu hỏi nhất bằng vector."""
         client = open_qdrant()
         vector = self.embedding([query], purpose="query")[0]
         return client.query_points(
@@ -757,6 +770,7 @@ class HybridBackend:
         ]
 
     def rerank(self, query, candidates):
+        """Chấm lại điểm liên quan của các đoạn bằng reranker, xếp cao xuống thấp."""
         passages = [_rerank_passage(query, c) for c in candidates]
         url = getattr(settings, "RAG_INFERENCE_URL", "").rstrip("/")
         if not url:
@@ -1188,6 +1202,7 @@ def _add_original_block_context(tree, ranked, add):
 
 
 def _add_graph_relations(tree, selected, add):
+    """Thêm các đoạn có liên kết trong đồ thị với đoạn đã chọn."""
     originals = {r["chunk_id"]: r for r in tree["leaves"]}
     for leaf in list(selected):
         for related_id in leaf.get("graph_related_chunk_ids", []):
@@ -1204,6 +1219,7 @@ def _add_graph_relations(tree, selected, add):
 
 
 def _add_section_context(tree, ranked, seen, add):
+    """Thêm các đoạn cùng mục với đoạn được chấm là liên quan, trong giới hạn độ dài."""
     leaves = tree["leaves"]
     nodes = {n["id"]: n for n in tree["nodes"]}
     originals = {r["chunk_id"]: r for r in leaves}
@@ -1268,6 +1284,7 @@ def _add_parent_context(tree, ranked, add):
 
 
 def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=None):
+    """Chọn đoạn tốt nhất rồi mở rộng sang tiêu đề, tham chiếu và đoạn liên quan."""
     leaves = tree["leaves"]
     ranked = (
         seeds
@@ -1340,6 +1357,7 @@ def structural_retrieve(query, tree, *, budget_chars=None, limit=None, seeds=Non
 
 
 def review_batches(tree, budget_chars=3200):
+    """Chia cả hợp đồng thành từng lô vừa sức đọc của LLM."""
     batches, current, used = ([], [], 0)
     images = set()
     for leaf in tree["leaves"]:
@@ -1403,6 +1421,7 @@ def _review_sections(query, batches, evidence, request_qwen):
 
 
 def _group_findings(findings):
+    """Gom các nhận xét thành nhóm không quá dài để LLM tổng hợp."""
     groups, group, size = ([], [], 0)
     for finding in findings:
         if group and size + len(finding) > COMBINE_GROUP_CHARS:
@@ -1467,6 +1486,7 @@ def _combine_findings(query, findings, evidence, request_qwen, generation_calls,
 
 
 def review_contract(query, tree, request_qwen, max_batches=32):
+    """Đọc toàn bộ hợp đồng theo lô rồi tổng hợp thành một câu trả lời."""
     batches = review_batches(tree, budget_chars=2200)
     evidence = [dict(leaf, evidence_id=f"E{i}") for i, leaf in enumerate(tree["leaves"], 1)]
     findings, errors, generation_calls, qwen_outputs = _review_sections(
@@ -1508,6 +1528,7 @@ def review_contract(query, tree, request_qwen, max_batches=32):
 
 
 def validate_answer(answer, citations):
+    """Kiểm tra mỗi ý trong câu trả lời có mã nguồn và mã đó có thật."""
     result = check_citation_ids(answer, citations)
     failures = []
     claims = re.split(r"(?<=[.!?])\s+(?!\[E\d+\])|\n+", answer.strip())
@@ -1684,6 +1705,7 @@ REFERENCE_CHECK_SYSTEM = (
 
 
 def reference_check_schema(count):
+    """Khuôn JSON cho việc kiểm tra tham chiếu, đúng số cặp cần xét."""
     return dict(
         type="object",
         additionalProperties=False,
@@ -2012,6 +2034,7 @@ def build_cited_claim_schema(evidence, natural_prose=False, answer_parts=None, e
 
 
 def _claim_item(identifiers, natural_prose, explanatory):
+    """Khuôn JSON của một ý trả lời: câu chữ, mã nguồn và trích dẫn."""
     claim = dict(
         type="object",
         additionalProperties=False,
@@ -2121,6 +2144,7 @@ class QwenContextLimitError(QwenGatewayError):
     """The active serving engine cannot fit the supplied prompt/output budget."""
 
     def __init__(self, capacity, prompt_tokens, output_tokens):
+        """Lỗi khi câu hỏi và câu trả lời dài quá sức chứa của mô hình."""
         self.capacity = capacity
         self.prompt_tokens = prompt_tokens
         self.output_tokens = output_tokens
@@ -2206,6 +2230,7 @@ def _in_answer_language(value):
 
 
 def _messages_in_answer_language(messages, query):
+    """Thêm yêu cầu trả lời đúng ngôn ngữ vào các tin nhắn gửi mô hình."""
     if _ANSWER_LANGUAGE.get() is None:
         return messages
     out = []
@@ -2309,6 +2334,7 @@ def plan_retrieval_questions(query):
 
 
 def _prompt_json(value, **options):
+    """Đổi dữ liệu thành JSON gọn để đưa vào prompt."""
     options.setdefault("ensure_ascii", False)
     options.setdefault("separators", (",", ":"))
     return json.dumps(value, **options)
@@ -2345,6 +2371,7 @@ def plan_legal_questions(title, contract_text, ask=None):
 
 
 def _request_openai_compatible(base_url: str, task: str, payload: dict) -> dict:
+    """Chọn hàm xử lý theo tên việc giao cho Qwen."""
     if task == "retrieval_plan":
         return _task_retrieval_plan(base_url, payload)
     if task == "reference_check":
@@ -2403,6 +2430,7 @@ def _split_groups_by_attribute(groups, scopes):
 
 
 def _task_retrieval_plan(base_url, payload):
+    """Nhờ Qwen tách câu hỏi thành các câu nhỏ để tìm kiếm."""
     result = _parse_json_object(
         _chat(
             base_url,
@@ -2468,6 +2496,7 @@ def _task_retrieval_plan(base_url, payload):
 
 
 def _task_reference_check(base_url, payload):
+    """Nhờ Qwen xét từng cặp tham chiếu có đúng không."""
     pairs = payload["pairs"]
     result = _parse_json_object(
         _chat(
@@ -2492,6 +2521,7 @@ def _task_reference_check(base_url, payload):
 
 
 def _task_risk_review(base_url, payload):
+    """Nhờ Qwen phân tích rủi ro của điều khoản."""
     # A LoRA trained for clause risk reading is served under QWEN_RISK_MODEL_ID; other tasks keep the base model.
     return _parse_json_object(
         _chat(
@@ -2508,6 +2538,7 @@ def _task_risk_review(base_url, payload):
 
 
 def _task_contract_qa(base_url, payload):
+    """Nhờ Qwen trả lời câu hỏi dựa trên các nguồn đã tìm được."""
     evidence = payload.get("evidence", [])
     graph_context = _graph_context(payload, evidence)
     pod_text = ""
@@ -2548,6 +2579,7 @@ def _task_contract_qa(base_url, payload):
 
 
 def _graph_context(payload, evidence):
+    """Lấy các quan hệ trong đồ thị liên quan tới những nguồn đã chọn."""
     graph_context = payload.get("graph_context")
     if graph_context is None:
         from ai.legal_ai.services.knowledge_answer_service import bind_graph_context  # lazy: imports this module
@@ -2561,6 +2593,7 @@ def _graph_context(payload, evidence):
 
 
 def _source_passages(evidence):
+    """Chọn các trường của từng nguồn để đưa vào prompt."""
     from ai.ai_extract.services.document_structure_service import context_text  # lazy: imports this module
 
     return [
@@ -2836,6 +2869,7 @@ def _image_source(item, root):
 
 
 def _jpeg_data_url(path, bbox):
+    """Cắt và thu nhỏ vùng ảnh, đổi thành chuỗi JPEG để gửi mô hình."""
     with Image.open(path) as image:
         if bbox:
             image = image.crop(
@@ -2853,6 +2887,7 @@ def _jpeg_data_url(path, bbox):
 
 
 def _answer_budget(payload, answer_detail):
+    """Số token tối đa cho câu trả lời."""
     answer_budget = getattr(settings, "QWEN_ANSWER_MAX_TOKENS", 8192)
     if type(payload.get("max_output_tokens")) is int:
         answer_budget = min(answer_budget, max(64, payload["max_output_tokens"]))
@@ -3024,6 +3059,7 @@ def _flatten_claims(structured):
 
 
 def _contract_qa_result(answer, structured, payload, input_metadata):
+    """Gói câu trả lời cùng trích dẫn, ghi chú và phần nào của câu hỏi đã được trả lời."""
     answer_parts = payload.get("answer_parts", [])
     return dict(
         answer=answer,
@@ -3156,6 +3192,7 @@ def _accepted_claims(claims, evidence):
 
 
 def _verified_quotes(quotes, identifiers, evidence, source_texts):
+    """Chỉ giữ các câu trích dẫn có thật trong nguồn."""
     # A literal quote establishes source provenance, not semantic entailment.
     # Drop a bad quote without discarding the answer. OCR whitespace is not meaning.
     accepted = []
@@ -3219,6 +3256,7 @@ def render_cited_claims(data, evidence):
 
 
 def _parse_json_object(content: str) -> dict:
+    """Lấy phần JSON ra khỏi câu trả lời của mô hình."""
     cleaned = (content or "").strip()
     fenced = re.search("```(?:json)?\\s*(.*?)\\s*```", cleaned, re.DOTALL | re.IGNORECASE)
     if fenced:
@@ -3249,6 +3287,7 @@ def current_model_id():
 
 
 def _vllm_base_url() -> str:
+    """Địa chỉ máy chủ mô hình đang dùng (Qwen hoặc Gemini)."""
     if current() == "gemini":
         return GEMINI_BASE
     configured = os.environ.get("VLLM_BASE_URL") or getattr(settings, "VLLM_BASE_URL", "")
@@ -3258,6 +3297,7 @@ def _vllm_base_url() -> str:
 # The tunnel to the serving notebook sometimes drops a connection or answers 502-504 while it reconnects: a chat request
 # is sent again, a timed-out one is not, since it may still be running there.
 def post_reconnecting(url, body, timeout, headers=None):
+    """Gửi yêu cầu, tự thử lại khi đường truyền tới notebook bị ngắt."""
     req_headers = headers if headers is not None else NGROK_HEADERS
     for wait in (*RECONNECT_WAITS, None):
         try:
@@ -3338,6 +3378,7 @@ def _chat_token_budget(base_url, model, messages):
 
 
 def _chat_headers():
+    """Header gửi kèm yêu cầu, có khoá API nếu được cấu hình."""
     headers = dict(NGROK_HEADERS)
     api_key = os.environ.get("VLLM_API_KEY") or getattr(settings, "VLLM_API_KEY", "")
     if api_key:
@@ -3473,6 +3514,7 @@ def _chat(
     json_schema=None,
     model=None,
 ) -> str:
+    """Gửi hội thoại tới mô hình và trả về câu trả lời; lỗi thì thử lại theo từng loại lỗi."""
     if current() == "off":
         raise QwenServerError("Đang tắt LLM — hãy chọn Qwen hoặc Gemini ở thanh bên trái.")
     # A model named by the caller is one the Qwen server serves (the risk LoRA); Gemini has only its own.

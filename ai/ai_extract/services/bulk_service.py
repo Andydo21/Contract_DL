@@ -31,12 +31,14 @@ SKIPPED = "cancelled"
 
 
 def job_dir():
+    """Thư mục lưu các tệp job."""
     path = Path(settings.MEDIA_ROOT) / "bulk_jobs"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
 
 def job_path(job_id):
+    """Đường dẫn tệp của một job; mã job sai định dạng thì báo lỗi."""
     if (
         not isinstance(job_id, str)
         or len(job_id) != 32
@@ -47,6 +49,7 @@ def job_path(job_id):
 
 
 def read_job(job_id):
+    """Đọc job từ tệp."""
     path = job_path(job_id)
     if not path.is_file():
         raise ValueError("Bulk job not found")
@@ -54,6 +57,7 @@ def read_job(job_id):
 
 
 def write_job(job):
+    """Ghi job ra tệp tạm rồi thay tệp cũ, để không bao giờ đọc phải tệp dở dang."""
     job["updated_at"] = time.time()
     path = job_path(job["id"])
     temporary = path.with_suffix(".tmp")
@@ -62,6 +66,7 @@ def write_job(job):
 
 
 def alive(pid):
+    """Tiến trình này còn chạy không."""
     try:
         os.kill(pid, 0)
     except (OSError, TypeError):
@@ -254,6 +259,7 @@ def _clean_deleted(contract):
 
 
 def launch(job):
+    """Mở một tiến trình riêng để chạy job."""
     job["status"] = "queued"
     write_job(job)
     log = open(job_dir() / f"{job['id']}.log", "ab")
@@ -270,6 +276,7 @@ def launch(job):
 
 
 def latest_job(user):
+    """Job gần nhất mà người dùng được xem."""
     for path in sorted(job_dir().glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         job = json.loads(path.read_text(encoding="utf-8"))
         if job.get("user_id") == user.pk or user.is_superuser:
@@ -488,6 +495,7 @@ def run_job(job_id):
 
 
 def _run_risk(job, item, contract, run):
+    """Chạy phân tích rủi ro cho một hợp đồng trong job."""
     from contract.contracts.services.contract_service import ContractService
 
     if run is None:
@@ -503,6 +511,7 @@ def _run_risk(job, item, contract, run):
 
 
 def _run_summary(job, contract):
+    """Chạy tóm tắt cho một hợp đồng trong job."""
     from .summary_service import SummarizeService, select_version
 
     _, version = select_version(
@@ -525,6 +534,7 @@ def _run_rerun(job, index, contract, run):
 
 
 def _run_extract(job, contract):
+    """Trích xuất một tài liệu, xong thì xếp hàng phân tích rủi ro."""
     from .layout_service import LayoutExtractionService
 
     run = LayoutExtractionService().extract_version(

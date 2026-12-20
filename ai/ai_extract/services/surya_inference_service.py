@@ -190,6 +190,7 @@ def _read_with_surya(predictor, layout, image, sharp, boxes):
 
 
 def _text_block(box, text):
+    """Tạo một khối chữ theo định dạng của Surya."""
     return SimpleNamespace(
         bbox=list(box.bbox),
         label=box.label,
@@ -298,6 +299,7 @@ def create_surya_predictor():
 
 
 def _valid_box(box, width, height):
+    """Khung toạ độ có nằm trong ảnh và hợp lệ không."""
     return (
         len(box) == 4
         and all(
@@ -336,6 +338,7 @@ def _page_text_boxes(layout, image):
 
 
 def _belongs_to_page_text(box, text_boxes):
+    """Vùng này có nằm trong phần chữ của trang không (từ 90% diện tích)."""
     area = (box[2] - box[0]) * (box[3] - box[1])
     return area > 0 and any(
         max(0, min(box[2], b[2]) - max(box[0], b[0]))
@@ -400,6 +403,7 @@ def _figure_roots(layout, image):
 
 
 def _root_status(root):
+    """Trạng thái đọc chữ của một vùng hình."""
     incomplete = root["candidate_failures"] or root["candidate_rejections"]
     return (
         (
@@ -582,6 +586,7 @@ def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resol
 
 
 def block_token_cap(image):
+    """Số token tối đa khi đọc một khối, theo diện tích ảnh."""
     return max(BLOCK_MIN_TOKENS, int(image.width * image.height / BLOCK_PIXELS_PER_TOKEN))
 
 
@@ -688,6 +693,7 @@ def _bind_windows_child_lifetime(process):
 
 
 def _close_windows_child_job(job):
+    """Đóng nhóm tiến trình con trên Windows."""
     if job is not None:
         import ctypes
         from ctypes import wintypes
@@ -703,6 +709,7 @@ class ManagedSuryaBackend:
     """Own the existing local binary, restart crashes without downloading weights."""
 
     def __init__(self, backend):
+        """Quản lý máy chủ Surya chạy trên máy này."""
         self.backend, self.process, self.job = backend, None, None
         self.lock = RLock()
         self.url = os.environ["SURYA_INFERENCE_URL"].rstrip("/")
@@ -713,6 +720,7 @@ class ManagedSuryaBackend:
         atexit.register(self.suspend)
 
     def ready(self):
+        """Máy chủ Surya đã sẵn sàng chưa."""
         try:
             with urlopen(self.url + "/models", timeout=2) as response:
                 return any(
@@ -723,6 +731,7 @@ class ManagedSuryaBackend:
             return False
 
     def start(self):
+        """Bật máy chủ Surya nếu chưa chạy và chờ tới khi sẵn sàng."""
         with self.lock:
             if not self.ready():
                 self.suspend()
@@ -802,9 +811,11 @@ class ManagedSuryaBackend:
             return self.backend.start()
 
     def capacity(self):
+        """Số yêu cầu Surya xử lý được cùng lúc."""
         return self.backend.capacity()
 
     def suspend(self):
+        """Tắt máy chủ Surya để trả bộ nhớ GPU."""
         with self.lock:
             if self.process is not None:
                 if self.process.poll() is None:
@@ -865,6 +876,7 @@ class SuryaStreamManager:
     """Use Surya's prompts/parsers, cancel repetition before decoding a whole page again."""
 
     def __init__(self, manager):
+        """Bọc Surya để theo dõi và cắt sớm các lượt đọc bị lặp."""
         self.manager = manager
         self.client = None
         # Set around the figure pass: the library calls generate() itself, so it cannot be an argument.
@@ -872,6 +884,7 @@ class SuryaStreamManager:
         self.begin_page()
 
     def begin_page(self):
+        """Bắt đầu đo thời gian cho một trang mới."""
         self.started = time.perf_counter()
         self.calls = []
 
@@ -1087,6 +1100,7 @@ class SuryaStreamManager:
         return replacement
 
     def generate(self, batch, *, retry=False, retry_reason=None, rescue=False):
+        """Đọc một lô ảnh, giữ đúng thứ tự."""
         if not batch:
             return []
         from openai import OpenAI
@@ -1113,24 +1127,29 @@ class SuryaStreamManager:
 
 class _TextParser(HTMLParser):
     def __init__(self):
+        """Bộ lấy chữ thuần từ HTML của Surya."""
         super().__init__(convert_charrefs=True)
         self.parts = []
 
     def handle_starttag(self, tag, attrs):
+        """Gặp thẻ mở của khối thì xuống dòng."""
         if tag in {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
             self.parts.append("\n")
 
     def handle_endtag(self, tag):
+        """Hết ô thì thêm tab, hết khối thì xuống dòng."""
         if tag in {"td", "th"}:
             self.parts.append("\t")
         elif tag in {"p", "div", "li", "tr", "h1", "h2", "h3", "h4"}:
             self.parts.append("\n")
 
     def handle_data(self, data):
+        """Gom phần chữ."""
         self.parts.append(data)
 
 
 def _html_text(html):
+    """Đổi HTML thành chữ thuần, bỏ dòng trống."""
     parser = _TextParser()
     parser.feed(html)
     parser.close()
@@ -1139,6 +1158,7 @@ def _html_text(html):
 
 class _StructureParser(HTMLParser):
     def __init__(self):
+        """Bộ đọc bảng và tiêu đề từ HTML của Surya."""
         super().__init__(convert_charrefs=True)
         self.rows, self.cells, self.headings = [], [], []
         self.row, self.cell, self.heading, self.table_depth = None, None, None, 0
@@ -1148,6 +1168,7 @@ class _StructureParser(HTMLParser):
         self.nested_table = False
 
     def handle_starttag(self, tag, attrs):
+        """Gặp thẻ mở: bắt đầu bảng, hàng, ô hoặc tiêu đề."""
         attrs = dict(attrs)
         if tag == "table":
             if self.table_depth == 0:
@@ -1182,12 +1203,14 @@ class _StructureParser(HTMLParser):
             self.handle_data("\n")
 
     def handle_data(self, data):
+        """Gom chữ vào ô hoặc tiêu đề đang mở."""
         if self.cell is not None:
             self.cell["parts"].append(data)
         if self.heading is not None:
             self.heading["parts"].append(data)
 
     def handle_endtag(self, tag):
+        """Gặp thẻ đóng: lưu ô, hàng hoặc tiêu đề vừa xong."""
         if tag in {"p", "div", "li"} and self.cell is not None:
             self.handle_data("\n")
         if tag in {"h1", "h2", "h3", "h4", "h5", "h6"} and self.heading is not None:
@@ -1286,6 +1309,7 @@ def source_html_metadata(html, *, strict_table=False):
 
 
 def _visual_layout(crops, manager):
+    """Tìm bố cục bên trong các vùng hình; ảnh nhỏ thì đặt lên nền trắng trước."""
     from surya.layout import LayoutPredictor
     from PIL import Image
 
@@ -1346,6 +1370,7 @@ def _visual_layout(crops, manager):
 # A large figure can overlap an already extracted page text region.
 # Deduplicate only equal text at the same location, never by text alone.
 def _duplicate_line(candidate, lines):
+    """Dòng chữ này đã có rồi không (cùng chữ và chồng từ 80%)."""
     text = " ".join(candidate.get("text", "").casefold().split())
     a = candidate.get("bbox", [])
     if not text or len(a) != 4:

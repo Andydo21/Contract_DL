@@ -59,6 +59,7 @@ THIS_DOCUMENT = re.compile(
 
 
 def _spans(model, text, label, threshold):
+    """Dùng GLiNER2 tìm các cụm khớp một nhãn trong văn bản."""
     found = model.extract_entities(
         text, [label], threshold=threshold, include_spans=True, include_confidence=True
     )
@@ -141,6 +142,7 @@ def infer_mentions(units, predictor=None):
 
 
 def request_mentions(units):
+    """Nhờ máy GPU tìm các cụm tham chiếu điều luật."""
     import requests
     from django.conf import settings
 
@@ -157,6 +159,7 @@ def request_mentions(units):
 
 
 def request_rerank(pairs):
+    """Nhờ máy GPU chấm điểm liên quan của các cặp văn bản."""
     import requests
     from django.conf import settings
 
@@ -173,6 +176,7 @@ def request_rerank(pairs):
 
 
 def _plain(text):
+    """Gộp khoảng trắng thừa."""
     return " ".join(text.split())
 
 
@@ -339,6 +343,7 @@ def _clause_index(clauses, leaves):
 
 
 def _link(leaves, source, mention, target, kind):
+    """Tạo liên kết từ đoạn có tham chiếu tới đoạn đích."""
     return dict(
         from_id=source,
         to_id=target,
@@ -360,6 +365,7 @@ def _link(leaves, source, mention, target, kind):
 
 
 def _citation(source, mention, law, articles, paragraphs):
+    """Ghi lại một trích dẫn văn bản khác: tên luật, số điều, số khoản."""
     # Kept for linking to other documents: a citation names its target by law and number, never by a
     # passage of that document, so it survives when either document is extracted again.
     return dict(
@@ -517,11 +523,13 @@ def library(run):
 
 
 def citations(run):
+    """Các trích dẫn tới văn bản khác có nêu tên luật."""
     document = ((run.structure or {}).get("knowledge_graph") or {}).get("document_relations") or {}
     return [c for c in document.get("outside_citations", []) if c.get("law")]
 
 
 def year(title):
+    """Năm trong số hiệu văn bản, ví dụ 45/2019/QH14 là 2019."""
     numbers = DOCUMENT_NUMBER.findall(title or "")
     return int(numbers[0].split("/")[1]) if numbers else None
 

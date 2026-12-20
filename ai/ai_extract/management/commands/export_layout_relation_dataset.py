@@ -7,6 +7,7 @@ from ai.ai_extract.repositories import layout_repository
 
 
 def validate_page(page, require_labels=False):
+    """Kiểm tra một trang dữ liệu: mã không trùng, toạ độ hợp lệ, nhãn phải ghi rõ người gán."""
     blocks = {b["id"]: b for b in page["blocks"]}
     regions = {r["id"]: r for r in page["regions"]}
     if len(blocks) != len(page["blocks"]) or len(regions) != len(page["regions"]):
@@ -31,6 +32,7 @@ def validate_page(page, require_labels=False):
 
 
 def build_page(run, page, page_blocks, image):
+    """Tạo dữ liệu một trang: các khối chữ, vùng hình và các cặp chưa gán nhãn."""
     blocks = [
         dict(id=f"block:{b.pk}", text=b.text, bbox=b.bbox, layout_type=b.layout_type)
         for b in page_blocks
@@ -64,10 +66,12 @@ class Command(BaseCommand):
     help = "Export source pages and unlabeled text/figure pairs for human review."
 
     def add_arguments(self, parser):
+        """Khai báo tham số: mã phiên bản và thư mục xuất."""
         parser.add_argument("--version-id", type=int, required=True)
         parser.add_argument("--output", required=True)
 
     def handle(self, **options):
+        """Xuất ảnh trang và các cặp chữ - hình chưa gán nhãn ra thư mục."""
         run = layout_repository.first_completed_run(options["version_id"])
         if not run:
             raise CommandError("No completed source extraction")

@@ -177,6 +177,7 @@ def form_fields(options, force=False, metadata=None):
 
 
 def version_file(version, from_upload=False):
+    """Nội dung dùng để tóm tắt: văn bản đã trích, hoặc tệp gốc."""
     source = ContractSummaryRepository.source_file(version, from_upload)
     if not source:
         raise ExtractionError(
@@ -212,6 +213,7 @@ def guard(user, **limits):
 
 
 def select_version(user, contract_id, version_id=None):
+    """Lấy hợp đồng và phiên bản mà người dùng được xem."""
     contract = extraction_repository.contract_for(user, contract_id)
     version = extraction_repository.version_for(contract, version_id)
     if version is None:
@@ -366,10 +368,12 @@ class SummarizeService:
 
     @staticmethod
     def _live(version_id, started_at):
+        """Lượt tóm tắt này còn hiệu lực không (chưa bị huỷ hay thay bằng lượt khác)."""
         return started_at is None or ContractSummaryRepository.still_running(version_id, started_at)
 
     @staticmethod
     def _preliminary(source):
+        """Bản tóm tắt sơ bộ không cần LLM, dùng khi mô hình lỗi."""
         files = {"file": (source["name"], source["data"])}
         try:
             return call_summary("/api/v1/read", files=files).get("preliminary", "")
@@ -379,14 +383,17 @@ class SummarizeService:
 
 # Status of the automatic summary started after an upload: running / done / failed (+ error).
 def run_lease():
+    """Số giây tối đa của một lượt tóm tắt trước khi bị coi là đã mất."""
     return getattr(settings, "AI_SUMMARY_TIMEOUT", 600) + 60
 
 
 def set_status(version_id, state, error=""):
+    """Lưu trạng thái của lượt tóm tắt."""
     ContractSummaryRepository.set_run_status(version_id, state, error)
 
 
 def _row_state(row):
+    """Trạng thái hiện tại từ một dòng dữ liệu."""
     return (_status_of(row) or {}).get("state") if row and row.get("run_status") else None
 
 
@@ -402,6 +409,7 @@ def _run_row(row):
 
 
 def get_status(version_id):
+    """Trạng thái tóm tắt của một phiên bản."""
     return _status_of(ContractSummaryRepository.run_status(version_id))
 
 
@@ -467,6 +475,7 @@ def _recycle_connection():
 
 
 def _auto_summary(version_id):
+    """Tự tóm tắt ở nền, giới hạn số lượt chạy cùng lúc."""
     with AUTO_SLOTS:  # a bulk upload waits as 'queued' instead of flooding the single model
         _auto_summary_now(version_id)
 
@@ -492,6 +501,7 @@ def _cancelled(version_id):
 
 
 def _auto_summary_now(version_id):
+    """Chạy một lượt tự tóm tắt và ghi lỗi nếu có."""
     _recycle_connection()
     try:
         if _cancelled(version_id):
@@ -521,9 +531,11 @@ class SettleTracker:
     """Text arrives page by page, so a version is ready only once its text stayed the same for a while."""
 
     def __init__(self, seconds, clock=time.monotonic):
+        """Theo dõi văn bản đã ngừng thay đổi bao lâu."""
         self.seconds, self.clock, self.seen = seconds, clock, {}
 
     def ready(self, fingerprints):
+        """Các phiên bản có chữ đã ổn định đủ lâu để tóm tắt."""
         now = self.clock()
         self.seen = {
             version_id: (
@@ -542,6 +554,7 @@ class SettleTracker:
 
 
 def _worker_run(version_id):
+    """Một lượt tóm tắt do worker chạy; trả True nếu thành công."""
     _recycle_connection()
     try:
         if _cancelled(version_id):
@@ -584,6 +597,7 @@ def retry_failed_runs(settle=None, parallel=1):
 
 
 def summarize(user, contract_id, data):
+    """Xử lý yêu cầu tóm tắt của người dùng: kiểm tra quyền rồi chạy."""
     _, version = select_version(user, contract_id, data.get("version_id"))
     guard(user, force=flag(data.get("force", False)))
     return SummarizeService().summarize_version(
@@ -767,6 +781,7 @@ def summary_overview(user):
 
 
 def _display_date(value):
+    """Đổi ngày sang dạng ngày/tháng/năm."""
     try:
         return date.fromisoformat(value).strftime("%d/%m/%Y")
     except (TypeError, ValueError):
@@ -795,6 +810,7 @@ def read_suggestions(name, data):
 
 
 def clause_sections(user, contract_id, version_id=None):
+    """Các mục của hợp đồng để hiện bên cạnh bản tóm tắt."""
     _, version = select_version(user, contract_id, version_id)
     source = version_file(version)
     return call_summary("/api/v1/sections", files={"file": (source["name"], source["data"])})
@@ -1002,6 +1018,7 @@ def summary_lab_compare(user, data):
 
 
 def summary_lab_health(user):
+    """Tình trạng dịch vụ tóm tắt; ẩn địa chỉ nội bộ với người không phải quản trị."""
     from contract.core.services.access_service import is_admin
 
     try:

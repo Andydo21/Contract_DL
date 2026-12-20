@@ -135,6 +135,7 @@ LAYOUT_KIND_NAMES = {
 
 
 def _check_retrieval_policy(candidate_limit, link_limit, min_logit):
+    """Kiểm tra các ngưỡng dùng để nối đoạn liên quan."""
     if (
         type(candidate_limit) is not int
         or not 1 <= candidate_limit <= 20
@@ -147,6 +148,7 @@ def _check_retrieval_policy(candidate_limit, link_limit, min_logit):
 
 
 def _related_policy(candidate_limit, link_limit, min_logit):
+    """Cấu hình đã dùng để nối đoạn liên quan, lưu kèm kết quả."""
     return dict(
         schema="bge-related-passages-v5-topic-reviewed",
         embedding_model="BAAI/bge-m3",
@@ -165,6 +167,7 @@ def _related_policy(candidate_limit, link_limit, min_logit):
 
 
 def _related_fingerprint(policy, leaves):
+    """Mã băm của cấu hình và nội dung, để biết có cần tính lại không."""
     return hashlib.sha256(
         json.dumps(
             [
@@ -398,6 +401,7 @@ def infer_related_passages(
 
 
 def validate_prepared(tree):
+    """Chỉ cho xuất đồ thị khi mọi bước phân tích tài liệu đã xong."""
     proof = tree.get("pregraph_analysis", {})
     fingerprint = tree.get("source_fingerprint")
     if (
@@ -439,6 +443,7 @@ def validate_prepared(tree):
 
 
 def valid_bbox(box):
+    """Kiểm tra khung toạ độ hợp lệ (0 tới 1000, không rỗng, không ngược)."""
     if not isinstance(box, list) or len(box) != 4:
         raise ValueError("Expected an image-normalized bounding box")
     if any(
@@ -455,6 +460,7 @@ def valid_bbox(box):
 
 
 def _blocked(boxes, source, target, corridor):
+    """Có khối nào chắn giữa hai khối trên trang không."""
     return any(
         k not in (source, target)
         and min(c[2], corridor[2]) > max(c[0], corridor[0])
@@ -499,6 +505,7 @@ def _facing_pairs(a, b, i, j):
 
 
 def _scan_boxes(boxes, objects, near_distance):
+    """Tìm khối gần nhất theo từng hướng và các khối ở gần của mỗi khối."""
     nearest, nearby = {}, {i: [] for i in range(len(objects))}
     for i, a in enumerate(boxes):
         for j in range(i + 1, len(boxes)):
@@ -616,6 +623,7 @@ def _add_once(created, node, identity, **props):
 
 
 def _leaf_page_image(leaf):
+    """Số trang và ảnh trang của một đoạn."""
     return leaf.get("page_number", 1), leaf.get("page_image_path") or leaf.get("image_path")
 
 
@@ -630,6 +638,7 @@ def _image_node(leaf, page, image, created, node, edge):
 
 
 def _valid_layout_box(box):
+    """Khung toạ độ của khối có dùng được không."""
     return (
         len(box) == 4
         and box[0] < box[2]
@@ -717,6 +726,7 @@ def _table_provenance(metadata):
 
 
 def _row_cells(metadata, values, row_index):
+    """Các ô của một hàng trong bảng."""
     explicit = metadata.get("table_cells")
     if isinstance(explicit, list):
         return [c for c in explicit if c["row"] == row_index]
@@ -782,6 +792,7 @@ def _next_edges(pages, edge):
 
 
 def _spatial_edges(spatial_groups, edge):
+    """Tạo cạnh vị trí (trái, trên, gần) giữa các khối cùng trang."""
     for group in spatial_groups.values():
         for relation in spatial_relations(group):
             edge(
@@ -860,6 +871,7 @@ def append_layout_edges(tree, node, edge):
 
 
 def graph_scope(run, tree):
+    """Phạm vi và khoá của đồ thị: công ty, hợp đồng, phiên bản, lần trích xuất."""
     contract = run.version.contract
     scope = dict(
         company_id=contract.company_id,
@@ -875,6 +887,7 @@ def graph_scope(run, tree):
 
 
 def _record_node(nodes, scope_key, logical, **props):
+    """Thêm một node vào danh sách."""
     nodes.append(dict(key=scope_key + ":" + logical, snapshot_key=scope_key, **props))
 
 
@@ -899,6 +912,7 @@ def _record_edge(
 
 
 def _structure_nodes(tree, node_ids, node, edge):
+    """Tạo node cho các mục và cạnh cha - con giữa chúng."""
     for n in tree["nodes"]:
         node(
             "node:" + n["id"],
@@ -919,6 +933,7 @@ def _structure_nodes(tree, node_ids, node, edge):
 
 
 def _leaf_properties(leaf):
+    """Các thuộc tính của một đoạn để lưu vào node."""
     meta = leaf.get("structure_metadata") or {}
     props = {k: leaf[k] for k in LEAF_FIELDS if k in leaf}
     if meta.get("caption_text"):
@@ -940,6 +955,7 @@ def _leaf_properties(leaf):
 
 
 def _leaf_nodes(tree, node_ids, node, edge):
+    """Tạo node cho các đoạn và nối vào mục chứa nó."""
     for leaf in tree["leaves"]:
         node(
             "leaf:" + leaf["chunk_id"],
@@ -969,6 +985,7 @@ def _leaf_nodes(tree, node_ids, node, edge):
 
 
 def _figure_edges(tree, edge):
+    """Nối hình với chú thích và chữ thuộc về hình đó."""
     # Surya-supplied parent bindings are structural evidence, not semantic
     # assertions. Do not infer an association for captions without a parent.
     figures = {}
@@ -1015,6 +1032,7 @@ def _figure_edges(tree, edge):
 
 
 def _mention_edges(logical, occurrences, leaf_ids, originals, edge):
+    """Nối đoạn văn với thực thể được nhắc trong đoạn."""
     for entity in occurrences:
         for source in entity["source_ids"]:
             if source in leaf_ids and not gliner_entity_service.source_layout_excluded(
@@ -1069,6 +1087,7 @@ def _entity_nodes(entities, leaf_ids, originals, node, edge):
 
 
 def _look_alike_edges(tree, entity_nodes, edge):
+    """Nối hai tên gần giống mà hệ thống chưa chắc là một, ở dạng ứng viên."""
     # Look-alike names the identity stage could not settle stay two nodes, joined by a candidate edge that the
     # answering model judges from both passages (as REFERENCES_UNCERTAIN).
     for row in (tree.get("identity_resolution") or {}).get("look_alike", []):
@@ -1089,6 +1108,7 @@ def _look_alike_edges(tree, entity_nodes, edge):
 
 
 def _source_relation_edges(knowledge, entities, leaf_ids, edge):
+    """Tạo cạnh cho các tham chiếu trong tài liệu, như "xem Bảng 1"."""
     for link in knowledge.get("source_relations", []):
         if link["from_id"] in leaf_ids and link["to_id"] in leaf_ids:
             typed = link.get("origin") in {
@@ -1128,6 +1148,7 @@ def _source_relation_edges(knowledge, entities, leaf_ids, edge):
 
 
 def _related_passage_edges(tree, edge):
+    """Tạo cạnh giữa các đoạn có nội dung liên quan."""
     leaf_map = {leaf["chunk_id"]: leaf for leaf in tree.get("leaves", [])}
     passage_links = tree.get("related_passages", {}).get("links", [])
     for link in passage_links:
@@ -1191,6 +1212,7 @@ def compact_relations(edges):
 
 
 def _clause_link(edges, scope_key, a, b, kind, **metadata):
+    """Thêm một cạnh của điều khoản vào danh sách."""
     edges.append(
         dict(
             from_key=scope_key + ":" + a,
@@ -1232,6 +1254,7 @@ def _clause_nodes(contract, node_ids, leaf_ids, originals, scope_key, nodes, edg
 
 
 def projection(run, tree):
+    """Dựng toàn bộ node và cạnh của đồ thị từ kết quả trích xuất."""
     scope = graph_scope(run, tree)
     nodes, edges = [], []
     node = partial(_record_node, nodes, scope["key"])
@@ -1286,6 +1309,7 @@ def _identity_scope(identity):
 
 
 def _publish_snapshot(scope, nodes, edges):
+    """Ghi đồ thị vào Neo4j, thử tối đa 3 lần khi mất kết nối."""
     from neo4j.exceptions import ServiceUnavailable, SessionExpired, TransientError  # lazy: optional driver
 
     for attempt in range(3):
@@ -1304,6 +1328,7 @@ def _publish_snapshot(scope, nodes, edges):
 
 
 def sync_graph(run):
+    """Đưa đồ thị của lần trích xuất vào Neo4j và trả về trạng thái."""
     tree = run.structure
     if not getattr(settings, "A3_GRAPH_ENABLED", False):
         return dict(status="disabled")
@@ -1350,6 +1375,7 @@ def cleanup_old_run_graphs(run):
 
 
 def _edge_identity(edge):
+    """Khoá nhận diện một cạnh, để so hai cạnh có trùng nhau không."""
     return (
         edge["from_key"],
         edge["to_key"],
@@ -1415,6 +1441,7 @@ def _source_bindings(nodes, edges, node_map, selected_ids):
 
 
 def _context_node(node, alias, sources):
+    """Rút gọn một node để đưa vào ngữ cảnh cho LLM."""
     item = dict(
         id=alias,
         kind=node.get("kind") or node["category"],
@@ -1442,6 +1469,7 @@ def _context_node(node, alias, sources):
 
 
 def _context_edge(edge, aliases, selected_ids):
+    """Rút gọn một cạnh để đưa vào ngữ cảnh cho LLM."""
     item = dict(
         from_id=aliases[edge["from_key"]],
         to_id=aliases[edge["to_key"]],
@@ -1468,6 +1496,7 @@ def _context_edge(edge, aliases, selected_ids):
 
 
 def _context_graph(run, tree, scope, selected_ids, seed_leaf_ids):
+    """Phần đồ thị quanh các đoạn đã chọn, dùng làm ngữ cảnh khi trả lời."""
     stored = repository.context_edges(scope, sorted(selected_ids), seed_ids=seed_leaf_ids)
     _, nodes, edges = projection(run, tree)
     accepted = _current_edges(stored, edges)
@@ -1616,6 +1645,7 @@ def source_text(node, leaves):
 
 
 def _check_graph_request(page, relation, offset, focus):
+    """Kiểm tra tham số khi xem đồ thị trên giao diện."""
     if focus and (not isinstance(focus, str) or len(focus) > 256):
         raise ValueError("Node graph không hợp lệ.")
     if relation not in ("structure", "all", *RELATIONS):
@@ -1627,6 +1657,7 @@ def _check_graph_request(page, relation, offset, focus):
 
 
 def _stored_graph(run, relation, page, offset, focus):
+    """Đọc một phần đồ thị đã lưu trong Neo4j."""
     result = dict(
         status="not_indexed",
         nodes=[],
@@ -1661,6 +1692,7 @@ def _stored_graph(run, relation, page, offset, focus):
 
 
 def _source_url(contract_id, version_id, page_number, source_id=""):
+    """Đường dẫn mở đúng trang và khối chữ nguồn."""
     if not page_number:
         return ""
     url = f"/ai-extract/contracts/{contract_id}/pages/{page_number}/?version_id={version_id}"
@@ -1718,6 +1750,7 @@ def _describe_node(node, leaves, original, contract_id, version_id):
 def graph_payload(
     run, contract_id, version_id, page=None, relation="structure", offset=0, focus=None
 ):
+    """Dữ liệu đồ thị cho giao diện, kèm link về trang nguồn."""
     _check_graph_request(page, relation, offset, focus)
     page = int(page) if page else None
     result = _stored_graph(run, relation, page, offset, focus)
@@ -1757,6 +1790,7 @@ def graph_payload(
 
 
 def tree_payload(tree, contract_id, version_id):
+    """Dữ liệu cây mục cho giao diện."""
     nodes = [
         dict(
             id=n["id"],
@@ -1832,6 +1866,7 @@ def tree_payload(tree, contract_id, version_id):
 
 
 def _page_block(block, page_blocks, region_blocks, tree, nodes):
+    """Dữ liệu một khối chữ trên trang cho giao diện."""
     leaves = [
         leaf for leaf in tree.get("leaves", []) if leaf.get("source_chunk_id") == f"block:{block.pk}"
     ]
@@ -1871,6 +1906,7 @@ def _page_block(block, page_blocks, region_blocks, tree, nodes):
 
 
 def page_payload(run, page):
+    """Dữ liệu một trang cho màn hình Page Inspector."""
     tree = run.structure or {}
     nodes = {n["id"]: n for n in tree.get("nodes", [])}
     page_blocks = layout_repository.page_blocks(page)

@@ -6,6 +6,7 @@ class Command(BaseCommand):
     help = "Reindex dense text vectors for the latest completed extraction per version; preserve source files."
 
     def add_arguments(self, parser):
+        """Khai báo tham số: mã phiên bản và cờ chỉ dựng lại vector."""
         parser.add_argument("--version-id", type=int)
         parser.add_argument(
             "--dense-only",
@@ -14,6 +15,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, **options):
+        """Dựng lại chỉ mục vector cho một hoặc mọi phiên bản."""
         if options["version_id"] is not None and options["version_id"] <= 0:
             raise CommandError("Version ID must be positive")
         try:

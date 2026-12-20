@@ -14,6 +14,7 @@ from ai.ai_extract.models import ContractSummary, LayoutExtractionRun
 class ContractSummaryRepository:
     @staticmethod
     def get_by_version(version: ContractVersion) -> ContractSummary:
+        """Bản tóm tắt đã có nội dung của một phiên bản."""
         return ContractSummary.objects.filter(version=version).exclude(summary="").first()
 
     @staticmethod
@@ -24,6 +25,7 @@ class ContractSummaryRepository:
 
     @staticmethod
     def previous_version(version: ContractVersion):
+        """Phiên bản liền trước của hợp đồng."""
         return (
             version.contract.versions.filter(version_number__lt=version.version_number)
             .order_by("-version_number")
@@ -57,6 +59,7 @@ class ContractSummaryRepository:
 
     @staticmethod
     def stored_result(version_id):
+        """Kết quả phân tích đã lưu của một phiên bản; chưa có thì trả dict rỗng."""
         row = ContractSummary.objects.filter(version_id=version_id).values("result").first()
         return row["result"] if row else {}
 
@@ -78,6 +81,7 @@ class ContractSummaryRepository:
 
     @staticmethod
     def _text_rows():
+        """Các dòng văn bản gốc kèm mã băm, để biết nội dung có đổi không."""
         # The database hashes each row, so checking every version does not transfer the contract text.
         return (
             ContractContext.objects.filter(context_type="raw_text", content__regex=r"\S")
@@ -226,6 +230,7 @@ class ContractSummaryRepository:
 
     @staticmethod
     def summary_rows(version_ids) -> dict:
+        """Dữ liệu tóm tắt của nhiều phiên bản, tra theo mã phiên bản."""
         return {
             row["version_id"]: row
             for row in ContractSummary.objects.filter(version_id__in=version_ids).values(
@@ -252,6 +257,7 @@ class ContractSummaryRepository:
 
     @staticmethod
     def run_status(version_id):
+        """Trạng thái, lỗi và thời điểm của lượt tóm tắt gần nhất."""
         return (
             ContractSummary.objects.filter(version_id=version_id)
             .exclude(run_status="")
@@ -310,6 +316,7 @@ class ContractSummaryRepository:
         fingerprint="",
         analysis_version="",
     ) -> ContractSummary:
+        """Lưu bản tóm tắt mới; bản cũ được giữ lại một bước để xem lại."""
         # The text a new run replaces stays readable from the panel (one step back, not a full history).
         old = ContractSummary.objects.filter(version=version).exclude(summary="").first()
         if result is not None and old is not None:
@@ -338,14 +345,17 @@ class ContractSummaryRepository:
 
     @staticmethod
     def version_by_id(version_id) -> ContractVersion:
+        """Lấy phiên bản hợp đồng theo mã."""
         return ContractVersion.objects.select_related("contract").get(pk=version_id)
 
     @staticmethod
     def versions_of(contract):
+        """Mọi phiên bản của hợp đồng, theo số phiên bản tăng dần."""
         return contract.versions.order_by("version_number")
 
     @staticmethod
     def latest_file(version: ContractVersion):
+        """Tệp mới nhất của phiên bản."""
         return version.files.order_by("-id").first()
 
     @staticmethod

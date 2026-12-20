@@ -109,6 +109,7 @@ def workflow_slot():
 
 
 def contract_for(user, contract_id, *, include_layout=True):
+    """Lấy hợp đồng mà người dùng được xem, có thể kèm trang và khối chữ."""
     rows = visible_contracts(user)
     if include_layout:
         rows = rows.prefetch_related(
@@ -118,6 +119,7 @@ def contract_for(user, contract_id, *, include_layout=True):
 
 
 def latest_run(version, completed=False, *, status_only=False):
+    """Lần trích xuất mới nhất; completed=True thì chỉ lấy lần đã hoàn tất."""
     if not version:
         return None
     if completed and not status_only:
@@ -136,34 +138,41 @@ def latest_run(version, completed=False, *, status_only=False):
 
 
 def page_for(run, page_number):
+    """Một trang của lần trích xuất, kèm các khối chữ."""
     return LayoutExtractionPage.objects.prefetch_related("blocks").get(
         run=run, page_number=page_number
     )
 
 
 def run_for_version(version, run_id):
+    """Lấy một lần trích xuất của phiên bản theo mã."""
     return version.layout_extraction_runs.get(pk=run_id)
 
 
 def page_blocks(page):
+    """Các khối chữ của trang."""
     return list(page.blocks.all())
 
 
 def page_numbers(run):
+    """Danh sách số trang của lần trích xuất."""
     return list(run.pages.order_by("page_number").values_list("page_number", flat=True))
 
 
 def latest_file(version):
+    """Tệp tải lên mới nhất của phiên bản."""
     return version.files.order_by("-uploaded_at").first()
 
 
 def create_run(version, pipeline_name):
+    """Tạo một lần trích xuất mới ở trạng thái RUNNING."""
     return LayoutExtractionRun.objects.create(
         version=version, pipeline_name=pipeline_name, status="RUNNING"
     )
 
 
 def save_run(run, fields):
+    """Lưu các trường được nêu của lần trích xuất."""
     ensure_write_connection()
     run.save(update_fields=fields)
 
@@ -188,6 +197,7 @@ def ensure_write_connection():
 
 
 def indexed_run(run):
+    """Đọc lại lần trích xuất kèm hợp đồng để tạo chỉ mục."""
     return LayoutExtractionRun.objects.select_related("version__contract").get(pk=run.pk)
 
 
@@ -201,6 +211,7 @@ def persist_rendered_page(run, page_number, image_path, width, height):
 
 @transaction.atomic
 def persist_pages(run, result, *, incremental=False, cumulative=True):
+    """Lưu các trang và khối chữ vừa đọc vào database."""
     contexts = []
     new_records = []
     total_blocks = 0
@@ -323,6 +334,7 @@ def latest_company_runs(company_id, exclude_contract_id=None):
 
 
 def completed_runs(version_id=None):
+    """Duyệt các lần trích xuất hoàn tất theo từng lô, để tốn ít bộ nhớ."""
     rows = (
         LayoutExtractionRun.objects.filter(status="COMPLETED")
         .select_related("version__contract")
@@ -350,6 +362,7 @@ def completed_runs(version_id=None):
 
 
 def structure_records(run):
+    """Các khối chữ đã lưu, ở dạng đầu vào để dựng cây mục."""
     return [
         dict(
             chunk_id=f"block:{block.pk}",
@@ -376,6 +389,7 @@ def graph_source_blocks(run, block_ids):
 
 
 def graph_reset_runs(contract):
+    """Các lần trích xuất của hợp đồng, dùng khi xoá đồ thị."""
     return (
         LayoutExtractionRun.objects.filter(version__contract=contract)
         .select_related("version__contract")
@@ -397,6 +411,7 @@ def is_legal_contract(contract_id):
 
 
 def legal_contract_ids(contract_ids):
+    """Lọc ra những mã tài liệu là văn bản pháp luật."""
     return set(
         LegalDocument.objects.filter(contract_id__in=list(contract_ids)).values_list(
             "contract_id", flat=True
@@ -405,10 +420,12 @@ def legal_contract_ids(contract_ids):
 
 
 def has_risk_analysis(version):
+    """Phiên bản đã có phân tích rủi ro chưa."""
     return version.ai_analyses.exclude(model_name="N/A").exists()
 
 
 def user_by_id(user_id):
+    """Lấy người dùng theo mã."""
     return get_user_model().objects.get(pk=user_id)
 
 
@@ -424,6 +441,7 @@ def pages_with_blocks(run, page_number=None):
 
 
 def mark_snapshots_dirty(**lookup):
+    """Đánh dấu bản chỉ mục tìm kiếm đã cũ, cần làm mới."""
     return RetrievalSnapshot.objects.filter(**lookup).update(dirty=True)
 
 
@@ -433,6 +451,7 @@ def run_with_contract(run_id):
 
 
 def first_completed_run(version_id):
+    """Lần trích xuất hoàn tất gần nhất của phiên bản."""
     return LayoutExtractionRun.objects.filter(version_id=version_id, status="COMPLETED").first()
 
 
@@ -453,4 +472,5 @@ def fail_running_runs(contract_ids, message):
 
 
 def contract_exists(contract_id):
+    """Hợp đồng còn tồn tại không."""
     return Contract.objects.filter(pk=contract_id).exists()

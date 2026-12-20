@@ -34,6 +34,7 @@ def error_body(error):
 
 
 def internal(view):
+    """Bọc API nội bộ: chỉ nhận yêu cầu có đúng token của dịch vụ AI."""
     @csrf_exempt
     @require_POST
     def wrapped(request):
@@ -56,6 +57,7 @@ def internal(view):
 
 @internal
 def qwen(data):
+    """API nội bộ: gọi Qwen thay cho web."""
     from ai.ai_extract.services.contract_pipeline_service import request_qwen
 
     return request_qwen(data["task"], data["payload"])
@@ -63,6 +65,7 @@ def qwen(data):
 
 @internal
 def knowledge_search(data):
+    """API nội bộ: tìm kiếm và trả lời câu hỏi thay cho web."""
     from ai.ai_extract.repositories import layout_repository
     from ai.legal_ai.services.knowledge_search_service import search_knowledge
 

@@ -102,6 +102,7 @@ def source_retrieval_eligible(leaf):
 
 
 def valid_score(value, threshold):
+    """Điểm tin cậy có hợp lệ và đạt ngưỡng không."""
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
@@ -111,6 +112,7 @@ def valid_score(value, threshold):
 
 
 def mention_key(item):
+    """Mã nhận diện một lần nhắc tới thực thể, theo vị trí và loại."""
     return hashlib.sha256(
         json.dumps(
             [item["source_id"], item["start"], item["end"], item["entity_type"]], ensure_ascii=False
@@ -143,10 +145,12 @@ class Gliner2Spans:
     """GLiNER2 answering GLiNER's flat-NER call, so callers keep reading spans the same way."""
 
     def __init__(self, model):
+        """Bọc mô hình GLiNER2 để gọi theo một kiểu chung."""
         self.model = model
         self.device = getattr(model, "device", "cuda")
 
     def inference(self, texts, labels, threshold, **_):
+        """Tìm thực thể trong từng văn bản, bỏ các cụm chồng lên nhau."""
         results = []
         # One call per text: fp16 batches pad texts together and moved 6 of 200 borderline spans (evidence/perf).
         for text in texts:
@@ -184,10 +188,12 @@ class ContractSpans:
     batch = CONTRACT_BLOCKS_PER_READ
 
     def __init__(self, gliner25):
+        """Bọc mô hình đọc thực thể hợp đồng để gọi theo một kiểu chung."""
         self.model = gliner25
         self.device = getattr(gliner25, "device", "cuda")
 
     def inference(self, texts, labels, threshold, **_):
+        """Đọc nhiều khối liền nhau cùng lúc để tên không bị cắt, rồi chia kết quả về từng khối."""
         from bisect import bisect_right
 
         results = [[] for _ in texts]
@@ -244,6 +250,7 @@ def run_with_gliner25(operation):
 
 
 def release_gliner25():
+    """Gỡ mô hình khỏi bộ nhớ GPU."""
     global _gliner25
     if _gliner25 is None:
         return
@@ -343,6 +350,7 @@ def complete_cut_names(items, texts):
 
 
 def infer_entities(units, predictor=None, *, contract=False):
+    """Chạy mô hình trên máy GPU để tìm thực thể, chia văn bản dài thành từng cửa sổ."""
     started = time.perf_counter()
     threshold = CONTRACT_ENTITY_THRESHOLD if contract else float(os.getenv("GLINER_ENTITY_THRESHOLD", ".5"))
     if not 0 <= threshold <= 1:
@@ -437,6 +445,7 @@ def infer_entities(units, predictor=None, *, contract=False):
 
 
 def _request_runtime(route, payload, timeout=600, *, expected_model=MODEL_ID):
+    """Gọi một API của máy GPU và kiểm tra đúng mô hình."""
     import requests
     from django.conf import settings
     from .layout_extractor import NGROK_HEADERS
@@ -455,6 +464,7 @@ def _request_runtime(route, payload, timeout=600, *, expected_model=MODEL_ID):
 
 
 def request_entities(units, contract=False):
+    """Nhờ máy GPU tìm thực thể và kiểm tra đúng phiên bản nhãn."""
     result = _request_runtime(
         "gliner_entities", dict(units=units, contract=contract), timeout=(5, None),
         expected_model=MODEL_ID,
@@ -504,6 +514,7 @@ def _check_entity_batch(result, sources, contract):
 
 
 def extract_graph_entities(tree, request_model=None, contract=False):
+    """Tìm thực thể trong toàn tài liệu, theo từng lô đoạn văn."""
     if len({l["chunk_id"] for l in tree["leaves"]}) != len(tree["leaves"]):
         raise ValueError("Duplicate entity source IDs")
     readable = [l for l in tree["leaves"] if l.get("text", "").strip()]
@@ -692,6 +703,7 @@ FOOTNOTE_MARK = re.compile(r"(?<![\w)\]^*†‡])[*†‡]\s?(\d{1,2})(?!\d)")
 
 
 def layout_reference_policy(contract=False):
+    """Cấu hình nhãn và ngưỡng dùng để tìm tham chiếu bảng, hình, mục."""
     from .gliner_identity_classifier import MODEL_ID as model, REVISION
 
     return dict(
@@ -824,6 +836,7 @@ def _reference_span(model, block, span, entity_type, identities, contract):
 
 
 def _read_reference_spans(model, blocks, policy, contract):
+    """Dùng GLiNER2 tìm các cụm tham chiếu trong từng khối."""
     identities = {}
     spans = []
     for block in blocks:
@@ -923,6 +936,7 @@ def footnote_mark_spans(blocks):
 
 
 def _reference_link(span, target, label, method):
+    """Tạo một liên kết từ chỗ tham chiếu tới đích."""
     return dict(
         from_id=span["block_id"],
         to_id=target,
@@ -1065,6 +1079,7 @@ def link_reference_entities(blocks, spans, embed=None):
 
 
 def request_reference_entities(blocks, contract=False):
+    """Nhờ máy GPU tìm các cụm tham chiếu."""
     policy = layout_reference_policy(contract)
     result = _request_runtime(
         "gliner2_references",
@@ -1084,6 +1099,7 @@ def request_reference_entities(blocks, contract=False):
 
 
 def _clause_labels(tree, texts):
+    """Nhãn số của từng điều khoản, để "Điều 8" nối được tới đúng điều."""
     # A contract's clause headings are the targets of "Điều 8" / "Section 19": GLiNER2 reads references, not the heading
     # that owns a number, so the number GLiNER2 already found for each clause (contract_clause_service) labels the
     # block the clause starts with, under both kinds a model may give the reference.

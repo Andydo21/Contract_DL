@@ -34,6 +34,7 @@ def start_background_job(modeladmin, request, contract_ids, mode):
 
 
 def extraction_label(contract):
+    """Chữ hiện ở cột Trích xuất: trạng thái và thời điểm của lần chạy mới nhất."""
     version = contract.latest_version if contract else None
     run = layout_repository.latest_run(version) if version else None
     return f"{run.status} · {run.started_at:%d/%m %H:%M}" if run else "chưa trích xuất"
@@ -118,23 +119,28 @@ class LegalDocumentAdmin(admin.ModelAdmin):
 
     @admin.display(description="Số hiệu", ordering="number")
     def number_label(self, document):
+        """Cột Số hiệu của văn bản."""
         return document.number or "—"
 
     @admin.display(description="Tên văn bản", ordering="title")
     def short_title(self, document):
+        """Cột Tên văn bản, cắt còn 90 ký tự."""
         title = document.title or ""
         return title if len(title) <= 90 else title[:89].rstrip() + "…"
 
     @admin.display(description="Loại", ordering="doc_type")
     def type_label(self, document):
+        """Cột Loại văn bản."""
         return document.doc_type
 
     @admin.display(description="Tình trạng", ordering="status")
     def status_label(self, document):
+        """Cột Tình trạng hiệu lực."""
         return document.status
 
     @admin.display(description="Ngày hiệu lực", ordering="effective_on")
     def effective_label(self, document):
+        """Cột Ngày hiệu lực, dạng ngày/tháng/năm."""
         return f"{document.effective_on:%d/%m/%Y}" if document.effective_on else "—"
 
     @admin.display(description="Bật / tắt")
@@ -160,6 +166,7 @@ class LegalDocumentAdmin(admin.ModelAdmin):
         return knowledge_repository.legal_applied(document)
 
     def set_status(self, request, queryset, status, label):
+        """Bật hoặc tắt các văn bản đã chọn, ghi nhật ký và báo số văn bản đã đổi."""
         from ai.legal_ai.repositories import knowledge_repository
 
         changed = 0
@@ -179,30 +186,37 @@ class LegalDocumentAdmin(admin.ModelAdmin):
         description="Tắt các văn bản đã chọn (Hết hiệu lực: giữ trong kho, không dùng làm căn cứ)"
     )
     def turn_off(self, request, queryset):
+        """Nút Tắt: văn bản vẫn ở trong kho nhưng không dùng làm căn cứ."""
         self.set_status(request, queryset, LegalDocument.REPEALED, "Đã tắt")
 
     @admin.action(description="Bật lại các văn bản đã tắt (trả về tình trạng trước khi tắt)")
     def turn_on(self, request, queryset):
+        """Nút Bật lại: trả văn bản về tình trạng trước khi tắt."""
         self.set_status(request, queryset, LegalDocument.FULLY_IN_FORCE, "Đã bật")
 
     def latest_run(self, document):
+        """Lần trích xuất hoàn tất gần nhất của văn bản."""
         return layout_repository.latest_run(document.contract.latest_version, completed=True)
 
     @admin.display(description="Trích xuất")
     def extraction(self, document):
+        """Cột Trích xuất."""
         return extraction_label(document.contract)
 
     @admin.action(description="Trích xuất lại các văn bản đã chọn (đọc lại tệp, chạy ngầm)")
     def bulk_extract(self, request, queryset):
+        """Nút Trích xuất lại các văn bản đã chọn."""
         self.reextract(request, queryset)
 
     def reextract(self, request, queryset):
+        """Đưa các văn bản đã chọn vào hàng đợi để đọc lại tệp từ đầu."""
         start_background_job(
             self, request, queryset.order_by("pk").values_list("contract_id", flat=True), "extract"
         )
 
     @admin.display(description="Đồ thị")
     def graph(self, document):
+        """Cột Đồ thị: trạng thái đồ thị của lần trích xuất hoàn tất gần nhất."""
         run = self.latest_run(document)
         return ((run.structure or {}).get("graph_index") or {}).get("status", "—") if run else "—"
 
@@ -210,6 +224,7 @@ class LegalDocumentAdmin(admin.ModelAdmin):
         description="Chạy lại hàng loạt các văn bản đã chọn (cây mục, quan hệ, vector; không OCR lại)"
     )
     def bulk_rerun(self, request, queryset):
+        """Nút Chạy lại: dựng lại cây mục, quan hệ và vector, không đọc lại tệp."""
         # Each document links only to those already done in the job; the later ones link back on their turn.
         start_background_job(
             self, request, queryset.order_by("pk").values_list("contract_id", flat=True), "rerun"

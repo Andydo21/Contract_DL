@@ -53,6 +53,7 @@ INCOMPLETE_MESSAGES = (
 
 
 def image_url(path):
+    """Đường dẫn web của một ảnh."""
     return f"/{settings.MEDIA_URL.strip('/')}/{path.lstrip('/')}" if path else ""
 
 
@@ -66,6 +67,7 @@ def inspect_page(
     graph_node=None,
     run_id=None,
 ):
+    """Dữ liệu cho màn hình xem chi tiết một trang đã trích xuất."""
     if run_id and not str(run_id).isdecimal():
         raise ValueError("Invalid extraction run ID")
     if version_id and (not str(version_id).isdecimal()):
@@ -134,6 +136,7 @@ def delete_indexes(company_id, contract_id, keys=()):
 
 
 def get_extraction_status(user, contract_id):
+    """Trạng thái và tiến độ trích xuất, để giao diện hỏi định kỳ."""
     contract = layout_repository.contract_for(user, contract_id, include_layout=False)
     run = layout_repository.latest_run(contract.latest_version, status_only=True)
     if not run:
@@ -170,6 +173,7 @@ def get_extraction_status(user, contract_id):
 
 
 def _risk_job(contract_id):
+    """Job phân tích rủi ro của hợp đồng, nếu có."""
     from . import bulk_service
 
     return bulk_service.risk_job(contract_id)
@@ -183,6 +187,7 @@ def _is_contract_queued(contract_id):
 
 
 def rebuild_vector_indexes(version_id=None, *, dense_only=False):
+    """Tạo lại vector cho lần trích xuất mới nhất của mỗi phiên bản."""
     seen = set()
     for run in layout_repository.completed_runs(version_id):
         if run.version_id in seen:
@@ -468,6 +473,7 @@ def _ocr_gaps(records):
 
 
 def _disable_graphs(run):
+    """Đặt đồ thị về rỗng trước khi bước phân tích cả tài liệu điền vào."""
     run.structure["knowledge_graph"] = dict(
         status="disabled",
         provider="source_layout",
@@ -483,6 +489,7 @@ def _disable_graphs(run):
 
 class PageExtractionSession:
     def __init__(self, run, *, force_ocr=False):
+        """Theo dõi một lượt trích xuất: trang đã xong, trang lỗi, tiến độ."""
         self.run = run
         self.force_ocr = force_ocr
         self.page_states = []
@@ -493,12 +500,15 @@ class PageExtractionSession:
         self.completed_pages = set()
 
     def __enter__(self):
+        """Cho phép dùng với lệnh with."""
         return self
 
     def __exit__(self, *exc):
+        """Không nuốt lỗi khi ra khỏi lệnh with."""
         return False
 
     def start_page_image(self, page_number, image_path, width, height, *, total_pages=None):
+        """Lưu ảnh trang và đánh dấu trang bắt đầu được đọc."""
         if page_number in self.completed_pages or any(
             s["page_number"] == page_number for s in self.page_states
         ):
@@ -524,6 +534,7 @@ class PageExtractionSession:
         self._save_progress("pages")
 
     def fail_page(self, page_number, error):
+        """Ghi nhận một trang lỗi rồi đọc tiếp các trang khác."""
         self.failed_pages.append(
             dict(page_number=page_number, stage="surya", error_type=type(error).__name__)
         )
@@ -539,6 +550,7 @@ class PageExtractionSession:
         )
 
     def process_page(self, page):
+        """Xử lý một trang vừa đọc: đọc bảng, lưu khối chữ, dựng cây mục."""
         from ai.ai_extract.services.document_structure_service import analyze_document_structure
 
         if page.page_number in self.completed_pages:
@@ -584,6 +596,7 @@ class PageExtractionSession:
         self.completed_pages.add(page.page_number)
 
     def _persist_page(self, page):
+        """Lưu một trang vào database."""
         layout_repository.ensure_write_connection()
         with transaction.atomic():
             records, _ = layout_repository.persist_pages(
@@ -593,6 +606,7 @@ class PageExtractionSession:
         return records
 
     def _save_progress(self, phase):
+        """Lưu trạng thái từng trang và bước đang chạy."""
         self.run.structure["processing"] = dict(
             phase=phase,
             pages=self.page_states,
@@ -632,6 +646,7 @@ class PageExtractionSession:
         self.progress.emit("pipeline", "partial", failed_pages=self.failed_pages, **event)
 
     def finish(self):
+        """Đọc hết các trang thì phân tích cả tài liệu, tạo vector và đồ thị; có trang lỗi thì dừng."""
         from .document_graph_service import sync_graph
 
         run = self.run
@@ -767,6 +782,7 @@ class PageExtractionSession:
         )
 
     def _cleanup_and_link(self, graph_ready, link_cross_documents):
+        """Dọn dữ liệu cũ, nối với văn bản khác và làm mới chỉ mục tìm kiếm."""
         from .document_graph_service import cleanup_old_run_graphs
 
         run = self.run
@@ -806,6 +822,7 @@ def cleanup_old_run_data(run):
 
 
 def build_related_passages(run, progress, previous=None):
+    """Tìm và lưu các đoạn có nội dung liên quan với nhau."""
     from .document_graph_service import infer_related_passages
 
     with progress.stage("related_passages", pages=run.total_pages, provider="bge") as details:
@@ -954,6 +971,7 @@ def finish_extraction_batch(runs, *, on_phase=None):
 
 
 def _index_dense_stage(run, session):
+    """Bước tạo vector, rồi nối các đoạn liên quan nếu chưa có."""
     run.dense_index_status = "RUNNING"
     session._save_progress("indexing_dense")
     with session.progress.stage(
@@ -970,6 +988,7 @@ def _index_dense_stage(run, session):
 
 
 def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
+    """Bước đưa đồ thị vào Neo4j và kết thúc lần trích xuất."""
     session.page_states = (run.structure.get("processing") or {}).get("pages", [])
     session.expected_pages = (run.structure.get("processing") or {}).get("pages_total")
     session._save_progress("publishing_graph")
@@ -985,6 +1004,7 @@ def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
 
 
 def _stage_reading(run, progress):
+    """Bước chuẩn bị thứ tự đọc của tài liệu."""
     from .document_structure_service import prepare_reading
 
     tree = run.structure
@@ -1035,6 +1055,7 @@ def _stage_entities(run, progress, reuse, stored_graph):
 
 
 def _stage_identity(run, progress, reuse, previous, contract):
+    """Bước gộp hoặc tách các thực thể trùng tên."""
     from .gliner_identity_classifier import (
         resolve_identities,
         MODEL_ID as IDENTITY_MODEL,
@@ -1068,6 +1089,7 @@ def _stage_identity(run, progress, reuse, previous, contract):
 
 
 def _refresh_clause_entities(run, clauses, details):
+    """Cập nhật thực thể của từng điều khoản trong database."""
     from ai.ai_extract.repositories.extraction_repository import replace_clause_entities
 
     entities = (run.structure.get("knowledge_graph") or {}).get("entities", [])
@@ -1158,6 +1180,7 @@ def _stage_layout_references(run, progress, reuse, stored_graph, legal):
 
 
 def _stage_document_references(run, progress, reuse, stored_graph, legal):
+    """Bước nối tham chiếu "khoản 2 Điều 5" tới điều khoản trong tài liệu."""
     from .passage_reference_service import (
         attach_document_references,
         SCHEMA as REFERENCE_SCHEMA,
@@ -1182,6 +1205,7 @@ def _stage_document_references(run, progress, reuse, stored_graph, legal):
 def analyze_document(
     run, progress, *, defer_related_passages=False, previous=None, skip_clauses=False
 ):
+    """Phân tích cả tài liệu theo thứ tự: thực thể, trùng tên, điều khoản, tiêu đề, tham chiếu."""
     from .document_graph_service import PREGRAPH_PIPELINE_SCHEMA
 
     tree = run.structure

@@ -7,6 +7,7 @@ class AiExtractConfig(AppConfig):
     verbose_name = "AI Extract & Summarize"
 
     def ready(self):
+        """Khi dữ liệu trích xuất đổi hoặc bị xoá, đánh dấu bản chỉ mục tìm kiếm là đã cũ."""
         from django.db.models.signals import post_save, post_delete
         from contract.contracts.models import ContractContext
         from .models import LayoutExtractionRun, LayoutExtractionPage, LayoutExtractionBlock, Clause

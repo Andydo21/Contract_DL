@@ -13,6 +13,7 @@ _driver_lock = Lock()
 
 
 def close_driver():
+    """Đóng kết nối Neo4j."""
     global _driver, _driver_settings
     with _driver_lock:
         if _driver is not None:
@@ -95,10 +96,12 @@ EDGE_TEXT_FIELDS = (
 
 
 def without_text(rows, fields):
+    """Bỏ các trường được nêu khỏi từng dòng dữ liệu."""
     return [{k: v for k, v in row.items() if k not in fields} for row in rows]
 
 
 def _check_snapshot(scope, nodes, edges):
+    """Kiểm tra node và cạnh trước khi ghi: khoá không trùng và thuộc cùng một tài liệu."""
     if len({n["key"] for n in nodes}) != len(nodes):
         raise ValueError("Duplicate graph node keys")
     keys = {n["key"] for n in nodes}
@@ -119,6 +122,7 @@ def _check_snapshot(scope, nodes, edges):
 
 
 def _write_snapshot(tx, scope, nodes, edges):
+    """Ghi toàn bộ node và cạnh của một tài liệu vào Neo4j, thay bản cũ."""
     tx.run(
         "MERGE (s:A3Snapshot {key:$scope.key}) SET s += $scope, s.entity_resolution_state=$state, s.entity_resolution_attempts=0, s.entity_resolution_claim=null, s.entity_resolution_lease=null",
         scope=scope,
@@ -409,6 +413,7 @@ def prune_old_runs(scope):
 
 
 def identity_status(scope):
+    """Trạng thái gộp thực thể trùng tên của đồ thị đã lưu."""
     with connection() as session:
         row = session.run(
             """MATCH (s:A3Snapshot {key:$scope.key,completed:true})

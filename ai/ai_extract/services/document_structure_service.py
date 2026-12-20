@@ -14,6 +14,7 @@ HEADING_KINDS = {"section", "article", "chapter", "clause", "point", "appendix",
 
 
 def normalize_layout(label):
+    """Đưa các tên loại khối khác nhau về một tên chung."""
     key = re.sub(r"[-_\s]", "", str(label or "")).lower()
     return {
         "sectionheader": "title",
@@ -349,6 +350,7 @@ def _open_heading(headings, heading_nodes, chunk):
 
 
 def _append_title(tree, node, extra):
+    """Nối thêm chữ vào tiêu đề mục và cập nhật các đoạn bên trong."""
     node["title"] = node["title"] + " " + extra
     for other in tree["leaves"]:
         if other.get("node_id") == node["id"]:
@@ -356,6 +358,7 @@ def _append_title(tree, node, extra):
 
 
 def _place_leaf(leaf, stack, node_id):
+    """Gắn đoạn vào mục đang mở, kèm đường dẫn các tiêu đề cha."""
     leaf.update(
         node_id=node_id,
         ancestor_ids=[n["id"] for _, n in stack],
@@ -364,6 +367,7 @@ def _place_leaf(leaf, stack, node_id):
 
 
 def _heading_node(found, level, depth, parent_id, ordinal):
+    """Tạo một node tiêu đề trong cây mục."""
     kind, title = found[0], found[1]
     return dict(
         id=f"h{ordinal}",
@@ -824,6 +828,7 @@ def annotate_page_content(records):
 
 
 def source_fingerprint(records):
+    """Mã băm của nội dung gốc, để biết tài liệu có đổi không."""
     fields = [
         dict(
             id=r["chunk_id"],
@@ -893,6 +898,7 @@ def analyze_document_structure(records, title):
 
 
 def process_hierarchical_chunks(raw_chunks, doc_title="Document"):
+    """Đánh số và chuẩn hoá loại khối trước khi dựng cây mục."""
     chunks = [dict(record) for record in raw_chunks]
     for index, chunk in enumerate(chunks, 1):
         chunk["chunk_id"] = index
@@ -907,6 +913,7 @@ def process_hierarchical_chunks(raw_chunks, doc_title="Document"):
 
 
 def table_context(leaf):
+    """Tiêu đề cột và nhãn hàng của một dòng bảng."""
     metadata = leaf.get("structure_metadata") or {}
     if metadata.get("table_structure_status") in {
         "unresolved",
@@ -942,6 +949,7 @@ def table_context(leaf):
 
 
 def context_text(leaf):
+    """Viết ngữ cảnh bảng thành chữ; quá dài thì bỏ hẳn thay vì cắt ngang ô."""
     context = table_context(leaf)
     if not context:
         return ""
@@ -1059,6 +1067,7 @@ def infer_roles(units, predictor=None, task="role"):
 
 
 def request_roles(units, task="role"):
+    """Gọi máy GPU để phân loại dòng là tiêu đề hay nội dung."""
     from django.conf import settings
     from .contract_pipeline_service import runtime_post
 
@@ -1081,6 +1090,7 @@ def request_roles(units, task="role"):
 
 
 def is_heading_line(row):
+    """Dòng này có đủ chắc chắn là tiêu đề không."""
     if not row:
         return False
     return (
@@ -1091,6 +1101,7 @@ def is_heading_line(row):
 
 
 def accepted(row):
+    """Vai trò mô hình đoán có vượt ngưỡng tin cậy không."""
     return row["role"] in THRESHOLDS and row["confidence"] >= THRESHOLDS[row["role"]]
 
 

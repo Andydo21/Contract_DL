@@ -65,6 +65,7 @@ class ClauseExtractService:
         return self._saved_result(version)
 
     def _saved_result(self, version):
+        """Trả về các điều khoản đã lưu của phiên bản."""
         saved = list(extraction_repository.all_ai_extract_clauses_for_extract_version(version))
         return dict(
             version_id=version.pk,
@@ -84,6 +85,7 @@ class ClauseExtractService:
 
 class ExtractionError(ValueError):
     def __init__(self, message, status=400):
+        """Lỗi báo cho người dùng, kèm mã trạng thái HTTP."""
         super().__init__(message)
         self.status = status
 

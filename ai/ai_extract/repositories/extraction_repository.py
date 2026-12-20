@@ -7,12 +7,14 @@ from ai.legal_ai.repositories.contract_repository import visible_contracts
 
 
 def contract_for(user, contract_id):
+    """Lấy hợp đồng mà người dùng được xem, kèm các điều khoản."""
     return (
         visible_contracts(user).prefetch_related("versions__ai_extract_clauses").get(pk=contract_id)
     )
 
 
 def visible_contracts_with_versions(user):
+    """Các hợp đồng người dùng được xem, kèm phiên bản, mới nhất trước."""
     return list(visible_contracts(user).prefetch_related("versions").order_by("-created_at", "-pk"))
 
 
@@ -23,14 +25,17 @@ def visible_contract_rows(user):
 
 
 def version_for(contract, version_id=None):
+    """Phiên bản được chọn, hoặc phiên bản mới nhất nếu không chỉ định."""
     return contract.versions.get(pk=version_id) if version_id else contract.latest_version
 
 
 def lock_version(version):
+    """Khoá dòng phiên bản trong database để tránh hai lượt ghi cùng lúc."""
     return ContractVersion.objects.select_for_update().get(pk=version.pk)
 
 
 def delete_version_clauses(version):
+    """Xoá các điều khoản đã trích của phiên bản."""
     return version.ai_extract_clauses.all().delete()
 
 
@@ -115,6 +120,7 @@ def replace_clause_entities(version, clauses, entities):
 
 
 def is_legal_document(version):
+    """Tài liệu này có phải văn bản pháp luật trong kho không."""
     from ai.ai_extract.models import LegalDocument
 
     return LegalDocument.objects.filter(contract_id=version.contract_id).exists()
@@ -139,24 +145,30 @@ def update_clause_contents(version, clauses):
 
 
 def first_layout_extraction_runs_for_extract_version(version):
+    """Lần trích xuất hoàn tất gần nhất của phiên bản."""
     return version.layout_extraction_runs.filter(status="COMPLETED").first()
 
 
 def exists_contexts_for_extract_version(version):
+    """Phiên bản đã có văn bản gốc chưa."""
     return version.contexts.filter(context_type="raw_text").exists()
 
 
 def exists_files_for_extract_version(version):
+    """Phiên bản có tệp đính kèm không."""
     return version.files.exclude(file_path="").exists()
 
 
 def exists_ai_extract_clauses_for_extract_version(version):
+    """Phiên bản đã có điều khoản chưa."""
     return version.ai_extract_clauses.exists()
 
 
 def order_by_contexts_for_extract_version(version):
+    """Các đoạn văn bản gốc của phiên bản, theo thứ tự lưu."""
     return version.contexts.filter(context_type="raw_text").order_by("id")
 
 
 def all_ai_extract_clauses_for_extract_version(version):
+    """Mọi điều khoản đã trích của phiên bản."""
     return version.ai_extract_clauses.all()

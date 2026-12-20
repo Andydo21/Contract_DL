@@ -34,6 +34,7 @@ def render_pdf(text, font_path):
 
 
 def _date(value):
+    """Đổi chuỗi ngày/tháng/năm thành ngày; sai định dạng thì trả None."""
     try:
         return datetime.strptime(value or "", "%d/%m/%Y").date()
     except ValueError:
@@ -41,6 +42,7 @@ def _date(value):
 
 
 def register(row, company, font_path):
+    """Tạo hoặc cập nhật một văn bản luật trong kho từ một dòng dữ liệu."""
     code = f"LAW-{row['id']}"
     contract = command_repository.contract_by_code(code)
     if contract is None:
@@ -75,6 +77,7 @@ class Command(BaseCommand):
     help = "Register legal documents from a JSON Lines file and run the normal extraction on each."
 
     def add_arguments(self, parser):
+        """Khai báo tham số: tệp dữ liệu, phông chữ và các số hiệu cần lấy."""
         parser.add_argument("path")
         parser.add_argument(
             "--font", required=True, help="A TrueType font with Vietnamese letters."
@@ -84,6 +87,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        """Nạp từng văn bản luật từ tệp, trích xuất và in kết quả."""
         wanted = (
             {number.strip() for number in options["numbers"].split(",")}
             if options["numbers"]

@@ -9,10 +9,12 @@ class Command(BaseCommand):
     help = "Mark contracts by code as legal documents."
 
     def add_arguments(self, parser):
+        """Khai báo tham số: các mã hợp đồng và cờ bỏ đánh dấu."""
         parser.add_argument("codes", nargs="+")
         parser.add_argument("--unmark", action="store_true")
 
     def handle(self, *args, **options):
+        """Đánh dấu hoặc bỏ đánh dấu tài liệu là văn bản pháp luật."""
         contracts = command_repository.contracts_by_codes(options["codes"])
         missing = set(options["codes"]) - {contract.contract_code for contract in contracts}
         if missing:

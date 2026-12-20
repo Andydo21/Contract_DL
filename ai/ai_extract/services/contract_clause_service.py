@@ -28,6 +28,7 @@ PREAMBLE_TITLE = "Thông tin các bên"
 
 
 def _read_spans(network, texts, labels, threshold):
+    """Cho mô hình đọc văn bản và trả về các cụm khớp với nhãn."""
     return network.inference(
         texts=texts,
         labels=labels,
@@ -93,6 +94,7 @@ def infer_contract_clauses(text, units=None, network=None):
 
 
 def request_contract_clauses(text, units=None):
+    """Gọi máy GPU để tìm các cụm đánh số điều khoản."""
     import requests
     from django.conf import settings
 
@@ -142,6 +144,7 @@ def numbering_word(text):
 
 
 def _opens_line(text, span):
+    """Cụm này có đứng ở đầu dòng không."""
     start = _heading_start(text, span)
     return not text[text.rfind("\n", 0, start) + 1 : start].strip()
 
@@ -194,6 +197,7 @@ def _heading_start(text, span):
 
 
 def _title(text, span, start, end):
+    """Lấy tiêu đề điều khoản: từ cụm đánh số tới hết tên điều."""
     cursor = span["end"]
     while cursor < end and text[cursor] in " .:：。\t-":
         cursor += 1
@@ -221,6 +225,7 @@ def source_text(tree):
 
 
 def _source_ids(sources, start, end):
+    """Các khối chữ gốc nằm trong đoạn từ start tới end."""
     return [identity for a, b, identity in sources if a < end and start < b]
 
 
@@ -261,6 +266,7 @@ def build_clauses(text, sources, result, title_ranges=()):
 
 
 def extract_from_text(text, sources=(), requester=None, heading_units=None, title_ranges=()):
+    """Tách một văn bản thành các điều khoản."""
     if not text.strip():
         return dict(status="empty", clauses=[], parties=[])
     units = heading_units if heading_units is not None else ([[a, b] for a, b, _ in sources] or None)

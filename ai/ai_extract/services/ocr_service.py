@@ -15,6 +15,7 @@ LETTER = re.compile(r"[^\W\d_]")
 
 
 def _load_language():
+    """Nạp mô hình nhận diện ngôn ngữ fastText, chỉ một lần."""
     with _lang_lock:
         if not _lang_model:
             import fasttext
@@ -52,6 +53,7 @@ _orient_model = []
 
 
 def _load_orientation():
+    """Nạp mô hình nhận biết trang bị xoay, chỉ một lần."""
     with _orient_lock:
         if not _orient_model:
             import torch
@@ -82,6 +84,7 @@ def infer(image):
 
 
 def detect(image):
+    """Tìm góc xoay của trang; có máy GPU thì gửi sang đó."""
     from django.conf import settings
 
     url = getattr(settings, "RAG_INFERENCE_URL", "")
@@ -141,6 +144,7 @@ CELL_PIECE = 8  # pixels: a line is cut at a cell edge only into pieces this wid
 
 
 def _load_vietocr():
+    """Nạp VietOCR và bộ tìm dòng chữ, chỉ một lần."""
     with _vietocr_lock:
         if not _vietocr_models:
             import torch
@@ -178,6 +182,7 @@ def _load_vietocr():
 
 
 def unload():
+    """Gỡ VietOCR khỏi bộ nhớ GPU."""
     with _vietocr_lock:
         if not _vietocr_models:
             return

@@ -19,6 +19,7 @@ NS = {
 
 
 def save_embedded_image(blob, directory, document_key):
+    """Kiểm tra rồi lưu ảnh nhúng trong tệp Office."""
     if len(blob) > 30 * 1024 * 1024:
         raise ValueError("Embedded image exceeds the 30 MB limit.")
     with Image.open(io.BytesIO(blob)) as image:
@@ -187,6 +188,7 @@ def _slide_shape_text(shape):
 
 
 def extract_pptx(path, image_directory=None, document_key=None):
+    """Đọc chữ, bảng và ảnh của từng slide PowerPoint."""
     chunks = []
     with ZipFile(path) as archive:
         presentation = ET.fromstring(archive.read("ppt/presentation.xml"))
@@ -265,6 +267,7 @@ def extract_pptx(path, image_directory=None, document_key=None):
 
 
 def extract_spreadsheet(path, image_directory=None, document_key=None):
+    """Đọc các sheet của tệp Excel hoặc CSV."""
     suffix = Path(path).suffix.lower()
     if suffix in {".csv", ".tsv"}:
         with open(path, encoding="utf-8-sig", newline="") as handle:
@@ -343,6 +346,7 @@ def extract_spreadsheet(path, image_directory=None, document_key=None):
 
 
 def column_name(number):
+    """Đổi số cột thành chữ như Excel (1 thành A, 27 thành AA)."""
     name = ""
     while number:
         number, mod = divmod(number - 1, 26)
@@ -351,6 +355,7 @@ def column_name(number):
 
 
 def row_chunks(sheet_name, rows, sheet_number):
+    """Đổi mỗi hàng của sheet thành một đoạn, kèm tiêu đề cột."""
     first = next((i for i, row in enumerate(rows) if any(str(c).strip() for c in row)), None)
     if first is None:
         return []
@@ -391,6 +396,7 @@ def row_chunks(sheet_name, rows, sheet_number):
 
 
 def embedded_chunk(blob, directory, document_key, chunk_id, page_number, location, location_kind):
+    """Tạo một đoạn cho ảnh nhúng trong tệp Office."""
     chunk = dict(
         chunk_id=chunk_id,
         text="",

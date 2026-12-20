@@ -28,6 +28,7 @@ PASSAGE_LINK_LABELS = {
 
 
 def passage_link_supported(decision):
+    """Hai đoạn có thật sự cùng nói về một đối tượng không, xét cả hai chiều."""
     scores = decision.get("scores")
     return (
         isinstance(scores, list)
@@ -48,12 +49,14 @@ def passage_link_supported(decision):
 
 
 def passage_pair_digest(pair):
+    """Mã băm của một cặp đoạn văn."""
     return hashlib.sha256(
         json.dumps([pair["source"], pair["target"]], ensure_ascii=False).encode()
     ).hexdigest()
 
 
 def infer_passage_links(pairs, predictor=None):
+    """Dùng GLiNER2 xét các cặp đoạn có liên quan thật không."""
     if (
         not isinstance(pairs, list)
         or len(pairs) > 128
@@ -105,6 +108,7 @@ def infer_passage_links(pairs, predictor=None):
 
 
 def request_passage_links(pairs):
+    """Nhờ máy GPU xét các cặp đoạn văn."""
     import requests
     from django.conf import settings
 
@@ -137,6 +141,7 @@ LABELS = {
 
 
 def identity_context_available(value):
+    """Quanh cái tên còn chữ nào khác để so sánh không."""
     # This is an evidence-sufficiency check, not a lexical entity classifier.
     # Repeating the same name and punctuation adds no disambiguating evidence.
     context = value["context"].replace(value["name"], "")
@@ -202,6 +207,7 @@ def identity_text(pair, reverse=False):
 
 
 def read_scores(result, task="entity_identity", labels=LABELS):
+    """Đọc điểm của từng nhãn và kiểm tra hợp lệ."""
     rows = result.get(task)
     if not isinstance(rows, list) or len(rows) != len(labels):
         raise ValueError("Classifier must return every actual label score")
@@ -232,6 +238,7 @@ DIFFERENT_MARGIN = -0.2
 
 
 def decide(scores):
+    """Kết luận hai tên là một, khác nhau hay chưa rõ, từ điểm của hai chiều so."""
     if any(max(s, key=s.get) == "uncertain" for s in scores):
         return "unresolved", "model_uncertain"
     values = [s["same_entity"] - s["different_entity"] for s in scores]
@@ -348,6 +355,7 @@ def release_classifier():
 
 
 def request_identity_pairs(pairs):
+    """Nhờ máy GPU xét các cặp tên có cùng một đối tượng không."""
     import requests
     from django.conf import settings
 
@@ -497,6 +505,7 @@ def _mentions(run, tree, entities):
 
 
 def _pair(left, right, pairs, bindings):
+    """Tạo một cặp tên cần so; cặp có nội dung giống nhau chỉ hỏi một lần."""
     a, b = left, right
     if a["key"] > b["key"]:
         a, b = b, a
@@ -518,6 +527,7 @@ def _pair(left, right, pairs, bindings):
 
 
 def _ask(batch, request_model, run, pairs, verdicts):
+    """Gửi các cặp theo lô và ghi lại kết luận."""
     for offset in range(0, len(batch), IDENTITY_BATCH):
         part = batch[offset : offset + IDENTITY_BATCH]
         response = request_model(part)
@@ -553,6 +563,7 @@ def _ask(batch, request_model, run, pairs, verdicts):
 
 
 def _find(parent, key):
+    """Tìm nhóm chứa một tên (cấu trúc union-find)."""
     while key != parent[key]:
         parent[key] = parent[parent[key]]
         key = parent[key]
@@ -594,6 +605,7 @@ def _assign(nodes, parent, bindings, contract):
 
 
 def resolve_identities(run, tree, request_model=None, propose_names=find_similar_names, contract=False):
+    """Gộp các lần nhắc cùng một đối tượng, tách các đối tượng trùng tên."""
     request_model = request_model or request_identity_pairs
     entities = tree.get("knowledge_graph", {}).get("entities", [])
     mentions = _mentions(run, tree, entities)

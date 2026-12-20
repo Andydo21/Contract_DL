@@ -86,6 +86,7 @@ STORED_KEYS = (
 
 
 def image_directory():
+    """Thư mục lưu ảnh trang."""
     directory = Path(settings.MEDIA_ROOT) / "extracted_images"
     directory.mkdir(parents=True, exist_ok=True)
     return directory
@@ -96,6 +97,7 @@ def image_directory():
 
 @functools.lru_cache(maxsize=1)
 def local_predictor():
+    """Tạo bộ đọc Surya chạy ngay trên máy này."""
     return create_surya_predictor()
 
 
@@ -119,6 +121,7 @@ def read_page(image, sharp=None):
 
 
 def local_page(image, sharp=None):
+    """Đọc một trang bằng Surya trên máy này."""
     try:
         with _surya_lock:
             return surya_page(image, local_predictor(), high_resolution_image=sharp)
@@ -129,6 +132,7 @@ def local_page(image, sharp=None):
 
 
 def remote_page(image, sharp=None):
+    """Gửi ảnh trang sang máy GPU để đọc."""
     request_data = dict(image_base64=_png_base64(image))
     if sharp is not None:
         request_data["high_resolution_image_base64"] = _png_base64(sharp)
@@ -159,6 +163,7 @@ def remote_page(image, sharp=None):
 
 
 def _png_base64(image):
+    """Đổi ảnh thành chuỗi PNG để gửi qua mạng."""
     buffer = io.BytesIO()
     image.save(buffer, format="PNG")
     return base64.b64encode(buffer.getvalue()).decode("ascii")
@@ -364,6 +369,7 @@ def _read_page_logged(image, sharp, page_num, total_pages, doc_id, image_path, f
 
 
 def _render(pdf_page, dpi):
+    """Chuyển một trang PDF thành ảnh."""
     import fitz  # lazy: heavy PDF rasterizer
 
     pixels = pdf_page.get_pixmap(dpi=dpi, colorspace=fitz.csRGB, alpha=False)
@@ -483,6 +489,7 @@ def document_records(path, category, doc_id, on_page_image=None, on_page_error=N
 
 
 def extraction_metadata(record, media_root):
+    """Chọn các thông tin của khối cần lưu, kèm đường dẫn ảnh an toàn."""
     metadata = {key: record[key] for key in STORED_KEYS if key in record}
     root = Path(media_root).resolve()
     relative = record.get("image_path")

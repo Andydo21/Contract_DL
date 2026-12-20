@@ -16,6 +16,7 @@ class Command(BaseCommand):
     help = "Summarize waiting text and retry runs that failed while the Kaggle model was offline. --watch keeps checking."
 
     def add_arguments(self, parser):
+        """Khai báo tham số: chạy liên tục, chu kỳ, thời gian chờ chữ ổn định và số lượt song song."""
         parser.add_argument(
             "--watch", action="store_true", help="Keep running and check every --interval seconds."
         )
@@ -31,6 +32,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        """Tóm tắt các phiên bản còn thiếu hoặc bị lỗi; có --watch thì lặp mãi."""
         settle = summary_service.SettleTracker(options["settle"]) if options["watch"] else None
         while True:
             close_old_connections()

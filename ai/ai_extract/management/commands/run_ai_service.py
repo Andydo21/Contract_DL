@@ -25,6 +25,7 @@ class Command(BaseCommand):
     help = "Run the AI service: internal API, job loop and AI workers."
 
     def handle(self, *args, **options):
+        """Bật các tiến trình của container AI và tự bật lại khi một tiến trình dừng."""
         if getattr(settings, "AI_SERVICE_ROLE", "web") != "ai":
             raise CommandError("Set AI_SERVICE_ROLE=ai for the AI service container.")
         if not getattr(settings, "AI_SERVICE_TOKEN", ""):

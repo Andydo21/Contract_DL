@@ -9,6 +9,7 @@ class Command(BaseCommand):
     help = "Sync a completed AI Extract run into Neo4j; optionally extract source-backed knowledge."
 
     def add_arguments(self, parser):
+        """Khai báo tham số: lần chạy cần đồng bộ và có phân tích lại quan hệ hay không."""
         parser.add_argument("--run-id", type=int, required=True)
         parser.add_argument(
             "--analyze-relations",
@@ -17,6 +18,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        """Đưa lại đồ thị của một lần trích xuất vào Neo4j rồi dọn đồ thị cũ."""
         run = layout_repository.completed_run(options["run_id"])
         if not run or not run.structure or not run.structure.get("source_fingerprint"):
             raise CommandError("A completed model structure with a source fingerprint is required.")

@@ -11,6 +11,7 @@ from ai.ai_extract.services import bulk_service, layout_service
 
 
 def page_errors(view):
+    """Bọc view: đổi lỗi thành trang 404 hoặc JSON 400."""
     @wraps(view)
     def adapter(request, *args, **kwargs):
         try:
@@ -41,6 +42,7 @@ def summary_lab(request):
 @login_required
 @page_errors
 def page_inspector(request, contract_id, page_number):
+    """Trang xem chi tiết một trang đã trích xuất."""
     return render(
         request,
         "document_viewer/page_inspector.html",
@@ -61,6 +63,7 @@ def page_inspector(request, contract_id, page_number):
 @login_required
 @page_errors
 def api_extraction_status(request, contract_id):
+    """API trạng thái trích xuất."""
     return JsonResponse(layout_service.get_extraction_status(request.user, contract_id))
 
 
@@ -68,6 +71,7 @@ def api_extraction_status(request, contract_id):
 @login_required
 @page_errors
 def api_cancel_extraction(request, contract_id):
+    """API huỷ lượt trích xuất đang chạy."""
     try:
         found = bulk_service.cancel_extraction(request.user, contract_id)
     except PermissionDenied as error:
@@ -95,6 +99,7 @@ def bulk_payload(job):
 @login_required
 @page_errors
 def api_start_bulk(request):
+    """API bắt đầu job hàng loạt."""
     try:
         body = json.loads(request.body or b"{}")
     except (ValueError, UnicodeDecodeError):
@@ -112,6 +117,7 @@ def api_start_bulk(request):
 @login_required
 @page_errors
 def api_bulk_status(request, job_id=None):
+    """API trạng thái job hàng loạt."""
     if job_id is None:
         return JsonResponse(
             bulk_payload(bulk_service.active_job() or bulk_service.latest_job(request.user))
@@ -126,6 +132,7 @@ def api_bulk_status(request, job_id=None):
 @login_required
 @page_errors
 def api_cancel_bulk(request, job_id):
+    """API huỷ job hàng loạt."""
     try:
         job = bulk_service.cancel_job(request.user, job_id)
     except PermissionDenied as error:

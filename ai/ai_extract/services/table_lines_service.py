@@ -44,10 +44,12 @@ WARNING = "row_alignment_unverified"
 
 
 def _center(box):
+    """Toạ độ giữa theo chiều dọc của khung."""
     return (box[1] + box[3]) / 2
 
 
 def _column(box, x_cuts):
+    """Khung này thuộc cột nào."""
     middle = (box[0] + box[2]) / 2
     for index in range(len(x_cuts) - 1):
         if x_cuts[index] <= middle < x_cuts[index + 1]:
@@ -67,6 +69,7 @@ def split_at_columns(boxes, x_cuts):
 
 
 def bands(horizontal, x_cuts, top, bottom):
+    """Chia bảng thành các dải ngang theo những đường kẻ chạy hết chiều rộng."""
     width = x_cuts[-1] - x_cuts[0]
     cuts = sorted(
         {
@@ -92,6 +95,7 @@ def _merged_column(lines, pitch, band, rows=None):
 
 
 def _pitch(lines):
+    """Chiều cao dòng chữ thường gặp (trung vị)."""
     return statistics.median([line["bbox"][3] - line["bbox"][1] for line in lines] or [1])
 
 
@@ -434,6 +438,7 @@ def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine=
 
 
 def text_bands(lines, x_cuts, horizontal, top, bottom):
+    """Các dải ngang có chứa chữ."""
     return [
         band
         for band in bands(horizontal, x_cuts, top, bottom)
@@ -442,6 +447,7 @@ def text_bands(lines, x_cuts, horizontal, top, bottom):
 
 
 def inside(cell, band, slack):
+    """Ô có nằm trong dải ngang này không."""
     return band[0] - slack <= cell["bbox"][1] and cell["bbox"][3] <= band[1] + slack
 
 
@@ -804,6 +810,7 @@ def _table_structure():
 
 
 def box_iou(a, b):
+    """Tỉ lệ chồng nhau của hai khung (0 tới 1)."""
     w = min(a[2], b[2]) - max(a[0], b[0])
     h = min(a[3], b[3]) - max(a[1], b[1])
     inter = max(0, w) * max(0, h)
@@ -1248,6 +1255,7 @@ def native_table_structure(image, predictor, original, source_cells):
 def recognize_physical_table(
     image, predictor, source_cells=(), *, column_predictor=None, vietocr_scale=1.0
 ):
+    """Đọc bảng theo đường kẻ; không được thì thử lưới của Surya."""
     if column_predictor is not None:
         return _recognize_physical_table(
             image,
@@ -1641,6 +1649,7 @@ def _cell_lines(box, boxes):
 
 
 def _table_frame(crop, *, rescue=False):
+    """Đặt ảnh ô lên khung để đọc chữ; lượt đọc lại thì phóng to ảnh nhỏ."""
     from PIL import Image  # lazy: GPU-side imaging
 
     if rescue:
