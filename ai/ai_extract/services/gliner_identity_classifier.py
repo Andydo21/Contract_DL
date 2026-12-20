@@ -25,6 +25,12 @@ PASSAGE_LINK_LABELS = {
     "different_subjects": "The passages refer to different subjects or meanings, without a grounded topical connection.",
     "uncertain": "The fragments provide too little information to establish a specific subject connection.",
 }
+# The answers GLiNER2 chooses from when one name occurs in two places.
+LABELS = {
+    "same_entity": "These same-name occurrences refer to the same entity in the supplied context and scope. Consider the subject, section, parent image and version. Sharing a name alone is insufficient; being related is not identity.",
+    "different_entity": "Despite the same name, these occurrences refer to distinct entities, subjects, incompatible versions or scopes.",
+    "uncertain": "The source contexts do not establish whether these same-name occurrences identify the same entity or different entities.",
+}
 
 
 def passage_link_supported(decision):
@@ -133,13 +139,6 @@ def identity_name_key(name):
 
     Name equality requested by the user; no aliases or fuzzy similarity."""
     return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
-
-
-LABELS = {
-    "same_entity": "These same-name occurrences refer to the same entity in the supplied context and scope. Consider the subject, section, parent image and version. Sharing a name alone is insufficient; being related is not identity.",
-    "different_entity": "Despite the same name, these occurrences refer to distinct entities, subjects, incompatible versions or scopes.",
-    "uncertain": "The source contexts do not establish whether these same-name occurrences identify the same entity or different entities.",
-}
 
 
 def identity_context_available(value):
