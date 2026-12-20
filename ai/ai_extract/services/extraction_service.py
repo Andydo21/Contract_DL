@@ -2,8 +2,7 @@
 
 import requests
 from contract.contracts.models import ContractVersion
-from ai.ai_extract.repositories import clause_extract_data_repository as data_repository
-from ai.ai_extract.repositories import layout_repository
+from ai.ai_extract.repositories import extraction_repository, layout_repository
 
 
 class ClauseExtractService:
@@ -19,13 +18,13 @@ class ClauseExtractService:
         from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService
 
         if (
-            data_repository.exists_ai_extract_clauses_for_extract_version(version)
+            extraction_repository.exists_ai_extract_clauses_for_extract_version(version)
             and not re_extract
         ):
             return self._saved_result(version)
-        run = data_repository.first_layout_extraction_runs_for_extract_version(version)
-        if run is None and (not data_repository.exists_contexts_for_extract_version(version)):
-            if data_repository.exists_files_for_extract_version(version):
+        run = extraction_repository.first_layout_extraction_runs_for_extract_version(version)
+        if run is None and (not extraction_repository.exists_contexts_for_extract_version(version)):
+            if extraction_repository.exists_files_for_extract_version(version):
                 run = LayoutExtractionService().extract_version(version)
             else:
                 raise ValueError("No extracted source or file for this version.")
@@ -42,7 +41,7 @@ class ClauseExtractService:
             tree = dict(
                 leaves=[
                     dict(chunk_id=f"context:{c.pk}", text=c.content)
-                    for c in data_repository.order_by_contexts_for_extract_version(version)
+                    for c in extraction_repository.order_by_contexts_for_extract_version(version)
                 ]
             )
         try:
@@ -61,12 +60,12 @@ class ClauseExtractService:
 
                 run.structure["graph_index"] = sync_graph(run)
                 layout_repository.save_run(run, ["structure"])
-        if result["status"] != "complete" and not data_repository.exists_ai_extract_clauses_for_extract_version(version):
+        if result["status"] != "complete" and not extraction_repository.exists_ai_extract_clauses_for_extract_version(version):
             raise ValueError("GLiNER found no contract clauses in this version.")
         return self._saved_result(version)
 
     def _saved_result(self, version):
-        saved = list(data_repository.all_ai_extract_clauses_for_extract_version(version))
+        saved = list(extraction_repository.all_ai_extract_clauses_for_extract_version(version))
         return dict(
             version_id=version.pk,
             contract_id=version.contract_id,

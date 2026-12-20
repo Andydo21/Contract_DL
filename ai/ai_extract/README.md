@@ -55,8 +55,7 @@ câu hỏi
 | File | Việc |
 |---|---|
 | `bulk_service.py` | Hàng đợi job: thêm, chạy, huỷ |
-| `contract_pipeline_service.py` | Điều khiển trích xuất một file; chỉ mục Qdrant; tìm kiếm; gọi Qwen và kiểm tra câu trả lời |
-| `qwen_tasks.py` | Prompt và JSON schema của từng việc giao cho Qwen |
+| `contract_pipeline_service.py` | Điều khiển trích xuất một file; chỉ mục Qdrant; tìm kiếm; prompt, gọi Qwen và kiểm tra câu trả lời |
 | `layout_extractor.py` | File -> bản ghi theo trang |
 | `surya_inference_service.py` | Surya: bố cục và chữ của một trang |
 | `ocr_service.py` | Xoay trang, nhận ngôn ngữ, VietOCR |
