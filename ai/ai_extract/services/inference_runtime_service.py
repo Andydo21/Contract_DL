@@ -24,7 +24,9 @@ _idle_seconds = 120.0
 
 
 def configure_idle_model_cleanup(callback, seconds=120):
-    """Release gateway-owned models after a period without GPU work."""
+    """Cài đặt tự giải phóng mô hình sau một lúc không dùng.
+
+    Release gateway-owned models after a period without GPU work."""
     global _idle_cleanup, _idle_seconds
     if seconds <= 0:
         raise ValueError("Idle cleanup timeout must be positive")
@@ -134,7 +136,9 @@ class DockerLogStream:
 
 
 def configure_gateway_logging():
-    """Keep inference on the host GPU while Docker owns its operational console."""
+    """Chuyển log của máy GPU vào Docker.
+
+    Keep inference on the host GPU while Docker owns its operational console."""
     container = os.getenv("A3_DOCKER_LOG_CONTAINER", "")
     if not container or isinstance(sys.stderr, DockerLogStream):
         return
@@ -150,7 +154,9 @@ def configure_gateway_logging():
 
 
 def stream_checkpoint(factory, location, options, device, torch):
-    """Load existing tensors in small reads when Windows cannot map the checkpoint.
+    """Nạp mô hình từng phần nhỏ khi Windows không đủ bộ nhớ.
+
+    Load existing tensors in small reads when Windows cannot map the checkpoint.
 
     No conversion file, download or CPU inference: FP16 weights go straight
     into the allocated CUDA model, without mapping the entire FP32 file.
@@ -252,7 +258,9 @@ GPU_QUEUE_SECONDS = float(os.getenv("GPU_QUEUE_SECONDS", "100"))
 
 @contextmanager
 def gpu_stage(timeout=None):
-    """Queue GPU work for a bounded time; refuse a request that waited longer than its client would."""
+    """Xếp hàng dùng GPU; chờ quá lâu thì từ chối.
+
+    Queue GPU work for a bounded time; refuse a request that waited longer than its client would."""
     if not GPU_LOCK.acquire(timeout=GPU_QUEUE_SECONDS if timeout is None else timeout):
         raise TimeoutError("GPU stage busy; retry after the current page")
     _invalidate_idle_timer()
@@ -273,7 +281,9 @@ _cuda_runtimes = weakref.WeakSet()
 
 
 def make_room(name=None, weights=0):
-    """Free CUDA for `weights` more bytes plus activations, and only when the GPU lacks it.
+    """Giải phóng bộ nhớ GPU khi cần chỗ cho mô hình mới.
+
+    Free CUDA for `weights` more bytes plus activations, and only when the GPU lacks it.
 
     A rerun alternates bge-m3, the reranker and GLiNER2 hundreds of times; evicting the others on every switch
     reloaded bge-m3 17 and the reranker 27 times for one law (evidence/perf). They now stay resident together
@@ -379,14 +389,18 @@ class TextModelRuntime:
         return self.models[name]
 
     def park(self, except_name=None):
-        """Free the GPU for OCR: text models and the kept GLiNER2 model."""
+        """Nhường GPU cho bước đọc chữ.
+
+        Free the GPU for OCR: text models and the kept GLiNER2 model."""
         from .gliner_identity_classifier import release_classifier
 
         release_classifier()
         self._park_text(except_name)
 
     def _park_text(self, except_name=None):
-        """Keep weights in host memory during OCR/Docling; inference stays on CUDA."""
+        """Chuyển mô hình văn bản sang RAM hoặc bỏ để nhường GPU.
+
+        Keep weights in host memory during OCR/Docling; inference stays on CUDA."""
         if os.getenv("RAG_STREAM_CHECKPOINTS", "0") == "1":
             # Avoid copying inactive CUDA weights back into the exhausted Windows
             # paging pool. The next stage reloads existing weights in small reads.
@@ -440,17 +454,23 @@ class TextModelRuntime:
 
 
 def model_inputs(batch, network):
-    """Tokenizer tensors and weights must use the same device."""
+    """Đưa dữ liệu vào cùng thiết bị với mô hình.
+
+    Tokenizer tensors and weights must use the same device."""
     return {key: tensor.to(network.device) for key, tensor in batch.items()}
 
 
 def rerank_passages(runtime, query, passages):
-    """Shared BGE scoring for the HTTP gateway and optional local backend."""
+    """Chấm điểm một câu hỏi với nhiều đoạn.
+
+    Shared BGE scoring for the HTTP gateway and optional local backend."""
     return rerank_pairs(runtime, [[query, text] for text in passages])
 
 
 def rerank_pairs(runtime, pairs):
-    """Mixed questions share a bounded GPU batch with OOM backoff."""
+    """Chấm điểm nhiều cặp câu hỏi - đoạn văn.
+
+    Mixed questions share a bounded GPU batch with OOM backoff."""
     import torch
 
     with gpu_stage(), torch.inference_mode():
@@ -466,7 +486,9 @@ def rerank_pairs(runtime, pairs):
 
 
 def run_batches(items, batch_size, operation, torch):
-    """Retry CUDA OOM with smaller batches, preserving every item and its order."""
+    """Chạy theo lô; hết bộ nhớ GPU thì chia lô nhỏ hơn.
+
+    Retry CUDA OOM with smaller batches, preserving every item and its order."""
     result, offset = [], 0
     while offset < len(items):
         chunk = items[offset : offset + batch_size]
@@ -527,7 +549,9 @@ def progress_path(run_id):
 
 
 def save_progress(run_id, stage, event, fields):
-    """The last stage of a run, for the progress bar; a failure to write never stops the extraction."""
+    """Lưu bước hiện tại để hiện thanh tiến độ.
+
+    The last stage of a run, for the progress bar; a failure to write never stops the extraction."""
     if not isinstance(run_id, int):
         return
     try:
@@ -546,7 +570,9 @@ def save_progress(run_id, stage, event, fields):
 
 
 def read_progress(run_id, status):
-    """{stage, percent} of a run: pages read take the first 70%, the stages after them the rest."""
+    """Đọc bước và phần trăm đã xong.
+
+    {stage, percent} of a run: pages read take the first 70%, the stages after them the rest."""
     if status == "COMPLETED":
         return dict(stage="completed", percent=100)
     try:

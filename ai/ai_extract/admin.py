@@ -16,7 +16,9 @@ from .models import (
 
 
 def start_background_job(modeladmin, request, contract_ids, mode):
-    """Queue the selected documents for one background job (extract: read the files again; rerun: rebuild tree,
+    """Đưa các văn bản đã chọn vào hàng đợi chạy ngầm.
+
+    Queue the selected documents for one background job (extract: read the files again; rerun: rebuild tree,
     links and vectors from the stored reading). Other work on the site goes on while it runs."""
     try:
         job = bulk_service.start(request.user, list(contract_ids), mode)
@@ -145,7 +147,9 @@ class LegalDocumentAdmin(admin.ModelAdmin):
 
     @admin.display(description="Bật / tắt")
     def toggle(self, document):
-        """One-click switch for this row: it runs the same turn_off / turn_on action on this text alone."""
+        """Nút Bật / Tắt nhanh cho từng dòng.
+
+        One-click switch for this row: it runs the same turn_off / turn_on action on this text alone."""
         off = document.status != LegalDocument.REPEALED
         script = (
             "var f=this.form;f.querySelectorAll('input.action-select').forEach(function(c){c.checked=false});"
@@ -160,7 +164,9 @@ class LegalDocumentAdmin(admin.ModelAdmin):
 
     @admin.display(description="Dùng làm căn cứ", boolean=True)
     def applied(self, document):
-        """Whether search and risk analysis read this text now (the same rule as legal_contracts)."""
+        """Cột Dùng làm căn cứ: tìm kiếm và phân tích rủi ro có đọc văn bản này không.
+
+        Whether search and risk analysis read this text now (the same rule as legal_contracts)."""
         from ai.legal_ai.repositories import knowledge_repository
 
         return knowledge_repository.legal_applied(document)

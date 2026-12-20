@@ -58,7 +58,9 @@ def _column(box, x_cuts):
 
 
 def split_at_columns(boxes, x_cuts):
-    """A detected line running over a column boundary is two cells' text: cut it there."""
+    """Cắt dòng chữ chạy qua ranh giới cột.
+
+    A detected line running over a column boundary is two cells' text: cut it there."""
     pieces = []
     for x0, y0, x1, y1 in boxes:
         # A sliver narrower than a glyph is the last letter spilling over the cut ("Scalar" read as a lone "R").
@@ -83,7 +85,9 @@ def bands(horizontal, x_cuts, top, bottom):
 
 
 def _merged_column(lines, pitch, band, rows=None):
-    """One unbroken block of lines, or one line near the band's middle: a cell merged down the band.
+    """Cột này trong dải có phải một ô gộp không.
+
+    One unbroken block of lines, or one line near the band's middle: a cell merged down the band.
     A column with a line for every name line (rows) is a column of values in a single-spaced table, not one
     merged cell."""
     if rows is not None and len(lines) >= rows:
@@ -100,7 +104,9 @@ def _pitch(lines):
 
 
 def _visual_lines(lines, pitch):
-    """Boxes of one column at one height are one visual line: justified text such as
+    """Gộp các khung cùng độ cao thành một dòng.
+
+    Boxes of one column at one height are one visual line: justified text such as
     "Phôi   giấy   chứng   nhận," came back as three boxes, and counted as three name lines."""
     merged = []
     for line in sorted(lines, key=lambda l: _center(l["bbox"])):
@@ -129,7 +135,9 @@ def _visual_lines(lines, pitch):
 
 
 def body_bands(lines, x_cuts, horizontal, top, bottom):
-    """Bands below the header whose lines hold several logical rows."""
+    """Các dải thân bảng chứa nhiều hàng.
+
+    Bands below the header whose lines hold several logical rows."""
     columns, pitch, chosen = len(x_cuts) - 1, _pitch(lines), []
     for band in text_bands(lines, x_cuts, horizontal, top, bottom)[1:]:
         inside = [l for l in lines if band[0] <= _center(l["bbox"]) < band[1]]
@@ -151,7 +159,9 @@ def body_bands(lines, x_cuts, horizontal, top, bottom):
 
 
 def _place_values(per_column, name, merged, tolerance):
-    """Anchor each value line to the name line level with it; values between two name lines join them."""
+    """Đặt giá trị vào hàng có tên ngang với nó.
+
+    Anchor each value line to the name line level with it; values between two name lines join them."""
     columns = len(per_column)
     names = per_column[name]
     centers = [_center(l["bbox"]) for l in names]
@@ -185,7 +195,9 @@ def _place_values(per_column, name, merged, tolerance):
 
 
 def _name_groups(names, x_cuts, name, placed, joins):
-    """Name lines grouped into rows; joins (extended here) are name lines continuing the one above."""
+    """Gom các dòng tên thành từng hàng.
+
+    Name lines grouped into rows; joins (extended here) are name lines continuing the one above."""
     centers = [_center(l["bbox"]) for l in names]
     gaps = [q - p for p, q in zip(centers, centers[1:])]
     usual = statistics.median(gaps) if gaps else 0
@@ -213,7 +225,9 @@ def _name_groups(names, x_cuts, name, placed, joins):
 
 
 def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
-    """Rows of one band: (rows of texts, cells numbered from 1 within the band, issues: values that fit no row or share one)."""
+    """Chia một dải thành các hàng thẳng nhau.
+
+    Rows of one band: (rows of texts, cells numbered from 1 within the band, issues: values that fit no row or share one)."""
     a, b = band
     columns = len(x_cuts) - 1
     inside = [l for l in lines if a <= _center(l["bbox"]) < b]
@@ -295,7 +309,9 @@ def align_band(lines, x_cuts, band, pitch, *, ocr_engine="vietocr"):
 
 
 def band_row(lines, x_cuts, band, *, ocr_engine="vietocr"):
-    """A band holding one logical row, such as a header, as one row: each column's lines in reading order.
+    """Đọc cả dải như một hàng duy nhất.
+
+    A band holding one logical row, such as a header, as one row: each column's lines in reading order.
     Used when the given grid cannot be kept because its rows cross the band's rules."""
     columns = len(x_cuts) - 1
     inside_band = [l for l in lines if band[0] <= _center(l["bbox"]) < band[1]]
@@ -328,7 +344,9 @@ def band_row(lines, x_cuts, band, *, ocr_engine="vietocr"):
 
 
 def _header_edges(x_cuts, band, segments, slack):
-    """Per column, the y of short rules splitting the band; and the band's row edges, near ones merged."""
+    """Các ranh giới hàng bên trong phần tiêu đề bảng.
+
+    Per column, the y of short rules splitting the band; and the band's row edges, near ones merged."""
     a, b = band
     columns = len(x_cuts) - 1
     width = lambda c: x_cuts[c + 1] - x_cuts[c]
@@ -356,7 +374,9 @@ def _header_edges(x_cuts, band, segments, slack):
 
 
 def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine="vietocr"):
-    """A header band as cells drawn by its own rules, for a table whose given grid could not be kept.
+    """Dựng các ô của tiêu đề bảng theo đường kẻ.
+
+    A header band as cells drawn by its own rules, for a table whose given grid could not be kept.
     A short horizontal rule splits only the columns it runs under ("Hao phí" over "Hao phí kiểm định" and
     "Hao phí cấp GCN"); two neighbouring cells merge where no vertical rule runs the height between them, so
     "Hao phí" spans two columns and "Mã dịch vụ" two rows. Falls back to one row when no rule splits the band."""
@@ -452,7 +472,9 @@ def inside(cell, band, slack):
 
 
 def assemble(grid_cells, chosen, aligned, columns):
-    """Grid cells outside the rebuilt bands plus the rebuilt rows, renumbered top to bottom.
+    """Ghép phần lưới giữ lại với các hàng vừa dựng.
+
+    Grid cells outside the rebuilt bands plus the rebuilt rows, renumbered top to bottom.
     grid_cells: cells of the given grid lying outside every chosen band. aligned: align_band output per band."""
     pieces = []
     for original in sorted({c["row"] for c in grid_cells}):
@@ -483,7 +505,9 @@ TABLE_CELL_POLICY = "physical-cell-surya-ocr-v22-model-spans+text-line-rows"
 
 
 def _rectangular_cells(groups, xs, ys):
-    """One cell per merged group of grid positions; a group that is not a rectangle is ambiguous."""
+    """Tạo ô từ các nhóm gộp; nhóm không vuông vắn thì coi là chưa rõ.
+
+    One cell per merged group of grid positions; a group that is not a rectangle is ambiguous."""
     cells = []
     for group in groups:
         r0 = min(r for r, c in group)
@@ -505,7 +529,9 @@ def _rectangular_cells(groups, xs, ys):
 
 
 def _cluster(values, distance=None, *, tolerance):
-    """Medians of runs of sorted values closer than distance (default: tolerance)."""
+    """Gộp các toạ độ gần nhau thành một.
+
+    Medians of runs of sorted values closer than distance (default: tolerance)."""
     distance = tolerance if distance is None else distance
     groups = []
     for value in sorted(values):
@@ -517,7 +543,9 @@ def _cluster(values, distance=None, *, tolerance):
 
 
 def _coverage(intervals, low, high, *, tolerance):
-    """Share of [low, high] covered by the intervals, gaps up to tolerance bridged."""
+    """Đường kẻ phủ bao nhiêu phần của đoạn.
+
+    Share of [low, high] covered by the intervals, gaps up to tolerance bridged."""
     merged = []
     for a, b in sorted(
         (max(a, low), min(b, high)) for a, b in intervals if min(b, high) > max(a, low)
@@ -541,7 +569,9 @@ def physical_table_grid(
     row_segments=None,
     flexible_rows=False,
 ):
-    """Decode observed separators, never text baselines, into physical cells.
+    """Dựng lưới ô từ các đường kẻ nhìn thấy trên ảnh.
+
+    Decode observed separators, never text baselines, into physical cells.
 
     Production column counts come from the structure model; observed rules
     refine their boundaries. Missing rules imply spans on a visibly ruled axis.
@@ -719,7 +749,9 @@ def physical_table_grid(
 
 
 def table_rule_observations(image, column_boxes=None):
-    """Measure image strokes; return evidence separately from reconstruction."""
+    """Tìm và đo các đường kẻ trong ảnh bảng.
+
+    Measure image strokes; return evidence separately from reconstruction."""
     import cv2
     import numpy as np
 
@@ -790,7 +822,9 @@ _table_structure_model = {}
 
 
 def _table_structure():
-    """Load the table structure model once per process: loading it for every table printed a load report
+    """Nạp mô hình Table Transformer, chỉ một lần.
+
+    Load the table structure model once per process: loading it for every table printed a load report
     and read the weights from disk each time. It is small (about 29M parameters) and runs on CPU."""
     with _table_structure_lock:
         if not _table_structure_model:
@@ -819,7 +853,9 @@ def box_iou(a, b):
 
 
 def infer_table_structure(image):
-    """Read column and spanning-cell objects from the local structure model."""
+    """Dùng Table Transformer tìm cột và ô gộp.
+
+    Read column and spanning-cell objects from the local structure model."""
     import torch
 
     processor, model = _table_structure()
@@ -857,7 +893,9 @@ def infer_table_structure(image):
 
 
 def _physical_rows(image, rules, columns, model_rows, prediction):
-    """Rows from the ink rules, trimmed of caption padding; None when the rules give no usable grid."""
+    """Ranh giới hàng theo đường kẻ; không dùng được thì trả None.
+
+    Rows from the ink rules, trimmed of caption padding; None when the rules give no usable grid."""
     import numpy as np
 
     physical = None
@@ -905,7 +943,9 @@ def _physical_rows(image, rules, columns, model_rows, prediction):
 
 
 def _choose_row_source(prediction, rules, physical, model_rows, source_rows):
-    """Which row evidence wins (origin label, whether the ruled cells are used); raises when they disagree."""
+    """Chọn nguồn để chia hàng: đường kẻ, mô hình hay chữ gốc.
+
+    Which row evidence wins (origin label, whether the ruled cells are used); raises when they disagree."""
     physical_count = physical["rows"] if physical else 0
     full_rules = False
     if physical:
@@ -960,7 +1000,9 @@ def _choose_row_source(prediction, rules, physical, model_rows, source_rows):
 
 
 def _snap_native_rows(ys, physical):
-    """Match learned row boundaries to distinct observed rules; None when they would shift any row too far."""
+    """Chỉnh ranh giới hàng về đúng đường kẻ gần nhất.
+
+    Match learned row boundaries to distinct observed rules; None when they would shift any row too far."""
     # Match learned boundaries to distinct observed rules. A glyph edge
     # can add an extra rule inside a header; it must not shift all rows.
     candidates = physical["y_cuts"]
@@ -986,7 +1028,9 @@ def _snap_native_rows(ys, physical):
 
 
 def _row_column_cuts(xs, ys, rules, native):
-    """Column cuts per row; native rows move a cut onto a full-height vertical rule near it."""
+    """Vị trí chia cột của từng hàng.
+
+    Column cuts per row; native rows move a cut onto a full-height vertical rule near it."""
     rows, cols = len(ys) - 1, len(xs) - 1
     row_xs = [xs[:] for _ in range(rows)]
     if native:
@@ -1008,7 +1052,9 @@ def _row_column_cuts(xs, ys, rules, native):
 
 
 def _apply_spans(prediction, rules, xs, ys, row_xs):
-    """Merge grid cells under the model's spans, unless a rule divides them or a span overlaps another."""
+    """Gộp các ô theo kết quả của mô hình.
+
+    Merge grid cells under the model's spans, unless a rule divides them or a span overlaps another."""
     rows, cols = len(ys) - 1, len(xs) - 1
     native = prediction.get("structure_provider") == "surya_table_rec"
 
@@ -1059,7 +1105,9 @@ def _apply_spans(prediction, rules, xs, ys, row_xs):
 
 
 def corroborated_table_grid(image, rules, prediction, source_cells):
-    """Require agreement for row topology; align model spans to a learned grid.
+    """Dựng lưới khi đường kẻ và mô hình khớp nhau; không khớp thì để chưa rõ.
+
+    Require agreement for row topology; align model spans to a learned grid.
 
     Columns always come from the detector. Physical ruling can recover a row
     omitted by the model or coalesce wrapped OCR lines into physical cells.
@@ -1159,7 +1207,9 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
 
 
 def native_table_structure(image, predictor, original, source_cells):
-    """Use Surya's trained table_rec rows/columns when the first grid fails."""
+    """Dùng lưới của Surya khi cách đầu tiên thất bại.
+
+    Use Surya's trained table_rec rows/columns when the first grid fails."""
     import numpy as np
     from surya.table_rec import TableRecPredictor
 
@@ -1298,7 +1348,9 @@ def recognize_physical_table(
 
 
 def table_crop_has_text(ink):
-    """Ignore long separators; preserve short isolated glyphs such as I/1."""
+    """Vùng này có chữ thật không, hay chỉ là đường kẻ.
+
+    Ignore long separators; preserve short isolated glyphs such as I/1."""
     import numpy as np
 
     if not ink.size:
@@ -1321,7 +1373,9 @@ def table_crop_has_text(ink):
 
 
 def normalize_table_ocr_comparison(text):
-    """Compare equivalent OCR markup without changing extracted text."""
+    """Chuẩn hoá chữ để so hai kết quả đọc, không sửa chữ gốc.
+
+    Compare equivalent OCR markup without changing extracted text."""
     import unicodedata
 
     if "\\" in text:
@@ -1368,7 +1422,9 @@ def normalize_table_ocr_comparison(text):
 
 
 def table_structure_warnings(cells, source_cells, reconstructed_columns):
-    """Expose conflicting source columns without changing the model output."""
+    """Cảnh báo khi số cột không khớp với chữ gốc.
+
+    Expose conflicting source columns without changing the model output."""
     normalize = normalize_table_ocr_comparison
     source_columns = max(
         (c.get("column", 0) + c.get("colspan", 1) - 1 for c in source_cells), default=0
@@ -1397,7 +1453,9 @@ def table_structure_warnings(cells, source_cells, reconstructed_columns):
 
 
 def vietocr_table_cells(image, cell_boxes, scale=1.0):
-    """All cells of a Vietnamese table in one line detection and one VietOCR batch, as body text is read.
+    """Đọc mọi ô của bảng tiếng Việt trong một lượt VietOCR.
+
+    All cells of a Vietnamese table in one line detection and one VietOCR batch, as body text is read.
     One Surya generation per cell took about 97 s for a page of 80 cells and wrote Vietnamese without its
     accents (Giảy, tò, bö). Lines are read whole, so a merged cell sliced into rows is not read as slivers.
     scale brings a 300 dpi crop to 150 dpi, where VietOCR stopped inventing words at line ends.
@@ -1428,7 +1486,9 @@ def vietocr_table_cells(image, cell_boxes, scale=1.0):
 
 
 def vietocr_table_lines(image, x_cuts, horizontal=(), scale=1.0, vertical=()):
-    """Every text line of a Vietnamese table in table pixels; None otherwise. A body line running over a
+    """Đọc mọi dòng chữ trong bảng tiếng Việt.
+
+    Every text line of a Vietnamese table in table pixels; None otherwise. A body line running over a
     column boundary is cut there. A header line is cut only at a vertical rule drawn at its height: "Mã dịch vụ"
     and "Tên dịch vụ" are one detected line with a rule between them, while "Hao phí" spans two columns and
     has none under it."""
@@ -1484,7 +1544,9 @@ def vietocr_table_lines(image, x_cuts, horizontal=(), scale=1.0, vertical=()):
 
 
 def _read_line_boxes(image, predictor, boxes, deadline):
-    """Surya block-prompt reading of each box (4 px margin, white border), in batches of 128."""
+    """Cho Surya đọc từng khung dòng.
+
+    Surya block-prompt reading of each box (4 px margin, white border), in batches of 128."""
     from PIL import ImageOps  # lazy: GPU-side imaging
     from surya.inference.schema import BatchInputItem  # lazy: GPU library
 
@@ -1514,7 +1576,9 @@ def _read_line_boxes(image, predictor, boxes, deadline):
 
 
 def rescue_table_lines(image, predictor, lines):
-    """A line VietOCR doubted is read by Surya too; Surya's reading wins only when fastText calls it
+    """Dòng VietOCR đọc không chắc thì cho Surya đọc lại.
+
+    A line VietOCR doubted is read by Surya too; Surya's reading wins only when fastText calls it
     Vietnamese and VietOCR's not, the rule already used for table cells."""
     from . import ocr_service
 
@@ -1545,7 +1609,9 @@ _line_detector = []
 
 
 def _table_line_detector():
-    """Surya's text line detector (datalab-to/line_det_2.20), loaded once per process."""
+    """Nạp bộ tìm dòng chữ của Surya, chỉ một lần.
+
+    Surya's text line detector (datalab-to/line_det_2.20), loaded once per process."""
     with _line_detector_lock:
         if not _line_detector:
             import torch
@@ -1565,7 +1631,9 @@ def _table_line_detector():
 
 
 def table_line_boxes(image, x_cuts, horizontal=(), vertical=(), detector=None):
-    """Every text line of a table as a box in table pixels, from Surya's line detector; None when unavailable."""
+    """Khung của mọi dòng chữ trong bảng.
+
+    Every text line of a table as a box in table pixels, from Surya's line detector; None when unavailable."""
     if len(x_cuts) < 2:
         return None
     try:
@@ -1624,7 +1692,9 @@ def table_line_boxes(image, x_cuts, horizontal=(), vertical=(), detector=None):
 
 
 def read_table_lines(image, predictor, boxes):
-    """Each line box read by Surya with the block prompt, in one batch; lines it cannot read are left out."""
+    """Cho Surya đọc mọi dòng chữ của bảng.
+
+    Each line box read by Surya with the block prompt, in one batch; lines it cannot read are left out."""
     deadline = time.perf_counter() + max(240, 10 * len(boxes))
     results = _read_line_boxes(image, predictor, boxes, deadline)
     if len(results) != len(boxes):
@@ -1638,7 +1708,9 @@ def read_table_lines(image, predictor, boxes):
 
 
 def _cell_lines(box, boxes):
-    """Detected text lines inside a cell box, clipped to it; None when no line detection ran."""
+    """Các dòng chữ nằm trong một ô.
+
+    Detected text lines inside a cell box, clipped to it; None when no line detection ran."""
     if not boxes:
         return None
     return [
@@ -1663,7 +1735,9 @@ def _table_frame(crop, *, rescue=False):
 
 
 def _cell_crops(image, cells, rules, boxes, force_cell_ocr):
-    """Pixel box per cell that may hold text; the others get their empty status here."""
+    """Vùng ảnh của các ô có thể có chữ.
+
+    Pixel box per cell that may hold text; the others get their empty status here."""
     import numpy as np
 
     cell_boxes = {}
@@ -1700,7 +1774,9 @@ def _cell_crops(image, cells, rules, boxes, force_cell_ocr):
 
 
 def _recheck_empty_cell(image, predictor, box, lines, deadline):
-    """Second Surya read of an unread cell, tight around its text lines; None when that read fails."""
+    """Đọc lại ô trống một lần nữa cho chắc.
+
+    Second Surya read of an unread cell, tight around its text lines; None when that read fails."""
     from PIL import ImageOps  # lazy: GPU-side imaging
     from surya.inference.schema import BatchInputItem  # lazy: GPU library
 
@@ -1745,7 +1821,9 @@ def read_physical_cells(
     header_roles=None,
     use_vietocr=True,
 ):
-    """Read cells of a known grid with VietOCR (Vietnamese) or Surya block prompt + detect-then-assign gating."""
+    """Đọc chữ từng ô bằng VietOCR hoặc Surya.
+
+    Read cells of a known grid with VietOCR (Vietnamese) or Surya block prompt + detect-then-assign gating."""
     from PIL import ImageOps  # lazy: GPU-side imaging
     from surya.inference.schema import BatchInputItem  # lazy: GPU library
     from . import ocr_service
@@ -1838,7 +1916,9 @@ def read_physical_cells(
 
 
 def _rebuilt_bands(image, grid, rules, lines, chosen, slack, pitch, engine):
-    """Text bands inside the table frame, each aligned (body) or read as header, from the given lines."""
+    """Dựng lại từng dải của bảng từ các dòng chữ.
+
+    Text bands inside the table frame, each aligned (body) or read as header, from the given lines."""
     frame = (grid["y_cuts"][0] - slack, grid["y_cuts"][-1] + slack)
     everything = [
         band
@@ -1864,7 +1944,9 @@ def _rebuilt_bands(image, grid, rules, lines, chosen, slack, pitch, engine):
 
 
 def _rebuild_from_lines(image, predictor, grid, rules, vietocr_scale):
-    """Rebuild rows from text lines (VietOCR, else Surya) when a body band is found; empties grid cells then."""
+    """Dựng lại hàng của bảng dựa trên dòng chữ thay vì đường kẻ.
+
+    Rebuild rows from text lines (VietOCR, else Surya) when a body band is found; empties grid cells then."""
     rebuilt = None
     body = []
     rebuilt_engine = "vietocr"
@@ -1914,7 +1996,9 @@ def _rebuild_from_lines(image, predictor, grid, rules, vietocr_scale):
 
 
 def _mark_image_cells(cells, rows, body, rules):
-    """A body cell with no text but ink inside is a picture: mark it as an image cell."""
+    """Đánh dấu ô chứa hình.
+
+    A body cell with no text but ink inside is a picture: mark it as an image cell."""
     for cell in cells:
         x0, y0, x1, y1 = cell["bbox"]
         if (
@@ -1943,7 +2027,9 @@ def _recognize_physical_table(
     force_cell_ocr=False,
     vietocr_scale=1.0,
 ):
-    """Read the physical cells using VietOCR (Vietnamese tables) or Surya detect-then-assign cell OCR."""
+    """Các bước đọc bảng: tìm đường kẻ, dựng lưới, đọc ô.
+
+    Read the physical cells using VietOCR (Vietnamese tables) or Surya detect-then-assign cell OCR."""
     prediction = column_predictor(image) if column_predictor else infer_table_structure(image)
     columns = prediction["columns"] if isinstance(prediction, dict) else prediction
     spans = prediction.get("spans", []) if isinstance(prediction, dict) else []

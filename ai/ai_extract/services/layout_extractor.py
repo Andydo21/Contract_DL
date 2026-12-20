@@ -102,7 +102,9 @@ def local_predictor():
 
 
 def check_surya():
-    """Fail before the first page when this process must run Surya itself and cannot load it."""
+    """Báo lỗi sớm nếu máy này không nạp được Surya.
+
+    Fail before the first page when this process must run Surya itself and cannot load it."""
     if getattr(settings, "RAG_INFERENCE_URL", ""):
         return
     try:
@@ -114,7 +116,9 @@ def check_surya():
 
 
 def read_page(image, sharp=None):
-    """{ocr_lines, layout, metrics, ...} of one page; sharp is the same page at 300 dpi, for text inside figures."""
+    """Đọc một trang: chữ và bố cục.
+
+    {ocr_lines, layout, metrics, ...} of one page; sharp is the same page at 300 dpi, for text inside figures."""
     if getattr(settings, "RAG_INFERENCE_URL", ""):
         return remote_page(image, sharp)
     return local_page(image, sharp)
@@ -173,7 +177,9 @@ def _png_base64(image):
 
 
 def page_records(page, image, page_num, doc_id, image_path, image_url, first_id=1):
-    """One record per Surya region, in Surya's order; text is never regrouped by proximity."""
+    """Đổi kết quả Surya của một trang thành các bản ghi.
+
+    One record per Surya region, in Surya's order; text is never regrouped by proximity."""
     regions = [SimpleNamespace(**region) for region in page["layout"]]
     if any(not getattr(region, "region_id", None) for region in regions):
         raise ValueError("Surya regions require source IDs; refresh the legacy OCR cache.")
@@ -233,7 +239,9 @@ def page_records(page, image, page_num, doc_id, image_path, image_url, first_id=
 
 
 def _group_lines_by_region(regions, lines):
-    """OCR text per Surya region id; lines bound to no region are returned apart."""
+    """Gom các dòng chữ theo vùng chứa chúng.
+
+    OCR text per Surya region id; lines bound to no region are returned apart."""
     by_region = {}
     unbound = []
     region_ids = {region.region_id for region in regions}
@@ -251,7 +259,9 @@ def _group_lines_by_region(regions, lines):
 
 
 def _region_metadata(region, region_order):
-    """Source-region ids, reading order and the optional per-region fields Surya attached."""
+    """Thông tin kèm theo của một vùng.
+
+    Source-region ids, reading order and the optional per-region fields Surya attached."""
     metadata = dict(
         surya_region_id=region.region_id,
         surya_parent_region_id=getattr(region, "parent_region_id", None),
@@ -290,7 +300,9 @@ def _region_metadata(region, region_order):
 
 
 def _figure_text(region, by_region, caption_regions, page_num, metadata):
-    """Display label for a figure from its caption and in-image text; fills the caption metadata."""
+    """Chữ đại diện cho hình: chú thích và chữ trong hình.
+
+    Display label for a figure from its caption and in-image text; fills the caption metadata."""
     in_image_lines = by_region.get(region.region_id, [])
     metadata["in_image_text"] = in_image_lines
     caption_text = ""
@@ -320,7 +332,9 @@ def _figure_text(region, by_region, caption_regions, page_num, metadata):
 
 
 def _save_region_crop(page_image_path, bbox_norm, crop_filename):
-    """Save the region with a 15 px margin; returns its URL, or "" when it cannot be cropped."""
+    """Cắt và lưu ảnh của một vùng.
+
+    Save the region with a 15 px margin; returns its URL, or "" when it cannot be cropped."""
     try:
         with Image.open(page_image_path) as img:
             img = img.convert("RGB")
@@ -342,7 +356,9 @@ def _save_region_crop(page_image_path, bbox_norm, crop_filename):
 
 
 def _read_page_logged(image, sharp, page_num, total_pages, doc_id, image_path, first_id=1):
-    """(records, page) of one stored page image, timed as the "surya" stage."""
+    """Đọc một trang và ghi thời gian.
+
+    (records, page) of one stored page image, timed as the "surya" stage."""
     image_url = f"{settings.MEDIA_URL}extracted_images/{image_path.name}"
     with PipelineProgress(doc_id).stage("surya", page=page_num, total_pages=total_pages) as details:
         page = read_page(image, sharp)
@@ -377,7 +393,9 @@ def _render(pdf_page, dpi):
 
 
 def pdf_pages(path, doc_id, on_page_image=None, on_page_error=None):
-    """Yield (page number, records) per PDF page, read from rendered pixels only, never the PDF text layer.
+    """Đọc PDF từng trang từ ảnh, không dùng lớp chữ có sẵn trong PDF.
+
+    Yield (page number, records) per PDF page, read from rendered pixels only, never the PDF text layer.
 
     on_page_image shows the stored page before OCR. A page whose OCR fails goes to on_page_error and the others
     continue; without on_page_error the failure is raised.
@@ -426,7 +444,9 @@ def pdf_pages(path, doc_id, on_page_image=None, on_page_error=None):
 
 
 def image_records(path, doc_id, on_page_image=None):
-    """Records of an uploaded image, read through the same page path as a PDF page."""
+    """Đọc một tệp ảnh như một trang.
+
+    Records of an uploaded image, read through the same page path as a PDF page."""
     with Image.open(path) as photo:
         # EXIF carries a phone photo's turn; the model turns sideways scans.
         image, _ = upright(ImageOps.exif_transpose(photo).convert("RGB"))
@@ -438,7 +458,9 @@ def image_records(path, doc_id, on_page_image=None):
 
 
 def _text_records(path):
-    """Text files have source lines, without fabricated page coordinates."""
+    """Đọc tệp chữ thuần.
+
+    Text files have source lines, without fabricated page coordinates."""
     lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
     return [
         dict(
@@ -460,7 +482,9 @@ def _text_records(path):
 
 
 def document_records(path, category, doc_id, on_page_image=None, on_page_error=None):
-    """Yield (page number, chunked records) of a file; see pdf_pages for the two callbacks."""
+    """Chọn cách đọc theo loại tệp và trả về từng trang.
+
+    Yield (page number, chunked records) of a file; see pdf_pages for the two callbacks."""
     if category in ("pdf", "image"):
         check_surya()
     if category == "pdf":

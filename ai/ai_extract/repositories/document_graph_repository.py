@@ -26,7 +26,9 @@ atexit.register(close_driver)
 
 @contextmanager
 def connection():
-    """Share Neo4j's thread-safe pool; sessions remain scoped to each operation."""
+    """Mở một phiên làm việc với Neo4j, dùng chung bộ kết nối.
+
+    Share Neo4j's thread-safe pool; sessions remain scoped to each operation."""
     global _driver, _driver_settings
     from neo4j import GraphDatabase
 
@@ -53,7 +55,9 @@ def connection():
 
 
 def passage_pair_rejection(source_id, target_id, quote, target_quote, pairs, targets):
-    """Admission check only; never remove or rewrite an existing edge."""
+    """Lý do từ chối một cặp đoạn liên quan (trùng, tự nối...), nếu có.
+
+    Admission check only; never remove or rewrite an existing edge."""
     source_text = " ".join(quote.split())
     target_text = " ".join(target_quote.split())
     if source_id == target_id:
@@ -68,7 +72,9 @@ def passage_pair_rejection(source_id, target_id, quote, target_quote, pairs, tar
 
 
 def validate_passage_links(links, from_field="from_id", to_field="to_id"):
-    """Reject a duplicate batch before projection or any database mutation."""
+    """Từ chối cả lô nếu có liên kết đoạn văn bị trùng.
+
+    Reject a duplicate batch before projection or any database mutation."""
     pairs = set()
     targets = set()
     for link in links:
@@ -188,7 +194,9 @@ def _write_snapshot(tx, scope, nodes, edges):
 
 
 def replace_snapshot(scope, nodes, edges):
-    """Replace atomically; retries neither duplicate edges nor expose half a tree."""
+    """Thay toàn bộ đồ thị của một tài liệu trong một lần ghi.
+
+    Replace atomically; retries neither duplicate edges nor expose half a tree."""
     validate_passage_links(
         [e for e in edges if e["type"] == "RELATED_PASSAGE"], "from_key", "to_key"
     )
@@ -212,7 +220,9 @@ def replace_snapshot(scope, nodes, edges):
 
 
 def contract_outline(scope):
-    """Clause order, parties, entities and passage links of one exact snapshot."""
+    """Dàn ý hợp đồng từ đồ thị: điều khoản, các bên, thực thể, liên kết.
+
+    Clause order, parties, entities and passage links of one exact snapshot."""
 
     def read(tx):
         snapshot = tx.run(
@@ -261,7 +271,9 @@ def contract_outline(scope):
 
 
 def reset_contract_graph(company_id, contract_id, known_keys=(), strict=True):
-    """Remove only this authorized document's snapshots and unshared identities. strict also checks that no other
+    """Xoá đồ thị của một hợp đồng, không đụng tới tài liệu khác.
+
+    Remove only this authorized document's snapshots and unshared identities. strict also checks that no other
     document's node changed, which holds only while no extraction writes the graph at the same time."""
 
     def write(tx):
@@ -337,7 +349,9 @@ def reset_contract_graph(company_id, contract_id, known_keys=(), strict=True):
 
 
 def replace_cross_document_links(snapshot_key, edges):
-    """Citation edges between two documents' snapshots. Every such edge touching this snapshot, in either
+    """Thay các cạnh trích dẫn giữa tài liệu này với tài liệu khác.
+
+    Citation edges between two documents' snapshots. Every such edge touching this snapshot, in either
     direction, is replaced: the caller rebuilds both directions from the citations each document keeps."""
     rows = [
         dict(
@@ -369,7 +383,9 @@ def replace_cross_document_links(snapshot_key, edges):
 
 
 def prune_old_runs(scope):
-    """Keep the newest completed graph; never delete another version/tenant."""
+    """Chỉ giữ đồ thị hoàn tất mới nhất của phiên bản.
+
+    Keep the newest completed graph; never delete another version/tenant."""
 
     def write(tx):
         row = tx.run(
@@ -431,7 +447,9 @@ def identity_status(scope):
 
 
 def neighbors(scope, seed_ids, limit=None):
-    """Hierarchy siblings and source-backed semantic links, never another snapshot."""
+    """Các đoạn lân cận trong đồ thị của những đoạn đã chọn.
+
+    Hierarchy siblings and source-backed semantic links, never another snapshot."""
     query = """
     MATCH (s:A3Snapshot {key:$scope.key})
     WHERE s.company_id=$scope.company_id AND s.contract_id=$scope.contract_id
@@ -519,7 +537,9 @@ def neighbors(scope, seed_ids, limit=None):
 
 
 def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
-    """Read hierarchy and connected relations for supplied current evidence only."""
+    """Đọc các cạnh nối với những đoạn đang dùng làm căn cứ.
+
+    Read hierarchy and connected relations for supplied current evidence only."""
     query = """
     MATCH (s:A3Snapshot {key:$scope.key})
     WHERE s.company_id=$scope.company_id AND s.contract_id=$scope.contract_id
@@ -620,7 +640,9 @@ def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
 
 
 def visualization(scope, kinds, page=None, offset=0, limit=60, focus=None):
-    """Read a bounded slice of the stored graph, after validating its full scope."""
+    """Đọc một phần đồ thị để vẽ lên giao diện.
+
+    Read a bounded slice of the stored graph, after validating its full scope."""
     limit = max(1, min(100, int(limit)))
     offset = max(0, int(offset))
 

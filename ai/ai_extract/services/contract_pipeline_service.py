@@ -154,7 +154,9 @@ class LayoutExtractionService:
 
     @staticmethod
     def _resume_graph_publication(previous, force_ocr):
-        """A run that finished OCR and the dense index but failed to publish its graph only re-publishes the graph."""
+        """Lần trước chỉ lỗi lúc đưa lên Neo4j thì làm lại đúng bước đó.
+
+        A run that finished OCR and the dense index but failed to publish its graph only re-publishes the graph."""
         if not previous or previous.status != "FAILED":
             return None
         tree = previous.structure or {}
@@ -186,7 +188,9 @@ class LayoutExtractionService:
         return previous
 
     def _index_plan_a_collections(self, run: LayoutExtractionRun, *, dense_only=False) -> None:
-        """Index the dense text branch."""
+        """Tạo lại vector (và đồ thị nếu cần) cho một lần trích xuất.
+
+        Index the dense text branch."""
         run.dense_index_status = "RUNNING"
         run.dense_index_error = ""
         layout_repository.save_run(run, ["dense_index_status", "dense_index_error"])
@@ -204,7 +208,9 @@ class LayoutExtractionService:
 
     @staticmethod
     def index_dense(run) -> IndexResult:
-        """Embed the run's leaves and write them to Qdrant; a failure is returned, never raised."""
+        """Tạo vector cho các đoạn và ghi vào Qdrant.
+
+        Embed the run's leaves and write them to Qdrant; a failure is returned, never raised."""
         try:
             from .document_structure_service import context_text  # lazy: imports this module
             from .inference_runtime_service import PipelineProgress  # lazy: tests patch it there
@@ -268,7 +274,9 @@ FILE_CATEGORIES = {
 
 class A3ContractPipeline:
     def extract(self, path, *, document_key, on_page_image=None, on_page_error=None):
-        """Yield the pages of a file one by one; see layout_extractor.pdf_pages for the two callbacks."""
+        """Đọc tệp và trả về từng trang một.
+
+        Yield the pages of a file one by one; see layout_extractor.pdf_pages for the two callbacks."""
         path = Path(path)
         category = FILE_CATEGORIES.get(path.suffix.lower())
         if category is None:
@@ -340,7 +348,9 @@ class IndexResult:
 # shortcut: two threads racing on the first call open two clients; add a lock if embedded storage is ever used in production.
 @functools.lru_cache(maxsize=1)
 def open_qdrant():
-    """The configured Qdrant server, its host port mapping, or embedded storage when no server answers."""
+    """Kết nối Qdrant; không có máy chủ thì dùng bản lưu tại chỗ.
+
+    The configured Qdrant server, its host port mapping, or embedded storage when no server answers."""
     from qdrant_client import QdrantClient
 
     qdrant_url = os.environ.get("QDRANT_URL", "").rstrip("/")
@@ -365,7 +375,9 @@ def open_qdrant():
 
 
 def _leaves_to_index(run):
-    """The source leaves that get a dense vector, and the block each one was read from."""
+    """Các đoạn cần tạo vector và khối chữ gốc của chúng.
+
+    The source leaves that get a dense vector, and the block each one was read from."""
     from .document_structure_service import build_document_structure  # lazy: imports this module
     from .gliner_entity_service import source_retrieval_eligible  # lazy: imports this module
 
@@ -465,7 +477,9 @@ def _collection_names(client):
 
 
 def _match_all(**values):
-    """Qdrant conditions requiring every given payload field to equal its value."""
+    """Điều kiện lọc Qdrant: mọi trường phải khớp.
+
+    Qdrant conditions requiring every given payload field to equal its value."""
     from qdrant_client.models import FieldCondition, MatchValue
 
     return [
@@ -474,7 +488,9 @@ def _match_all(**values):
 
 
 def delete_contract_points(company_id, contract_id) -> dict:
-    """Remove every vector of one contract (all versions and runs) from the dense and entity collections."""
+    """Xoá mọi vector của một hợp đồng.
+
+    Remove every vector of one contract (all versions and runs) from the dense and entity collections."""
     from qdrant_client.models import Filter
 
     client = open_qdrant()
@@ -491,7 +507,9 @@ def delete_contract_points(company_id, contract_id) -> dict:
 
 
 def prune_old_run_points(run) -> dict:
-    """Delete the vectors of older runs of this version, once the new run's own vectors are in place."""
+    """Xoá vector của các lần trích xuất cũ.
+
+    Delete the vectors of older runs of this version, once the new run's own vectors are in place."""
     from .gliner_entity_service import source_retrieval_eligible  # lazy: imports this module
     from qdrant_client.models import FieldCondition, Filter, HasIdCondition, Range
 
@@ -583,7 +601,9 @@ def _payload(run, page, block, text: str) -> dict:
 
 
 def runtime_post(url, payload, timeout=120):
-    """POST to the inference runtime, waiting and retrying while its GPU is busy with another request."""
+    """Gọi máy GPU, tự chờ và thử lại khi GPU đang bận.
+
+    POST to the inference runtime, waiting and retrying while its GPU is busy with another request."""
     for wait in (*RUNTIME_BUSY_WAITS, None):
         response = requests.post(url, json=payload, headers=NGROK_HEADERS, timeout=timeout)
         if wait is None or response.status_code != 503 or "GPU stage busy" not in response.text:
@@ -592,7 +612,9 @@ def runtime_post(url, payload, timeout=120):
 
 
 def _rerank_passage(query, candidate):
-    """The window of a candidate the reranker reads: heading, text and visual text."""
+    """Phần chữ của một đoạn mà reranker sẽ đọc.
+
+    The window of a candidate the reranker reads: heading, text and visual text."""
     return evidence_window(
         query,
         " > ".join(candidate.get("heading_path", []))
@@ -623,7 +645,9 @@ class HybridBackend:
         )
 
     def embedding(self, texts, purpose=None):
-        """purpose='query' marks short questions, which the runtime embeds on its CPU."""
+        """Đổi các văn bản thành vector.
+
+        purpose='query' marks short questions, which the runtime embeds on its CPU."""
         cached = {}
         pending = list(dict.fromkeys(texts))
         if pending:
@@ -684,7 +708,9 @@ class HybridBackend:
         ).points
 
     def dense_knowledge(self, query, versions, runs, *, records=()):
-        """One search over document leaves and authorized expert text vectors."""
+        """Tìm bằng vector trong nhiều tài liệu cùng lúc.
+
+        One search over document leaves and authorized expert text vectors."""
         from qdrant_client.models import Filter, FieldCondition, MatchValue, MatchAny
 
         scopes = [
@@ -723,7 +749,9 @@ class HybridBackend:
         )
 
     def rerank_many(self, groups):
-        """Deduplicate model pairs across questions, preserving each source binding."""
+        """Chấm điểm cho nhiều câu hỏi, cặp trùng chỉ chấm một lần.
+
+        Deduplicate model pairs across questions, preserving each source binding."""
         if not getattr(settings, "A2_BATCH_RERANK", False):
             return [
                 self.rerank(query, candidates) if candidates else [] for query, candidates in groups
@@ -793,7 +821,9 @@ class HybridBackend:
 
 
 def hydrate(points, leaves, version, run_id, visual=False, query="", visual_chunk_limit=3):
-    """Resolve current scoped sources from dense Qdrant points."""
+    """Đổi kết quả Qdrant thành các đoạn nguồn hiện có.
+
+    Resolve current scoped sources from dense Qdrant points."""
     result, seen = ([], set())
     for point in points:
         p = point.payload or {}
@@ -826,7 +856,9 @@ def hydrate(points, leaves, version, run_id, visual=False, query="", visual_chun
 
 
 def query_in_document_language(query, tree):
-    """Translate the query into the document's main language when the two differ."""
+    """Dịch câu hỏi sang ngôn ngữ của tài liệu khi hai bên khác nhau.
+
+    Translate the query into the document's main language when the two differ."""
     base_url = _vllm_base_url()
     if not getattr(settings, "A2_TRANSLATE_QUERY", True) or not base_url:
         return None
@@ -865,7 +897,9 @@ def query_in_document_language(query, tree):
 
 
 def retrieve_hybrid_candidates(query, tree, version, backend=None):
-    """Fuse current scoped sources without reranking or graph expansion."""
+    """Gộp kết quả tìm theo từ khoá và theo vector.
+
+    Fuse current scoped sources without reranking or graph expansion."""
     backend = backend or HybridBackend()
     started = time.perf_counter()
     lexical = lexical_search(
@@ -927,7 +961,9 @@ def retrieve_hybrid_candidates(query, tree, version, backend=None):
 
 
 def _rerank_each_question(query, searches, backend):
-    """Rerank each question's candidates; keep every chunk once, with its best reranker score."""
+    """Chấm lại điểm cho từng câu hỏi, mỗi đoạn giữ điểm cao nhất.
+
+    Rerank each question's candidates; keep every chunk once, with its best reranker score."""
     merged, plans = {}, []
     for search_query, candidates, search_coverage in searches:
         try:
@@ -958,7 +994,9 @@ def _rerank_each_question(query, searches, backend):
 
 
 def _rerank_expanded(query, selected, coverage, backend):
-    """Expanded passages carry context, and a low query score does not make a qualification dispensable: rerank for presentation only."""
+    """Chấm điểm các đoạn mở rộng chỉ để sắp thứ tự, không loại bỏ.
+
+    Expanded passages carry context, and a low query score does not make a qualification dispensable: rerank for presentation only."""
     try:
         selected = backend.rerank(query, selected)
         coverage.update(
@@ -976,7 +1014,9 @@ def _rerank_expanded(query, selected, coverage, backend):
 
 
 def retrieve_hybrid(query, tree, version, backend=None, queries=None):
-    """Single-document retrieval retains its own rerank and context expansion."""
+    """Tìm kiếm trong một hợp đồng: tìm, chấm lại, rồi mở rộng ngữ cảnh.
+
+    Single-document retrieval retains its own rerank and context expansion."""
     backend = backend or HybridBackend()
     started = time.perf_counter()
     translated = query_in_document_language(query, tree)
@@ -1006,7 +1046,9 @@ def retrieve_hybrid(query, tree, version, backend=None, queries=None):
 
 
 def _gate_similarity_neighbours(query, tree, candidates, backend):
-    """Similarity links are optional navigation: keep one only when the reranker finds its target relevant to the question."""
+    """Chỉ giữ đoạn liên quan nếu reranker thấy hợp với câu hỏi.
+
+    Similarity links are optional navigation: keep one only when the reranker finds its target relevant to the question."""
     optional_ids = {
         identity
         for leaf in tree["leaves"]
@@ -1068,7 +1110,9 @@ def _gate_similarity_neighbours(query, tree, candidates, backend):
 
 
 def _drop_unconfirmed_references(tree, candidates):
-    """Drop a numberless reference link unless the generator confirms that the expression points at its target."""
+    """Bỏ tham chiếu không có số nếu LLM không xác nhận.
+
+    Drop a numberless reference link unless the generator confirms that the expression points at its target."""
     checks = [
         (leaf["chunk_id"], target)
         for leaf in tree["leaves"]
@@ -1103,7 +1147,9 @@ def _drop_unconfirmed_references(tree, candidates):
 
 
 def confirm_described_references(tree, checks, request_model=None):
-    """Generator verdict on numberless reference edges (seed, target): the confirmed pairs and a state."""
+    """Hỏi LLM các tham chiếu không có số có trỏ đúng đích không.
+
+    Generator verdict on numberless reference edges (seed, target): the confirmed pairs and a state."""
     from .gliner_entity_service import CHECKED_LINK_METHODS
 
     leaves = {l["chunk_id"]: l for l in tree["leaves"]}
@@ -1148,7 +1194,9 @@ def confirm_described_references(tree, checks, request_model=None):
 
 
 def expand_retrieval_context(query, tree, version, candidates, coverage, backend=None):
-    """Expand ranked source leaves to related graph/parent/reference context."""
+    """Mở rộng từ đoạn tìm được sang đoạn cha, tham chiếu và quan hệ đồ thị.
+
+    Expand ranked source leaves to related graph/parent/reference context."""
     run = layout_repository.latest_run(version, completed=True)
     seeds = candidates
     from .document_graph_service import expand_graph, read_context_graph  # lazy: imports this module
@@ -1190,7 +1238,9 @@ def expand_retrieval_context(query, tree, version, candidates, coverage, backend
 
 
 def _add_original_block_context(tree, ranked, add):
-    """Keep nearby evidence when a source block was split only for the inference budget and the model could not classify it."""
+    """Thêm các phần còn lại của khối chữ đã bị cắt nhỏ.
+
+    Keep nearby evidence when a source block was split only for the inference budget and the model could not classify it."""
     leaves = tree["leaves"]
     originals = {r["chunk_id"]: r for r in leaves}
     if tree.get("structure_status") in {"model_unavailable", "model_partial", "native_structure"}:
@@ -1265,7 +1315,9 @@ def _add_section_context(tree, ranked, seen, add):
 
 
 def _add_parent_context(tree, ranked, add):
-    """The indexed graph supplies explicit neighbours; sharing a heading alone must not fetch every sibling."""
+    """Thêm đoạn cùng mục cha khi chưa có đồ thị chỉ ra đoạn lân cận.
+
+    The indexed graph supplies explicit neighbours; sharing a heading alone must not fetch every sibling."""
     leaves = tree["leaves"]
     nodes = {n["id"]: n for n in tree["nodes"]}
     originals = {r["chunk_id"]: r for r in leaves}
@@ -1379,7 +1431,9 @@ def review_batches(tree, budget_chars=3200):
 
 
 def _review_sections(query, batches, evidence, request_qwen):
-    """One Qwen review per batch of sources; a batch that fails is counted, not fatal."""
+    """Cho LLM đọc từng lô của hợp đồng; lô lỗi thì ghi nhận và đọc tiếp.
+
+    One Qwen review per batch of sources; a batch that fails is counted, not fatal."""
     by_id = {leaf["chunk_id"]: leaf for leaf in evidence}
     findings, errors, generation_calls, qwen_outputs = [], 0, [], []
     for batch in batches:
@@ -1435,7 +1489,9 @@ def _group_findings(findings):
 
 
 def _combine_findings(query, findings, evidence, request_qwen, generation_calls, qwen_outputs):
-    """Merge section findings group by group until they stop shrinking (at most 6 rounds)."""
+    """Gộp dần các nhận xét của từng lô, tối đa 6 vòng.
+
+    Merge section findings group by group until they stop shrinking (at most 6 rounds)."""
     for _ in range(6):
         if len(findings) <= 1:
             break
@@ -1550,7 +1606,9 @@ def validate_answer(answer, citations):
 
 
 def ungrounded_numbers(answer, citations):
-    """Numbers a sentence writes that neither the text of the sources it cites nor their labels hold. Qwen wrote
+    """Các con số trong câu trả lời không có trong nguồn được trích.
+
+    Numbers a sentence writes that neither the text of the sources it cites nor their labels hold. Qwen wrote
     "Theo Điều 39" over a quote of Điều 42. Naming the article or document a sentence cites only repeats the
     label source_label attaches, so those numbers pass; any other heading number is flagged. Digits read
     alike in every language."""
@@ -1572,12 +1630,16 @@ def ungrounded_numbers(answer, citations):
 
 
 def source_numbers_text(citation):
-    """What a source says: its text and its legal note, without the article heading or document number."""
+    """Phần chữ của nguồn dùng để đối chiếu con số.
+
+    What a source says: its text and its legal note, without the article heading or document number."""
     return " ".join(str(citation.get(part, "")) for part in ("text", "legal_note"))
 
 
 def source_label(citation):
-    """'Điều 41, Luật 54/2010/QH12' from stored data: the article number the clause step recorded and
+    """Nhãn của nguồn, ví dụ "Điều 41, Luật 54/2010/QH12".
+
+    'Điều 41, Luật 54/2010/QH12' from stored data: the article number the clause step recorded and
     the document's type and number, or the document title when it has no number."""
     article = citation.get("clause_number") or next(iter(citation.get("heading_path", [])[-1:]), "")
     document = " ".join(
@@ -1985,7 +2047,9 @@ LENGTH_RETRY_NOTE = (
 # --- cited claim schema ---
 
 def build_cited_claim_schema(evidence, natural_prose=False, answer_parts=None, explanatory=False, inline_review=False):
-    """Constrain Qwen to select a supplied source for each answer claim."""
+    """Khuôn JSON buộc mô hình chọn nguồn cho từng ý.
+
+    Constrain Qwen to select a supplied source for each answer claim."""
     identifiers = list(dict.fromkeys(item["evidence_id"] for item in evidence))
     claim = _claim_item(identifiers, natural_prose, explanatory)
     schema = dict(
@@ -2090,7 +2154,9 @@ def _claim_item(identifiers, natural_prose, explanatory):
 
 
 def _inline_review_claim(claim, evidence):
-    """One paragraph per claim: sources and quotes first, then the answer that rests on them."""
+    """Khuôn JSON: nêu nguồn và trích dẫn trước, rồi mới trả lời.
+
+    One paragraph per claim: sources and quotes first, then the answer that rests on them."""
     for key in ("explanation", "explanation_basis"):
         claim["properties"].pop(key, None)
         if key in claim["required"]:
@@ -2161,7 +2227,9 @@ class QwenContextLimitError(QwenGatewayError):
 
 
 def qwen_output_log(task, response):
-    """Decode model content for JSON logs; retain raw envelopes in API history."""
+    """Chuẩn bị câu trả lời của mô hình để ghi log.
+
+    Decode model content for JSON logs; retain raw envelopes in API history."""
     choices = []
     for choice in response.get("choices") or []:
         message = choice.get("message") or {}
@@ -2190,7 +2258,9 @@ def qwen_output_log(task, response):
 
 
 def log_qwen_outputs(task, responses):
-    """One JSON line per actual response, including rejected model output."""
+    """Ghi log mỗi câu trả lời của mô hình, kể cả câu bị loại.
+
+    One JSON line per actual response, including rejected model output."""
     for response in responses:
         line = json.dumps(qwen_output_log(task, response), ensure_ascii=False)
         # Keep concurrent calls from splitting each other's stdout records.
@@ -2210,7 +2280,9 @@ _VIETNAMESE_OUTPUT = (
 
 
 def _in_answer_language(value):
-    """Name the question's language instead of Vietnamese in instructions and schema descriptions."""
+    """Đổi "tiếng Việt" trong hướng dẫn thành ngôn ngữ của câu hỏi.
+
+    Name the question's language instead of Vietnamese in instructions and schema descriptions."""
     name = _ANSWER_LANGUAGE.get()
     if name is None or isinstance(value, bool):
         return value
@@ -2250,7 +2322,9 @@ def _messages_in_answer_language(messages, query):
 
 
 def request_qwen(task: str, payload: dict) -> dict:
-    """Call notebook /v1/chat/completions, or fall back to the legacy API. In the web container the call is made by the
+    """Cửa chung để giao việc cho Qwen.
+
+    Call notebook /v1/chat/completions, or fall back to the legacy API. In the web container the call is made by the
     AI service (riskdl_ai) instead."""
     from .ai_service_client import delegated, call  # lazy: imports this module
 
@@ -2295,7 +2369,9 @@ def request_qwen(task: str, payload: dict) -> dict:
 
 
 def _verify_claim(base_url, payload):
-    """One claim with only the passages it cites: with graph context in view Qwen approved Điều 39 for what Điều 42 says."""
+    """Kiểm tra lại một ý chỉ với các nguồn mà ý đó trích.
+
+    One claim with only the passages it cites: with graph context in view Qwen approved Điều 39 for what Điều 42 says."""
     passages = "\n\n".join(
         f"[{p.get('label', '')}]\n{p.get('text', '')}" for p in payload["passages"]
     )
@@ -2316,7 +2392,9 @@ def _verify_claim(base_url, payload):
 
 
 def plan_retrieval_questions(query):
-    """One shared A2 planning path for document and corpus searches."""
+    """Tách câu hỏi của người dùng thành các câu nhỏ để tìm kiếm.
+
+    One shared A2 planning path for document and corpus searches."""
     if not getattr(settings, "A3_HYBRID_ENABLED", True):
         return dict(status="disabled", queries=[query])
     try:
@@ -2341,7 +2419,9 @@ def _prompt_json(value, **options):
 
 
 def plan_legal_questions(title, contract_text, ask=None):
-    """Qwen reads the contract in its own language and asks in the language of the stored law.
+    """Từ nội dung hợp đồng, đặt câu hỏi để tìm luật liên quan.
+
+    Qwen reads the contract in its own language and asks in the language of the stored law.
     An outage raises: searching with no plan would look like a contract with nothing to check."""
     result = (ask or request_qwen)(
         "contract_risk_review",
@@ -2384,7 +2464,9 @@ def _request_openai_compatible(base_url: str, task: str, payload: dict) -> dict:
 
 
 def _query_scopes(result, raw_queries, typed, queries):
-    """Subject, attribute and phase the model named per question; conflicting proposals become unknown scope."""
+    """Chủ thể, thuộc tính và giai đoạn của từng câu hỏi nhỏ.
+
+    Subject, attribute and phase the model named per question; conflicting proposals become unknown scope."""
     scopes = (
         {
             i: {
@@ -2417,7 +2499,9 @@ def _query_scopes(result, raw_queries, typed, queries):
 
 
 def _split_groups_by_attribute(groups, scopes):
-    """Sharing retrieval is not sharing source ownership: keep the model's groups across subjects, but apart by phase and attribute."""
+    """Tách nhóm câu hỏi theo thuộc tính và giai đoạn.
+
+    Sharing retrieval is not sharing source ownership: keep the model's groups across subjects, but apart by phase and attribute."""
     safe = []
     for group in groups:
         partition = {}
@@ -2634,7 +2718,9 @@ def _source_passages(evidence):
 
 
 def _review_context(payload, evidence):
-    """The sources with their provenance; a combine stage reads the section findings instead."""
+    """Các nguồn kèm thông tin xuất xứ, để đưa vào prompt.
+
+    The sources with their provenance; a combine stage reads the section findings instead."""
     from ai.ai_extract.services.document_structure_service import context_text  # lazy: imports this module
 
     context = "\n\n".join(
@@ -2679,7 +2765,9 @@ def _review_context(payload, evidence):
 
 
 def _review_messages(payload, evidence, graph_context):
-    """Messages for an answer without source pods (a section of a whole-contract review); returns them and the graph size."""
+    """Tin nhắn gửi mô hình khi đọc từng phần của cả hợp đồng.
+
+    Messages for an answer without source pods (a section of a whole-contract review); returns them and the graph size."""
     from ai.legal_ai.services.knowledge_answer_service import model_graph_context  # lazy: imports this module
 
     context = _review_context(payload, evidence)
@@ -2724,7 +2812,9 @@ def _review_messages(payload, evidence, graph_context):
 
 
 def _pod_messages(payload, evidence):
-    """Messages for the normal answer: one source context and one question, no competing citation instructions."""
+    """Tin nhắn gửi mô hình khi trả lời câu hỏi thông thường.
+
+    Messages for the normal answer: one source context and one question, no competing citation instructions."""
     from ai.legal_ai.services.knowledge_answer_service import (  # lazy: imports this module
         answer_source_pods,
         render_source_pods,
@@ -2778,7 +2868,9 @@ def _pod_messages(payload, evidence):
 
 
 def _image_parts(evidence):
-    """Up to three source images as chat content parts, and which sources they belong to."""
+    """Tối đa ba ảnh nguồn gửi kèm câu hỏi.
+
+    Up to three source images as chat content parts, and which sources they belong to."""
     parts, sent_images, seen = [], [], set()
     root = Path(settings.MEDIA_ROOT).resolve()
     for item in _image_candidates(evidence):
@@ -2798,7 +2890,9 @@ def _image_parts(evidence):
 
 
 def _image_candidates(evidence):
-    """Unresolved tables first, then figures; a figure with a caption candidate also brings its whole page."""
+    """Chọn ảnh cần gửi: bảng chưa đọc được trước, rồi tới hình.
+
+    Unresolved tables first, then figures; a figure with a caption candidate also brings its whole page."""
     from ai.legal_ai.services.knowledge_answer_service import unresolved_table_image  # lazy: imports this module
 
     ordered_images = sorted(
@@ -2839,7 +2933,9 @@ def _image_candidates(evidence):
 
 
 def _image_source(item, root):
-    """The image file to send for a source and, for an unresolved table, the box to crop out of it."""
+    """Tệp ảnh của nguồn và vùng cần cắt.
+
+    The image file to send for a source and, for an unresolved table, the box to crop out of it."""
     from ai.legal_ai.services.knowledge_answer_service import unresolved_table_image  # lazy: imports this module
 
     meta = item.get("structure_metadata") or {}
@@ -2897,7 +2993,9 @@ def _answer_budget(payload, answer_detail):
 
 
 def _generation_input(payload, graph_context, representation, sent_images, answer_budget):
-    """What the model was given, kept with the answer for the source details."""
+    """Ghi lại những gì đã đưa cho mô hình, để xem lại sau.
+
+    What the model was given, kept with the answer for the source details."""
     return dict(
         evidence_ids=[e["evidence_id"] for e in payload.get("evidence", [])],
         source_packets=payload.get("source_packets", {}),
@@ -2924,7 +3022,9 @@ def _generation_input(payload, graph_context, representation, sent_images, answe
 
 
 def _repair_messages(payload, messages, pod_text):
-    """Replace the prompt by one that shows the model its rejected answer and each validation error."""
+    """Prompt sửa lỗi: cho mô hình xem câu bị loại và lý do.
+
+    Replace the prompt by one that shows the model its rejected answer and each validation error."""
     image_parts = [
         part
         for message in messages
@@ -2966,7 +3066,9 @@ def _repair_messages(payload, messages, pod_text):
 
 
 def _finish_prompts(messages, payload, evidence, sent_images):
-    """Add the rules that depend on the sent images, the requested parts, inline review and the output format."""
+    """Thêm các quy tắc cuối vào prompt theo từng trường hợp.
+
+    Add the rules that depend on the sent images, the requested parts, inline review and the output format."""
     delivered_figures = sorted(
         {image["evidence_id"] for image in sent_images}
         & {source["evidence_id"] for source in evidence if source.get("layout_type") == "figure"}
@@ -2993,7 +3095,9 @@ def _finish_prompts(messages, payload, evidence, sent_images):
 
 
 def _generate_cited(base_url, messages, payload, sent_images, answer_budget):
-    """Ask for schema-bound claims and render them; one retry that tells the model why its first output was rejected."""
+    """Sinh câu trả lời có trích dẫn; sai khuôn thì thử lại một lần.
+
+    Ask for schema-bound claims and render them; one retry that tells the model why its first output was rejected."""
     evidence = payload.get("evidence", [])
     answer_parts = payload.get("answer_parts", [])
     delivered_ids = {item["evidence_id"] for item in sent_images}
@@ -3030,7 +3134,9 @@ def _generate_cited(base_url, messages, payload, sent_images, answer_budget):
 
 
 def _flatten_claims(structured):
-    """Fold each claim's source_limit into the notes and its separate explanation into the claim text."""
+    """Gộp phần giải thích vào ý trả lời, đưa giới hạn vào ghi chú.
+
+    Fold each claim's source_limit into the notes and its separate explanation into the claim text."""
     for claim in structured.get("claims", []):
         limit = claim.pop("source_limit", "")
         if isinstance(limit, str) and limit.strip():
@@ -3081,7 +3187,9 @@ def _contract_qa_result(answer, structured, payload, input_metadata):
 
 
 def _clean_notes(structured, evidence):
-    """Keep notes that cite supplied sources and say something the answer paragraphs do not already say."""
+    """Chỉ giữ ghi chú có nguồn và không lặp lại câu trả lời.
+
+    Keep notes that cite supplied sources and say something the answer paragraphs do not already say."""
     notes = structured.get("answer_notes", [])
     allowed_notes = {s["evidence_id"] for s in evidence}
     notes = (
@@ -3112,14 +3220,18 @@ def _clean_notes(structured, evidence):
 def cited_claim_schema(
     evidence, natural_prose=False, answer_parts=None, explanatory=False, inline_review=False
 ):
-    """Constrain Qwen to select a supplied source for each answer claim."""
+    """Khuôn JSON của câu trả lời có trích dẫn; không có nguồn thì báo lỗi.
+
+    Constrain Qwen to select a supplied source for each answer claim."""
     if not evidence:
         raise QwenGatewayError("Cited claims require source evidence")
     return build_cited_claim_schema(evidence, natural_prose, answer_parts, explanatory, inline_review)
 
 
 def merge_repeated_claims(claims):
-    """Merge identical prose with identical sources; retain part coverage and quotes.
+    """Gộp các ý giống hệt nhau và cùng nguồn.
+
+    Merge identical prose with identical sources; retain part coverage and quotes.
 
     Do not infer equivalence from similarity: quantities, negation, conditions
     and different source bindings must remain distinct.
@@ -3144,7 +3256,9 @@ def merge_repeated_claims(claims):
 
 
 def validate_delivered_figure_citations(data, evidence, sent_images):
-    """An image citation requires that exact figure's pixels reached this call."""
+    """Chỉ cho trích dẫn hình nếu ảnh đó thật sự đã được gửi.
+
+    An image citation requires that exact figure's pixels reached this call."""
     figures = {item["evidence_id"] for item in evidence if item.get("layout_type") == "figure"}
     delivered = {item["evidence_id"] for item in sent_images}
     unavailable = figures - delivered
@@ -3156,7 +3270,9 @@ def validate_delivered_figure_citations(data, evidence, sent_images):
 
 
 def _accepted_claims(claims, evidence):
-    """The claims whose text and source binding are valid; a bad quote is dropped without discarding the answer."""
+    """Giữ các ý có chữ và nguồn hợp lệ, bỏ trích dẫn sai.
+
+    The claims whose text and source binding are valid; a bad quote is dropped without discarding the answer."""
     allowed = {item["evidence_id"] for item in evidence}
     source_texts = {item["evidence_id"]: item.get("text", "") for item in evidence}
     accepted_claims = []
@@ -3221,7 +3337,9 @@ def _verified_quotes(quotes, identifiers, evidence, source_texts):
 
 
 def render_cited_claims(data, evidence):
-    """Render model-selected citations; never invent a source binding."""
+    """Viết câu trả lời kèm mã nguồn; không tự thêm nguồn.
+
+    Render model-selected citations; never invent a source binding."""
     claims = data.get("claims")
     if data.get("insufficient_evidence") is True:
         if claims != [] or data.get("citation_analysis", []) != []:
@@ -3280,7 +3398,9 @@ def _parse_json_object(content: str) -> dict:
 
 
 def current_model_id():
-    """The model answering now: Gemini's when the user chose it, else the configured Qwen."""
+    """Tên mô hình đang trả lời.
+
+    The model answering now: Gemini's when the user chose it, else the configured Qwen."""
     if current() == "gemini":
         return gemini_model()
     return os.environ.get("QWEN_MODEL_ID") or getattr(settings, "QWEN_MODEL_ID", DEFAULT_MODEL)
@@ -3318,7 +3438,9 @@ def post_reconnecting(url, body, timeout, headers=None):
 
 
 def _chat_token_budget(base_url, model, messages):
-    """Count actual chat tokens; no query/result cache and no guessed image cost."""
+    """Đếm số token thật của prompt.
+
+    Count actual chat tokens; no query/result cache and no guessed image cost."""
     runtime = getattr(settings, "RAG_INFERENCE_URL", "").rstrip("/")
     text_only = all(
         isinstance(m.get("content"), str)
@@ -3387,7 +3509,9 @@ def _chat_headers():
 
 
 def _chat_body(model, messages, max_tokens, json_schema, json_output, is_google):
-    """The request body; greedy decoding by default, so the same contract and sources give the same reading on every run."""
+    """Nội dung yêu cầu gửi mô hình.
+
+    The request body; greedy decoding by default, so the same contract and sources give the same reading on every run."""
     body = {
         "model": model,
         "messages": messages,
@@ -3412,7 +3536,9 @@ def _chat_body(model, messages, max_tokens, json_schema, json_output, is_google)
 
 
 def _preflight(base_url, model, body):
-    """Count the prompt tokens; refuse a prompt that cannot fit and shrink the output budget to the room left."""
+    """Kiểm tra prompt có vừa không, giảm độ dài trả lời nếu cần.
+
+    Count the prompt tokens; refuse a prompt that cannot fit and shrink the output budget to the room left."""
     counted = _chat_token_budget(base_url, model, body["messages"])
     if counted is None:
         return body
@@ -3442,7 +3568,9 @@ def _preflight(base_url, model, body):
 
 
 def _shrink_after_400(message, body, messages, attempt):
-    """The body to retry after an HTTP 400, or None when the 400 is not about schema complexity or context size."""
+    """Rút gọn yêu cầu để thử lại khi mô hình báo quá dài hoặc quá phức tạp.
+
+    The body to retry after an HTTP 400, or None when the 400 is not about schema complexity or context size."""
     if (
         "too many states" in message.lower() or "invalid_argument" in message.lower()
     ) and (body.get("response_format") or {}).get("type") == "json_schema":
@@ -3480,7 +3608,9 @@ def _shrink_after_400(message, body, messages, attempt):
 
 
 def _shrink_after_length(data, body, messages, max_tokens, attempt):
-    """The body to retry after the answer was cut at max_tokens, with a smaller output budget."""
+    """Yêu cầu để thử lại khi câu trả lời bị cắt giữa chừng.
+
+    The body to retry after the answer was cut at max_tokens, with a smaller output budget."""
     usage = data.get("usage") or {}
     prompt, total, completed = (
         usage.get("prompt_tokens"),

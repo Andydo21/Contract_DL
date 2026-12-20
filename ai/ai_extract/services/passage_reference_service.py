@@ -75,7 +75,9 @@ def _spans(model, text, label, threshold):
 
 
 def _law_spans(model, text):
-    """Named legal documents only: where a field-of-law span overlaps, the more confident label wins."""
+    """Tìm tên văn bản pháp luật được nêu trong đoạn.
+
+    Named legal documents only: where a field-of-law span overlaps, the more confident label wins."""
     found = model.extract_entities(
         text,
         [LAW_LABEL, FIELD_LABEL],
@@ -102,7 +104,9 @@ def _law_spans(model, text):
 
 
 def outermost(spans):
-    """One span per place: the longest wins, so "Điều 30" inside "khoản 3 Điều 30" adds no second link."""
+    """Các cụm chồng nhau thì chỉ giữ cụm dài nhất.
+
+    One span per place: the longest wins, so "Điều 30" inside "khoản 3 Điều 30" adds no second link."""
     kept = []
     for span in sorted(
         spans, key=lambda s: (s["start"], -(s["end"] - s["start"]), -s["confidence"])
@@ -114,7 +118,9 @@ def outermost(spans):
 
 
 def infer_mentions(units, predictor=None):
-    """Runtime side: mention and law spans for each passage."""
+    """Phần chạy trên máy GPU: tìm cụm tham chiếu và tên luật.
+
+    Runtime side: mention and law spans for each passage."""
     from .gliner_identity_classifier import run_with_classifier
 
     if not isinstance(units, list) or any(
@@ -187,7 +193,9 @@ OUTSIDE_LAW_GAP = 12
 
 
 def _article_part(mention):
-    """ "khoản 2 Điều 68" cites article 68, not 2: the number that counts follows a clause word.
+    """Phần chỉ điều trong cụm: "khoản 2 Điều 68" là điều 68, không phải 2.
+
+    "khoản 2 Điều 68" cites article 68, not 2: the number that counts follows a clause word.
     Returns SELF for "khoản 2 Điều này", and None when no clause word is followed by a number,
     as in "4.1" or "điều khoản giao hàng"."""
     from .contract_clause_service import _number_value
@@ -208,7 +216,9 @@ PARAGRAPH_WORDS = {"khoản", "paragraph", "paragraphs", "para"}
 
 
 def _numbers_after(words, index):
-    """The numbers a clause word governs: "Điều 26, 27 và 28" governs three."""
+    """Các số đi sau một từ: "Điều 26, 27 và 28" là ba số.
+
+    The numbers a clause word governs: "Điều 26, 27 và 28" governs three."""
     found = []
     for word in words[index + 1 :]:
         bare = word.strip('.,;:()[]"“”')
@@ -221,7 +231,9 @@ def _numbers_after(words, index):
 
 
 def cited_numbers(mention):
-    """Articles a mention cites and the paragraphs it names inside the first of them.
+    """Đọc ra số điều và số khoản của một tham chiếu.
+
+    Articles a mention cites and the paragraphs it names inside the first of them.
     "khoản 2 Điều 68" -> ([68], [2]); "các Điều 26, 27 và 28" -> ([26, 27, 28], []); "Điều này" -> SELF."""
     if _article_part(mention) is SELF:
         return SELF
@@ -237,7 +249,9 @@ def cited_numbers(mention):
 
 
 def paragraph_leaf(leaf_ids, leaves, number):
-    """The passage of an article that opens with the cited paragraph number, as "2." for "khoản 2"."""
+    """Tìm đoạn mở đầu bằng số khoản được nhắc tới.
+
+    The passage of an article that opens with the cited paragraph number, as "2." for "khoản 2"."""
     for leaf_id in leaf_ids:
         opening = re.match(r"\s*(\d+)\s*[.)]", leaves[leaf_id]["text"])
         if opening and int(opening.group(1)) == number:
@@ -246,7 +260,9 @@ def paragraph_leaf(leaf_ids, leaves, number):
 
 
 def _cites_clause(mention, title, passage):
-    """A passage's opening number and a bare "4.1" number that text rather than cite another clause.
+    """Cụm này có thật sự nhắc tới điều khác không, hay chỉ là số đầu đoạn.
+
+    A passage's opening number and a bare "4.1" number that text rather than cite another clause.
     A title may be a bare "5. Term" or "ARTICLE V" while the text cites "Section 5"."""
     from .contract_clause_service import numbering_word
 
@@ -257,7 +273,9 @@ def _cites_clause(mention, title, passage):
 
 
 def _is_outside(mention, laws):
-    """The law label also fires on the mention itself ("Điều 5"), so an identical span proves
+    """Tham chiếu này có gắn với tên một văn bản khác không.
+
+    The law label also fires on the mention itself ("Điều 5"), so an identical span proves
     nothing unless it starts with the number, as in "3 Luật Thương mại 2005"."""
     for law in laws:
         if (law["start"], law["end"]) == (mention["start"], mention["end"]):
@@ -280,7 +298,9 @@ CITED_NUMBERS = re.compile(
 
 
 def numbers_end(mention):
-    """Where the cited numbers of a span end: "Khoản 1 Điều 16" in "Khoản 1 Điều 16 của Luật Hộ tịch"."""
+    """Chỗ kết thúc phần số của tham chiếu.
+
+    Where the cited numbers of a span end: "Khoản 1 Điều 16" in "Khoản 1 Điều 16 của Luật Hộ tịch"."""
     match = CITED_NUMBERS.match(mention)
     return (
         len(mention.rstrip())
@@ -290,7 +310,9 @@ def numbers_end(mention):
 
 
 def _law_inside(mention, after, text):
-    """The law a span names after its numbers, without the joining word: "Luật Hộ tịch"."""
+    """Tên luật nằm ngay trong cụm tham chiếu.
+
+    The law a span names after its numbers, without the joining word: "Luật Hộ tịch"."""
     rest = text[after : mention["end"]]
     name = re.sub(r"^\s*(?:của|tại|theo|of the|of)\s+", "", rest, flags=re.IGNORECASE).strip(" ,;.")
     if not name or not any(c.isalpha() for c in name):
@@ -300,7 +322,9 @@ def _law_inside(mention, after, text):
 
 
 def _law_after(mention, laws):
-    """The law a cited number belongs to: "Điều 3 Luật Thương mại", "Điều 17 của Luật Hộ tịch"."""
+    """Tên luật đứng sau số điều.
+
+    The law a cited number belongs to: "Điều 3 Luật Thương mại", "Điều 17 của Luật Hộ tịch"."""
     following = [
         law
         for law in laws
@@ -313,14 +337,18 @@ def _law_after(mention, laws):
 
 
 def _names_this_document(law, text):
-    """ "Luật này", "Bộ luật này", "this Law" name the document the passage stands in."""
+    """"Luật này" là nói về chính văn bản đang đọc.
+
+    "Luật này", "Bộ luật này", "this Law" name the document the passage stands in."""
     return law["text"].split()[-1:] in (["này"], ["this"]) or bool(
         re.match(r"\s*này\b", text[law["end"] :])
     )
 
 
 def _clause_index(clauses, leaves):
-    """(owners, body, numbered, units): the clauses each passage belongs to, their body passages and numbers."""
+    """Bảng tra: đoạn nào thuộc điều nào, điều số mấy.
+
+    (owners, body, numbered, units): the clauses each passage belongs to, their body passages and numbers."""
     from .contract_clause_service import _number_value
 
     titles = {_plain(clause["title"]).rstrip(".") for clause in clauses}
@@ -383,7 +411,9 @@ def _citation(source, mention, law, articles, paragraphs):
 
 
 def link_references(tree, requester=None):
-    """Return validated passage links and what happened to the mentions that were not linked."""
+    """Nối từng tham chiếu tới đoạn đích và ghi lý do những cái không nối được.
+
+    Return validated passage links and what happened to the mentions that were not linked."""
     from .contract_clause_service import _number_value
 
     contract = tree.get("contract_clauses") or {}
@@ -471,7 +501,9 @@ def link_references(tree, requester=None):
 
 
 def attach_document_references(tree, requester=None, legal=True):
-    """Replace earlier references; a failure here must not undo extraction or change entity status.
+    """Thay các tham chiếu cũ bằng tham chiếu mới trong cây.
+
+    Replace earlier references; a failure here must not undo extraction or change entity status.
     A contract's references are linked by label in layout_references (as in MultiModelAndExtract): a number is linked
     only to the passage labelled with that same kind and number, so "Paragraph 3(c)" no longer lands on Section 3."""
     from django.conf import settings
@@ -506,7 +538,9 @@ DOCUMENT_NUMBER = re.compile(r"\b\d{1,4}/\d{4}/[A-ZĐ0-9-]+\b", re.IGNORECASE)
 
 
 def library(run):
-    """The latest completed run of every other legal text of the same company, with a published graph. Contracts take
+    """Các văn bản luật khác trong kho có thể nối tới.
+
+    The latest completed run of every other legal text of the same company, with a published graph. Contracts take
     no part in links between documents: a contract is read on its own, and its risk analysis finds the law itself."""
     from ai.ai_extract.repositories import layout_repository
 
@@ -535,7 +569,9 @@ def year(title):
 
 
 def match_documents(laws, documents, reranker=None, citing_year=None, citing=None):
-    """{law text: document} for each cited law the reranker places on one title clearly.
+    """Tìm văn bản trong kho ứng với tên luật được nhắc, chọn đúng năm.
+
+    {law text: document} for each cited law the reranker places on one title clearly.
     Versions of one law ("Luật Hộ tịch" 60/2014 and 03/2026) score alike; then the version the citing document
     could cite, the latest issued no later than it, is taken; without a year to compare the citation stays open."""
     laws = list(dict.fromkeys(laws))
@@ -582,7 +618,9 @@ def match_documents(laws, documents, reranker=None, citing_year=None, citing=Non
 
 
 def _versions_of_one_law(documents):
-    """Titles equal once their document numbers are removed: "Luật Hộ tịch số 60/2014/QH13", "... số 03/2026/QH16"."""
+    """Các văn bản này có phải là những phiên bản của cùng một luật không.
+
+    Titles equal once their document numbers are removed: "Luật Hộ tịch số 60/2014/QH13", "... số 03/2026/QH16"."""
     names = {
         " ".join(DOCUMENT_NUMBER.sub("", d.version.contract.title).replace(" số ", " ").split())
         .casefold()
@@ -593,7 +631,9 @@ def _versions_of_one_law(documents):
 
 
 def target_leaves(citation, tree):
-    """Passages of the cited document a citation lands on; empty when it names the whole document."""
+    """Đoạn đích trong văn bản được trích dẫn.
+
+    Passages of the cited document a citation lands on; empty when it names the whole document."""
     from .contract_clause_service import _number_value
 
     clauses = tree.get("contract_clauses") or {}
@@ -613,7 +653,9 @@ def target_leaves(citation, tree):
 
 
 def links_between(source_run, cited, target_run):
-    """Edges from source_run's citations that name target_run."""
+    """Tạo cạnh từ tài liệu này tới một văn bản được trích dẫn.
+
+    Edges from source_run's citations that name target_run."""
     from .document_graph_service import graph_scope
 
     source_key = graph_scope(source_run, source_run.structure)["key"]
@@ -643,7 +685,9 @@ def links_between(source_run, cited, target_run):
 
 
 def _outgoing_edges(run, candidates, deferred, reranker):
-    """(edges, unresolved laws): the passage links for what this document cites."""
+    """Cạnh cho những gì tài liệu này trích dẫn.
+
+    (edges, unresolved laws): the passage links for what this document cites."""
     edges, unresolved = [], []
     # Outgoing: what this document cites.
     own = citations(run)
@@ -663,7 +707,9 @@ def _outgoing_edges(run, candidates, deferred, reranker):
 
 
 def _incoming_edges(run, others, candidates, reranker):
-    """The passage links for what the other documents cite of this one."""
+    """Cạnh cho những gì tài liệu khác trích dẫn tới tài liệu này.
+
+    The passage links for what the other documents cite of this one."""
     edges = []
     # Incoming: what the other documents cite of this one.
     for other in others:
@@ -684,7 +730,9 @@ def _incoming_edges(run, others, candidates, reranker):
 
 
 def link_documents(run, reranker=None, writer=None, identity=None, deferred_contract_ids=()):
-    """Rebuild every citation edge between run and the rest of the library, in both directions, and the
+    """Dựng lại mọi cạnh trích dẫn giữa tài liệu này và cả kho, hai chiều.
+
+    Rebuild every citation edge between run and the rest of the library, in both directions, and the
     same-name entities GLiNER2 confirms between them.
 
     deferred_contract_ids: documents of the same bulk rerun that are still waiting for their turn. Each of them links
@@ -739,7 +787,9 @@ ENTITY_PAIR_LIMIT = 400
 
 
 def entity_sides(run):
-    """First mention of each entity name in a document, with its source context, as identity pairs need it."""
+    """Lần nhắc đầu tiên của mỗi tên, kèm đoạn xung quanh.
+
+    First mention of each entity name in a document, with its source context, as identity pairs need it."""
     from .gliner_identity_classifier import identity_name_key
 
     sides = {}
@@ -755,7 +805,9 @@ def entity_sides(run):
 
 
 def confirm_shared_entities(run, others, requester=None):
-    """Entity names this document shares with each other one that GLiNER2 calls the same thing in both.
+    """Xác nhận tên trùng nhau ở hai văn bản có cùng một đối tượng không.
+
+    Entity names this document shares with each other one that GLiNER2 calls the same thing in both.
     Both passages carry one spelling, so the model compares the contexts, not the letters."""
     import hashlib
     import json

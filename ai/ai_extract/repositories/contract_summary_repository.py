@@ -19,7 +19,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def summary_row(version_id):
-        """The version's ContractSummary row whether or not it holds a summary yet (it also carries the run state and
+        """Dòng tóm tắt của phiên bản, kể cả khi chưa có nội dung.
+
+        The version's ContractSummary row whether or not it holds a summary yet (it also carries the run state and
         the fallback values), or None."""
         return ContractSummary.objects.filter(version_id=version_id).first()
 
@@ -34,7 +36,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def set_fallback(version_id, preliminary, provider="qwen"):
-        """Regex values to show until the model is back; marks the run for retry_summaries. A Gemini run has already
+        """Lưu bản tóm tắt sơ bộ để hiện tạm khi mô hình lỗi.
+
+        Regex values to show until the model is back; marks the run for retry_summaries. A Gemini run has already
         tried every key, and repeating it would use up their quota: the user retries it."""
         ContractSummary.objects.get_or_create(version_id=version_id)
         # Merged: when a re-run fails, the details of the summary still on screen must survive.
@@ -50,7 +54,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def set_provider(version_id, provider):
-        """The model chosen for a run that starts later, in another process."""
+        """Ghi lại mô hình được chọn cho lượt tóm tắt chạy sau.
+
+        The model chosen for a run that starts later, in another process."""
         ContractSummary.objects.get_or_create(version_id=version_id)
         result = ContractSummaryRepository.stored_result(version_id)
         ContractSummary.objects.filter(version_id=version_id).update(
@@ -65,7 +71,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def retryable_version_ids(lost_before, provider=None):
-        """Runs that are queued (an upload asked for a summary), failed because the model was down, or died with
+        """Các phiên bản cần chạy lại tóm tắt: đang chờ, bị lỗi hoặc chết giữa chừng.
+
+        Runs that are queued (an upload asked for a summary), failed because the model was down, or died with
         their process; with provider, only those asked of it."""
         waiting = ContractSummary.objects.filter(run_status="failed", result__retry=True)
         queued = ContractSummary.objects.filter(run_status="queued")
@@ -91,7 +99,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def text_fingerprints(version_ids=None) -> dict:
-        """version id -> fingerprint of its text in the database; a version without text is absent."""
+        """Mã băm văn bản của từng phiên bản.
+
+        version id -> fingerprint of its text in the database; a version without text is absent."""
         rows = ContractSummaryRepository._text_rows()
         if version_ids is not None:
             rows = rows.filter(version_id__in=version_ids)
@@ -107,7 +117,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def file_fingerprints(version_ids) -> dict:
-        """version id -> fingerprint of its latest file, while that file is all there is to the version: any text in
+        """Mã băm tệp gốc, cho phiên bản chỉ có tệp tải lên.
+
+        version id -> fingerprint of its latest file, while that file is all there is to the version: any text in
         the database was extracted from it. A version with other text, or without a file, is absent."""
         other_text = (
             ContractContext.objects.filter(version_id__in=version_ids, context_type="raw_text")
@@ -124,7 +136,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def is_stale(stored, text_fingerprint, file_fingerprint) -> bool:
-        """Whether a summary made from `stored` no longer matches its version. Extraction saves a file's text some time
+        """Bản tóm tắt có còn khớp với nội dung hiện tại không.
+
+        Whether a summary made from `stored` no longer matches its version. Extraction saves a file's text some time
         after the upload; a summary made from that same file is not out of date because of it."""
         if file_fingerprint and stored == file_fingerprint:
             return False
@@ -136,7 +150,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def cached_text_fingerprints(version_ids) -> dict:
-        """text_fingerprints for the contract list, which polls: hashing every page of every contract on each poll is
+        """Mã băm văn bản có lưu đệm, để trang danh sách tải nhanh.
+
+        text_fingerprints for the contract list, which polls: hashing every page of every contract on each poll is
         the expensive part. The cache key carries the count and highest id of the text rows, so a page added, replaced
         (extraction deletes and re-creates rows) or removed is seen at once; an edit in place shows within the TTL."""
         from django.core.cache import cache
@@ -160,7 +176,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def versions_needing_summary(analysis_version="") -> dict:
-        """version id -> fingerprint, for text with no summary or a summary out of date with it."""
+        """Các phiên bản chưa có tóm tắt hoặc tóm tắt đã cũ.
+
+        version id -> fingerprint, for text with no summary or a summary out of date with it."""
         live = ContractVersion.objects.filter(contract__deleted_at__isnull=True).values(
             "pk"
         )  # not deleted contracts
@@ -210,7 +228,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def record_attempt(version_id, fingerprint):
-        """A source refused before its run started: the worker leaves it alone until it changes."""
+        """Ghi nhận nội dung đã bị từ chối, để worker không thử lại mãi.
+
+        A source refused before its run started: the worker leaves it alone until it changes."""
         ContractSummary.objects.get_or_create(version_id=version_id)
         ContractSummary.objects.filter(version_id=version_id).update(
             attempted_fingerprint=fingerprint
@@ -218,7 +238,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def latest_versions(contracts) -> dict:
-        """contract id -> id of its highest version."""
+        """Mã phiên bản mới nhất của từng hợp đồng.
+
+        contract id -> id of its highest version."""
         latest = {}
         for contract_id, version_id in (
             ContractVersion.objects.filter(contract__in=contracts)
@@ -246,7 +268,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def set_run_status(version_id, state, error=""):
-        """Uses update() so a state change does not move updated_at, the time the summary text was generated."""
+        """Đổi trạng thái lượt tóm tắt mà không đổi thời điểm cập nhật nội dung.
+
+        Uses update() so a state change does not move updated_at, the time the summary text was generated."""
         if not ContractVersion.objects.filter(pk=version_id).exists():
             return
         ContractSummary.objects.get_or_create(version_id=version_id)
@@ -267,7 +291,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def cancel_run(version_id, error="", fingerprint="") -> bool:
-        """Mark a queued or running run as cancelled; False when nothing was in progress. The run's own process
+        """Đánh dấu huỷ lượt tóm tắt đang chờ hoặc đang chạy.
+
+        Mark a queued or running run as cancelled; False when nothing was in progress. The run's own process
         notices it before saving (still_running) and throws its answer away. fingerprint: the source a queued run
         would have read, so the worker leaves it alone until that changes (a running run recorded it already)."""
         rows = ContractSummary.objects.filter(version_id=version_id)
@@ -282,14 +308,18 @@ class ContractSummaryRepository:
 
     @staticmethod
     def still_running(version_id, started_at) -> bool:
-        """The run claimed at started_at is still the live one: not cancelled, not taken over by a later run."""
+        """Lượt tóm tắt này còn hiệu lực không.
+
+        The run claimed at started_at is still the live one: not cancelled, not taken over by a later run."""
         return ContractSummary.objects.filter(
             version_id=version_id, run_status="running", run_status_at=started_at
         ).exists()
 
     @staticmethod
     def try_start_run(version_id, lease_seconds, fingerprint="") -> bool:
-        """Atomically claim the run; a 'running' state older than the lease belongs to a dead process."""
+        """Giành quyền chạy, để không có hai lượt tóm tắt cùng lúc.
+
+        Atomically claim the run; a 'running' state older than the lease belongs to a dead process."""
         ContractSummary.objects.get_or_create(version_id=version_id)
         now = timezone.now()
         return (
@@ -360,12 +390,16 @@ class ContractSummaryRepository:
 
     @staticmethod
     def display_name(record):
-        """File names are stored from the media URL, so Vietnamese names arrive percent-encoded."""
+        """Tên tệp đọc được, đã giải mã tiếng Việt.
+
+        File names are stored from the media URL, so Vietnamese names arrive percent-encoded."""
         return urllib.parse.unquote(record.file_name) if record and record.file_name else None
 
     @staticmethod
     def stored_text(version: ContractVersion) -> str:
-        """The contract text kept in the database (one raw_text row per page or per manual entry)."""
+        """Toàn bộ văn bản của hợp đồng trong database.
+
+        The contract text kept in the database (one raw_text row per page or per manual entry)."""
         rows = (
             version.contexts.filter(context_type="raw_text")
             .order_by("id")
@@ -375,7 +409,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def extraction_unfinished(version_id) -> bool:
-        """Extraction saves its text page by page: until one run completes, that text is only part of the file."""
+        """Trích xuất chưa xong, tức là văn bản mới có một phần.
+
+        Extraction saves its text page by page: until one run completes, that text is only part of the file."""
         states = set(
             LayoutExtractionRun.objects.filter(version_id=version_id)
             .order_by()
@@ -389,7 +425,9 @@ class ContractSummaryRepository:
 
     @staticmethod
     def source_file(version: ContractVersion, from_upload=False):
-        """What to summarize: {'name', 'data', 'origin'}. The text in the database comes first and goes to
+        """Nội dung để tóm tắt: ưu tiên văn bản đã trích, không có thì dùng tệp gốc.
+
+        What to summarize: {'name', 'data', 'origin'}. The text in the database comes first and goes to
         ai_summary as a plain text file; the decrypted upload is the fallback. None when there is neither.
         from_upload: read the upload even when there is text; always so while extraction has saved only some pages.
         """

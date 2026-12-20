@@ -38,7 +38,9 @@ def _http_error(status, detail, headers=None):
 
 
 def _fail(error, log, unavailable, *, invalid=None, busy=None, with_message=False):
-    """The HTTP error for a failed route. ValueError maps to `invalid` and TimeoutError to `busy` when the route
+    """Chọn mã lỗi HTTP phù hợp và ghi log.
+
+    The HTTP error for a failed route. ValueError maps to `invalid` and TimeoutError to `busy` when the route
     has one (invalid detail None = the error text; busy = (detail, headers)); anything else is logged as 503."""
     if invalid and isinstance(error, ValueError):
         return _http_error(invalid[0], invalid[1] or str(error))
@@ -50,7 +52,9 @@ def _fail(error, log, unavailable, *, invalid=None, busy=None, with_message=Fals
 
 
 def _on_gpu(call, *args, autocast=False, **kwargs):
-    """Run a model call alone on the GPU stage, with the OCR backend released first."""
+    """Chạy mô hình khi đã giành được GPU.
+
+    Run a model call alone on the GPU stage, with the OCR backend released first."""
     import torch  # lazy: heavy
     from ai.ai_extract.services.surya_inference_service import release_surya_backend
 
@@ -73,7 +77,9 @@ def _decode_image(encoded, max_pixels, too_large, *, rgb=True):
 
 
 def decode_visual_source(data):
-    """Optional sharper rendering of the same page; never a PDF text layer."""
+    """Giải mã ảnh nét hơn của cùng trang, nếu có.
+
+    Optional sharper rendering of the same page; never a PDF text layer."""
     encoded = data.get("high_resolution_image_base64")
     if encoded is None:
         return None
@@ -146,7 +152,9 @@ def _check_rerank_request(pairs, query, passages):
 
 
 def _tokenizer_request(data):
-    """Validated chat-template options and messages of a /rag/tokenize request."""
+    """Kiểm tra yêu cầu đếm token.
+
+    Validated chat-template options and messages of a /rag/tokenize request."""
     options = data.get("chat_template_kwargs") or {}
     if not isinstance(options, dict) or set(options) - {"enable_thinking"}:
         raise _http_error(400, "Unsupported chat template options")

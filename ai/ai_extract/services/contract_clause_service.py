@@ -44,7 +44,9 @@ def _read_spans(network, texts, labels, threshold):
 
 
 def find_clause_numbers(text, units, network):
-    """Read one source block at a time; across a whole document the model takes tax codes for numbers."""
+    """Dùng GLiNER2 tìm các cụm đánh số điều khoản, đọc từng khối một.
+
+    Read one source block at a time; across a whole document the model takes tax codes for numbers."""
     from .gliner_entity_service import text_windows
 
     pending = [(a + offset, window) for a, b in units for offset, window in text_windows(text[a:b])]
@@ -69,7 +71,9 @@ def find_clause_numbers(text, units, network):
 
 
 def infer_contract_clauses(text, units=None, network=None):
-    """Runtime side: return raw clause-number spans for one document."""
+    """Phần chạy trên máy GPU: trả về các cụm đánh số của tài liệu.
+
+    Runtime side: return raw clause-number spans for one document."""
     if not isinstance(text, str):
         raise ValueError("Invalid contract text")
     units = units or [[0, len(text)]]
@@ -111,7 +115,9 @@ def request_contract_clauses(text, units=None):
 
 
 def _number_value(text):
-    """The value of Arabic, Roman or Han clause numbers; contracts number clauses in all three."""
+    """Đổi "5", "IV" hoặc số chữ Hán thành con số.
+
+    The value of Arabic, Roman or Han clause numbers; contracts number clauses in all three."""
     digits = re.search(r"\d+", text)
     if digits:
         return int(digits.group())
@@ -138,7 +144,9 @@ def _number_value(text):
 
 
 def numbering_word(text):
-    """ "Điều 5" and "tháng 5" carry the same number; the word in front tells a clause from a date."""
+    """Từ đứng trước số, để phân biệt "Điều 5" với "tháng 5".
+
+    "Điều 5" and "tháng 5" carry the same number; the word in front tells a clause from a date."""
     words = text.split()
     return re.sub(r"[\d\W_]", "", HAN_NUMBER.sub("", words[0])).casefold() if words else ""
 
@@ -150,7 +158,9 @@ def _opens_line(text, span):
 
 
 def clause_starts(spans, text, title_ranges=()):
-    """Keep the best sequence of nearly consecutive numbers; a tax code or amount is too far away.
+    """Chọn dãy số điều tăng dần hợp lý nhất, bỏ các số không phải tiêu đề điều.
+
+    Keep the best sequence of nearly consecutive numbers; a tax code or amount is too far away.
     Prefer spans that open a line, are not sub-numbers (5.1), and sit inside a Surya title/section_header block."""
     numbered = [
         (value, span)
@@ -182,7 +192,9 @@ def clause_starts(spans, text, title_ranges=()):
 
 
 def _heading_start(text, span):
-    """A span holding only '1' or 'VI' belongs to the word before it, such as 'Điều 1' or 'ĐIỀU VI'."""
+    """Vị trí bắt đầu thật của tiêu đề, gồm cả chữ "Điều" đứng trước số.
+
+    A span holding only '1' or 'VI' belongs to the word before it, such as 'Điều 1' or 'ĐIỀU VI'."""
     start = span["start"]
     if len(span["text"].split()) != 1:
         return start
@@ -208,7 +220,9 @@ def _title(text, span, start, end):
 
 
 def source_text(tree):
-    """Join readable sources in document order and remember where each one sits."""
+    """Nối các đoạn thành một văn bản và nhớ vị trí của từng đoạn.
+
+    Join readable sources in document order and remember where each one sits."""
     parts, sources, cursor = [], [], 0
     for leaf in tree.get("leaves", []):
         value = (leaf.get("text") or "").strip()
@@ -230,7 +244,9 @@ def _source_ids(sources, start, end):
 
 
 def clause_segments(text, sources, starts):
-    """Cut text at the chosen clause numbers; any text before the first one is the preamble."""
+    """Cắt văn bản thành từng điều; phần trước điều đầu tiên là phần mở đầu.
+
+    Cut text at the chosen clause numbers; any text before the first one is the preamble."""
     clauses = []
     positions = [_heading_start(text, span) for span in starts]
     if text[: positions[0]].strip():
@@ -258,7 +274,9 @@ def clause_segments(text, sources, starts):
 
 
 def build_clauses(text, sources, result, title_ranges=()):
-    """Turn raw spans into clause segments. Parties are not read here, so `parties` stays empty."""
+    """Từ các cụm đánh số, tạo ra danh sách điều khoản.
+
+    Turn raw spans into clause segments. Parties are not read here, so `parties` stays empty."""
     starts = clause_starts(result.get("starts", []), text, title_ranges=title_ranges)
     if len(starts) < MIN_CLAUSES:
         return dict(status="no_clauses", clauses=[], parties=[])
@@ -279,7 +297,9 @@ def extract_from_text(text, sources=(), requester=None, heading_units=None, titl
 
 
 def attach_clause_headings(tree, clauses):
-    """Each passage is headed by the clause the clause step placed it in, so a body such as
+    """Gắn tên điều vào từng đoạn bên trong điều đó.
+
+    Each passage is headed by the clause the clause step placed it in, so a body such as
     "Ủy ban nhân dân cấp xã nơi cư trú…" is searched and cited as part of "Điều 13. Thẩm quyền…".
     Layout headings mark only some clause titles, and such a title would otherwise head every
     later passage up to the next marked one."""
@@ -303,7 +323,9 @@ VALUE_LABELS = {"số tiền", "tỉ lệ phần trăm", "thời hạn", "ngày 
 
 
 def mark_common_names(tree):
-    """A mention links clauses when the LLM review kept it as one concrete thing (an account number, an amount, a
+    """Đánh dấu tên quá phổ biến để không dùng nối các điều khoản.
+
+    A mention links clauses when the LLM review kept it as one concrete thing (an account number, an amount, a
     date too), or, unreviewed, when it is a name (not a value or place) with a letter; and in both cases when it
     stands in at most half of the clauses.
     shortcut: the half is set by hand; measure it on questions about contracts before tuning it."""
@@ -326,7 +348,9 @@ def mark_common_names(tree):
 
 
 def prepare_contract_clauses(tree, version, requester=None):
-    """Store clauses on the tree for Neo4j and in the database. Other entities stay graph-only."""
+    """Bước tách điều khoản: lưu vào cây mục và database.
+
+    Store clauses on the tree for Neo4j and in the database. Other entities stay graph-only."""
     from ai.ai_extract.repositories import extraction_repository
 
     text, sources = source_text(tree)

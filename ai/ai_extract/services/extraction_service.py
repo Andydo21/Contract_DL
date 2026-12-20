@@ -12,7 +12,9 @@ class ClauseExtractService:
     """
 
     def extract_version(self, version: ContractVersion, re_extract: bool = False) -> dict:
-        """Create clauses from the same source text that retrieval and Neo4j use."""
+        """Tách điều khoản cho một phiên bản; đã có thì trả kết quả đã lưu.
+
+        Create clauses from the same source text that retrieval and Neo4j use."""
         # lazy: the pipeline services import each other and tests patch them at their source
         from ai.ai_extract.services.contract_clause_service import prepare_contract_clauses
         from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService

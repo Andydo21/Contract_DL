@@ -16,7 +16,9 @@ from shared.ai_provider import using
 
 
 def error_body(error):
-    """Enough to raise the same exception class again on the web side."""
+    """Thông tin lỗi để phía web dựng lại đúng loại lỗi.
+
+    Enough to raise the same exception class again on the web side."""
     from ai.ai_extract.services.contract_pipeline_service import QwenContextLimitError
 
     if isinstance(error, QwenContextLimitError):

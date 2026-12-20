@@ -19,7 +19,9 @@ def visible_contracts_with_versions(user):
 
 
 def visible_contract_rows(user):
-    """The rows of the contract list, which shows no legal texts."""
+    """Danh sách hợp đồng người dùng được xem, không gồm văn bản luật.
+
+    The rows of the contract list, which shows no legal texts."""
     rows = visible_contracts(user).filter(legal_document__isnull=True)
     return list(rows.values("id", "contract_code", "title", "end_date"))
 
@@ -40,7 +42,9 @@ def delete_version_clauses(version):
 
 
 def replace_contract_clauses(version, clauses):
-    """Replace one version's clauses.
+    """Xoá các điều khoản cũ và lưu điều khoản mới của phiên bản.
+
+    Replace one version's clauses.
     The clauses' GLiNER entities follow once the headings are settled (replace_clause_entities)."""
     from django.db import transaction
 
@@ -60,7 +64,9 @@ def replace_contract_clauses(version, clauses):
 
 
 def replace_clause_entities(version, clauses, entities):
-    """Store each GLiNER entity under the clause whose passages it was read from: one row per name per clause,
+    """Lưu thực thể vào đúng điều khoản chứa nó.
+
+    Store each GLiNER entity under the clause whose passages it was read from: one row per name per clause,
     next to the parties' rows.
     Clauses are matched to the stored rows as in update_clause_contents. Returns rows written, or None when the
     stored clauses no longer match the tree."""
@@ -127,7 +133,9 @@ def is_legal_document(version):
 
 
 def update_clause_contents(version, clauses):
-    """Bring the stored clauses' text up to the extraction tree in place (the heading step trims the heading lines of
+    """Cập nhật nội dung điều khoản mà giữ nguyên mã, để kết quả rủi ro không mất liên kết.
+
+    Bring the stored clauses' text up to the extraction tree in place (the heading step trims the heading lines of
     the next group from an article's end); rows keep their ids, so risk findings stay linked. Clauses are matched in
     order and by title; a list that no longer matches is left for the next clause split. Returns rows updated."""
     rows = list(Clause.objects.filter(version=version).order_by("pk"))

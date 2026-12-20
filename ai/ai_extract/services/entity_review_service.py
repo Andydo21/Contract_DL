@@ -57,7 +57,9 @@ def name_label(entity):
 
 
 def parts(leaves):
-    """Leaves in reading order, cut into parts of at most about PART_CHARS: [(text, source ids)]."""
+    """Chia tài liệu thành các phần vừa sức đọc của LLM.
+
+    Leaves in reading order, cut into parts of at most about PART_CHARS: [(text, source ids)]."""
     out, text, ids = [], [], set()
     for leaf in leaves:
         if text and sum(map(len, text)) + len(leaf["text"]) > PART_CHARS:
@@ -69,7 +71,9 @@ def parts(leaves):
 
 
 def ask(user):
-    """(provider, answer) from Qwen when its server answers, else from Gemini."""
+    """Hỏi Qwen; Qwen không chạy thì hỏi Gemini.
+
+    (provider, answer) from Qwen when its server answers, else from Gemini."""
     errors = []
     for name in ("qwen", "gemini"):
         with using(name):
@@ -86,7 +90,9 @@ def ask(user):
 
 
 def review_entities(tree):
-    """Drop the mentions the model judges generic or broken, set role on the rest, and give a stand-in name the
+    """LLM duyệt thực thể: bỏ từ chung, gán vai trò, nối "Bên A" với tên thật.
+
+    Drop the mentions the model judges generic or broken, set role on the rest, and give a stand-in name the
     name it refers to (refers_to). Records the outcome in knowledge_graph.llm_review.
     shortcut: one role per name in a part, and a name gliner cut in two ("Thành phố Hồ" + "Chí Minh") is judged piece
     by piece."""

@@ -27,7 +27,9 @@ def page_errors(view):
 @login_required
 @page_errors
 def summary_lab(request):
-    """Test screen for the contract summary: a pasted text, an uploaded file, two versions or a stored contract.
+    """Trang phòng thử tóm tắt, chỉ dành cho quản trị.
+
+    Test screen for the contract summary: a pasted text, an uploaded file, two versions or a stored contract.
     Admins only: it shows the pipeline's internals (chunks, cache, confidence)."""
     from contract.core.services.access_service import is_admin
     from ai.ai_extract.services import summary_service
@@ -82,7 +84,9 @@ def api_cancel_extraction(request, contract_id):
 
 
 def bulk_payload(job):
-    """What the dashboard shows of a bulk job; the process id and owner stay on the server."""
+    """Thông tin job trả về cho giao diện.
+
+    What the dashboard shows of a bulk job; the process id and owner stay on the server."""
     if job is None:
         return dict(success=True, job=None)
     return dict(

@@ -129,7 +129,9 @@ def request_passage_links(pairs):
 
 
 def identity_name_key(name):
-    """Name equality requested by the user; no aliases or fuzzy similarity."""
+    """Khoá để biết hai tên có giống nhau không.
+
+    Name equality requested by the user; no aliases or fuzzy similarity."""
     return " ".join(unicodedata.normalize("NFKC", name).casefold().split())
 
 
@@ -149,7 +151,9 @@ def identity_context_available(value):
 
 
 def identity_text(pair, reverse=False):
-    """Label the two existing source quotes without inventing bridging facts."""
+    """Ghép hai đoạn chứa tên thành đầu vào cho mô hình so.
+
+    Label the two existing source quotes without inventing bridging facts."""
     sides = ("right", "left") if reverse else ("left", "right")
     parts = []
     for index, side in enumerate(sides, 1):
@@ -252,7 +256,9 @@ def decide(scores):
 
 
 def decision_supported(row, status):
-    """A stored decision must follow from its own scores under the margins above."""
+    """Kết luận đã lưu có khớp với điểm của nó không.
+
+    A stored decision must follow from its own scores under the margins above."""
     from .gliner_entity_service import valid_score
 
     if "scores_forward" in row and "scores_reverse" in row:
@@ -277,7 +283,9 @@ IDENTITY_BATCH = 128
 
 
 def infer_pairs(pairs, predictor=None):
-    """Production adapter; keep all actual scores and reject invalid batches."""
+    """Dùng GLiNER2 chấm các cặp tên có cùng một đối tượng không.
+
+    Production adapter; keep all actual scores and reject invalid batches."""
     if (
         not isinstance(pairs, list)
         or len(pairs) > IDENTITY_BATCH
@@ -337,7 +345,9 @@ def infer_pairs(pairs, predictor=None):
 
 
 def run_with_classifier(operation, predictor=None):
-    """Run operation with the shared GLiNER2 model (run_with_gliner25), loaded once and kept between requests."""
+    """Chạy một việc với mô hình GLiNER2 dùng chung.
+
+    Run operation with the shared GLiNER2 model (run_with_gliner25), loaded once and kept between requests."""
     if predictor is not None:
         return operation(predictor)
     from .gliner_entity_service import run_with_gliner25
@@ -346,7 +356,9 @@ def run_with_classifier(operation, predictor=None):
 
 
 def release_classifier():
-    """Free the GPU copy of the GLiNER2 model (a CPU copy only costs RAM and stays)."""
+    """Gỡ GLiNER2 khỏi GPU.
+
+    Free the GPU copy of the GLiNER2 model (a CPU copy only costs RAM and stays)."""
     import os
     from .gliner_entity_service import release_gliner25
 
@@ -394,7 +406,9 @@ LOOK_ALIKE_NEIGHBOURS = 3
 
 
 def find_similar_names(names):
-    """names: [(key, text)] -> [(key, key, rerank score)] for the fused nearest names."""
+    """Tìm các cặp tên gần giống nhau để xét tiếp.
+
+    names: [(key, text)] -> [(key, key, rerank score)] for the fused nearest names."""
     if len(names) < 2:
         return []
     import numpy
@@ -431,7 +445,9 @@ def find_similar_names(names):
 
 
 def renamed(side, name):
-    """The same passage with its mention written as name, so GLiNER2 compares context, not spelling."""
+    """Viết tên trong đoạn theo cùng một kiểu, để mô hình chỉ so ngữ cảnh.
+
+    The same passage with its mention written as name, so GLiNER2 compares context, not spelling."""
     scope = dict(side["scope"])
     start = scope["mention_start"] - scope["quote_start"]
     end = scope["mention_end"] - scope["quote_start"]
@@ -442,7 +458,9 @@ def renamed(side, name):
 
 
 def _mentions(run, tree, entities):
-    """One mention per entity: its name, the source passage around it and a canonical key of its own."""
+    """Mỗi lần nhắc tới thực thể: tên, đoạn xung quanh và khoá riêng.
+
+    One mention per entity: its name, the source passage around it and a canonical key of its own."""
     company = run.version.contract.company_id
     leaves = {l["chunk_id"]: l for l in tree["leaves"]}
     mentions = []
@@ -571,7 +589,9 @@ def _find(parent, key):
 
 
 def _assign(nodes, parent, bindings, contract):
-    """(assignments, groups): canonical key and link status of every mention, and the groups they form."""
+    """Gán mỗi lần nhắc vào nhóm đối tượng của nó.
+
+    (assignments, groups): canonical key and link status of every mention, and the groups they form."""
     components = defaultdict(list)
     for key in nodes:
         components[_find(parent, key)].append(nodes[key])

@@ -22,7 +22,9 @@ FONT = "LegalText"
 
 
 def render_pdf(text, font_path):
-    """The extraction path reads PDF files; the dataset holds plain text."""
+    """Đổi văn bản thuần thành PDF, vì luồng trích xuất đọc PDF.
+
+    The extraction path reads PDF files; the dataset holds plain text."""
     pdfmetrics.registerFont(TTFont(FONT, font_path))
     style = ParagraphStyle("legal", fontName=FONT, fontSize=11, leading=15, spaceAfter=6)
     buffer = io.BytesIO()

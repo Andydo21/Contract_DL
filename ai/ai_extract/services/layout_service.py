@@ -106,7 +106,9 @@ def inspect_page(
 
 
 def delete_contract_indexes(contract):
-    """Before a contract is deleted: drop its knowledge graph (Neo4j) and its vectors (Qdrant), so nothing of it
+    """Xoá đồ thị và vector trước khi xoá hợp đồng.
+
+    Before a contract is deleted: drop its knowledge graph (Neo4j) and its vectors (Qdrant), so nothing of it
     can still be retrieved. It does not wait for a background extraction: only this contract's nodes and points are
     removed, and an extraction of this same contract cleans up after itself (bulk_service). Raises when a store is
     unreachable."""
@@ -125,7 +127,9 @@ purge_contract_index = delete_contract_indexes
 
 
 def delete_indexes(company_id, contract_id, keys=()):
-    """Drop a contract's graph and vectors; the whole-graph check runs only while no extraction holds the GPU slot."""
+    """Xoá đồ thị và vector của một hợp đồng.
+
+    Drop a contract's graph and vectors; the whole-graph check runs only while no extraction holds the GPU slot."""
     from .contract_pipeline_service import delete_contract_points
     from ai.ai_extract.repositories.document_graph_repository import reset_contract_graph
 
@@ -180,7 +184,9 @@ def _risk_job(contract_id):
 
 
 def _is_contract_queued(contract_id):
-    """Whether a bulk job still waits to extract this contract (it shows as queued before its run exists)."""
+    """Hợp đồng còn đang chờ trích xuất không.
+
+    Whether a bulk job still waits to extract this contract (it shows as queued before its run exists)."""
     from . import bulk_service
 
     return bulk_service.waiting_contract(contract_id)
@@ -198,7 +204,9 @@ def rebuild_vector_indexes(version_id=None, *, dense_only=False):
 
 
 def enrich_entity_graph(run, deferred_contract_ids=()):
-    """Enrich a completed source tree without redoing OCR or changing vector IDs. In a bulk rerun,
+    """Dựng lại thực thể, quan hệ và đồ thị mà không đọc lại tệp.
+
+    Enrich a completed source tree without redoing OCR or changing vector IDs. In a bulk rerun,
     deferred_contract_ids are the documents still waiting for their turn (see link_documents)."""
     from .document_structure_service import attach_reading_streams
     from .document_graph_service import sync_graph
@@ -240,7 +248,9 @@ def enrich_entity_graph(run, deferred_contract_ids=()):
 
 
 def link_other_documents(run, progress, deferred_contract_ids=()):
-    """Citation edges to and from the other documents; a failure leaves this document's own graph intact.
+    """Nối trích dẫn giữa tài liệu này và các văn bản khác.
+
+    Citation edges to and from the other documents; a failure leaves this document's own graph intact.
     deferred_contract_ids: documents later in the same bulk rerun, which link back to this one when they run."""
     if not getattr(settings, "A3_CROSS_DOCUMENT_LINKS_ENABLED", True):
         return
@@ -272,7 +282,9 @@ TABLE_MARKUP_KEYS = (
 
 
 def _drop_table_markup(block, metadata):
-    """OCR may use HTML tables for navigation, lists or page furniture; only the layout type makes a table."""
+    """Bỏ dữ liệu bảng ở khối không phải bảng.
+
+    OCR may use HTML tables for navigation, lists or page furniture; only the layout type makes a table."""
     if any(key in metadata for key in ("table_rows", "table_cells", "table_structure_status")):
         metadata = dict(metadata)
         for key in TABLE_MARKUP_KEYS:
@@ -282,7 +294,9 @@ def _drop_table_markup(block, metadata):
 
 
 def _table_crop(page, block, metadata, root):
-    """PNG crop of the table region (page-image padded by 1.2% of its width): path, box, page size, crop."""
+    """Cắt ảnh vùng bảng ra khỏi trang.
+
+    PNG crop of the table region (page-image padded by 1.2% of its width): path, box, page size, crop."""
     path = (root / (metadata.get("structure_image_path") or page.image_path)).resolve()
     if not path.is_relative_to(root):
         raise ValueError("Table image outside media root")
@@ -305,7 +319,9 @@ def _table_crop(page, block, metadata, root):
 
 
 def _read_table_cells(metadata, crop):
-    """Send the crop to the Surya table endpoint and check what comes back."""
+    """Gửi ảnh bảng sang máy GPU để đọc ô.
+
+    Send the crop to the Surya table endpoint and check what comes back."""
     buffer = io.BytesIO()
     crop.save(buffer, format="PNG")
     blob = buffer.getvalue()
@@ -336,7 +352,9 @@ def _read_table_cells(metadata, crop):
 
 
 def _apply_table_cells(block, metadata, result, review):
-    """Replace the OCR text with the physical rows; cell boxes move to page-normalized 1000 coordinates."""
+    """Thay chữ của khối bằng các hàng, ô vừa đọc.
+
+    Replace the OCR text with the physical rows; cell boxes move to page-normalized 1000 coordinates."""
     box, (width, height) = review["crop_bbox_pixels"], review["page_image_size"]
     metadata = dict(metadata, table_original_text=block.text, **result)
     metadata["table_structure_review"] = review
@@ -357,7 +375,9 @@ def _apply_table_cells(block, metadata, result, review):
 
 
 def _mark_table_unresolved(block, metadata, error):
-    """Keep page OCR for diagnostics, but never substitute it for the table-specific cell reading."""
+    """Đánh dấu bảng chưa đọc được.
+
+    Keep page OCR for diagnostics, but never substitute it for the table-specific cell reading."""
     metadata = dict(
         metadata,
         table_original_text=block.text,
@@ -374,7 +394,9 @@ def _mark_table_unresolved(block, metadata, error):
 
 
 def extract_page_tables(page, progress):
-    """Reconstruct PDF tables before source persistence, NER and indexing."""
+    """Đọc lại mọi bảng trên trang.
+
+    Reconstruct PDF tables before source persistence, NER and indexing."""
     counts = dict(completed=0, unresolved=0)
     root = Path(settings.MEDIA_ROOT).resolve()
     for block in getattr(page, "blocks", []):
@@ -410,7 +432,9 @@ def extract_page_tables(page, progress):
 
 
 def validate_table_cells(result, image_size):
-    """Reject holes, duplicate anchors, overlap and coordinates outside the crop."""
+    """Kiểm tra lưới ô: không hở, không chồng, không tràn ra ngoài.
+
+    Reject holes, duplicate anchors, overlap and coordinates outside the crop."""
     rows = result["table_rows"]
     cells = result["table_cells"]
     review = result["table_structure_review"]
@@ -456,7 +480,9 @@ def validate_table_cells(result, image_size):
 
 
 def _ocr_gaps(records):
-    """Per-page counts of regions whose OCR failed or stayed unreadable."""
+    """Đếm các vùng không đọc được chữ.
+
+    Per-page counts of regions whose OCR failed or stayed unreadable."""
     metas = [record.get("structure_metadata") or {} for record in records]
     visual_states = [m["visual_ocr_status"] for m in metas if m.get("visual_ocr_status")]
     return dict(
@@ -634,7 +660,9 @@ class PageExtractionSession:
         )
 
     def _close_failed(self, message, phase, graph_index=None, **event):
-        """A run whose OCR failed keeps its rendered pages but publishes no graph."""
+        """Kết thúc lần trích xuất ở trạng thái lỗi, không xuất đồ thị.
+
+        A run whose OCR failed keeps its rendered pages but publishes no graph."""
         run = self.run
         if graph_index:
             run.structure["graph_index"] = dict(status=graph_index)
@@ -681,7 +709,9 @@ class PageExtractionSession:
         _finalize_graph_stage(run, self, sync_graph, link_cross_documents=True)
 
     def _processing_gaps(self):
-        """Record which pages are incomplete in `processing`; returns the lists the error message needs."""
+        """Ghi lại những trang còn thiếu chữ hoặc thực thể.
+
+        Record which pages are incomplete in `processing`; returns the lists the error message needs."""
         processing = self.run.structure["processing"]
         structure = self.run.structure
         visual = [
@@ -712,7 +742,9 @@ class PageExtractionSession:
         return visual, body, entity, related.get("status") in {"unavailable", "partial"}
 
     def finalize_graph(self, *, link_cross_documents=True):
-        """Finish a prepared run, including one resumed after graph publication failure."""
+        """Kết thúc lần trích xuất: ghi trạng thái, cảnh báo và dọn dữ liệu cũ.
+
+        Finish a prepared run, including one resumed after graph publication failure."""
         run = self.run
         if (
             getattr(settings, "A3_KNOWLEDGE_ENABLED", False)
@@ -800,7 +832,9 @@ class PageExtractionSession:
 
 
 def cleanup_old_run_data(run):
-    """Retire derived indexes through the pipeline, preserving original run history."""
+    """Dọn vector và văn bản của các lần trích xuất cũ.
+
+    Retire derived indexes through the pipeline, preserving original run history."""
     from .contract_pipeline_service import prune_old_run_points
 
     if getattr(run, "status", None) != "COMPLETED":
@@ -852,7 +886,9 @@ def build_related_passages(run, progress, previous=None):
 
 
 def get_reusable_stages(previous, tree):
-    """A rerun keeps a stage's stored output while the source text, the stage's schema and every earlier stage are
+    """Dùng lại kết quả của bước không thay đổi khi chạy lại.
+
+    A rerun keeps a stage's stored output while the source text, the stage's schema and every earlier stage are
     unchanged: rerunning after one stage changed redid the whole graph (about 40 minutes for 9 laws). Only a tree
     whose earlier pipeline finished counts; the first stage that runs again makes every later one run too."""
     previous = previous or {}
@@ -876,7 +912,9 @@ def get_reusable_stages(previous, tree):
 
 
 def _review_entities(run):
-    """LLM review of entity candidates, then mark names too common to link; saved with the run."""
+    """Bước LLM duyệt thực thể rồi đánh dấu tên quá phổ biến.
+
+    LLM review of entity candidates, then mark names too common to link; saved with the run."""
     from .contract_clause_service import mark_common_names
     from .entity_review_service import review_entities
 
@@ -887,7 +925,9 @@ def _review_entities(run):
 
 
 def extract_clauses_stage(run, progress, previous=None):
-    """Run GLiNER2 clause extraction and the LLM entity review for one run (usable standalone in batch Phase 2)."""
+    """Bước tách điều khoản và duyệt thực thể.
+
+    Run GLiNER2 clause extraction and the LLM entity review for one run (usable standalone in batch Phase 2)."""
     from .contract_clause_service import prepare_contract_clauses, SCHEMA as CLAUSE_SCHEMA
 
     tree = run.structure
@@ -915,7 +955,9 @@ def extract_clauses_stage(run, progress, previous=None):
 
 
 def finish_extraction_batch(runs, *, on_phase=None):
-    """Finish OCR-completed runs stage-by-stage so each GPU model loads once per batch."""
+    """Làm các bước sau khi đọc chữ cho cả lô, lần lượt từng pha.
+
+    Finish OCR-completed runs stage-by-stage so each GPU model loads once per batch."""
     from .document_graph_service import sync_graph
 
     active = []
@@ -1026,7 +1068,9 @@ def _stage_reading(run, progress):
 
 
 def _stage_entities(run, progress, reuse, stored_graph):
-    """Every document gets its entities, stored per clause (replace_clause_entities). Laws link to one another
+    """Bước tìm thực thể trong toàn tài liệu.
+
+    Every document gets its entities, stored per clause (replace_clause_entities). Laws link to one another
     through the state bodies and legal terms they share; a contract links to no other document. Returns legal."""
     from .gliner_entity_service import extract_graph_entities, ENTITY_SCHEMA, CONTRACT_ENTITY_SCHEMA
     from ai.ai_extract.repositories.extraction_repository import is_legal_document
@@ -1097,7 +1141,9 @@ def _refresh_clause_entities(run, clauses, details):
 
 
 def _stage_headings(run, progress, reuse, previous):
-    """Parts, chapters and sections from multilingual GLiNER2, articles from the clause split; a failure keeps
+    """Bước tìm tiêu đề phần, chương, mục và dựng lại cây mục.
+
+    Parts, chapters and sections from multilingual GLiNER2, articles from the clause split; a failure keeps
     the tree as the layout built it."""
     from ai.ai_extract.repositories.extraction_repository import update_clause_contents
     from .document_structure_service import RANK, find_headings, SCHEMA as HEADING_SCHEMA
@@ -1137,7 +1183,9 @@ def _stage_headings(run, progress, reuse, previous):
 
 
 def _stage_layout_references(run, progress, reuse, stored_graph, legal):
-    """Table, figure, footnote and numberless references via GLiNER2 label-matching v7; clause numbers are linked
+    """Bước nối tham chiếu tới bảng, hình, chú thích.
+
+    Table, figure, footnote and numberless references via GLiNER2 label-matching v7; clause numbers are linked
     in the next stage. A failure keeps the document."""
     from .gliner_entity_service import (
         enrich_layout_references,

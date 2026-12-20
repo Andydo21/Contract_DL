@@ -46,7 +46,9 @@ BLOCK_MIN_TOKENS = 128
 
 
 def _read_full_page(image, predictor, high_resolution_image, manager):
-    """One full-page Surya read, with polygons mapped back to the page image."""
+    """Cho Surya đọc cả trang một lần.
+
+    One full-page Surya read, with polygons mapped back to the page image."""
     source_image = (
         (high_resolution_image or image) if isinstance(manager, SuryaStreamManager) else image
     )
@@ -68,7 +70,9 @@ def _read_full_page(image, predictor, high_resolution_image, manager):
 
 
 def _page_regions(blocks, source):
-    """Layout regions and OCR lines of a page, in the model's reading order."""
+    """Các vùng bố cục và dòng chữ theo thứ tự đọc.
+
+    Layout regions and OCR lines of a page, in the model's reading order."""
     regions, lines = ([], [])
     for block, order in native_reading_order(blocks, source=source):
         bbox = [float(value) for value in block.bbox]
@@ -96,7 +100,9 @@ def _page_regions(blocks, source):
 
 
 def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"):
-    """Normalize source OCR, including text inside previously skipped figures."""
+    """Đọc đầy đủ một trang: bố cục, chữ và chữ trong hình.
+
+    Normalize source OCR, including text inside previously skipped figures."""
     if text_engine not in {"surya", "vietocr", "auto"}:
         raise ValueError("Unsupported text_engine")
     manager = getattr(predictor, "manager", None)
@@ -162,7 +168,9 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
 
 
 def _read_with_surya(predictor, layout, image, sharp, boxes):
-    """Surya reads the given layout boxes from the sharp copy; blocks report layout coordinates."""
+    """Cho Surya đọc chữ trong các khung đã biết.
+
+    Surya reads the given layout boxes from the sharp copy; blocks report layout coordinates."""
     if not boxes:
         return []
     sx, sy = sharp.width / image.width, sharp.height / image.height
@@ -203,7 +211,9 @@ def _text_block(box, text):
 
 
 def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
-    """Surya keeps layout, tables and figures; VietOCR reads Vietnamese body text.
+    """Surya tìm bố cục, rồi chọn VietOCR hay Surya đọc chữ theo ngôn ngữ của trang.
+
+    Surya keeps layout, tables and figures; VietOCR reads Vietnamese body text.
 
     With text_engine 'auto', Surya reads a sample of text blocks and fastText names the page's language:
     a Vietnamese page goes to VietOCR, any other to Surya. Measured in the main flow, Surya read Japanese,
@@ -285,7 +295,9 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
 
 
 def create_surya_predictor():
-    """One Surya backend, with bounded streaming over layout and OCR crops."""
+    """Tạo bộ đọc Surya.
+
+    One Surya backend, with bounded streaming over layout and OCR crops."""
     from surya.inference import SuryaInferenceManager
     from surya.recognition import RecognitionPredictor
 
@@ -327,7 +339,9 @@ PAGE_TEXT_LABELS = {
 
 
 def _page_text_boxes(layout, image):
-    """Boxes of page text: a picture that overlaps them must not read their text again."""
+    """Các khung chữ của trang, để không đọc lặp khi đọc hình.
+
+    Boxes of page text: a picture that overlaps them must not read their text again."""
     return [
         r["bbox"]
         for r in layout
@@ -350,7 +364,9 @@ def _belongs_to_page_text(box, text_boxes):
 
 
 def _masked_crop(sharp, sx, sy, text_boxes, box):
-    """Sharp crop of a figure with the page text inside it painted white."""
+    """Cắt ảnh hình và tô trắng phần chữ của trang nằm đè lên.
+
+    Sharp crop of a figure with the page text inside it painted white."""
     from PIL import ImageDraw
 
     x0, y0 = int(box[0] * sx), int(box[1] * sy)
@@ -373,7 +389,9 @@ def _masked_crop(sharp, sx, sy, text_boxes, box):
 
 
 def _figure_roots(layout, image):
-    """One root per figure region, and the queue of (region id, bbox, depth, root) to read."""
+    """Danh sách các hình cần đọc chữ bên trong.
+
+    One root per figure region, and the queue of (region id, bbox, depth, root) to read."""
     roots, pending = [], []
     for index, region in enumerate(layout):
         if normalize_layout(region.get("label")) != "figure":
@@ -421,7 +439,9 @@ def _root_status(root):
 
 
 def _read_figure_children(image, predictor, sharp, text_boxes, wave):
-    """Layout then block OCR on the figure crops; returns the text regions found inside them."""
+    """Tìm và đọc các vùng chữ bên trong hình.
+
+    Layout then block OCR on the figure crops; returns the text regions found inside them."""
     manager = predictor.manager
     sx, sy = sharp.width / image.width, sharp.height / image.height
     children = []
@@ -529,7 +549,9 @@ def _read_figure_children(image, predictor, sharp, text_boxes, wave):
 
 
 def surya_visual_page(image, predictor, layout, *, reset_budget=True, high_resolution_image=None):
-    """Run one extra layout -> block OCR pass inside each page image region.
+    """Đọc thêm một lượt chữ nằm trong hình của trang.
+
+    Run one extra layout -> block OCR pass inside each page image region.
 
     Each detected child is independent. Parent images never aggregate child
     text; IDs and bboxes retain the exact source containment and chunk boundary.
@@ -591,7 +613,9 @@ def block_token_cap(image):
 
 
 def native_reading_order(blocks, scope="page", source="surya_layout_model"):
-    """Use Surya's trained output order, never OCR completion time or bbox sorting.
+    """Kiểm tra và dùng thứ tự đọc do Surya đưa ra.
+
+    Use Surya's trained output order, never OCR completion time or bbox sorting.
 
     Surya 2 exposes the layout sequence as reading_order (box.position).
     Validate the sequence structurally; this is not a visual accuracy score.
@@ -618,7 +642,9 @@ def native_reading_order(blocks, scope="page", source="surya_layout_model"):
 
 
 def _bind_windows_child_lifetime(process):
-    """Close a Windows job on parent exit, including a native crash."""
+    """Để Windows tự tắt Surya khi tiến trình cha dừng.
+
+    Close a Windows job on parent exit, including a native crash."""
     if os.name != "nt":
         return None
     import ctypes
@@ -833,13 +859,17 @@ class ManagedSuryaBackend:
 
 
 def release_surya_backend():
-    """Release only the process owned by this runtime, for CUDA recovery."""
+    """Tắt máy chủ Surya để lấy lại bộ nhớ GPU.
+
+    Release only the process owned by this runtime, for CUDA recovery."""
     if _managed_backend is not None:
         _managed_backend.suspend()
 
 
 def repeating_output(text):
-    """Detect repeated content, not indentation or a drawing's separator line."""
+    """Phát hiện mô hình đang lặp đi lặp lại một nội dung.
+
+    Detect repeated content, not indentation or a drawing's separator line."""
     tail = " ".join(text[-4000:].split())
     for cut in (0, 50):
         value = tail[:-cut] if cut else tail
@@ -851,7 +881,9 @@ def repeating_output(text):
 
 
 def frame_text_crop(image, rescue=False):
-    """Keep every source pixel; give tiny/narrow text stable image-grid margins."""
+    """Thêm lề cho ảnh chữ quá nhỏ hoặc quá hẹp.
+
+    Keep every source pixel; give tiny/narrow text stable image-grid margins."""
     from PIL import Image, ImageOps
 
     if not rescue and image.height >= 48 and image.width <= 12 * image.height:
@@ -889,7 +921,9 @@ class SuryaStreamManager:
         self.calls = []
 
     def _read(self, item, handle, retry, retry_reason, rescue):
-        """One crop through the streaming server, with its single retry or whitespace rescue."""
+        """Đọc một ảnh, lỗi thì thử lại một lần.
+
+        One crop through the streaming server, with its single retry or whitespace rescue."""
         from surya.inference.schema import BatchOutputItem  # lazy: GPU library
         from surya.settings import settings  # lazy: GPU library
 
@@ -983,7 +1017,9 @@ class SuryaStreamManager:
 
     @staticmethod
     def _messages(item, crop):
-        """Chat messages carrying the crop as a PNG data URL; also returns the image actually sent."""
+        """Tin nhắn chứa ảnh gửi cho Surya.
+
+        Chat messages carrying the crop as a PNG data URL; also returns the image actually sent."""
         from surya.inference.prompts import PROMPT_MAPPING  # lazy: GPU library
         from surya.inference.util import scale_to_fit  # lazy: GPU library
 
@@ -1009,7 +1045,9 @@ class SuryaStreamManager:
 
     @staticmethod
     def _token_budget(item, retry, rescue):
-        """(max tokens, whether the crop's area capped it, read timeout) for one crop."""
+        """Giới hạn độ dài và thời gian đọc cho một ảnh.
+
+        (max tokens, whether the crop's area capped it, read timeout) for one crop."""
         token_budget = item.max_tokens or 2048
         area_capped = False
         # A whole page can take minutes to reach its first token; a crop cannot.
@@ -1033,7 +1071,9 @@ class SuryaStreamManager:
         return token_budget, area_capped, read_timeout
 
     def _stream(self, options, item, started, limit, caps):
-        """Stream the completion and cancel loops early; returns (raw, status, tokens, logprobs)."""
+        """Nhận kết quả dần và dừng sớm nếu bị lặp.
+
+        Stream the completion and cancel loops early; returns (raw, status, tokens, logprobs)."""
         area_capped, rescue = caps
         raw, status, tokens, logprobs, last_check = "", "unfinished", 0, [], 0
         try:
@@ -1081,7 +1121,9 @@ class SuryaStreamManager:
 
     @staticmethod
     def _retry_item(item, status):
-        """The crop to retry: wider framing after a whitespace loop, a doubled budget unless transport failed."""
+        """Chuẩn bị ảnh cho lần đọc lại.
+
+        The crop to retry: wider framing after a whitespace loop, a doubled budget unless transport failed."""
         replacement = copy(item)
         if status == "whitespace_loop_cancelled":
             from PIL import Image  # lazy: GPU-side imaging
@@ -1229,7 +1271,9 @@ class _StructureParser(HTMLParser):
 
 
 def _html_grid(parser, metadata, strict_table):
-    """Table cells with spans placed on a grid; an overlapping or ragged table is marked unresolved."""
+    """Đặt các ô của bảng HTML vào lưới hàng và cột.
+
+    Table cells with spans placed on a grid; an overlapping or ragged table is marked unresolved."""
     occupied, cells, rows = set(), [], []
     for row_number, row in enumerate(parser.rows, 1):
         column = 1
@@ -1274,7 +1318,9 @@ def _html_grid(parser, metadata, strict_table):
 
 
 def source_html_metadata(html, *, strict_table=False):
-    """Preserve Surya's explicit HTML structure; never infer levels or columns."""
+    """Lấy bảng và tiêu đề từ HTML của Surya.
+
+    Preserve Surya's explicit HTML structure; never infer levels or columns."""
     parser = _StructureParser()
     parser.feed(html or "")
     parser.close()
@@ -1391,7 +1437,9 @@ def _duplicate_line(candidate, lines):
 
 
 def merge_visual_ocr(page, supplemental):
-    """Flatten the region tree in source order, retaining each child as a chunk."""
+    """Ghép chữ đọc được trong hình vào kết quả trang.
+
+    Flatten the region tree in source order, retaining each child as a chunk."""
     roots = [
         dict(r, region_id=r.get("region_id", f"surya:{i}"), chunk_policy="surya_layout_region")
         for i, r in enumerate(page["layout"])
@@ -1456,7 +1504,9 @@ def merge_visual_ocr(page, supplemental):
 
 
 def language_sample(text_boxes, page_area):
-    """The shortest blocks that still hold words. A sample with no Vietnamese letter only costs time:
+    """Chọn vài khối chữ ngắn để nhận biết ngôn ngữ của trang.
+
+    The shortest blocks that still hold words. A sample with no Vietnamese letter only costs time:
     the page is then read by Surya, which handles every language."""
     area = lambda box: (box.bbox[2] - box.bbox[0]) * (box.bbox[3] - box.bbox[1])
     ordered = sorted(text_boxes, key=area)

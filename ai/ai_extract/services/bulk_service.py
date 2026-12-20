@@ -75,20 +75,26 @@ def alive(pid):
 
 
 def jobs():
-    """Every job file, oldest first."""
+    """Mọi job, cũ nhất trước.
+
+    Every job file, oldest first."""
     rows = [json.loads(path.read_text(encoding="utf-8")) for path in job_dir().glob("*.json")]
     return sorted(rows, key=lambda job: job.get("created_at", 0))
 
 
 def runs_jobs():
-    """Whether this process starts jobs: the AI service does when there is one; otherwise the web process itself."""
+    """Tiến trình này có nhiệm vụ chạy job không.
+
+    Whether this process starts jobs: the AI service does when there is one; otherwise the web process itself."""
     from .ai_service_client import delegated
 
     return not delegated()
 
 
 def active_job():
-    """The job running now, if any. One whose process died is closed as failed; when none runs, the oldest job waiting
+    """Job đang chạy; không có thì khởi động job chờ lâu nhất.
+
+    The job running now, if any. One whose process died is closed as failed; when none runs, the oldest job waiting
     in the queue is started, by the process that runs jobs (the AI service, when there is one). A job's process is only
     checked on the host that started it: another container cannot see its pid."""
     waiting = None
@@ -116,7 +122,9 @@ def active_job():
 
 
 def waiting_contract(contract_id):
-    """Whether a job that has not finished still has this contract to process."""
+    """Hợp đồng này còn nằm trong job chưa xong không.
+
+    Whether a job that has not finished still has this contract to process."""
     return any(
         item["contract_id"] == contract_id and item["status"] in {"waiting", "running"}
         for job in jobs()
@@ -126,7 +134,9 @@ def waiting_contract(contract_id):
 
 
 def risk_job(contract_id):
-    """The contract's newest risk analysis job as the contract page follows it, or None."""
+    """Job phân tích rủi ro mới nhất của hợp đồng.
+
+    The contract's newest risk analysis job as the contract page follows it, or None."""
     for job in reversed(jobs()):
         item = next((i for i in job["items"] if i["contract_id"] == contract_id), None)
         if job["mode"] != "risk" or item is None:
@@ -141,7 +151,9 @@ def risk_job(contract_id):
 
 
 def cancel_contract(contract_id):
-    """The contract is being deleted: its items still waiting in a job are dropped, so the job goes on with the other
+    """Bỏ hợp đồng sắp xoá ra khỏi các job đang chờ.
+
+    The contract is being deleted: its items still waiting in a job are dropped, so the job goes on with the other
     documents. Returns whether a job is processing it right now (that job cleans up once the item ends)."""
     processing = False
     for job in jobs():
@@ -162,7 +174,9 @@ def cancel_contract(contract_id):
 
 
 def cancel_job(user, job_id):
-    """Cancel a waiting or running bulk job (owner or superuser). Marks waiting items skipped so no further items start."""
+    """Huỷ một job; chỉ người tạo hoặc quản trị được huỷ.
+
+    Cancel a waiting or running bulk job (owner or superuser). Marks waiting items skipped so no further items start."""
     job = read_job(job_id)
     if job.get("user_id") != user.pk and not user.is_superuser:
         raise PermissionDenied("Bạn không có quyền hủy job này")
@@ -186,7 +200,9 @@ def cancel_job(user, job_id):
 
 
 def cancel_extraction(user, contract_id):
-    """A manager stops a contract's extraction. Its waiting items are dropped; a job already running it gets a cancel
+    """Dừng việc trích xuất của một hợp đồng.
+
+    A manager stops a contract's extraction. Its waiting items are dropped; a job already running it gets a cancel
     file, which the process that started it reads (see active_job): the web cannot reach a pid in another container.
     Returns whether there was anything to cancel."""
     from contract.core.services.access_service import is_manager
@@ -214,7 +230,9 @@ def cancel_extraction(user, contract_id):
 
 
 def _stop_cancelled(job):
-    """On the job's own host: stop a job someone cancelled (see cancel_extraction) and mark its unfinished runs failed."""
+    """Dừng tiến trình của job đã bị huỷ.
+
+    On the job's own host: stop a job someone cancelled (see cancel_extraction) and mark its unfinished runs failed."""
     marker = job_dir() / f"{job['id']}.cancel"
     if not marker.is_file():
         return False
@@ -235,7 +253,9 @@ def _stop_cancelled(job):
 
 
 def _cancelled(job_id, contract_id):
-    """Whether the item was dropped since the job read its file (the web process writes the cancellation)."""
+    """Tài liệu này vừa bị huỷ khỏi job không.
+
+    Whether the item was dropped since the job read its file (the web process writes the cancellation)."""
     try:
         return any(
             i["contract_id"] == contract_id and i["status"] == SKIPPED
@@ -246,7 +266,9 @@ def _cancelled(job_id, contract_id):
 
 
 def _clean_deleted(contract):
-    """A contract deleted while its item ran: whatever the extraction wrote to the graph or vectors goes too."""
+    """Dọn đồ thị và vector nếu hợp đồng bị xoá trong lúc đang xử lý.
+
+    A contract deleted while its item ran: whatever the extraction wrote to the graph or vectors goes too."""
     from .layout_service import delete_indexes  # lazy: layout_service imports this module back
 
     if contract is None or layout_repository.contract_exists(contract.pk):
@@ -285,7 +307,9 @@ def latest_job(user):
 
 
 def start(user, contract_ids, mode, options=None):
-    """Queue documents for one background job and start it. options: extraction options (force_ocr)."""
+    """Tạo job mới cho các tài liệu và đưa vào hàng đợi.
+
+    Queue documents for one background job and start it. options: extraction options (force_ocr)."""
     from contract.core.services.access_service import is_manager
 
     if mode not in MODES:
@@ -338,7 +362,9 @@ def start(user, contract_ids, mode, options=None):
 
 
 def run_queue(poll_seconds=3, once=False):
-    """The AI service's job loop: start the oldest waiting job whenever none runs (see active_job)."""
+    """Vòng lặp lấy job chờ ra chạy, dùng trong container AI.
+
+    The AI service's job loop: start the oldest waiting job whenever none runs (see active_job)."""
     while True:
         active_job()
         if once:
@@ -347,7 +373,9 @@ def run_queue(poll_seconds=3, once=False):
 
 
 def extract_after_upload(user, contract_id):
-    """Start extracting a document just uploaded; an account that may not run extraction leaves it for a manager."""
+    """Tự trích xuất tài liệu vừa tải lên.
+
+    Start extracting a document just uploaded; an account that may not run extraction leaves it for a manager."""
     if not getattr(settings, "AI_EXTRACT_ON_UPLOAD", True):
         return None
     try:
@@ -357,7 +385,9 @@ def extract_after_upload(user, contract_id):
 
 
 def analyze_after_extraction(user_id, contract):
-    """A contract just extracted goes on to its missing summary and its risk analysis, with the model its extraction job was asked with. A law is
+    """Trích xuất xong thì tự chạy tiếp tóm tắt và phân tích rủi ro.
+
+    A contract just extracted goes on to its missing summary and its risk analysis, with the model its extraction job was asked with. A law is
     not analysed; a version already analysed is left alone, because a new analysis deletes the old one and its reviews."""
     from .summary_service import resume_after_extraction
 
@@ -377,7 +407,9 @@ def analyze_after_extraction(user_id, contract):
 
 
 def _skip_gone_item(job_id, job, item):
-    """Mark the item skipped when it was cancelled or its contract deleted before its turn; True when it was."""
+    """Bỏ qua tài liệu đã bị huỷ hoặc đã xoá trước khi tới lượt.
+
+    Mark the item skipped when it was cancelled or its contract deleted before its turn; True when it was."""
     if not (
         item["status"] == SKIPPED
         or _cancelled(job_id, item["contract_id"])
@@ -391,7 +423,9 @@ def _skip_gone_item(job_id, job, item):
 
 
 def _close_job(job, failed):
-    """Final status of a job from its failed contracts, then hand the GPU to the next waiting job."""
+    """Ghi kết quả cuối của job rồi cho job kế tiếp chạy.
+
+    Final status of a job from its failed contracts, then hand the GPU to the next waiting job."""
     processed = [i for i in job["items"] if i["status"] != SKIPPED]
     job["status"] = (
         "failed"
@@ -405,7 +439,9 @@ def _close_job(job, failed):
 
 
 def _run_staged_extract(job_id, job, contracts):
-    """Run multi-document extraction stage-by-stage so each GPU model loads once per batch."""
+    """Trích xuất nhiều tài liệu theo từng pha, để mỗi mô hình chỉ nạp một lần.
+
+    Run multi-document extraction stage-by-stage so each GPU model loads once per batch."""
     from .layout_service import LayoutExtractionService, finish_extraction_batch
 
     service = LayoutExtractionService()
@@ -489,7 +525,9 @@ def _run_staged_extract(job_id, job, contracts):
 
 
 def run_job(job_id):
-    """Background side: process each document in order, with the model chosen by whoever started the job."""
+    """Chạy một job với mô hình mà người tạo đã chọn.
+
+    Background side: process each document in order, with the model chosen by whoever started the job."""
     with using(read_job(job_id).get("provider")):
         return _run_job(job_id)
 
@@ -523,7 +561,9 @@ def _run_summary(job, contract):
 
 
 def _run_rerun(job, index, contract, run):
-    """Rebuild the graph and dense index of an extracted document; returns the documents still waiting in the job."""
+    """Dựng lại đồ thị và vector của một tài liệu, không đọc lại tệp.
+
+    Rebuild the graph and dense index of an extracted document; returns the documents still waiting in the job."""
     from .layout_service import enrich_entity_graph, rebuild_vector_indexes
 
     # Documents later in this job that already have a graph link back to this one when they run.
@@ -549,7 +589,9 @@ def _run_extract(job, contract):
 
 
 def _run_item(job, item, index, contract, finished):
-    """Do one document's work for the job's mode; a rerun records its waiting documents in `finished`."""
+    """Làm đúng việc của job cho một tài liệu: trích xuất, chạy lại, rủi ro hoặc tóm tắt.
+
+    Do one document's work for the job's mode; a rerun records its waiting documents in `finished`."""
     if contract is None or contract.latest_version is None:
         raise ValueError("Contract or version no longer exists")
     run = layout_repository.latest_run(contract.latest_version, completed=True)
@@ -565,7 +607,9 @@ def _run_item(job, item, index, contract, finished):
 
 
 def _run_job(job_id):
-    """Process each document in order and record its outcome."""
+    """Xử lý lần lượt từng tài liệu và ghi kết quả.
+
+    Process each document in order and record its outcome."""
     from .inference_runtime_service import PipelineProgress
     from .layout_service import link_other_documents
 

@@ -27,7 +27,9 @@ _workflow_state = local()
 
 @contextmanager
 def workflow_slot():
-    """Serialize extraction/identity on the shared GPU; crashes release the lease.
+    """Khoá để mỗi lúc chỉ một lượt trích xuất dùng GPU.
+
+    Serialize extraction/identity on the shared GPU; crashes release the lease.
 
     Use a dedicated transaction, which also works behind transaction-pooling
     proxies; session advisory locks are unsafe with that pooling mode.
@@ -178,7 +180,9 @@ def save_run(run, fields):
 
 
 def ensure_write_connection():
-    """Reconnect an idle PostgreSQL connection before starting a write unit.
+    """Nối lại PostgreSQL nếu kết nối đã hết hạn trong lúc chờ mô hình.
+
+    Reconnect an idle PostgreSQL connection before starting a write unit.
 
     OCR/model requests can outlive a pooled SSL connection. Never reconnect
     inside a transaction or replay a write whose commit result is unknown.
@@ -202,7 +206,9 @@ def indexed_run(run):
 
 
 def persist_rendered_page(run, page_number, image_path, width, height):
-    """Persist the rendered page before Surya detects source blocks."""
+    """Lưu ảnh trang trước khi đọc chữ.
+
+    Persist the rendered page before Surya detects source blocks."""
     ensure_write_connection()
     return LayoutExtractionPage.objects.create(
         run=run, page_number=page_number, image_path=image_path, width=width, height=height
@@ -295,7 +301,9 @@ def persist_pages(run, result, *, incremental=False, cumulative=True):
 
 
 def retire_old_page_contexts(run):
-    """Remove obsolete page contexts only after a newer complete source exists."""
+    """Xoá văn bản cũ theo trang khi đã có bản trích xuất mới hoàn tất.
+
+    Remove obsolete page contexts only after a newer complete source exists."""
     if (
         run.status != "COMPLETED"
         or LayoutExtractionRun.objects.filter(
@@ -317,7 +325,9 @@ def retire_old_page_contexts(run):
 
 
 def latest_company_runs(company_id, exclude_contract_id=None):
-    """The newest completed run of each document of one company, for linking documents to each other."""
+    """Lần trích xuất mới nhất của từng tài liệu trong một công ty.
+
+    The newest completed run of each document of one company, for linking documents to each other."""
     rows = (
         LayoutExtractionRun.objects.filter(
             status="COMPLETED", version__contract__company_id=company_id
@@ -379,7 +389,9 @@ def structure_records(run):
 
 
 def graph_source_blocks(run, block_ids):
-    """Resolve graph labels from original blocks of this extraction only."""
+    """Lấy các khối chữ gốc để làm nhãn cho node đồ thị.
+
+    Resolve graph labels from original blocks of this extraction only."""
     if not block_ids:
         return {}
     rows = LayoutExtractionBlock.objects.filter(page__run_id=run.pk, pk__in=block_ids).values(
@@ -399,14 +411,18 @@ def graph_reset_runs(contract):
 
 
 def contracts_by_ids(contract_ids):
-    """The contracts of a bulk job, by id."""
+    """Lấy các hợp đồng của một job theo mã.
+
+    The contracts of a bulk job, by id."""
     return {
         contract.pk: contract for contract in Contract.objects.filter(pk__in=list(contract_ids))
     }
 
 
 def is_legal_contract(contract_id):
-    """A document marked as a legal text; any other stored document is a contract."""
+    """Tài liệu này có phải văn bản pháp luật không.
+
+    A document marked as a legal text; any other stored document is a contract."""
     return LegalDocument.objects.filter(contract_id=contract_id).exists()
 
 
@@ -430,7 +446,9 @@ def user_by_id(user_id):
 
 
 def pages_with_blocks(run, page_number=None):
-    """[(page, [blocks])] of a run in page order, optionally one page."""
+    """Duyệt từng trang cùng các khối chữ, theo thứ tự trang.
+
+    [(page, [blocks])] of a run in page order, optionally one page."""
     rows = run.pages
     if page_number is not None:
         rows = rows.filter(page_number=page_number)
@@ -446,7 +464,9 @@ def mark_snapshots_dirty(**lookup):
 
 
 def run_with_contract(run_id):
-    """The run with its version and contract; raises LayoutExtractionRun.DoesNotExist."""
+    """Lấy lần trích xuất kèm phiên bản và hợp đồng.
+
+    The run with its version and contract; raises LayoutExtractionRun.DoesNotExist."""
     return LayoutExtractionRun.objects.select_related("version__contract").get(pk=run_id)
 
 
@@ -456,7 +476,9 @@ def first_completed_run(version_id):
 
 
 def completed_run(run_id, **scope):
-    """A completed run with its contract, optionally limited to a version / company."""
+    """Lấy một lần trích xuất đã hoàn tất.
+
+    A completed run with its contract, optionally limited to a version / company."""
     return (
         LayoutExtractionRun.objects.select_related("version__contract")
         .filter(pk=run_id, status="COMPLETED", **scope)
@@ -465,7 +487,9 @@ def completed_run(run_id, **scope):
 
 
 def fail_running_runs(contract_ids, message):
-    """A stopped job leaves its runs RUNNING: close them so the page offers to extract again."""
+    """Chuyển các lần chạy dở sang FAILED khi job bị dừng.
+
+    A stopped job leaves its runs RUNNING: close them so the page offers to extract again."""
     return LayoutExtractionRun.objects.filter(
         version__contract_id__in=contract_ids, status="RUNNING"
     ).update(status="FAILED", error_message=message)

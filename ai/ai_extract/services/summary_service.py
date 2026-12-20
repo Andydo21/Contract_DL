@@ -41,7 +41,9 @@ CANCELLED_MESSAGE = "Đã hủy tóm tắt theo yêu cầu."
 
 
 def _summary_answer(path, payload, files, form):
-    """What ai_summary answers for one of its routes, computed in this process (ai.ai_summary is a Django app)."""
+    """Gọi đúng hàm của ai_summary theo đường dẫn.
+
+    What ai_summary answers for one of its routes, computed in this process (ai.ai_summary is a Django app)."""
     from ai.ai_summary.schemas import CompareRequest, RenderOptions, SummarizeRequest
     from ai.ai_summary.services import insights_service as insights
     from ai.ai_summary.services import llm_service as llm
@@ -122,7 +124,9 @@ def _summary_answer(path, payload, files, form):
 
 
 def call_summary(path, payload=None, files=None, form=None):
-    """Run an ai_summary route (JSON body, or files + form fields) in this process. Same answers and errors as when
+    """Gọi dịch vụ tóm tắt và đổi lỗi về loại thống nhất.
+
+    Run an ai_summary route (JSON body, or files + form fields) in this process. Same answers and errors as when
     it was a separate HTTP service: a problem with the file or text is a 422 ExtractionError, a model that cannot
     be reached is a RuntimeError."""
     from pydantic import ValidationError
@@ -144,7 +148,9 @@ def call_summary(path, payload=None, files=None, form=None):
 
 
 def flag(value):
-    """A boolean from JSON (True) or from a multipart form ('true', 'on'); the string 'false' is False."""
+    """Đổi giá trị từ form hoặc JSON thành đúng hoặc sai.
+
+    A boolean from JSON (True) or from a multipart form ('true', 'on'); the string 'false' is False."""
     return (
         value.strip().lower() in ("1", "true", "on", "yes")
         if isinstance(value, str)
@@ -153,7 +159,9 @@ def flag(value):
 
 
 def render_options(data):
-    """Length and glossary options accepted by ai_summary; anything else falls back to defaults."""
+    """Đọc tuỳ chọn hiển thị của bản tóm tắt.
+
+    Length and glossary options accepted by ai_summary; anything else falls back to defaults."""
     length = data.get("length", "detailed")
     return dict(
         length=length if length in ("one_sentence", "short", "detailed") else "detailed",
@@ -165,7 +173,9 @@ DEFAULT_OPTIONS = dict(length="detailed", explain_terms=False)
 
 
 def form_fields(options, force=False, metadata=None):
-    """Multipart form values: booleans as 'true'/'false', metadata as JSON."""
+    """Chuẩn bị các trường gửi cho dịch vụ tóm tắt.
+
+    Multipart form values: booleans as 'true'/'false', metadata as JSON."""
     fields = {
         k: str(v).lower() if isinstance(v, bool) else v
         for k, v in (options or render_options({})).items()
@@ -187,7 +197,9 @@ def version_file(version, from_upload=False):
 
 
 def check_source_size(source):
-    """The size limits of the direct endpoints, for a stored version: refused (413) before a run or a model call."""
+    """Từ chối nội dung quá lớn trước khi gọi mô hình.
+
+    The size limits of the direct endpoints, for a stored version: refused (413) before a run or a model call."""
     from ai.ai_summary.services import request_guard
 
     stored_text = source["origin"] == "database"
@@ -203,7 +215,9 @@ def check_source_size(source):
 
 
 def guard(user, **limits):
-    """request_guard.check, answered as an ExtractionError with its status (413 / 403 / 429)."""
+    """Kiểm tra dung lượng, quyền và số lượt gọi.
+
+    request_guard.check, answered as an ExtractionError with its status (413 / 403 / 429)."""
     from ai.ai_summary.services import request_guard
 
     try:
@@ -227,7 +241,9 @@ class SummarizeService:
     def summarize_version(
         self, version, force=False, options=None, refresh=False, cached_only=False
     ) -> dict:
-        """refresh: the stored summary is known to be out of date, so this counts as a run even without force.
+        """Tóm tắt một phiên bản: chọn nguồn, giành lượt chạy, gọi mô hình, lưu kết quả.
+
+        refresh: the stored summary is known to be out of date, so this counts as a run even without force.
         cached_only: only re-render the current analysis; refuse (409) instead of starting a new run."""
         current = ContractSummaryRepository.get_by_version(version)
         text_fingerprint = ContractSummaryRepository.text_fingerprints([version.id]).get(version.id)
@@ -351,7 +367,9 @@ class SummarizeService:
         }
 
     def _run(self, version, source, force, options, metadata, tracked, default_view):
-        """The result for this view, and the default view to store (None when nothing needs storing)."""
+        """Gọi mô hình và trả về bản để hiển thị cùng bản để lưu.
+
+        The result for this view, and the default view to store (None when nothing needs storing)."""
         files = {"file": (source["name"], source["data"])}
         data = call_summary(
             "/api/v1/summarize-file", files=files, form=form_fields(options, force, metadata)
@@ -398,7 +416,9 @@ def _row_state(row):
 
 
 def _run_row(row):
-    """The run-state part of a ContractSummary, in the shape run_status() returns; None when no run was recorded."""
+    """Phần trạng thái trong một dòng tóm tắt.
+
+    The run-state part of a ContractSummary, in the shape run_status() returns; None when no run was recorded."""
     if row is None or not row.run_status:
         return None
     return {
@@ -414,7 +434,9 @@ def get_status(version_id):
 
 
 def _status_of(row):
-    """The stored run state; one left in progress past its lease died with its process and is reported as failed."""
+    """Trạng thái để hiển thị; chạy quá hạn thì coi là lỗi.
+
+    The stored run state; one left in progress past its lease died with its process and is reported as failed."""
     if not row:
         return None
     state = row["run_status"]
@@ -436,7 +458,9 @@ def _status_of(row):
 
 
 def schedule_auto_summary(version, requested=None):
-    """After an upload commits, summarize the new version in the background; upload never waits or fails on it.
+    """Đặt lịch tự tóm tắt sau khi tải lên.
+
+    After an upload commits, summarize the new version in the background; upload never waits or fails on it.
 
     requested is the uploader's choice; None falls back to AI_SUMMARY_AUTO.
     """
@@ -459,7 +483,9 @@ def schedule_auto_summary(version, requested=None):
 
 
 def resume_after_extraction(version):
-    """A summary asked for at upload that is still missing goes back in the queue once the text is complete: a scan has
+    """Trích xuất xong thì xếp hàng lại bản tóm tắt còn thiếu.
+
+    A summary asked for at upload that is still missing goes back in the queue once the text is complete: a scan has
     nothing to read before that."""
     row = ContractSummaryRepository.summary_row(version.id)
     if row and not row.summary and row.run_status in ("queued", "failed"):
@@ -468,7 +494,9 @@ def resume_after_extraction(version):
 
 
 def _recycle_connection():
-    """Drop a stale connection before/after a background run, but never inside a transaction: Django would close
+    """Đóng kết nối database đã cũ trước và sau việc chạy nền.
+
+    Drop a stale connection before/after a background run, but never inside a transaction: Django would close
     the caller's connection outright (autocommit is off there) and every later query would fail."""
     if not connection.in_atomic_block:
         close_old_connections()
@@ -481,7 +509,9 @@ def _auto_summary(version_id):
 
 
 def _source_fingerprint(version_id):
-    """What a new run of the version would read: its text, or the file when there is no text yet."""
+    """Mã băm của nội dung sẽ được tóm tắt.
+
+    What a new run of the version would read: its text, or the file when there is no text yet."""
     return (
         ContractSummaryRepository.text_fingerprints([version_id]).get(version_id)
         or ContractSummaryRepository.file_fingerprints([version_id]).get(version_id)
@@ -490,7 +520,9 @@ def _source_fingerprint(version_id):
 
 
 def _cancelled(version_id):
-    """Cancelled for the source it would read now: a background run that listed it before the cancel leaves it be.
+    """Người dùng đã huỷ tóm tắt cho đúng nội dung này chưa.
+
+    Cancelled for the source it would read now: a background run that listed it before the cancel leaves it be.
     Once the text changes, the worker summarizes it again."""
     row = ContractSummaryRepository.summary_row(version_id)
     return bool(
@@ -519,7 +551,9 @@ def _auto_summary_now(version_id):
 
 
 def model_info():
-    """ai_summary's health answer when its model is reachable, else None."""
+    """Thông tin mô hình tóm tắt, nếu đang hoạt động.
+
+    ai_summary's health answer when its model is reachable, else None."""
     try:
         health = call_summary("/health")
     except RuntimeError:
@@ -576,7 +610,9 @@ def _worker_run(version_id):
 
 
 def retry_failed_runs(settle=None, parallel=1):
-    """Summarize what is waiting, newest first: text with no summary or an out-of-date one, and runs that failed
+    """Tóm tắt các phiên bản còn chờ, bị lỗi hoặc đã cũ.
+
+    Summarize what is waiting, newest first: text with no summary or an out-of-date one, and runs that failed
     while the model was down. Returns the number completed; while the model is down only the runs asked of Gemini go
     ahead."""
     info = model_info()
@@ -606,7 +642,9 @@ def summarize(user, contract_id, data):
 
 
 def cancel(user, contract_id, data):
-    """Stop waiting for a queued or running summary of a version. The model call itself cannot be interrupted: it
+    """Huỷ lượt tóm tắt của một phiên bản.
+
+    Stop waiting for a queued or running summary of a version. The model call itself cannot be interrupted: it
     finishes in the background and its answer is thrown away (summarize_version checks before saving)."""
     _, version = select_version(user, contract_id, data.get("version_id"))
     cancelled = ContractSummaryRepository.cancel_run(version.id, CANCELLED_MESSAGE, _source_fingerprint(version.id))
@@ -615,7 +653,9 @@ def cancel(user, contract_id, data):
 
 
 def summary(user, contract_id, version_id=None):
-    """The stored summary of a version (None when there is none yet) and the state of its automatic run."""
+    """Bản tóm tắt đã lưu và trạng thái của nó.
+
+    The stored summary of a version (None when there is none yet) and the state of its automatic run."""
     contract, version = select_version(user, contract_id, version_id)
     row = ContractSummaryRepository.summary_row(version.id)
     obj = row if row and row.summary else None
@@ -658,7 +698,9 @@ def summary(user, contract_id, version_id=None):
 
 
 def stored_vs_document(contract, version, result, versions):
-    """Value and dates saved on the contract that differ from what the summary read in the document.
+    """So giá trị, ngày đã nhập với những gì đọc được trong tài liệu.
+
+    Value and dates saved on the contract that differ from what the summary read in the document.
 
     Only for the latest version: the contract's fields describe that one. Neither side is wrong by itself (a
     manager may know the price changed), so this is shown, never corrected. A side that is empty is not a
@@ -684,7 +726,9 @@ def stored_vs_document(contract, version, result, versions):
 
 
 def changes_from_previous(user, contract_id, version_id=None, against_id=None):
-    """What changed since the previous version, or since against_id; analyses come from ai_summary's cache when they can."""
+    """Những thay đổi so với phiên bản trước.
+
+    What changed since the previous version, or since against_id; analyses come from ai_summary's cache when they can."""
     _, version = select_version(user, contract_id, version_id)
     previous = (
         select_version(user, contract_id, against_id)[1]
@@ -711,7 +755,9 @@ def changes_from_previous(user, contract_id, version_id=None, against_id=None):
 
 
 def summary_overview(user):
-    """For the contract list: each visible contract's summary state and missing clauses, and what expires soon."""
+    """Tình trạng tóm tắt của các hợp đồng và hợp đồng sắp hết hạn.
+
+    For the contract list: each visible contract's summary state and missing clauses, and what expires soon."""
     contracts = extraction_repository.visible_contract_rows(user)
     latest = ContractSummaryRepository.latest_versions([c["id"] for c in contracts])
     rows = ContractSummaryRepository.summary_rows(latest.values())
@@ -789,7 +835,9 @@ def _display_date(value):
 
 
 def _days_until(value, today):
-    """Days from today to an ISO date; None when the stored value is not a valid date."""
+    """Số ngày từ hôm nay tới một ngày.
+
+    Days from today to an ISO date; None when the stored value is not a valid date."""
     try:
         return (date.fromisoformat(value) - today).days if value else None
     except (TypeError, ValueError):
@@ -797,7 +845,9 @@ def _days_until(value, today):
 
 
 def metadata_suggestions(user, contract_id, version_id=None):
-    """Values the document states about itself (code, title, type, dates, value), for a person to review before they
+    """Gợi ý thông tin hợp đồng đọc từ tài liệu, để người dùng duyệt.
+
+    Values the document states about itself (code, title, type, dates, value), for a person to review before they
     are saved on the contract. Read by rules, never by the model."""
     _, version = select_version(user, contract_id, version_id)
     source = version_file(version)
@@ -805,7 +855,9 @@ def metadata_suggestions(user, contract_id, version_id=None):
 
 
 def read_suggestions(name, data):
-    """The metadata a document states about itself, read by rules from its bytes (no model call)."""
+    """Đọc thông tin hợp đồng từ tệp bằng quy tắc, không gọi mô hình.
+
+    The metadata a document states about itself, read by rules from its bytes (no model call)."""
     return call_summary("/api/v1/read", files={"file": (name, data)}).get("suggest") or {}
 
 
@@ -821,7 +873,9 @@ CHECKLIST_STATUS = dict(partial="thiếu một phần", missing="không thấy")
 
 
 def export_docx(user, contract_id, version_id=None, options=None):
-    """(file name, bytes) of a summary as a Word document: the stored one, or the view the person is looking at
+    """Xuất bản tóm tắt ra Word.
+
+    (file name, bytes) of a summary as a Word document: the stored one, or the view the person is looking at
     (options), rendered again from the analysis ai_summary already has."""
     import docx
 
@@ -887,7 +941,9 @@ def export_docx(user, contract_id, version_id=None, options=None):
 
 
 def summary_lab_page(user):
-    """The Summary Lab page: the contracts the user may open, each with its latest version."""
+    """Dữ liệu cho trang phòng thử tóm tắt.
+
+    The Summary Lab page: the contracts the user may open, each with its latest version."""
     return dict(
         cards=[
             dict(contract=c, version=c.latest_version)
@@ -897,7 +953,9 @@ def summary_lab_page(user):
 
 
 def summary_lab_read(user, upload, text=None):
-    """What the document (a file, or pasted text) says about itself, to prefill the upload form; nothing is saved
+    """Đọc thử thông tin từ tệp để điền sẵn form tải lên.
+
+    What the document (a file, or pasted text) says about itself, to prefill the upload form; nothing is saved
     and the model is not called."""
     if upload is None and not (text or "").strip():
         raise ExtractionError("Field 'file' is required.")
@@ -911,7 +969,9 @@ def summary_lab_read(user, upload, text=None):
 
 
 def summary_lab_contract(user, contract_id):
-    """What the Summary Lab shows for the latest version: the file ai_summary reads, its text and chunk plan."""
+    """Phòng thử: nội dung và cách chia phần của một hợp đồng.
+
+    What the Summary Lab shows for the latest version: the file ai_summary reads, its text and chunk plan."""
     contract, version = select_version(user, contract_id)
     record = ContractSummaryRepository.latest_file(version)
     read, read_error = None, ""
@@ -948,7 +1008,9 @@ def summary_lab_contract(user, contract_id):
 
 
 def summary_lab_text(user, data):
-    """Summarize pasted text without persisting anything."""
+    """Phòng thử: tóm tắt đoạn chữ dán vào, không lưu.
+
+    Summarize pasted text without persisting anything."""
     text = data.get("text", "")
     if not isinstance(text, str) or not text.strip():
         raise ExtractionError("Field 'text' is required.")
@@ -967,7 +1029,9 @@ def summary_lab_text(user, data):
 
 
 def summary_lab_file(user, upload, data):
-    """Summarize an uploaded PDF/DOCX/TXT without saving it anywhere."""
+    """Phòng thử: tóm tắt tệp tải lên, không lưu.
+
+    Summarize an uploaded PDF/DOCX/TXT without saving it anywhere."""
     if upload is None:
         raise ExtractionError("Field 'file' is required.")
     guard(user, uploads=[upload], force=flag(data.get("force", False)))
@@ -979,7 +1043,9 @@ def summary_lab_file(user, upload, data):
 
 
 def summary_lab_compare(user, data):
-    """Changes between two versions' files, or between two pasted texts."""
+    """Phòng thử: so hai phiên bản hoặc hai đoạn chữ.
+
+    Changes between two versions' files, or between two pasted texts."""
     guard(
         user,
         texts=[data.get("old_text"), data.get("new_text")],

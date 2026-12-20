@@ -33,7 +33,9 @@ def _load_language():
 
 
 def language(text):
-    """The ISO 639-1 code of a text, or None when it holds no letter, such as '30.000.000'.
+    """Nhận biết ngôn ngữ của đoạn chữ.
+
+    The ISO 639-1 code of a text, or None when it holds no letter, such as '30.000.000'.
     The text is lower-cased: on 599 benchmark blocks, capital headings such as 'HỢP ĐỒNG DỊCH VỤ'
     came back Swedish or Ukrainian 14 times; lower-cased, every block was told Vietnamese or not correctly."""
     if not LETTER.search(text or ""):
@@ -74,7 +76,9 @@ def _load_orientation():
 
 
 def infer(image):
-    """Runtime side: the counter-clockwise turn that puts the page upright."""
+    """Phần chạy trên máy GPU: tìm góc xoay của trang.
+
+    Runtime side: the counter-clockwise turn that puts the page upright."""
     import numpy as np
 
     predictor = _load_orientation()
@@ -111,7 +115,9 @@ def detect(image):
 
 
 def upright(image, *companions):
-    """Turn the page and its sharper copies by the angle the model names; an unsure answer leaves them.
+    """Xoay trang cho thẳng.
+
+    Turn the page and its sharper copies by the angle the model names; an unsure answer leaves them.
     Returns the images in the order given, then the angle applied."""
     if os.getenv("PAGE_ORIENTATION", "model").lower() == "off":
         return (image, *companions, 0)
@@ -194,7 +200,9 @@ def unload():
 
 
 def lines_in_blocks(lines, blocks, width):
-    """Give each detected line to one block and order that block's lines for reading."""
+    """Xếp từng dòng chữ vào khối chứa nó.
+
+    Give each detected line to one block and order that block's lines for reading."""
     margin, row = max(4, width // 300), max(8, width // 124)
     used, grouped = set(), []
     for x0, y0, x1, y1 in blocks:
@@ -213,7 +221,9 @@ def lines_in_blocks(lines, blocks, width):
 
 
 def restore_vietocr_quotes(text):
-    """VietOCR's vocab lacks curly quotes (“ ”) and reads bold curly quote pairs as ?...? around a phrase.
+    """Sửa dấu ngoặc kép bị VietOCR đọc thành dấu hỏi.
+
+    VietOCR's vocab lacks curly quotes (“ ”) and reads bold curly quote pairs as ?...? around a phrase.
     A real Vietnamese question mark never opens a word, so ?<letter>...<alnum>? on one line is a quote pair."""
     if text.count("?") < 2:
         return text
@@ -238,7 +248,9 @@ def restore_vietocr_quotes(text):
 
 
 def _read_crops(reader, image, boxes, with_prob):
-    """Read each box (4 px margin) in batches; probabilities are empty unless with_prob."""
+    """Cho VietOCR đọc từng ô ảnh, theo lô.
+
+    Read each box (4 px margin) in batches; probabilities are empty unless with_prob."""
     width, height = image.size
     crops = [
         image.crop(
@@ -263,7 +275,9 @@ def _read_crops(reader, image, boxes, with_prob):
 
 
 def read_lines(image, split=None, models=None):
-    """Every detected text line with where it is, what it says and VietOCR's probability for it.
+    """Tìm và đọc mọi dòng chữ trong ảnh, kèm độ tin cậy.
+
+    Every detected text line with where it is, what it says and VietOCR's probability for it.
     split may cut detected boxes first, e.g. where a line runs over a table's column boundary."""
     detector, reader = models or _load_vietocr()
     boxes = [list(line.bbox) for line in detector([image])[0].bboxes]
@@ -278,7 +292,9 @@ def read_lines(image, split=None, models=None):
 
 
 def split_at_cell_edges(lines, blocks):
-    """Cut a detected line where it runs from one block into the next at the same height."""
+    """Cắt dòng chữ chạy từ khối này sang khối bên cạnh.
+
+    Cut a detected line where it runs from one block into the next at the same height."""
     pieces = []
     for x0, y0, x1, y1 in lines:
         middle = (y0 + y1) / 2
@@ -297,7 +313,9 @@ def split_at_cell_edges(lines, blocks):
 
 
 def read_blocks(image, blocks, models=None, confidence=False, split_lines=False):
-    """Return one text per block; pixels outside the supplied blocks are not read."""
+    """Đọc chữ của từng khối bằng VietOCR.
+
+    Return one text per block; pixels outside the supplied blocks are not read."""
     if not blocks:
         return []
     detector, reader = models or _load_vietocr()

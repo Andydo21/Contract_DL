@@ -14,7 +14,9 @@ from shared.ai_provider import current
 
 
 def delegated():
-    """Whether this process hands AI work to the AI service (the web container), rather than running it itself."""
+    """Tiến trình này có chuyển việc AI sang container AI không.
+
+    Whether this process hands AI work to the AI service (the web container), rather than running it itself."""
     return (
         bool(getattr(settings, "AI_SERVICE_URL", ""))
         and getattr(settings, "AI_SERVICE_ROLE", "web") != "ai"
@@ -26,7 +28,9 @@ class AIServiceError(RuntimeError):
 
 
 def call(name, payload, timeout=None):
-    """POST to the AI service; an error it reports is raised again here with its own class when known."""
+    """Gọi sang container AI; lỗi bên đó được báo lại đúng loại.
+
+    POST to the AI service; an error it reports is raised again here with its own class when known."""
     try:
         response = requests.post(
             f"{settings.AI_SERVICE_URL}/internal/ai/{name}/",
@@ -52,7 +56,9 @@ def call(name, payload, timeout=None):
 
 
 def rebuild(error):
-    """The exception the AI service raised, as the caller's own class (callers catch Qwen errors by type)."""
+    """Dựng lại đúng loại lỗi mà container AI đã báo.
+
+    The exception the AI service raised, as the caller's own class (callers catch Qwen errors by type)."""
     from ai.ai_extract.services import contract_pipeline_service as qwen
     from ai.legal_ai.services.errors import KnowledgeError
 

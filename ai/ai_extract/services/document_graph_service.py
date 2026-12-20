@@ -184,7 +184,9 @@ def _related_fingerprint(policy, leaves):
 
 
 def _candidate_groups(leaves, backend, candidate_limit):
-    """Dense top candidates per passage, as (query text, candidates) groups plus their source leaf."""
+    """Với mỗi đoạn, tìm các đoạn gần nghĩa nhất bằng vector.
+
+    Dense top candidates per passage, as (query text, candidates) groups plus their source leaf."""
     import numpy as np  # lazy: heavy numeric dependency
 
     # Shared document headings can swamp short passages and create spurious links.
@@ -222,7 +224,9 @@ def _candidate_groups(leaves, backend, candidate_limit):
 
 
 def _rerank_proposals(backend, groups, bindings, link_limit, min_logit):
-    """(source, target, rank, logit) for the best reranked candidates of every group."""
+    """Chấm lại điểm các cặp ứng viên bằng reranker.
+
+    (source, target, rank, logit) for the best reranked candidates of every group."""
     ranked_groups = backend.rerank_many(groups) if groups else []
     if len(ranked_groups) != len(groups):
         raise ValueError("Incomplete related-passage reranking")
@@ -251,7 +255,9 @@ def _rerank_proposals(backend, groups, bindings, link_limit, min_logit):
 
 
 def _admit_proposals(proposals, policy):
-    """Strongest first; drop self, identical, repeated-target and reciprocal pairs."""
+    """Chọn cặp mạnh nhất, bỏ cặp trùng hoặc tự nối.
+
+    Strongest first; drop self, identical, repeated-target and reciprocal pairs."""
     pending = []
     pairs = set()
     targets = set()
@@ -289,7 +295,9 @@ def _admit_proposals(proposals, policy):
 
 
 def _review_pending(pending, reviewer):
-    """Topic-review the candidate pairs; return (accepted links, all decisions)."""
+    """Cho GLiNER2 xét lại chủ đề của từng cặp.
+
+    Topic-review the candidate pairs; return (accepted links, all decisions)."""
     classifier = gliner_identity_classifier
     links = []
     reviews = []
@@ -345,7 +353,9 @@ def infer_related_passages(
     reviewer=None,
     previous=None,
 ):
-    """Build source-to-source retrieval links during ingestion, without an LLM.
+    """Nối các đoạn có nội dung liên quan, không dùng LLM.
+
+    Build source-to-source retrieval links during ingestion, without an LLM.
 
     Scores select navigation candidates. They do not establish a reference,
     semantic entailment, entity identity, or the truth of either passage.
@@ -470,7 +480,9 @@ def _blocked(boxes, source, target, corridor):
 
 
 def _directional_rank(boxes, objects, near_distance, source, target, kind):
-    """Sort rank of `target` as aligned right/below neighbour of `source`; None if too far or obstructed."""
+    """Độ gần của một khối theo hướng phải hoặc dưới; bị chắn thì bỏ.
+
+    Sort rank of `target` as aligned right/below neighbour of `source`; None if too far or obstructed."""
     a, b = boxes[source], boxes[target]
     if kind == "LEFT_OF":
         gap = b[0] - a[2]
@@ -491,7 +503,9 @@ def _directional_rank(boxes, objects, near_distance, source, target, kind):
 
 
 def _facing_pairs(a, b, i, j):
-    """(source, target, kind) for boxes a (index i) and b (index j) that face each other."""
+    """Hai khối có nằm cạnh hoặc trên dưới nhau không.
+
+    (source, target, kind) for boxes a (index i) and b (index j) that face each other."""
     pairs = []
     if a[2] <= b[0]:
         pairs.append((i, j, "LEFT_OF"))
@@ -527,7 +541,9 @@ def _scan_boxes(boxes, objects, near_distance):
 
 
 def spatial_relations(objects, near_distance=80):
-    """Local, aligned, unobstructed neighbors; never semantic connectivity.
+    """Quan hệ vị trí giữa các khối trên trang.
+
+    Local, aligned, unobstructed neighbors; never semantic connectivity.
 
     Coordinates are normalized to 0..1000. Keep one nearest right/below
     neighbor per box, and at most two mutual NEAR neighbors per box.
@@ -563,7 +579,9 @@ def spatial_relations(objects, near_distance=80):
 
 
 def figure_caption_candidates(leaves):
-    """Offer nearby text as unverified layout candidates, never as ownership."""
+    """Đoạn chữ gần hình có thể là chú thích, chưa xác nhận.
+
+    Offer nearby text as unverified layout candidates, never as ownership."""
     pages = {}
     for leaf in leaves:
         if leaf.get("layout_type") not in {
@@ -616,7 +634,9 @@ def figure_caption_candidates(leaves):
 
 
 def _add_once(created, node, identity, **props):
-    """Emit a node the first time its identity is seen."""
+    """Chỉ thêm node lần đầu gặp.
+
+    Emit a node the first time its identity is seen."""
     if identity not in created:
         node(identity, **props)
         created.add(identity)
@@ -628,7 +648,9 @@ def _leaf_page_image(leaf):
 
 
 def _image_node(leaf, page, image, created, node, edge):
-    """Page-image node the leaf appears on; None when the leaf has no image."""
+    """Node ảnh trang chứa đoạn này.
+
+    Page-image node the leaf appears on; None when the leaf has no image."""
     if not image:
         return None
     image_id = "layout-image:" + hashlib.sha256(image.encode()).hexdigest()
@@ -648,7 +670,9 @@ def _valid_layout_box(box):
 
 
 def _layout_block(leaf, page, image, image_id, identity, box, created, node, edge):
-    """Emit the layout-block node (and its page-image edge); return the block record for ordering."""
+    """Node của khối chữ và cạnh tới ảnh trang.
+
+    Emit the layout-block node (and its page-image edge); return the block record for ordering."""
     source_metadata = leaf.get("structure_metadata") or {}
     block = dict(
         key=identity,
@@ -680,7 +704,9 @@ def _layout_block(leaf, page, image, image_id, identity, box, created, node, edg
 
 
 def _reading_key(leaf, page, image):
-    """Page reading and reading inside each picture are separate sequences."""
+    """Nhóm thứ tự đọc: theo trang hoặc bên trong từng hình.
+
+    Page reading and reading inside each picture are separate sequences."""
     source_metadata = leaf.get("structure_metadata") or {}
     scope = (
         source_metadata.get("reading_order_scope")
@@ -691,7 +717,9 @@ def _reading_key(leaf, page, image):
 
 
 def _table_rows(metadata):
-    """Source table rows of a leaf, or None when its OCR or table structure cannot be trusted."""
+    """Các hàng của bảng; không tin cậy được thì trả None.
+
+    Source table rows of a leaf, or None when its OCR or table structure cannot be trusted."""
     if metadata.get("ocr_status") in {"failed", "rejected", "empty", "unresolved"}:
         return None
     if metadata.get("table_structure_status") in {
@@ -708,7 +736,9 @@ def _table_rows(metadata):
 
 
 def _table_provenance(metadata):
-    """origin / review_status shared by a table and its rows and cells."""
+    """Nguồn gốc của dữ liệu bảng.
+
+    origin / review_status shared by a table and its rows and cells."""
     model_cells = metadata.get("table_header_origin") in {
         "surya_html_unreviewed",
         "surya_cell_source_headers_unreviewed",
@@ -734,7 +764,9 @@ def _row_cells(metadata, values, row_index):
 
 
 def _table_row(leaf, metadata, table_id, row_id, row_index, values, provenance, created, node, edge):
-    """Row node, its HAS_ROW edge, and each cell node with its HAS_CELL edge."""
+    """Tạo node hàng, node ô và các cạnh nối chúng.
+
+    Row node, its HAS_ROW edge, and each cell node with its HAS_CELL edge."""
     page, image = _leaf_page_image(leaf)
     _add_once(created, node, row_id, category="table_row", row_index=row_index, **provenance)
     edge(table_id, row_id, "HAS_ROW", **provenance)
@@ -764,7 +796,9 @@ def _table_row(leaf, metadata, table_id, row_id, row_index, values, provenance, 
 
 
 def _next_edges(pages, edge):
-    """NEXT edges along each reading sequence; an ambiguous order yields none."""
+    """Cạnh "tiếp theo" theo thứ tự đọc.
+
+    NEXT edges along each reading sequence; an ambiguous order yields none."""
     for group in pages.values():
         native = any(
             b["order_source"] in {"surya_layout_model", "surya_full_page_model"} for b in group
@@ -805,7 +839,9 @@ def _spatial_edges(spatial_groups, edge):
 
 
 def append_layout_edges(tree, node, edge):
-    """Emit image, layout-block, table and reading-order nodes/edges for every source leaf."""
+    """Tạo node và cạnh cho ảnh, khối chữ, bảng và thứ tự đọc.
+
+    Emit image, layout-block, table and reading-order nodes/edges for every source leaf."""
     leaves = tree.get("leaves", [])
     structure_nodes = {n["id"]: n for n in tree.get("nodes", [])}
     owner_sources = {}
@@ -894,7 +930,9 @@ def _record_node(nodes, scope_key, logical, **props):
 def _record_edge(
     edges, seen_edges, scope_key, a, b, kind, predicate="", quote="", source="", origin="source_structure", **metadata
 ):
-    """Append an edge unless an identical record was already appended."""
+    """Thêm một cạnh nếu chưa có cạnh giống hệt.
+
+    Append an edge unless an identical record was already appended."""
     record = dict(
         from_key=scope_key + ":" + a,
         to_key=scope_key + ":" + b,
@@ -1054,7 +1092,9 @@ def _mention_edges(logical, occurrences, leaf_ids, originals, edge):
 
 
 def _entity_nodes(entities, leaf_ids, originals, node, edge):
-    """One node per canonical entity with its MENTIONS edges; returns {mention key: node id}."""
+    """Tạo một node cho mỗi thực thể và nối với các đoạn nhắc tới nó.
+
+    One node per canonical entity with its MENTIONS edges; returns {mention key: node id}."""
     entity_nodes = {}
     entity_groups = {}
     for entity in entities.values():
@@ -1191,7 +1231,9 @@ def _related_passage_edges(tree, edge):
 
 
 def compact_relations(edges):
-    """Remove redundant graph paths without inferring new semantic facts.
+    """Bỏ các cạnh thừa mà không làm mất thông tin.
+
+    Remove redundant graph paths without inferring new semantic facts.
 
     Directional geometry and bounding boxes remain available. A generic
     association is redundant only when its full evidence and qualifiers match
@@ -1228,7 +1270,9 @@ def _clause_link(edges, scope_key, a, b, kind, **metadata):
 
 
 def _clause_nodes(contract, node_ids, leaf_ids, originals, scope_key, nodes, edges, node):
-    """Clause nodes with their root, evidence and layout-block links (added after compaction)."""
+    """Tạo node điều khoản và nối với các đoạn bên trong.
+
+    Clause nodes with their root, evidence and layout-block links (added after compaction)."""
     existing = {n["key"] for n in nodes}
     for ordinal, clause in enumerate(contract["clauses"]):
         node(
@@ -1285,7 +1329,9 @@ def projection(run, tree):
 
 
 def _identity_scope(identity):
-    """Scope fields recording that entity identities were resolved before publication."""
+    """Ghi lại rằng thực thể trùng tên đã được xử lý.
+
+    Scope fields recording that entity identities were resolved before publication."""
     return dict(
         identity_prepared=True,
         entity_compacted=True,
@@ -1357,7 +1403,9 @@ def sync_graph(run):
 
 
 def cleanup_old_run_graphs(run):
-    """Only a persisted completed run with a ready graph may retire history."""
+    """Xoá đồ thị của các lần trích xuất cũ.
+
+    Only a persisted completed run with a ready graph may retire history."""
     if run.status != "COMPLETED" or run.structure.get("graph_index", {}).get("status") != "ready":
         return dict(status="skipped", deleted_snapshots=0)
     try:
@@ -1386,7 +1434,9 @@ def _edge_identity(edge):
 
 
 def _current_edges(stored, edges):
-    """Current projected edges matching the stored identities, each delivered once."""
+    """Chỉ giữ các cạnh đã lưu còn khớp với dữ liệu hiện tại.
+
+    Current projected edges matching the stored identities, each delivered once."""
     current_edges = {}
     for edge in edges:
         current_edges.setdefault(_edge_identity(edge), []).append(edge)
@@ -1406,7 +1456,9 @@ def _current_edges(stored, edges):
 
 
 def _binding_pairs(edge, node_map):
-    """(target, origin) node pairs through which an edge passes selected source leaves."""
+    """Cặp node mà qua đó một cạnh gắn được với đoạn nguồn.
+
+    (target, origin) node pairs through which an edge passes selected source leaves."""
     a, b, kind = edge["from_key"], edge["to_key"], edge["type"]
     return (
         [(a, b)]
@@ -1420,7 +1472,9 @@ def _binding_pairs(edge, node_map):
 
 
 def _source_bindings(nodes, edges, node_map, selected_ids):
-    """Selected source leaves each node stands for, propagated to a fixpoint."""
+    """Mỗi node ứng với những đoạn nguồn nào.
+
+    Selected source leaves each node stands for, propagated to a fixpoint."""
     bindings = {
         node["key"]: {node["leaf_id"]} & selected_ids
         for node in nodes
@@ -1540,7 +1594,9 @@ def _context_graph(run, tree, scope, selected_ids, seed_leaf_ids):
 
 
 def read_context_graph(run, tree, selected, seed_ids=None):
-    """Hydrate stored edge identities from current A3 data, never Neo4j text."""
+    """Lấy quan hệ đồ thị cho các đoạn đã chọn, nội dung lấy từ PostgreSQL.
+
+    Hydrate stored edge identities from current A3 data, never Neo4j text."""
     empty = dict(state="not_indexed", nodes=[], edges=[], partial=False)
     if (
         not getattr(settings, "A3_GRAPH_ENABLED", False)
@@ -1561,7 +1617,9 @@ def read_context_graph(run, tree, selected, seed_ids=None):
 
 
 def expand_graph(run, tree, seeds):
-    """Rehydrate current authorized leaves; never trust graph text as evidence."""
+    """Tìm thêm các đoạn lân cận qua đồ thị.
+
+    Rehydrate current authorized leaves; never trust graph text as evidence."""
     status = tree.get("graph_index", {}).get("status", "not_indexed")
     if not getattr(settings, "A3_GRAPH_ENABLED", False) or status != "ready" or not seeds:
         return tree, dict(state=status, candidates=0)
@@ -1622,7 +1680,9 @@ def expand_graph(run, tree, seeds):
 
 
 def source_text(node, leaves):
-    """The words a graph node stands for, from the extraction in PostgreSQL: the graph store keeps ids, not text."""
+    """Chữ mà một node đại diện, đọc từ PostgreSQL.
+
+    The words a graph node stands for, from the extraction in PostgreSQL: the graph store keeps ids, not text."""
     if node.get("category") == "evidence" and node.get("leaf_id") in leaves:
         return leaves[node["leaf_id"]].get("text", "")
     leaf = leaves.get(node.get("table_leaf_id"))
@@ -1700,7 +1760,9 @@ def _source_url(contract_id, version_id, page_number, source_id=""):
 
 
 def _block_source_ids(nodes):
-    """{node key: numeric extraction-block id} for nodes standing for a stored block."""
+    """Mã khối chữ gốc của từng node.
+
+    {node key: numeric extraction-block id} for nodes standing for a stored block."""
     source_ids = {}
     for node in nodes:
         source = node.get("source_id", "")
@@ -1712,7 +1774,9 @@ def _block_source_ids(nodes):
 
 
 def _describe_node(node, leaves, original, contract_id, version_id):
-    """Fill text, label and source link of a visualization node from PostgreSQL."""
+    """Điền chữ, nhãn và link nguồn cho node hiển thị.
+
+    Fill text, label and source link of a visualization node from PostgreSQL."""
     node["text"] = source_text(node, leaves)
     node["label"] = (
         node.get("title")

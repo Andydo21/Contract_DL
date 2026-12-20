@@ -47,7 +47,9 @@ DOCX_NS = dict(NS, w="http://schemas.openxmlformats.org/wordprocessingml/2006/ma
 
 
 def _docx_styles(archive):
-    """Outline level (1-based) of each style that declares one."""
+    """Cấp tiêu đề của từng kiểu chữ trong Word.
+
+    Outline level (1-based) of each style that declares one."""
     ns = DOCX_NS
     styles = {}
     if "word/styles.xml" in archive.namelist():
@@ -61,7 +63,9 @@ def _docx_styles(archive):
 
 
 def _docx_paragraph(element, location, styles, add):
-    """A paragraph becomes a title when its style (or a HeadingN name) gives a level."""
+    """Đổi một đoạn Word thành tiêu đề hoặc đoạn văn.
+
+    A paragraph becomes a title when its style (or a HeadingN name) gives a level."""
     ns = DOCX_NS
     text = "".join(t.text or "" for t in element.findall(".//w:t", ns))
     style = element.find("w:pPr/w:pStyle", ns)
@@ -80,7 +84,9 @@ def _docx_paragraph(element, location, styles, add):
 
 
 def _docx_table(element, index, location, add):
-    """One chunk per table row; the first row is kept as unverified headers."""
+    """Đổi mỗi hàng của bảng Word thành một đoạn.
+
+    One chunk per table row; the first row is kept as unverified headers."""
     ns = DOCX_NS
     rows = [
         [
@@ -104,7 +110,9 @@ def _docx_table(element, index, location, add):
 
 
 def extract_docx(path, image_directory, document_key):
-    """Read paragraphs, tables and original images in XML document order."""
+    """Đọc đoạn văn, bảng và ảnh của tệp Word theo đúng thứ tự.
+
+    Read paragraphs, tables and original images in XML document order."""
     ns = DOCX_NS
     chunks = []
     with ZipFile(path) as archive:
@@ -167,7 +175,9 @@ def extract_docx(path, image_directory, document_key):
 
 
 def _slide_shape_text(shape):
-    """(text, kind) of a text box or table frame; None for a frame without a table."""
+    """Chữ của một khung trong slide.
+
+    (text, kind) of a text box or table frame; None for a frame without a table."""
     if shape.tag == f"{{{NS['p']}}}sp":
         paragraphs = [
             "".join(t.text or "" for t in p.findall(".//a:t", NS))

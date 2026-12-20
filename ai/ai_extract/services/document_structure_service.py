@@ -36,7 +36,9 @@ def normalize_layout(label):
 
 
 def _segments(line, maximum):
-    """Split at word/sentence boundaries while retaining exact source offsets."""
+    """Cắt dòng dài ở chỗ hết câu hoặc hết từ.
+
+    Split at word/sentence boundaries while retaining exact source offsets."""
     offset = 0
     while offset < len(line):
         end = min(offset + maximum, len(line))
@@ -49,7 +51,9 @@ def _segments(line, maximum):
 
 
 def order_source_regions(records):
-    """Sort native model ranks within each scope, then attach image text to its parent."""
+    """Sắp các khối theo thứ tự đọc của Surya.
+
+    Sort native model ranks within each scope, then attach image text to its parent."""
     groups = {}
     for row in records:
         groups.setdefault((row.get("page_number", 1), row.get("image_path", "")), []).append(row)
@@ -116,7 +120,9 @@ def order_source_regions(records):
 
 
 def _pack_leaves(leaves, child_chars):
-    """Join the lines of one source block into leaves of at most child_chars."""
+    """Gộp các dòng của một khối thành đoạn có độ dài giới hạn.
+
+    Join the lines of one source block into leaves of at most child_chars."""
     packed = []
     for leaf in leaves:
         previous = packed[-1] if packed else None
@@ -141,7 +147,9 @@ def _pack_leaves(leaves, child_chars):
 
 
 def build_document_structure(records, title="Document", child_chars=900):
-    """Use supplied labels/levels; preserve model order and source containment."""
+    """Dựng cây mục từ các khối chữ.
+
+    Use supplied labels/levels; preserve model order and source containment."""
     if child_chars < 64:
         raise ValueError("Chunk budget must be at least 64 characters.")
     identities = [r["chunk_id"] for r in records if "chunk_id" in r]
@@ -287,14 +295,18 @@ def build_document_structure(records, title="Document", child_chars=900):
 
 
 def reading_order(tree):
-    """Leaves in the document's reading sequence; the heading tree is built walking it, so an article running
+    """Các đoạn theo đúng thứ tự đọc của tài liệu.
+
+    Leaves in the document's reading sequence; the heading tree is built walking it, so an article running
     over a page break stays one article and a page number read at the foot of a page interrupts nothing."""
     rank = {chunk: i for i, chunk in enumerate(tree.get("reading_sequence") or [])}
     return sorted(tree["leaves"], key=lambda leaf: rank.get(leaf["chunk_id"], len(rank)))
 
 
 def _seed_headings(tree, headings):
-    """(headings, weak): weak roles set aside, layout titles no model ranked added at section rank."""
+    """Tách các tiêu đề chắc chắn và chưa chắc chắn.
+
+    (headings, weak): weak roles set aside, layout titles no model ranked added at section rank."""
     headings = dict(headings)
     # Heading roles below their threshold: taken only as a sibling of an open section with the same numbering word.
     weak = {chunk: found[1] for chunk, found in headings.items() if found[0] == "weak"}
@@ -316,7 +328,9 @@ def _seed_headings(tree, headings):
 
 
 def _leads_to_heading(headings, following, by_chunk, chunk, steps=4):
-    """A heading line and its name lead straight to the next article or heading through at most a few short
+    """Dòng này có dẫn ngay tới một điều hoặc tiêu đề khác không.
+
+    A heading line and its name lead straight to the next article or heading through at most a few short
     unnumbered lines; a provision the model took for a heading is followed by more provisions."""
     current = following.get(chunk)
     for _ in range(steps):
@@ -337,7 +351,9 @@ def _leads_to_heading(headings, following, by_chunk, chunk, steps=4):
 
 
 def _open_heading(headings, heading_nodes, chunk):
-    """The part, chapter or section node a line right after it would name, through name lines already joined."""
+    """Phần, chương hoặc mục đang mở mà dòng kế tiếp có thể là tên của nó.
+
+    The part, chapter or section node a line right after it would name, through name lines already joined."""
     found = headings.get(chunk)
     if found and found[0] == "continuation":
         chunk = found[1]
@@ -386,7 +402,9 @@ def _heading_node(found, level, depth, parent_id, ordinal):
 
 
 def _reparent_region(leaf, owner, nodes, kept_ids, placed, open_id):
-    """A region node (table, figure) keeps its own region parent; its outermost region goes under the open heading."""
+    """Đặt bảng hoặc hình vào dưới tiêu đề đang mở.
+
+    A region node (table, figure) keeps its own region parent; its outermost region goes under the open heading."""
     top = owner
     while top.get("parent_id") in kept_ids and top["parent_id"] != "root":
         top = nodes[top["parent_id"]]
@@ -405,7 +423,9 @@ def _reparent_region(leaf, owner, nodes, kept_ids, placed, open_id):
 
 
 def apply_heading_hierarchy(tree, headings, rank):
-    """Rebuild the heading nodes of a tree from headings found by models; leaves and region nodes stay.
+    """Dựng lại cây mục theo các tiêu đề tìm được: phần, chương, mục, điều.
+
+    Rebuild the heading nodes of a tree from headings found by models; leaves and region nodes stay.
 
     headings: {leaf id: (kind, title)} with kind in rank, or ('continuation', leaf id of its heading) for the second
     block of a heading split over two. A heading closes every open heading of its rank or a lower one, so articles
@@ -583,7 +603,9 @@ OUTLINE_NUMBER = re.compile(r"\s*(\d{1,3}(?:\.\d{1,3})*)\.\s+\S")
 
 
 def continue_outline_numbers(tree, headings):
-    """Structure rule for documents not divided into articles (a rate appendix numbered "9.", "9.1.", "9.2."): a short
+    """Nhận thêm tiêu đề đánh số nối tiếp, như "10." sau "9.".
+
+    Structure rule for documents not divided into articles (a rate appendix numbered "9.", "9.1.", "9.2."): a short
     line whose outline number continues a heading already found is a heading too, whatever the layout called it —
     "10." after the heading "9.", "10.1." after "10.", "10.2." after "10.1.". In a law "1." opens a paragraph of an
     article, so documents with articles are left alone."""
@@ -620,7 +642,9 @@ def continue_outline_numbers(tree, headings):
 
 
 def outline_marker(title):
-    """The words before a heading's number: "mục" in "Mục 2 HÌNH THỨC SỞ HỮU", "tiểu mục" in "Tiểu mục 1",
+    """Từ đứng trước số của tiêu đề, như "mục" trong "Mục 2".
+
+    The words before a heading's number: "mục" in "Mục 2 HÌNH THỨC SỞ HỮU", "tiểu mục" in "Tiểu mục 1",
     "section" in "Section 3". Empty when the heading has no number."""
     words = " ".join(title.split()).casefold().split()
     for index, word in enumerate(words):
@@ -631,7 +655,9 @@ def outline_marker(title):
 
 
 def section_level(title, stack, base):
-    """Structure rule for headings the model calls sections: one with the same marker as an open section is its
+    """Cấp của một mục so với các mục đang mở.
+
+    Structure rule for headings the model calls sections: one with the same marker as an open section is its
     sibling; one with a new marker that appears inside an open section is a level below it ("Tiểu mục 1" inside
     "Mục 1"), as an outline is read. Any language: only the words before the number are compared."""
     marker = outline_marker(title)
@@ -649,7 +675,9 @@ def section_level(title, stack, base):
 
 
 def detach_heading_lines(tree, lines):
-    """The clause split runs to the next article, so the part, chapter or section heading that opens the next
+    """Bỏ dòng tiêu đề chương, mục khỏi cuối điều liền trước.
+
+    The clause split runs to the next article, so the part, chapter or section heading that opens the next
     article group closes the previous article's text ("… 05 ngày làm việc / Mục 3 / ĐĂNG KÝ GIÁM HỘ"). Once the
     tree holds those lines as heading nodes they leave the end of that article's sources and text."""
     clauses = tree.get("contract_clauses") or {}
@@ -674,7 +702,9 @@ def detach_heading_lines(tree, lines):
 
 
 def _streams(tree):
-    """(streams, regions, sources): one stream per page scope and channel, with its items in source order."""
+    """Chia các khối thành từng luồng đọc theo trang.
+
+    (streams, regions, sources): one stream per page scope and channel, with its items in source order."""
     streams = {}
     regions = {}
     sources = {}
@@ -725,7 +755,9 @@ def _streams(tree):
 
 
 def _link_region_streams(streams, regions, sources):
-    """Order each stream's items, hang region streams under their parent item, and mark broken ones unresolved."""
+    """Gắn luồng đọc của bảng, hình vào khối cha.
+
+    Order each stream's items, hang region streams under their parent item, and mark broken ones unresolved."""
     for stream in streams.values():
         items = stream["items"]
         native = any(
@@ -761,7 +793,9 @@ def _link_region_streams(streams, regions, sources):
 
 
 def _reading_sequence(tree, streams):
-    """Leaf ids in document reading order, walking parent streams before the streams they own."""
+    """Danh sách mã đoạn theo thứ tự đọc.
+
+    Leaf ids in document reading order, walking parent streams before the streams they own."""
     leaves = {l["chunk_id"]: l for l in tree.get("leaves", [])}
     visited = set()
     sequence = []
@@ -792,7 +826,9 @@ def _reading_sequence(tree, streams):
 
 
 def attach_reading_streams(tree):
-    """Project source scopes into separate streams; never infer semantic continuation."""
+    """Gắn thông tin luồng đọc vào cây.
+
+    Project source scopes into separate streams; never infer semantic continuation."""
     streams, regions, sources = _streams(tree)
     _link_region_streams(streams, regions, sources)
     sequence = _reading_sequence(tree, streams)
@@ -806,7 +842,9 @@ def attach_reading_streams(tree):
 
 
 def annotate_page_content(records):
-    """Copy source metadata without inferring columns, paragraph groups or order."""
+    """Sao chép thông tin nguồn của khối, bỏ phần suy đoán cột và nhóm đoạn.
+
+    Copy source metadata without inferring columns, paragraph groups or order."""
     rows = []
     for record in records:
         metadata = dict(record.get("structure_metadata") or {})
@@ -847,7 +885,9 @@ def source_fingerprint(records):
 
 
 def structure_for_version(version, records, title):
-    """Use the stored analysis in retrieval; never invoke a model on search."""
+    """Lấy cây mục đã lưu để tìm kiếm, không chạy mô hình.
+
+    Use the stored analysis in retrieval; never invoke a model on search."""
     from ai.ai_extract.repositories import layout_repository
 
     run = layout_repository.latest_run(version, completed=True)
@@ -883,7 +923,9 @@ def structure_for_version(version, records, title):
 
 
 def analyze_document_structure(records, title):
-    """Build the source tree; A3 never calls a generative structure model."""
+    """Dựng cây mục của tài liệu, không dùng LLM.
+
+    Build the source tree; A3 never calls a generative structure model."""
     from django.conf import settings
 
     tree = build_document_structure(records, title)
@@ -966,7 +1008,9 @@ READING_ANALYSIS_SCHEMA = "surya-source-reading-v3"
 
 
 def prepare_reading(run):
-    """Keep supplied Surya streams and order without a semantic model review."""
+    """Chuẩn bị thứ tự đọc từ kết quả của Surya.
+
+    Keep supplied Surya streams and order without a semantic model review."""
     tree = run.structure
     tree.pop("reading_analysis", None)
     attach_reading_streams(tree)
@@ -1017,7 +1061,9 @@ MAX_CHARS = 220
 
 
 def candidate(leaf):
-    """Short text blocks: a heading is a line or two, never a table or figure. Page headers and footers are read too:
+    """Khối này đủ ngắn để có thể là tiêu đề không.
+
+    Short text blocks: a heading is a line or two, never a table or figure. Page headers and footers are read too:
     the layout called "MỤC 2" at the foot of a page a footer, and the classifier puts real page numbers far below
     every threshold (chapter at most .45 against .9 across the library)."""
     return (
@@ -1028,7 +1074,9 @@ def candidate(leaf):
 
 
 def infer_roles(units, predictor=None, task="role"):
-    """Runtime side: the best role and its confidence for each unit's text; task='line' asks heading or sentence."""
+    """Phần chạy trên máy GPU: đoán vai trò của từng dòng chữ.
+
+    Runtime side: the best role and its confidence for each unit's text; task='line' asks heading or sentence."""
     from .gliner_identity_classifier import run_with_classifier
 
     if not isinstance(units, list) or any(
@@ -1106,7 +1154,9 @@ def accepted(row):
 
 
 def find_headings(tree, requester=None):
-    """{leaf id: (kind, title)} for parts, chapters and sections (this model) and articles (the clause split).
+    """Tìm tiêu đề phần, chương, mục và điều trong tài liệu.
+
+    {leaf id: (kind, title)} for parts, chapters and sections (this model) and articles (the clause split).
     A heading split over two blocks ("CHƯƠNG I" / "NHỮNG QUY ĐỊNH CHUNG") is read again as one text, and the
     second block joins the heading when the model still calls the pair a heading of that kind."""
     requester = requester or request_roles

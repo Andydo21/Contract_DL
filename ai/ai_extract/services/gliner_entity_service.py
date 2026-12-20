@@ -76,14 +76,18 @@ ENTITY_LABELS = dict.fromkeys(
 
 
 def source_layout_excluded(leaf):
-    """Suppress MENTIONS only; page headers/footers remain NER and embedding sources."""
+    """Khối này là đầu trang, chân trang nên không tạo liên kết nhắc tới.
+
+    Suppress MENTIONS only; page headers/footers remain NER and embedding sources."""
     from .document_structure_service import normalize_layout
 
     return normalize_layout(leaf.get("layout_type")) in {"page_header", "page_footer"}
 
 
 def source_text_eligible(leaf):
-    """Select real source text by provenance, never by its words or name shape."""
+    """Khối này có phải chữ gốc dùng được không.
+
+    Select real source text by provenance, never by its words or name shape."""
     meta = leaf.get("structure_metadata") or {}
     return (
         bool(leaf.get("text", "").strip())
@@ -95,7 +99,9 @@ def source_text_eligible(leaf):
 
 
 def source_retrieval_eligible(leaf):
-    """Page furniture stays searchable, including older trees with its legacy exclusion flag."""
+    """Đoạn này có được đưa vào tìm kiếm không.
+
+    Page furniture stays searchable, including older trees with its legacy exclusion flag."""
     return source_text_eligible(leaf) and (
         not leaf.get("retrieval_excluded") or source_layout_excluded(leaf)
     )
@@ -121,7 +127,9 @@ def mention_key(item):
 
 
 def text_windows(text, words_per_window=160, overlap=24):
-    """Keep exact character offsets; overlap protects entities at window boundaries."""
+    """Cắt văn bản dài thành các cửa sổ chồng lên nhau.
+
+    Keep exact character offsets; overlap protects entities at window boundaries."""
     if not 0 <= overlap < words_per_window:
         raise ValueError("Invalid entity window overlap")
     tokens = list(re.finditer(r"\S+", text))
@@ -136,7 +144,9 @@ def text_windows(text, words_per_window=160, overlap=24):
 
 
 def unload():
-    """Release the resident GLiNER2 model (gliner2-multi-v1)."""
+    """Gỡ GLiNER2 khỏi bộ nhớ.
+
+    Release the resident GLiNER2 model (gliner2-multi-v1)."""
     release_gliner25()
     return dict(model=MODEL_ID, loaded=False)
 
@@ -220,7 +230,9 @@ _gliner25 = None
 
 
 def run_with_gliner25(operation):
-    """Run operation with gliner2.5, kept loaded between requests like GLiNER2 (reloading it cost about 25 s per
+    """Chạy một việc với mô hình GLiNER2.5, giữ mô hình trong GPU cho lần sau.
+
+    Run operation with gliner2.5, kept loaded between requests like GLiNER2 (reloading it cost about 25 s per
     64-block batch); release_classifier() frees both when the GPU runs short."""
     import contextlib
     import torch
@@ -263,7 +275,9 @@ def release_gliner25():
 
 
 def validate_mentions(text, mentions, threshold=0.65):
-    """A label/score never substitutes for an exact source span."""
+    """Chỉ giữ thực thể khớp đúng chữ trong văn bản gốc.
+
+    A label/score never substitutes for an exact source span."""
     accepted = []
     for mention in mentions:
         start, end = mention.get("start"), mention.get("end")
@@ -295,7 +309,9 @@ def validate_mentions(text, mentions, threshold=0.65):
 
 
 def flat_source_entities(items):
-    """Apply GLiNER's confidence-first flat decoding across window boundaries.
+    """Bỏ các thực thể chồng nhau, giữ cái có điểm cao hơn.
+
+    Apply GLiNER's confidence-first flat decoding across window boundaries.
 
     Positions are original half-open character spans. Repeated names at
     different positions/sources remain separate occurrences.
@@ -317,7 +333,9 @@ def flat_source_entities(items):
 
 
 def even_parts(items, most):
-    """items cut into the fewest parts of at most `most`, all of about the same size: 42 blocks give 21 + 21, not
+    """Chia danh sách thành các phần gần bằng nhau.
+
+    items cut into the fewest parts of at most `most`, all of about the same size: 42 blocks give 21 + 21, not
     32 + 10, so that no block is read with almost nothing around it."""
     count = -(-len(items) // most)
     size = -(-len(items) // count) if items else 0
@@ -325,7 +343,9 @@ def even_parts(items, most):
 
 
 def complete_cut_names(items, texts):
-    """A mention the model read shorter than it read the same name elsewhere in the document is given that reading:
+    """Sửa tên bị đọc thiếu, dựa vào chỗ khác đọc đủ tên đó.
+
+    A mention the model read shorter than it read the same name elsewhere in the document is given that reading:
     "ÔNG PHAN VĂN Y" came out "PHAN VĂN" while "Ông PHAN VĂN Y" came out whole. Only when the source text goes on with
     exactly the rest of that longer name, as a whole word, and the extension overlaps no other mention."""
     longer = {}
@@ -479,7 +499,9 @@ def request_entities(units, contract=False):
 
 
 def _check_entity_batch(result, sources, contract):
-    """Raise ValueError unless the runtime answer is flat, grounded in the sources and scored."""
+    """Kiểm tra kết quả thực thể từ máy GPU.
+
+    Raise ValueError unless the runtime answer is flat, grounded in the sources and scored."""
     if result.get("relations") or result.get("relation_proposals"):
         raise ValueError("NER-only extraction cannot accept semantic relation output")
     for item in result.get("entities", []):
@@ -657,7 +679,9 @@ REFERENCE_MENTION_THRESHOLD = 0.4
 
 
 def extract_json(model, text, structures, threshold):
-    """model.extract_json with the legacy aggregate decoder: on gliner2.5 (records enabled) extract_json makes every
+    """Cho GLiNER2 trả kết quả dạng JSON mà không bịa trường bị thiếu.
+
+    model.extract_json with the legacy aggregate decoder: on gliner2.5 (records enabled) extract_json makes every
     str field required_one, so a reference with no "khoản" still got one invented."""
     schema = model.create_schema()
     for parent, fields in structures.items():
@@ -723,7 +747,9 @@ def layout_reference_policy(contract=False):
 
 
 def cjk_aware_splitter(default):
-    """Give every CJK character its own word while keeping Latin diacritics intact."""
+    """Tách từng chữ Trung, Nhật, Hàn thành một từ.
+
+    Give every CJK character its own word while keeping Latin diacritics intact."""
 
     def split(text, lower=True):
         for token, start, end in default(text, lower):
@@ -744,7 +770,9 @@ def cjk_aware_splitter(default):
 
 
 def _reference_span(model, block, span, entity_type, identities, contract):
-    """The stored record of one span GLiNER2 found, or None when it is no reference."""
+    """Tạo bản ghi cho một cụm tham chiếu; không phải tham chiếu thì trả None.
+
+    The stored record of one span GLiNER2 found, or None when it is no reference."""
     text = span["text"]
     if text not in identities:  # the same words are identified once per request
         found = []
@@ -876,7 +904,9 @@ def _read_reference_spans(model, blocks, policy, contract):
 
 
 def infer_reference_entities(blocks, predictor=None, contract=False):
-    """Runtime: GLiNER2 identifies reference expressions and item labels without linking."""
+    """Phần chạy trên máy GPU: tìm cụm tham chiếu và nhãn của bảng, hình.
+
+    Runtime: GLiNER2 identifies reference expressions and item labels without linking."""
     from .gliner_identity_classifier import run_with_classifier
 
     if (
@@ -915,7 +945,9 @@ def infer_reference_entities(blocks, predictor=None, contract=False):
 
 
 def footnote_mark_spans(blocks):
-    """Footnote marks as spans; a mark opening a non-table block makes it a footnote line."""
+    """Tìm dấu chú thích như "*1".
+
+    Footnote marks as spans; a mark opening a non-table block makes it a footnote line."""
     return [
         dict(
             block_id=b["id"],
@@ -959,7 +991,9 @@ def _reference_link(span, target, label, method):
 
 
 def _register_labels(spans, layout, texts):
-    """(registry, label_blocks, labelled): which block labels which (kind, number), found from where the spans sit."""
+    """Ghi lại khối nào mang nhãn nào, ví dụ "Bảng 3".
+
+    (registry, label_blocks, labelled): which block labels which (kind, number), found from where the spans sit."""
     by_block = {}
     for span in spans:
         by_block.setdefault(span["block_id"], []).append(span)
@@ -1000,7 +1034,9 @@ def _register_labels(spans, layout, texts):
 
 
 def link_reference_entities(blocks, spans, embed=None):
-    """Link numbered mentions by exact (kind, number) and numberless mentions via BGE-M3 similarity."""
+    """Nối tham chiếu với đích: có số thì theo số, không có số thì theo độ giống nghĩa.
+
+    Link numbered mentions by exact (kind, number) and numberless mentions via BGE-M3 similarity."""
     order = {b["id"]: i for i, b in enumerate(blocks)}
     layout = {b["id"]: b.get("layout") for b in blocks}
     texts = {b["id"]: b["text"][:2000] for b in blocks}
@@ -1124,7 +1160,9 @@ def _clause_labels(tree, texts):
 
 
 def enrich_layout_references(tree, knowledge, request_model=None, embedding=None, clauses=False):
-    """Run v7 GLiNER2 label-matching reference linking while preserving clause references of passage_reference_service.
+    """Bước nối tham chiếu tới bảng, hình, chú thích.
+
+    Run v7 GLiNER2 label-matching reference linking while preserving clause references of passage_reference_service.
     clauses: a contract's clause references ("Section 19") are linked here too, as in MultiModelAndExtract."""
     leaves = [
         l for l in tree["leaves"] if source_text_eligible(l) and not source_layout_excluded(l)
