@@ -285,7 +285,7 @@ services:
       - riskdl-net
 
   fabric-chaincode:
-    # Biên dịch sẵn trong image; sửa file .go thì: docker compose build fabric-chaincode
+    # Chaincode Node.js, cài sẵn trong image; sửa file .js thì: docker compose build fabric-chaincode rồi up -d
     build: ./blockchain/fabric/chaincode
     image: contract-chaincode-local:latest
     container_name: contract_chaincode

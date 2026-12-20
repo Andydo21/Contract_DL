@@ -1,0 +1,14 @@
+{
+  "name": "contract-verify",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Chaincode of Contract Guard AI",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "fabric-shim": "2.5.8"
+  }
+}

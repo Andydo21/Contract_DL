@@ -97,3 +97,7 @@ ai/training/risk_skill/data/
 documents/
 media/
 ai/ai_extract/demo/
+
+# Cần để build chaincode
+!blockchain/fabric/chaincode/package.json
+!blockchain/fabric/chaincode/package-lock.json
