@@ -192,7 +192,7 @@ def rebuild_vector_indexes(version_id=None, *, dense_only=False):
         yield run
 
 
-def rebuild_document_graph(run, deferred_contract_ids=()):
+def enrich_entity_graph(run, deferred_contract_ids=()):
     """Enrich a completed source tree without redoing OCR or changing vector IDs. In a bulk rerun,
     deferred_contract_ids are the documents still waiting for their turn (see link_documents)."""
     from .document_structure_service import attach_reading_streams
@@ -219,7 +219,7 @@ def rebuild_document_graph(run, deferred_contract_ids=()):
     except Exception:
         run.structure = original
         raise
-    link_related_documents(run, progress, deferred_contract_ids)
+    link_other_documents(run, progress, deferred_contract_ids)
     # Search reads its own snapshot of the tree; rebuilt headings and links reach it only when it is refreshed,
     # as a finished extraction does.
     with progress.stage("retrieval_index") as details:
@@ -234,7 +234,7 @@ def rebuild_document_graph(run, deferred_contract_ids=()):
     return run
 
 
-def link_related_documents(run, progress, deferred_contract_ids=()):
+def link_other_documents(run, progress, deferred_contract_ids=()):
     """Citation edges to and from the other documents; a failure leaves this document's own graph intact.
     deferred_contract_ids: documents later in the same bulk rerun, which link back to this one when they run."""
     if not getattr(settings, "A3_CROSS_DOCUMENT_LINKS_ENABLED", True):
@@ -773,7 +773,7 @@ class PageExtractionSession:
         with self.progress.stage("neo4j_cleanup") as details:
             details.update(cleanup_old_run_graphs(run))
         if link_cross_documents and graph_ready and run.status == "COMPLETED":
-            link_related_documents(run, self.progress)
+            link_other_documents(run, self.progress)
         with self.progress.stage("artifact_cleanup") as details:
             details.update(cleanup_old_run_data(run))
         if run.status == "COMPLETED":
@@ -933,7 +933,7 @@ def finish_extraction_batch(runs, *, on_phase=None):
         (
             "cross_links",
             lambda r, s: linkable(r)
-            and link_related_documents(r, s.progress, deferred_contract_ids=later_in_batch(r)),
+            and link_other_documents(r, s.progress, deferred_contract_ids=later_in_batch(r)),
         ),
     ):
         survivors = []
@@ -954,14 +954,12 @@ def finish_extraction_batch(runs, *, on_phase=None):
 
 
 def _index_dense_stage(run, session):
-    from .contract_pipeline_service import index_dense
-
     run.dense_index_status = "RUNNING"
     session._save_progress("indexing_dense")
     with session.progress.stage(
         "dense_index", pages=run.total_pages, chunks=len(run.structure.get("leaves", []))
     ) as details:
-        dense = index_dense(run)
+        dense = LayoutExtractionService.index_dense(run)
         dense.apply_to(run)
         details.update(status=dense.status, points=dense.indexed_count)
     if (

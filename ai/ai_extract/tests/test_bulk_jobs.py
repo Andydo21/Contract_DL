@@ -89,11 +89,11 @@ class BulkJobTests(SimpleTestCase):
                 side_effect=lambda pk: SimpleNamespace(pk=pk),
             ),
             patch(
-                "ai.ai_extract.services.layout_service.rebuild_document_graph", side_effect=enrich
+                "ai.ai_extract.services.layout_service.enrich_entity_graph", side_effect=enrich
             ),
             patch("ai.ai_extract.services.layout_service.rebuild_vector_indexes", return_value=[]),
             patch(
-                "ai.ai_extract.services.layout_service.link_related_documents",
+                "ai.ai_extract.services.layout_service.link_other_documents",
                 side_effect=lambda run, progress: relinked.append(run.pk),
             ),
             patch("ai.ai_extract.services.inference_runtime_service.PipelineProgress"),
@@ -403,7 +403,7 @@ class BatchCrossLinkTests(SimpleTestCase):
             patch(service + "_index_dense_stage"),
             patch(service + "_finalize_graph_stage", side_effect=ready),
             patch(
-                service + "link_related_documents",
+                service + "link_other_documents",
                 side_effect=lambda run, progress, deferred_contract_ids=(): linked.append(
                     (run.pk, deferred_contract_ids)
                 ),

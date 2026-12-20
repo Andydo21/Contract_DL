@@ -60,7 +60,7 @@ class ContractSearchTests(TestCase):
 
             with (
                 patch("ai.ai_extract.services.layout_extractor._text_records", side_effect=records),
-                patch("ai.ai_extract.services.contract_pipeline_service.index_dense", return_value=IndexResult("COMPLETED", 1)),
+                patch("ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense", return_value=IndexResult("COMPLETED", 1)),
                 patch(
                     "ai.ai_extract.services.contract_pipeline_service.request_qwen",
                     side_effect=RuntimeError("Model offline"),

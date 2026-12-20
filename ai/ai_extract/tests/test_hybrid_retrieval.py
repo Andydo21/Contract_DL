@@ -131,7 +131,7 @@ class HybridTests(SimpleTestCase):
         self.check_dense_index(True)
 
     def test_invalid_or_duplicate_dense_sources_never_mutate_vector_store(self):
-        from ai.ai_extract.services.contract_pipeline_service import index_dense
+        from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService
         from unittest.mock import Mock
 
         page = SimpleNamespace(page_number=1, blocks=Mock())
@@ -157,21 +157,21 @@ class HybridTests(SimpleTestCase):
                 "ai.ai_extract.services.contract_pipeline_service.HybridBackend.embedding",
                 return_value=[vector],
             ):
-                result = index_dense(run)
+                result = LayoutExtractionService.index_dense(run)
             self.assertEqual(result.status, "FAILED")
             self.assertIn("Invalid dense source vector", result.error)
         run.structure["leaves"] = [leaf, dict(leaf)]
         with patch(
             "ai.ai_extract.services.contract_pipeline_service.HybridBackend.embedding"
         ) as embed:
-            result = index_dense(run)
+            result = LayoutExtractionService.index_dense(run)
         self.assertIn("Duplicate dense source IDs", result.error)
         embed.assert_not_called()
         run.structure["leaves"] = [dict(leaf, structure_metadata=dict(ocr_status="failed"))]
         with patch(
             "ai.ai_extract.services.contract_pipeline_service.HybridBackend.embedding"
         ) as embed:
-            result = index_dense(run)
+            result = LayoutExtractionService.index_dense(run)
         self.assertEqual(result.status, "SKIPPED")
         embed.assert_not_called()
         open_qdrant.assert_not_called()
@@ -189,7 +189,7 @@ class HybridTests(SimpleTestCase):
             import qdrant_client
         except ImportError:
             raise SkipTest("Qdrant client is installed in the Docker runtime")
-        from ai.ai_extract.services.contract_pipeline_service import index_dense
+        from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService
         from unittest.mock import Mock
 
         page = SimpleNamespace(page_number=1, image_path="")
@@ -227,7 +227,7 @@ class HybridTests(SimpleTestCase):
                 side_effect=lambda texts: [[1.0] + [0.0] * 1023 for _ in texts],
             ),
         ):
-            result = index_dense(run)
+            result = LayoutExtractionService.index_dense(run)
         self.assertEqual(result.status, "COMPLETED", result.error)
         sizes = [len(call.kwargs["points"]) for call in client.upsert.call_args_list]
         self.assertTrue(all(size <= 3 for size in sizes))
@@ -241,7 +241,7 @@ class HybridTests(SimpleTestCase):
             import qdrant_client
         except ImportError:
             raise SkipTest("Qdrant client is installed in the Docker runtime")
-        from ai.ai_extract.services.contract_pipeline_service import index_dense
+        from ai.ai_extract.services.contract_pipeline_service import LayoutExtractionService
         from unittest.mock import Mock
 
         v = version()
@@ -282,7 +282,7 @@ class HybridTests(SimpleTestCase):
                 side_effect=embed,
             ),
         ):
-            result = index_dense(run)
+            result = LayoutExtractionService.index_dense(run)
         if fail:
             self.assertEqual(result.status, "FAILED")
             client.delete.assert_not_called()

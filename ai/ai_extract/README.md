@@ -26,10 +26,10 @@ upload
           clauses         contract_clause_service      tách điều khoản
           analysis        layout_service.analyze_document
                             thực thể -> trùng tên -> Qwen duyệt -> cấp tiêu đề -> dẫn chiếu
-          dense           contract_pipeline_service.index_dense      vector vào Qdrant
+          dense           contract_pipeline_service.LayoutExtractionService.index_dense      vector vào Qdrant
                           layout_service.build_related_passages      đoạn liên quan
           graph           document_graph_service.sync_graph          đồ thị vào Neo4j
-          cross_links     layout_service.link_related_documents      nối với tài liệu khác
+          cross_links     layout_service.link_other_documents      nối với tài liệu khác
 ```
 
 Mỗi bước ở phần 2 chạy cho mọi tài liệu của lô rồi mới sang bước sau, để mỗi model chỉ nạp vào GPU một lần.

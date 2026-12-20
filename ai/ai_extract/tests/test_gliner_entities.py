@@ -344,7 +344,7 @@ class GLiNEREntityTests(SimpleTestCase):
     # Cross-document linking saves the run once more after enrichment; this test covers enrichment alone.
     @override_settings(A3_CROSS_DOCUMENT_LINKS_ENABLED=False)
     def test_enrichment_preserves_sources_and_indexes(self):
-        from ai.ai_extract.services.layout_service import rebuild_document_graph
+        from ai.ai_extract.services.layout_service import enrich_entity_graph
 
         tree = dict(
             source_fingerprint="x",
@@ -370,7 +370,7 @@ class GLiNEREntityTests(SimpleTestCase):
             ) as sync,
             patch("ai.ai_extract.services.layout_service.layout_repository.save_run") as save,
         ):
-            rebuild_document_graph(run)
+            enrich_entity_graph(run)
         for key, value in tree["leaves"][0].items():
             self.assertEqual(run.structure["leaves"][0][key], value)
         self.assertEqual(run.structure["nodes"], tree["nodes"])
@@ -383,7 +383,7 @@ class GLiNEREntityTests(SimpleTestCase):
         save.assert_called_once_with(run, ["structure"])
 
     def test_partial_enrichment_does_not_replace_saved_graph(self):
-        from ai.ai_extract.services.layout_service import rebuild_document_graph
+        from ai.ai_extract.services.layout_service import enrich_entity_graph
 
         tree = dict(source_fingerprint="x")
         run = SimpleNamespace(id=29, status="COMPLETED", total_pages=1, structure=tree)
@@ -396,7 +396,7 @@ class GLiNEREntityTests(SimpleTestCase):
             patch("ai.ai_extract.services.layout_service.layout_repository.save_run") as save,
         ):
             with self.assertRaises(RuntimeError):
-                rebuild_document_graph(run)
+                enrich_entity_graph(run)
         self.assertIs(run.structure, tree)
         sync.assert_not_called()
         save.assert_not_called()

@@ -515,11 +515,11 @@ def _run_summary(job, contract):
 
 def _run_rerun(job, index, contract, run):
     """Rebuild the graph and dense index of an extracted document; returns the documents still waiting in the job."""
-    from .layout_service import rebuild_document_graph, rebuild_vector_indexes
+    from .layout_service import enrich_entity_graph, rebuild_vector_indexes
 
     # Documents later in this job that already have a graph link back to this one when they run.
     waiting = {i["contract_id"] for i in job["items"][index + 1 :]} - {contract.pk}
-    rebuild_document_graph(layout_repository.run_with_contract(run.pk), deferred_contract_ids=waiting)
+    enrich_entity_graph(layout_repository.run_with_contract(run.pk), deferred_contract_ids=waiting)
     list(rebuild_vector_indexes(contract.latest_version.pk, dense_only=True))
     return waiting
 
@@ -557,7 +557,7 @@ def _run_item(job, item, index, contract, finished):
 def _run_job(job_id):
     """Process each document in order and record its outcome."""
     from .inference_runtime_service import PipelineProgress
-    from .layout_service import link_related_documents
+    from .layout_service import link_other_documents
 
     job = read_job(job_id)
     job.update(status="running", pid=os.getpid())
@@ -589,6 +589,6 @@ def _run_job(job_id):
     for run_id, waiting in finished:
         if waiting & failed:
             run = layout_repository.run_with_contract(run_id)
-            link_related_documents(run, PipelineProgress(run.pk))
+            link_other_documents(run, PipelineProgress(run.pk))
     _close_job(job, failed)
     return job

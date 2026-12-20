@@ -75,7 +75,7 @@ class A3ModelBoundaryTests(SimpleTestCase):
         index_dense.return_value = IndexResult("COMPLETED", 2)
         with (
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                "ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense",
                 index_dense,
             ),
             patch(
@@ -107,7 +107,7 @@ class A3ModelBoundaryTests(SimpleTestCase):
         index_dense.return_value = IndexResult("COMPLETED", 2)
         with (
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                "ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense",
                 index_dense,
             ),
             patch(

@@ -224,7 +224,7 @@ class LayoutExtractionService:
         run.dense_index_error = ""
         layout_repository.save_run(run, ["dense_index_status", "dense_index_error"])
         indexed_run = layout_repository.indexed_run(run)
-        fields = index_dense(indexed_run).apply_to(run)
+        fields = self.index_dense(indexed_run).apply_to(run)
         if not dense_only:
             from .document_graph_service import sync_graph  # lazy: imports this module
 
@@ -234,6 +234,41 @@ class LayoutExtractionService:
         from .layout_service import cleanup_old_run_data  # lazy: imports this module
 
         cleanup_old_run_data(run)
+
+    @staticmethod
+    def index_dense(run) -> IndexResult:
+        """Embed the run's leaves and write them to Qdrant; a failure is returned, never raised."""
+        try:
+            from .document_structure_service import context_text  # lazy: imports this module
+            from .inference_runtime_service import PipelineProgress  # lazy: tests patch it there
+
+            leaves, by_block = _leaves_to_index(run)
+            if not leaves:
+                return IndexResult(
+                    "SKIPPED", error="No readable source leaves are available for dense indexing"
+                )
+            texts = [
+                " > ".join(leaf["heading_path"]) + "\n" + leaf["text"] + "\n" + context_text(leaf)
+                for leaf in leaves
+            ]
+            progress = PipelineProgress(run.id)
+            vectors = _embed(texts, progress)
+            if len(vectors) != len(leaves):
+                raise ValueError("Embedding count does not match source leaves")
+            points = _points(run, leaves, vectors, by_block)
+            # Points of a previous run stay until cleanup_old_run_data, so search never finds an empty document.
+            client = open_qdrant()
+            _ensure_dense_collection(client)
+            # Batched: one write of a 2,856-leaf law outlasted the Qdrant timeout.
+            for offset in range(0, len(points), DENSE_WRITE_BATCH):
+                batch = points[offset : offset + DENSE_WRITE_BATCH]
+                with progress.stage(
+                    "qdrant_dense_write", points=len(batch), points_total=len(points)
+                ):
+                    client.upsert(collection_name=DENSE_COLLECTION, points=batch, wait=True)
+            return IndexResult("COMPLETED", len(points))
+        except Exception as exc:
+            return IndexResult("FAILED", error=str(exc))
 
     @staticmethod
     def _physical_path(file_path: str) -> Path:
@@ -357,41 +392,6 @@ def open_qdrant():
     storage_path = Path(settings.BASE_DIR) / "runtime" / "qdrant_storage"
     storage_path.mkdir(parents=True, exist_ok=True)
     return QdrantClient(path=str(storage_path))
-
-
-def index_dense(run) -> IndexResult:
-    """Embed the run's leaves and write them to Qdrant; a failure is returned, never raised."""
-    try:
-        from .document_structure_service import context_text  # lazy: imports this module
-        from .inference_runtime_service import PipelineProgress  # lazy: tests patch it there
-
-        leaves, by_block = _leaves_to_index(run)
-        if not leaves:
-            return IndexResult(
-                "SKIPPED", error="No readable source leaves are available for dense indexing"
-            )
-        texts = [
-            " > ".join(leaf["heading_path"]) + "\n" + leaf["text"] + "\n" + context_text(leaf)
-            for leaf in leaves
-        ]
-        progress = PipelineProgress(run.id)
-        vectors = _embed(texts, progress)
-        if len(vectors) != len(leaves):
-            raise ValueError("Embedding count does not match source leaves")
-        points = _points(run, leaves, vectors, by_block)
-        # Points of a previous run stay until cleanup_old_run_data, so search never finds an empty document.
-        client = open_qdrant()
-        _ensure_dense_collection(client)
-        # Batched: one write of a 2,856-leaf law outlasted the Qdrant timeout.
-        for offset in range(0, len(points), DENSE_WRITE_BATCH):
-            batch = points[offset : offset + DENSE_WRITE_BATCH]
-            with progress.stage(
-                "qdrant_dense_write", points=len(batch), points_total=len(points)
-            ):
-                client.upsert(collection_name=DENSE_COLLECTION, points=batch, wait=True)
-        return IndexResult("COMPLETED", len(points))
-    except Exception as exc:
-        return IndexResult("FAILED", error=str(exc))
 
 
 def _leaves_to_index(run):

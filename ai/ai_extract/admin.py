@@ -194,6 +194,9 @@ class LegalDocumentAdmin(admin.ModelAdmin):
 
     @admin.action(description="Trích xuất lại các văn bản đã chọn (đọc lại tệp, chạy ngầm)")
     def bulk_extract(self, request, queryset):
+        self.reextract(request, queryset)
+
+    def reextract(self, request, queryset):
         start_background_job(
             self, request, queryset.order_by("pk").values_list("contract_id", flat=True), "extract"
         )

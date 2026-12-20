@@ -530,7 +530,7 @@ class PagePipelineTests(SimpleTestCase):
             ),
             patch("ai.ai_extract.repositories.layout_repository.save_run"),
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                "ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense",
                 index_dense,
             ),
             patch(
@@ -639,7 +639,7 @@ class PagePipelineTests(SimpleTestCase):
                 return_value={"status": "ready"},
             ),
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                "ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense",
                 index_dense,
             ),
         ):
@@ -681,7 +681,7 @@ class PagePipelineTests(SimpleTestCase):
                 return_value={"status": "ready"},
             ),
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                "ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense",
                 index_dense,
             ),
         ):
@@ -738,7 +738,7 @@ class PagePipelineTests(SimpleTestCase):
         run = self.run_object()
         with (
             patch("ai.ai_extract.repositories.layout_repository.save_run"),
-            patch("ai.ai_extract.services.contract_pipeline_service.index_dense") as index_dense,
+            patch("ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense") as index_dense,
         ):
             with PageExtractionSession(run) as session:
                 session.expected_pages = 1
@@ -760,7 +760,7 @@ class PagePipelineTests(SimpleTestCase):
                 return_value={"status": "ready"},
             ) as publish,
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                "ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense",
                 index_dense,
             ),
         ):

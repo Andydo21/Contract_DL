@@ -21,7 +21,7 @@ class A3BridgeTests(SimpleTestCase):
         index_dense.return_value = IndexResult("COMPLETED", 121)
         with (
             patch(
-                "ai.ai_extract.services.contract_pipeline_service.index_dense",
+                "ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense",
                 index_dense,
             ),
             patch("ai.ai_extract.repositories.layout_repository.indexed_run", return_value=run),

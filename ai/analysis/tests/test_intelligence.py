@@ -225,7 +225,7 @@ class ContractIntelligenceTests(TestCase):
                 "ai.ai_extract.services.document_graph_service.sync_graph",
                 return_value=dict(status="ready"),
             ),
-            patch("ai.ai_extract.services.contract_pipeline_service.index_dense", return_value=IndexResult("COMPLETED")),
+            patch("ai.ai_extract.services.contract_pipeline_service.LayoutExtractionService.index_dense", return_value=IndexResult("COMPLETED")),
             patch("ai.ai_extract.services.contract_pipeline_service.prune_old_run_points", return_value=dict(dense="skipped")),
         ):
             with PageExtractionSession(run) as session:
