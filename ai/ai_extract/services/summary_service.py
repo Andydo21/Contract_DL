@@ -298,9 +298,19 @@ class SummarizeService:
             else "qwen"
         )
         with ai_provider.using(provider):
-            data, stored = self._run(
-                version, source, force, options, metadata, tracked, default_view, started_at
-            )
+            try:
+                data, stored = self._run(
+                    version, source, force, options, metadata, tracked, default_view
+                )
+            except Exception as error:
+                if tracked and self._live(version.id, started_at):
+                    # RuntimeError: the model or the service is down, not a problem with this file.
+                    if isinstance(error, RuntimeError):
+                        ContractSummaryRepository.set_fallback(
+                            version.id, self._preliminary(source), ai_provider.current()
+                        )
+                    set_status(version.id, "failed", str(error))
+                raise
         if tracked and not self._live(version.id, started_at):
             logger.info("[summarize] run for version %s was cancelled; its result is discarded", version.id)
             raise SummaryCancelled("Đã hủy tóm tắt.", 409)
@@ -338,44 +348,29 @@ class SummarizeService:
             **data,
         }
 
-    def _run(self, version, source, force, options, metadata, tracked, default_view, started_at):
+    def _run(self, version, source, force, options, metadata, tracked, default_view):
         """The result for this view, and the default view to store (None when nothing needs storing)."""
         files = {"file": (source["name"], source["data"])}
-        try:
-            data = call_summary(
-                "/api/v1/summarize-file", files=files, form=form_fields(options, force, metadata)
+        data = call_summary(
+            "/api/v1/summarize-file", files=files, form=form_fields(options, force, metadata)
+        )
+        if default_view:
+            return data, data
+        if tracked:  # the analysis is new: refresh the stored default view too (from ai_summary's cache)
+            return data, call_summary(
+                "/api/v1/summarize-file",
+                files=files,
+                form=form_fields(DEFAULT_OPTIONS, False, metadata),
             )
-            if default_view:
-                return data, data
-            if (
-                tracked
-            ):  # the analysis is new: refresh the stored default view too (from ai_summary's cache)
-                return data, call_summary(
-                    "/api/v1/summarize-file",
-                    files=files,
-                    form=form_fields(DEFAULT_OPTIONS, False, metadata),
-                )
-            return data, None
-        except (
-            RuntimeError
-        ) as error:  # the model or the service is down, not a problem with this file
-            if tracked and self._live(version.id, started_at):
-                ContractSummaryRepository.set_fallback(
-                    version.id, self._preliminary(files), ai_provider.current()
-                )
-                set_status(version.id, "failed", str(error))
-            raise
-        except Exception as error:
-            if tracked and self._live(version.id, started_at):
-                set_status(version.id, "failed", str(error))
-            raise
+        return data, None
 
     @staticmethod
     def _live(version_id, started_at):
         return started_at is None or ContractSummaryRepository.still_running(version_id, started_at)
 
     @staticmethod
-    def _preliminary(files):
+    def _preliminary(source):
+        files = {"file": (source["name"], source["data"])}
         try:
             return call_summary("/api/v1/read", files=files).get("preliminary", "")
         except (ExtractionError, RuntimeError):
