@@ -14,8 +14,8 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from . import ca
-from .repositories import BookRepository as repo
+from blockchain.repositories.book_repository import BookRepository as repo
+from blockchain.services import certificate_service
 
 CHANNEL = "contracts-channel"
 CHAINCODE = "contract_verify"
@@ -75,8 +75,13 @@ def certificate_for(user_id, *, public_key=None):
     if certificate is None:
         certificate = issue_certificate(user_id)
     if public_key and certificate.public_key != public_key:
-        certificate.serial_number, certificate.certificate_pem = ca.sign_user_certificate(
-            user_id, public_key, valid_from=certificate.valid_from, valid_to=certificate.valid_to
+        certificate.serial_number, certificate.certificate_pem = (
+            certificate_service.sign_user_certificate(
+                user_id,
+                public_key,
+                valid_from=certificate.valid_from,
+                valid_to=certificate.valid_to,
+            )
         )
         certificate.public_key = public_key
         certificate.status = "ACTIVE"

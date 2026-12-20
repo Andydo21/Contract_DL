@@ -1,9 +1,9 @@
 from django.db import models
 
 
-# Được gọi bởi: DigitalSignature, repositories.BookRepository.create_certificate,
-#   repositories.BookRepository.current_certificate,
-#   repositories.BookRepository.revoked_certificates
+# Được gọi bởi: DigitalSignature, book_repository.BookRepository.create_certificate,
+#   book_repository.BookRepository.current_certificate,
+#   book_repository.BookRepository.revoked_certificates
 class SignatureCertificate(models.Model):
     """Chứng thư của người dùng, gắn với khóa ký."""
     user_id = models.BigIntegerField(verbose_name="User ID", db_index=True)
@@ -26,8 +26,8 @@ class SignatureCertificate(models.Model):
         return f"Certificate {self.serial_number} for user {self.user_id}"
 
 
-# Được gọi bởi: BlockchainTransaction, DigitalSignature, repositories.BookRepository.create_proof,
-#   repositories.BookRepository.lock_proof
+# Được gọi bởi: BlockchainTransaction, DigitalSignature,
+#   book_repository.BookRepository.create_proof, book_repository.BookRepository.lock_proof
 class HashProof(models.Model):
     """Mã băm của một phiên bản hợp đồng đã ghi lên Fabric."""
     version_id = models.BigIntegerField(unique=True, verbose_name="Version ID")
@@ -48,9 +48,9 @@ class HashProof(models.Model):
         return f"Hash Proof ({self.hash_algorithm}) - v{self.version_id}"
 
 
-# Được gọi bởi: BlockchainAudit, repositories.BookRepository.create_transaction,
-#   repositories.BookRepository.latest_transaction_for_version,
-#   repositories.BookRepository.transaction_by_hash
+# Được gọi bởi: BlockchainAudit, book_repository.BookRepository.create_transaction,
+#   book_repository.BookRepository.latest_transaction_for_version,
+#   book_repository.BookRepository.transaction_by_hash
 class BlockchainTransaction(models.Model):
     """Giao dịch Fabric đã xác nhận."""
     proof = models.ForeignKey(HashProof, on_delete=models.CASCADE, null=True, blank=True, related_name='transactions', verbose_name="Hash Proof")
@@ -74,7 +74,7 @@ class BlockchainTransaction(models.Model):
         return f"Tx: {self.tx_hash[:10]}... ({self.status})"
 
 
-# Được gọi bởi: repositories.BookRepository.create_audit
+# Được gọi bởi: book_repository.BookRepository.create_audit
 class BlockchainAudit(models.Model):
     """Nhật ký: ghi ledger, kiểm chứng, cấp chứng thư."""
     # Empty for an event that is not a ledger transaction (a user's registration and certificate).
@@ -96,7 +96,7 @@ class BlockchainAudit(models.Model):
         return f"Audit for Tx {tx_part} - {self.action}"
 
 
-# Được gọi bởi: repositories.BookRepository.create_signature
+# Được gọi bởi: book_repository.BookRepository.create_signature
 class DigitalSignature(models.Model):
     """Chữ ký của một người trên một mã băm."""
     certificate = models.ForeignKey(SignatureCertificate, on_delete=models.CASCADE, related_name='signatures', verbose_name="Certificate")

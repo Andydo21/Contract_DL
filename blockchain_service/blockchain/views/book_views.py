@@ -7,7 +7,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from . import book
+from blockchain.services import book_service
 
 
 # Được gọi bởi: endpoint
@@ -19,7 +19,7 @@ def token_ok(request):
 
 # Được gọi bởi: lúc nạp file
 def endpoint(action):
-    """Biến một hàm của book.py thành API POST: kiểm tra token, đọc JSON, trả JSON."""
+    """Biến một hàm của book_service thành API POST: kiểm tra token, đọc JSON, trả JSON."""
 
     @csrf_exempt
     @require_POST
@@ -33,7 +33,7 @@ def endpoint(action):
     return view
 
 
-record_operation = endpoint(book.record_operation)
-record_verification = endpoint(book.record_verification)
-record_credential = endpoint(book.record_credential)
-register_user = endpoint(book.register_user)
+record_operation = endpoint(book_service.record_operation)
+record_verification = endpoint(book_service.record_verification)
+record_credential = endpoint(book_service.record_credential)
+register_user = endpoint(book_service.register_user)

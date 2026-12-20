@@ -11,6 +11,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.x509.oid import NameOID
+from django.conf import settings
 
 CA_COMMON_NAME = 'ContractGuard CA'
 CA_ORG = 'ContractGuard'
@@ -19,7 +20,7 @@ CA_ORG = 'ContractGuard'
 # Được gọi bởi: ensure_ca
 def _ca_dir():
     """Thư mục lưu khóa và chứng thư của CA."""
-    return Path(os.environ.get('CA_STORE_DIR') or Path(__file__).resolve().parent.parent / 'ca_store')
+    return Path(os.environ.get('CA_STORE_DIR') or settings.BASE_DIR / 'ca_store')
 
 
 # Được gọi bởi: ensure_ca
@@ -74,14 +75,14 @@ def ensure_ca():
     return key, cert
 
 
-# Được gọi bởi: views.ca_root_pem
+# Được gọi bởi: public_views.ca_root_pem
 def root_cert_pem():
     """Chứng thư gốc dạng PEM."""
     _, cert = ensure_ca()
     return cert.public_bytes(serialization.Encoding.PEM).decode('ascii')
 
 
-# Được gọi bởi: book.certificate_for
+# Được gọi bởi: book_service.certificate_for
 def sign_user_certificate(user_id, public_key_pem, *, valid_from=None, valid_to=None):
     """CA ký chứng thư X.509 cho khóa công khai của người dùng; trả về số sê-ri và PEM."""
     ca_key, ca_cert = ensure_ca()
@@ -131,7 +132,7 @@ def verify_certificate_pem(cert_pem):
     return cert.not_valid_before_utc <= now <= cert.not_valid_after_utc
 
 
-# Được gọi bởi: views.ca_crl_pem
+# Được gọi bởi: public_views.ca_crl_pem
 def build_crl_pem(revoked_entries):
     """Tạo danh sách chứng thư đã thu hồi (CRL) có chữ ký của CA."""
     ca_key, ca_cert = ensure_ca()
