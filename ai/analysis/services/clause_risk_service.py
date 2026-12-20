@@ -712,19 +712,124 @@ def summary_text(overall, findings, rejected, unresolved):
 # ========================================================================================
 
 
-# Được gọi bởi: review_version
-def analyze_clauses(
-    clauses, contract_title, parties, ask, search, progress=None, rules=(), references=None
-):
-    """Phân tích từng điều khoản rồi cả hợp đồng, trả về điểm, mức rủi ro, tổng kết và các rủi ro.
-
-    {overall_score, risk_level, summary, findings}: per-clause risks, then the contract as a whole. Each batch of
-    clauses is reviewed as soon as its law is retrieved, while the next batch is searched."""
+def _model_failures():
+    """Các lỗi khi mô hình trả lời hỏng: chỉ bỏ câu hỏi đó, không dừng cả lượt phân tích."""
     from ai.ai_extract.services.contract_pipeline_service import (
         QwenContextLimitError,
         QwenIncompleteAnswerError,
     )
 
+    return (QwenContextLimitError, QwenIncompleteAnswerError, ValueError, KeyError, TypeError)
+
+
+def _review_each_clause(
+    reviewed, by_id, contract_title, parties, ask, search, progress, rules, references
+):
+    """Tìm luật và phân tích từng điều khoản; trả về (kết quả theo mã điều khoản, tên điều khoản chưa phân tích được).
+
+    Each batch of clauses is reviewed as soon as its law is retrieved, while the next batch is searched."""
+    reviews, unresolved = {}, []
+    failures = _model_failures()
+    with ContextPool(max_workers=WORKERS, thread_name_prefix="clause-risk") as pool:
+        tasks = []
+        for offset in range(0, len(reviewed), LAW_BATCH):
+            batch = reviewed[offset : offset + LAW_BATCH]
+            laws = retrieve_batch(batch, contract_title, search, references)
+            for clause in batch:
+                args = (clause, by_id, laws[clause["id"]], contract_title, parties, ask, rules)
+                tasks.append((clause, pool.submit(review_clause, *args)))
+        for done, (clause, task) in enumerate(tasks, 1):
+            try:
+                reviews[clause["id"]] = task.result()
+            except failures:
+                unresolved.append(plain(clause["title"]))
+            finally:
+                progress and progress("clauses", done, len(reviewed))
+    return reviews, unresolved
+
+
+def _wide_risks(risks, by_id):
+    """Chọn các rủi ro chung nối từ hai điều khoản trở lên; trả về [(rủi ro, mã các điều khoản)].
+
+    A contract-wide risk lies between clauses: one resting on a single clause repeats that clause's review, and a
+    claimed missing provision is what the model got wrong in every test contract."""
+    wide = []
+    for risk in risks:
+        claimed = risk.get("clause_ids", [])
+        ids = [i for i in dict.fromkeys(claimed) if i in by_id]
+        if plain(risk.get("explanation")) and len(ids) >= 2 and len(ids) == len(set(claimed)):
+            wide.append((risk, ids))
+    return wide
+
+
+def _check_whole_contract(summary, wide, contract_title, numbered, ask):
+    """Hỏi lại mô hình nhận định chung và từng rủi ro chung có đúng với hợp đồng không.
+
+    Returns (summary, verdicts). The overall view is a claim about the contract too; unconfirmed, the summary is
+    built from the findings. All the checks are independent and run together."""
+    failures = _model_failures()
+
+    def check(claim):
+        """Mô hình có xác nhận nhận định này không."""
+        try:
+            answer = call(ask, VERIFY_RULES, claim, VERIFY_SCHEMA, VERIFY_TOKENS)
+            return answer.get("supported") is True
+        except failures:
+            return False
+
+    claims = [
+        "\n".join(
+            [
+                contract_text(contract_title, numbered, set(ids)),
+                "",
+                "## Rủi ro chung đề xuất",
+                f"{plain(risk['category'])} ({risk['risk_level']}): {plain(risk['explanation'])}",
+            ]
+        )
+        for risk, ids in wide
+    ]
+    if plain(summary):
+        claims.insert(
+            0,
+            "\n".join(
+                [
+                    contract_text(contract_title, numbered),
+                    "",
+                    "## Nhận định chung đề xuất",
+                    plain(summary),
+                ]
+            ),
+        )
+    with ContextPool(max_workers=WORKERS, thread_name_prefix="clause-risk-final") as pool:
+        verdicts = list(pool.map(check, claims))
+    if plain(summary) and not verdicts.pop(0):
+        summary = ""
+    return summary, verdicts
+
+
+def _wide_finding(risk, ids, by_id, supported, codes):
+    """Đóng gói một rủi ro chung; mức không nặng hơn rủi ro có căn cứ luật của các điều khoản nó nối.
+
+    Joining drafting points only, it is a drafting point itself."""
+    backing = [LEVELS.index(level) for i in ids for level in supported.get(i, [])]
+    level = (
+        LEVELS[max(min(backing), LEVELS.index(risk["risk_level"]))] if backing else "LOW"
+    )
+    return finding(
+        dict(risk, risk_level=level),
+        "",
+        clause_titles=[plain(by_id[i]["title"]) for i in ids],
+        codes=codes,
+        suggestion=not backing,
+    )
+
+
+def analyze_clauses(
+    clauses, contract_title, parties, ask, search, progress=None, rules=(), references=None
+):
+    """Phân tích từng điều khoản rồi cả hợp đồng, trả về điểm, mức rủi ro, tổng kết và các rủi ro.
+
+    {overall_score, risk_level, summary, findings}: per-clause risks, then the contract as a whole."""
     numbered = [dict(clause, id=clause.get("id", index)) for index, clause in enumerate(clauses)]
     reviewed = [
         c
@@ -735,160 +840,62 @@ def analyze_clauses(
         raise ValueError("No clause with text to analyze")
     by_id = {clause["id"]: clause for clause in numbered}
     codes = {rule["code"] for rule in rules}
+
     progress and progress("retrieving_law", 0, len(reviewed))
-    reviews, findings, rejected, unresolved, done, supported = {}, [], 0, [], 0, {}
-    with ContextPool(max_workers=WORKERS, thread_name_prefix="clause-risk") as pool:
-        tasks = []
-        for offset in range(0, len(reviewed), LAW_BATCH):
-            batch = reviewed[offset : offset + LAW_BATCH]
-            laws = retrieve_batch(batch, contract_title, search, references)
-            tasks += [
-                (
-                    clause,
-                    pool.submit(
-                        review_clause,
-                        clause,
-                        by_id,
-                        laws[clause["id"]],
-                        contract_title,
-                        parties,
-                        ask,
-                        rules,
-                    ),
-                )
-                for clause in batch
-            ]
-        for clause, task in tasks:
-            try:
-                summary, risks, dropped = task.result()
-            except (
-                QwenContextLimitError,
-                QwenIncompleteAnswerError,
-                ValueError,
-                KeyError,
-                TypeError,
-            ):
-                unresolved.append(plain(clause["title"]))
-                continue
-            finally:
-                done += 1
-                progress and progress("clauses", done, len(reviewed))
-            reviews[clause["id"]] = (summary, risks)
-            rejected += dropped
-            # A risk no supplied law supports is a drafting point, not a legal risk.
-            findings += [
-                finding(
-                    risk,
-                    clause["title"],
-                    risk["contract_quote"],
-                    risk["laws"],
-                    codes=codes,
-                    suggestion=not risk["legal"],
-                )
-                for risk in risks
-            ]
-            supported[clause["id"]] = [risk["risk_level"] for risk in risks if risk["legal"]]
-    if len(unresolved) == len(reviewed):
+    reviews, unresolved = _review_each_clause(
+        reviewed, by_id, contract_title, parties, ask, search, progress, rules, references
+    )
+    if not reviews:
         raise ValueError("The model did not analyze any clause")
+    rejected = sum(dropped for _, _, dropped in reviews.values())
+    # A risk no supplied law supports is a drafting point, not a legal risk.
+    findings = [
+        finding(
+            risk,
+            by_id[clause_id]["title"],
+            risk["contract_quote"],
+            risk["laws"],
+            codes=codes,
+            suggestion=not risk["legal"],
+        )
+        for clause_id, (_, risks, _) in reviews.items()
+        for risk in risks
+    ]
+    supported = {
+        clause_id: [risk["risk_level"] for risk in risks if risk["legal"]]
+        for clause_id, (_, risks, _) in reviews.items()
+    }
+
     progress and progress("whole_contract", len(reviewed), len(reviewed))
+    clause_views = {clause_id: (summary, risks) for clause_id, (summary, risks, _) in reviews.items()}
     overall = dict(summary="", risks=[])
     try:
-        overall = call(
-            ask,
-            OVERALL_RULES,
-            overall_brief(contract_title, parties, numbered, reviews, rules),
-            OVERALL_SCHEMA,
-            OVERALL_TOKENS,
-        )
-    except (QwenContextLimitError, QwenIncompleteAnswerError, ValueError, KeyError, TypeError):
+        brief = overall_brief(contract_title, parties, numbered, clause_views, rules)
+        overall = call(ask, OVERALL_RULES, brief, OVERALL_SCHEMA, OVERALL_TOKENS)
+    except _model_failures():
         unresolved.append("rủi ro chung của toàn hợp đồng")
-
-    def check(claim):
-        try:
-            return (
-                call(ask, VERIFY_RULES, claim, VERIFY_SCHEMA, VERIFY_TOKENS).get("supported")
-                is True
-            )
-        except (QwenContextLimitError, QwenIncompleteAnswerError, ValueError, KeyError, TypeError):
-            return False
-
-    wide = []
-    for risk in overall.get("risks", []):
-        ids = [i for i in dict.fromkeys(risk.get("clause_ids", [])) if i in by_id]
-        # A contract-wide risk lies between clauses: one resting on a single clause repeats that clause's review, and a
-        # claimed missing provision is what the model got wrong in every test contract.
-        if (
-            not plain(risk.get("explanation"))
-            or len(ids) < 2
-            or len(ids) != len(set(risk.get("clause_ids", [])))
-        ):
-            rejected += 1
-            continue
-        wide.append(
-            (
-                risk,
-                ids,
-                "\n".join(
-                    [
-                        contract_text(contract_title, numbered, set(ids)),
-                        "",
-                        "## Rủi ro chung đề xuất",
-                        f"{plain(risk['category'])} ({risk['risk_level']}): {plain(risk['explanation'])}",
-                    ]
-                ),
-            )
-        )
-    # The overall view is a claim about the contract too; unconfirmed, the summary is built from the findings. All the
-    # last checks are independent and run together.
-    summary_claim = (
-        "\n".join(
-            [
-                contract_text(contract_title, numbered),
-                "",
-                "## Nhận định chung đề xuất",
-                plain(overall.get("summary")),
-            ]
-        )
-        if plain(overall.get("summary"))
-        else None
+    wide = _wide_risks(overall.get("risks", []), by_id)
+    summary, verdicts = _check_whole_contract(
+        overall.get("summary"), wide, contract_title, numbered, ask
     )
-    with ContextPool(max_workers=WORKERS, thread_name_prefix="clause-risk-final") as pool:
-        summary_check = pool.submit(check, summary_claim) if summary_claim else None
-        verdicts = list(pool.map(check, [claim for _, _, claim in wide]))
-        if summary_check is not None and not summary_check.result():
-            overall = dict(overall, summary="")
-    for (risk, ids, _), verdict in zip(wide, verdicts):
-        if not verdict:
-            rejected += 1
-            continue
-        # A contract-wide risk is no graver than the legal risks of the clauses it joins; joining drafting points
-        # only, it is a drafting point itself.
-        backing = [level for i in ids for level in supported.get(i, [])]
-        rank = min((LEVELS.index(level) for level in backing), default=None)
-        if rank is not None:
-            risk = dict(risk, risk_level=LEVELS[max(rank, LEVELS.index(risk["risk_level"]))])
-        else:
-            risk = dict(risk, risk_level="LOW")
-        findings.append(
-            finding(
-                risk,
-                "",
-                clause_titles=[plain(by_id[i]["title"]) for i in ids],
-                codes=codes,
-                suggestion=rank is None,
-            )
-        )
+    rejected += len(overall.get("risks", [])) - sum(verdicts)
+    findings += [
+        _wide_finding(risk, ids, by_id, supported, codes)
+        for (risk, ids), confirmed in zip(wide, verdicts)
+        if confirmed
+    ]
+
     risks = [f for f in findings if not f["suggestion"]]
-    score = min(100, sum(LEVEL_POINTS[f["risk_level"]] for f in risks))
-    level = (
-        "HIGH" if any(f["risk_level"] == "HIGH" for f in risks) else "MEDIUM" if risks else "LOW"
-    )
     # Legal risks first, then the drafting points.
     findings = risks + [f for f in findings if f["suggestion"]]
+    if any(f["risk_level"] == "HIGH" for f in risks):
+        level = "HIGH"
+    else:
+        level = "MEDIUM" if risks else "LOW"
     return dict(
-        overall_score=score,
+        overall_score=min(100, sum(LEVEL_POINTS[f["risk_level"]] for f in risks)),
         risk_level=level,
-        summary=summary_text(overall.get("summary"), findings, rejected, unresolved),
+        summary=summary_text(summary, findings, rejected, unresolved),
         findings=findings,
         unresolved=unresolved,
         rejected=rejected,

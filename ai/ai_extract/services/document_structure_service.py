@@ -185,8 +185,120 @@ def annotate_page_content(records):
     return rows
 
 
-# Được gọi bởi: structure_for_version, analyze_document_structure,
-#   contract_pipeline_service._leaves_to_index
+def _source_kind(source):
+    """Loại khối, chữ và thông tin kèm theo của một khối nguồn; khối chỉ để hiển thị thì không có chữ."""
+    metadata = {
+        key: source[key]
+        for key in ("heading_level", "heading_source", "image_path", "visual_status")
+        if key in source
+    }
+    metadata.update(source.get("structure_metadata") or {})
+    kind = normalize_layout(source.get("layout_type"))
+    content = source.get("text", "") or ""
+    if kind in VISUAL and metadata.get("ocr_status") == "skipped":
+        metadata.update(display_only=True, display_text=content)
+    if metadata.get("display_only") or metadata.get("text_source") == "visual_display_label":
+        content = ""
+    return kind, content, metadata
+
+
+def _region_node(kind, content, metadata, ancestors, ordinal):
+    """Tạo node cho một vùng của Surya (bảng, hình, đầu/chân trang) nằm trong vùng cha của nó."""
+    return dict(
+        id=f"n{ordinal}",
+        parent_id=ancestors[-1][1]["id"],
+        kind=kind,
+        title=content[:120] if content else kind,
+        level=ancestors[-1][0] + 1,
+        ordinal=ordinal,
+        structure_source="surya_source_parent",
+        hierarchy_status=metadata.get("source_parent_status", "source_supplied"),
+    )
+
+
+def _supplied_level(source, metadata):
+    """Cấp tiêu đề mà mô hình hoặc tệp gốc cho sẵn, từ 1 tới 12; None nếu không có."""
+    level = metadata.get(
+        "heading_level", metadata.get("section_level", source.get("section_level"))
+    )
+    # Older chunkers wrote a fabricated default level of 1.
+    if metadata.get("hierarchy_level_status") == "unspecified_by_layout":
+        return None
+    return level if type(level) is int and 1 <= level <= 12 else None
+
+
+def _supplied_heading(source, content, metadata, stack, ordinal):
+    """Tạo node tiêu đề và mở nó trong stack; tiêu đề cùng cấp hoặc thấp hơn đang mở thì đóng lại."""
+    supplied = _supplied_level(source, metadata)
+    # Without a supplied level the heading sits under the document; that is a display depth, not an inferred level.
+    level = supplied or 1
+    while len(stack) > 1 and (supplied is None or stack[-1][0] >= level):
+        stack.pop()
+    kind = metadata.get("structure_kind", "section")
+    if kind not in {"section", "article", "chapter", "clause", "point", "appendix"}:
+        kind = "section"
+    if supplied is None:
+        status = "unspecified_by_model"
+    elif metadata.get("heading_source") == "surya_html":
+        status = "model_supplied"
+    else:
+        status = "source_supplied"
+    node = dict(
+        id=f"n{ordinal}",
+        parent_id=stack[-1][1]["id"],
+        kind=kind,
+        title=content.strip(),
+        level=level,
+        ordinal=ordinal,
+        heading_level=supplied,
+        hierarchy_level_status=status,
+        structure_source=metadata.get("heading_source")
+        or metadata.get("layout_source")
+        or "source_layout_label",
+    )
+    stack.append((level, node))
+    return node
+
+
+def _source_leaves(source, kind, content, metadata, owner_stack, atomic, child_chars):
+    """Cắt chữ của một khối thành các đoạn và gắn vào mục đang mở.
+
+    Splitting controls input size only; it does not classify text or join source regions."""
+    keeps_empty = kind in VISUAL or bool(metadata.get("image_path"))
+    if atomic:
+        lines = [content]
+    else:
+        lines = content.splitlines() or ([""] if keeps_empty else [])
+    leaves = []
+    for line_number, line in enumerate(lines, 1):
+        if not line.strip() and not (atomic or keeps_empty):
+            continue
+        segments = [(0, line)] if atomic or not line else _segments(line, child_chars)
+        for offset, text in segments:
+            leaf = dict(
+                source,
+                text=text,
+                chunk_id=f"{source.get('chunk_id', 'source')}:{line_number}:{offset}",
+                source_chunk_id=source.get("chunk_id"),
+                node_id=owner_stack[-1][1]["id"],
+                ancestor_ids=[n["id"] for _, n in owner_stack],
+                heading_path=[n["title"] for _, n in owner_stack],
+                source_line=line_number,
+                source_offset=offset,
+                image_path=metadata.get("image_path") or source.get("image_path", ""),
+                page_image_path=source.get("image_path", ""),
+                layout_type=kind,
+                content_hash=hashlib.sha256(text.encode()).hexdigest(),
+                retrieval_excluded=metadata.get("visual_ocr_status") == "failed"
+                or metadata.get("ocr_status")
+                in {"skipped", "failed", "rejected", "empty", "unresolved"},
+                structure_metadata=metadata,
+                related_chunk_ids=[],
+            )
+            leaves.append(leaf)
+    return leaves
+
+
 def build_document_structure(records, title="Document", child_chars=900):
     """Dựng cây mục từ các khối chữ.
 
@@ -197,137 +309,35 @@ def build_document_structure(records, title="Document", child_chars=900):
     if len(set(identities)) != len(identities):
         raise ValueError("Duplicate structure source IDs")
     records = order_source_regions(annotate_page_content(records))
-    nodes = [dict(id="root", parent_id=None, kind="document", title=title, ordinal=0, level=0)]
-    stack = [(0, nodes[0])]
-    leaves, region_owners = [], {}
+    root = dict(id="root", parent_id=None, kind="document", title=title, ordinal=0, level=0)
+    nodes, leaves = [root], []
+    stack = [(0, root)]  # (level, node) of the headings open at this point of the document
+    region_owners = {}  # Surya region -> the stack its own children hang from
     for source in records:
-        metadata = {
-            key: source[key]
-            for key in ("heading_level", "heading_source", "image_path", "visual_status")
-            if key in source
-        }
-        metadata.update(source.get("structure_metadata") or {})
-        kind = normalize_layout(source.get("layout_type"))
-        content = source.get("text", "") or ""
-        if kind in VISUAL and metadata.get("ocr_status") == "skipped":
-            metadata.update(display_only=True, display_text=content)
-        if metadata.get("display_only") or metadata.get("text_source") == "visual_display_label":
-            content = ""
+        kind, content, metadata = _source_kind(source)
         atomic = metadata.get("chunk_policy") == "surya_layout_region"
         unresolved = metadata.get("reading_order_unresolved", False)
         if unresolved:
-            stack = [(0, nodes[0])]
-        owner_stack = [(0, nodes[0])] if unresolved else stack
-        if kind in {"page_header", "page_footer", "footnote"}:
-            owner_stack = [(0, nodes[0])]
-        region_key = (
-            source.get("page_number", 1),
-            source.get("image_path", ""),
-            metadata.get("surya_region_id"),
-        )
+            stack = [(0, root)]
+        owner_stack = [(0, root)] if kind in FURNITURE else stack
+        page = (source.get("page_number", 1), source.get("image_path", ""))
         parent = metadata.get("surya_parent_region_id")
-        if atomic and (
-            parent or kind in VISUAL | {"table", "page_header", "page_footer", "footnote"}
-        ):
-            parent_key = (source.get("page_number", 1), source.get("image_path", ""), parent)
-            ancestors = (
-                region_owners.get(parent_key)
-                if parent and metadata.get("source_parent_status") != "unresolved"
-                else owner_stack
-            )
-            ancestors = list(ancestors or [(0, nodes[0])])
-            node = dict(
-                id=f"n{len(nodes)}",
-                parent_id=ancestors[-1][1]["id"],
-                kind=kind,
-                title=content[:120] if content else kind,
-                level=ancestors[-1][0] + 1,
-                ordinal=len(nodes),
-                structure_source="surya_source_parent",
-                hierarchy_status=metadata.get("source_parent_status", "source_supplied"),
-            )
+        if atomic and (parent or kind in VISUAL | FURNITURE | {"table"}):
+            ancestors = owner_stack
+            if parent and metadata.get("source_parent_status") != "unresolved":
+                ancestors = region_owners.get((*page, parent)) or [(0, root)]
+            node = _region_node(kind, content, metadata, ancestors, len(nodes))
             nodes.append(node)
             owner_stack = ancestors + [(node["level"], node)]
-            region_owners[region_key] = owner_stack
+            region_owners[(*page, metadata.get("surya_region_id"))] = owner_stack
         elif not unresolved and (kind == "title" or metadata.get("heading_level") is not None):
-            supplied = metadata.get(
-                "heading_level", metadata.get("section_level", source.get("section_level"))
-            )
-            known = type(supplied) is int and 1 <= supplied <= 12
-            if metadata.get("hierarchy_level_status") == "unspecified_by_layout":
-                known = False  # Older chunkers wrote a fabricated default level of 1.
-            if known:
-                while len(stack) > 1 and stack[-1][0] >= supplied:
-                    stack.pop()
-                level = supplied
-            else:
-                stack = [(0, nodes[0])]
-                level = 1  # Display depth under document, not an inferred heading level.
-            node_kind = metadata.get("structure_kind", "section")
-            if node_kind not in {"section", "article", "chapter", "clause", "point", "appendix"}:
-                node_kind = "section"
-            node = dict(
-                id=f"n{len(nodes)}",
-                parent_id=stack[-1][1]["id"],
-                kind=node_kind,
-                title=content.strip(),
-                level=level,
-                ordinal=len(nodes),
-                heading_level=supplied if known else None,
-                hierarchy_level_status=(
-                    "model_supplied"
-                    if metadata.get("heading_source") == "surya_html"
-                    else "source_supplied"
-                )
-                if known
-                else "unspecified_by_model",
-                structure_source=metadata.get("heading_source")
-                or metadata.get("layout_source")
-                or "source_layout_label",
-            )
-            nodes.append(node)
-            stack.append((level, node))
+            nodes.append(_supplied_heading(source, content, metadata, stack, len(nodes)))
             owner_stack = stack
-        # Splitting controls input size only; it does not classify text or join source regions.
-        parts = (
-            [content]
-            if atomic
-            else content.splitlines()
-            or ([""] if kind in VISUAL or metadata.get("image_path") else [])
-        )
-        for line_number, line in enumerate(parts, 1):
-            if not line.strip() and not (atomic or kind in VISUAL or metadata.get("image_path")):
-                continue
-            segments = (
-                [(0, line)] if atomic else list(_segments(line, child_chars)) if line else [(0, "")]
-            )
-            for offset, text in segments:
-                leaf = dict(
-                    source,
-                    text=text,
-                    chunk_id=f"{source.get('chunk_id', 'source')}:{line_number}:{offset}",
-                    source_chunk_id=source.get("chunk_id"),
-                    node_id=owner_stack[-1][1]["id"],
-                    ancestor_ids=[n["id"] for _, n in owner_stack],
-                    heading_path=[n["title"] for _, n in owner_stack],
-                    source_line=line_number,
-                    source_offset=offset,
-                    image_path=metadata.get("image_path") or source.get("image_path", ""),
-                    page_image_path=source.get("image_path", ""),
-                    layout_type=kind,
-                    content_hash=hashlib.sha256(text.encode()).hexdigest(),
-                    retrieval_excluded=metadata.get("visual_ocr_status") == "failed"
-                    or metadata.get("ocr_status")
-                    in {"skipped", "failed", "rejected", "empty", "unresolved"},
-                    structure_metadata=metadata,
-                    related_chunk_ids=[],
-                )
-                leaves.append(leaf)
-    packed = _pack_leaves(leaves, child_chars)
+        leaves += _source_leaves(source, kind, content, metadata, owner_stack, atomic, child_chars)
     tree = dict(
         schema="document-structure-v2",
         nodes=nodes,
-        leaves=packed,
+        leaves=_pack_leaves(leaves, child_chars),
         structure_status="structured" if len(nodes) > 1 else "unstructured",
         structure_method="model_or_native_labels_and_supplied_levels",
         unsupported_heading_inference=False,
@@ -971,7 +981,71 @@ def detach_heading_lines(tree, lines):
         clause.update(source_ids=ids, content=content)
 
 
-# Được gọi bởi: layout_service._stage_headings
+def _is_article_text(leaf, found, stack, last_item, article_text, leads_to_heading):
+    """Dòng được đoán là tiêu đề nhưng thật ra là chữ của điều đang mở.
+
+    found: (kind, title) from a model, or (kind, title, status) for a title only the layout model labelled.
+    last_item: number of the article's last numbered paragraph. article_text: the article already has text."""
+    if not found or stack[-1][1].get("kind") != "article":
+        return False
+    if len(found) > 2:
+        # A layout title numbered right after the article's previous numbered paragraph ("1. Trừ trường hợp …" then
+        # "2.Khi thực hiện …") continues that list, it does not head the articles after it.
+        item = ITEM_NUMBER.match(leaf.get("text", ""))
+        return bool(item) and last_item is not None and int(item.group(1)) == last_item + 1
+    # A part, chapter or section right after an article's title, before the article has any text, is its text;
+    # in an article with text it must lead to the next article or heading, else it is a provision of the article.
+    return found[0] in ("part", "chapter", "section") and not (article_text and leads_to_heading)
+
+
+def _names_open_heading(leaf, found, next_is_name, leads_to_heading):
+    """Dòng ngắn đứng ngay sau một tiêu đề có phải là tên của tiêu đề đó không.
+
+    Short lines after a heading that lead to the next article or heading are its name ("Mục 6" / "GHI VÀO SỔ …"
+    / "Điều 30. …"), whatever the layout called them. next_is_name: the next line already is the second half of a heading."""
+    # A name line the model ranked on its own (no number of its own) is still that heading's name.
+    unnumbered = (
+        found
+        and len(found) == 2
+        and found[0] not in ("article", "continuation")
+        and not outline_marker(found[1])
+    )
+    text = leaf.get("text", "")
+    return (
+        (not found or unnumbered)
+        and normalize_layout(leaf.get("layout_type")) not in FURNITURE | {"table", "figure"}
+        and not LIST_MARK.match(text)
+        and 0 < len(text.strip()) <= 200
+        and leads_to_heading
+        and not next_is_name
+    )
+
+
+def _open_heading_node(found, stack, rank, ordinal):
+    """Tạo node cho tiêu đề mới và mở nó trong stack; đóng các tiêu đề đang mở cùng bậc hoặc thấp hơn."""
+    kind = found[0]
+    level = rank.get(kind, rank["section"])
+    if kind == "section" and len(found) == 2:
+        level = section_level(found[1], stack, level)
+    while len(stack) > 1 and stack[-1][0] >= level:
+        stack.pop()
+    node = _heading_node(found, level, len(stack), stack[-1][1]["id"], ordinal)
+    stack.append((level, node))
+    return node
+
+
+def _set_node_depths(kept, nodes):
+    """Tính lại độ sâu của các node giữ lại sau khi chúng đổi mục cha."""
+    for node in kept:
+        if node["id"] == "root":
+            continue
+        depth, current = 0, node
+        while current.get("parent_id") in nodes:
+            depth += 1
+            current = nodes[current["parent_id"]]
+        node["level"] = depth
+
+
 def apply_heading_hierarchy(tree, headings, rank):
     """Dựng lại cây mục theo các tiêu đề tìm được: phần, chương, mục, điều.
 
@@ -984,7 +1058,6 @@ def apply_heading_hierarchy(tree, headings, rank):
     Region nodes (tables, figures) move under the heading open where they start; page furniture stays at the root.
     """
     nodes = {n["id"]: n for n in tree["nodes"]}
-    root = nodes["root"]
     kept = [n for n in tree["nodes"] if n["id"] == "root" or n.get("kind") not in HEADING_KINDS]
     kept_ids = {n["id"] for n in kept}
     headings, weak = _seed_headings(tree, headings)
@@ -999,138 +1072,75 @@ def apply_heading_hierarchy(tree, headings, rank):
     by_chunk = {leaf["chunk_id"]: leaf for leaf in sequence}
     created, placed, heading_nodes = [], set(), {}
     ordinal = max([n.get("ordinal", 0) for n in tree["nodes"]] + [0]) + 1
-    stack = [(0, root)]
+    stack = [(0, nodes["root"])]
     previous, last_item, article_text = None, None, False
     for leaf in sequence:
         chunk = leaf["chunk_id"]
+        furniture = normalize_layout(leaf.get("layout_type")) in FURNITURE
         found = headings.get(chunk)
-        # A weak role counts when an open section carries the same numbering word.
+        in_article = stack[-1][1].get("kind") == "article"
+
+        # 1. Dòng này có phải tiêu đề không?
         if chunk in weak and (found is None or len(found) > 2):
+            # A weak role counts when an open section carries the same numbering word.
             marker = outline_marker(weak[chunk])
             if marker and any(
                 node.get("kind") == "section" and node.get("outline_marker") == marker
                 for _, node in stack
             ):
                 headings[chunk] = found = ("section", weak[chunk])
-        item = ITEM_NUMBER.match(leaf.get("text", ""))
-        in_article = stack[-1][1].get("kind") == "article"
-        # Inside an article, a layout title numbered right after the article's previous numbered paragraph
-        # ("1. Trừ trường hợp …" then "2.Khi thực hiện …") continues that list, it does not head the articles after it.
-        if (
-            found
-            and len(found) > 2
-            and in_article
-            and item
-            and last_item is not None
-            and int(item.group(1)) == last_item + 1
-        ):
+        leads = _leads_to_heading(headings, following, by_chunk, chunk)
+        if _is_article_text(leaf, found, stack, last_item, article_text, leads):
             found = None
-        # A part, chapter or section right after an article's title, before the article has any text, is its text;
-        # in an article with text it must lead to the next article or heading, else it is a provision of the article.
-        if (
-            found
-            and len(found) == 2
-            and found[0] in ("part", "chapter", "section")
-            and in_article
-            and (not article_text or not _leads_to_heading(headings, following, by_chunk, chunk))
-        ):
-            found = None
-        # Short lines after a heading that lead to the next article or heading are its name ("Mục 6" / "GHI VÀO SỔ …"
-        # / "Điều 30. …"), whatever the layout called them.
-        node = _open_heading(headings, heading_nodes, previous) if previous is not None else None
-        # A name line the model ranked on its own (no number of its own) is still that heading's name.
-        unnumbered = (
-            found
-            and len(found) == 2
-            and found[0] not in ("article", "continuation")
-            and not outline_marker(found[1])
-        )
-        if (
-            (not found or unnumbered)
-            and node is not None
-            and normalize_layout(leaf.get("layout_type")) not in FURNITURE
-            and not LIST_MARK.match(leaf.get("text", ""))
-            and 0 < len(leaf.get("text", "").strip()) <= 200
-            and normalize_layout(leaf.get("layout_type")) not in {"table", "figure"}
-            and (following.get(chunk) in headings or _leads_to_heading(headings, following, by_chunk, chunk))
-            and headings.get(following.get(chunk), ("",))[0] != "continuation"
-        ):
-            head = (
-                headings[previous][1]
-                if headings.get(previous, ("",))[0] == "continuation"
-                else previous
-            )
+        named = _open_heading(headings, heading_nodes, previous)
+        next_is_name = headings.get(following.get(chunk), ("",))[0] == "continuation"
+        if named and _names_open_heading(leaf, found, next_is_name, leads):
+            head = headings[previous][1] if headings[previous][0] == "continuation" else previous
             headings[chunk] = found = ("continuation", head)
-            _append_title(tree, node, " ".join(leaf["text"].split()))
-        # A title the layout model labelled right after a heading a model ranked is that heading's name:
-        # "Mục 2" / "ĐĂNG KÝ KẾT HÔN" is one section, not two sections side by side.
-        if (
-            found
-            and len(found) > 2
-            and previous is not None
-            and previous in heading_nodes
-            and headings.get(previous, ("",))[0] != "continuation"
-            and len(headings.get(previous, ())) == 2
-        ):
-            title = found[1]
+            _append_title(tree, named, " ".join(leaf["text"].split()))
+        ranked = previous in heading_nodes and len(headings.get(previous, ())) == 2
+        if found and len(found) > 2 and ranked and headings[previous][0] != "continuation":
+            # A title the layout model labelled right after a heading a model ranked is that heading's name:
+            # "Mục 2" / "ĐĂNG KÝ KẾT HÔN" is one section, not two sections side by side.
+            _append_title(tree, heading_nodes[previous], found[1])
             headings[chunk] = found = ("continuation", previous)
-            _append_title(tree, heading_nodes[previous], title)
-        # A title no model ranked inside an open article, with more of that article after it, is a line of the
-        # article, not a heading over the articles that follow; one right before the next heading may be a section name.
-        if (
-            found
-            and len(found) > 2
-            and stack[-1][1].get("kind") == "article"
-            and following.get(chunk) is not None
-            and following[chunk] not in headings
-        ):
-            found = None
-        if not found and in_article and normalize_layout(leaf.get("layout_type")) not in FURNITURE:
+        if found and len(found) > 2 and in_article and following.get(chunk) is not None:
+            # A title no model ranked inside an open article, with more of that article after it, is a line of the
+            # article; one right before the next heading may be a section name.
+            if following[chunk] not in headings:
+                found = None
+
+        # 2. Nhớ lại chỗ đang đọc để xét dòng sau.
+        if not found and in_article and not furniture:
             article_text = True
-            if item:
+            if item := ITEM_NUMBER.match(leaf.get("text", "")):
                 last_item = int(item.group(1))
-        if normalize_layout(leaf.get("layout_type")) not in FURNITURE or (
-            found and len(found) == 2
-        ):
+        if not furniture or (found and len(found) == 2):
             # A page number between a heading and its name does not separate them; a heading the layout called a
             # footer ("MỤC 2" at the foot of a page) still takes the name that opens the next page.
             previous = chunk
+
+        # 3. Gắn dòng vào cây.
         if found and found[0] == "continuation":
-            node = heading_nodes.get(found[1])
-            if node is not None:
+            if node := heading_nodes.get(found[1]):
                 _place_leaf(leaf, stack, node["id"])
                 continue
             found = None
         if found:
-            # A new heading closes the open headings of its rank or a lower one and opens its own node.
-            kind = found[0]
-            level = rank.get(kind, rank["section"])
-            if kind == "section" and len(found) == 2:
-                level = section_level(found[1], stack, level)
-            if kind == "article":
+            if found[0] == "article":
                 last_item, article_text = None, False
-            while len(stack) > 1 and stack[-1][0] >= level:
-                stack.pop()
-            node = _heading_node(found, level, len(stack), stack[-1][1]["id"], ordinal)
+            node = _open_heading_node(found, stack, rank, ordinal)
             ordinal += 1
             created.append(node)
-            nodes[node["id"]] = node
-            heading_nodes[chunk] = node
-            stack.append((level, node))
+            nodes[node["id"]] = heading_nodes[chunk] = node
             _place_leaf(leaf, stack, node["id"])
             continue
         owner = nodes.get(leaf.get("node_id"))
         if owner is not None and owner["id"] in kept_ids and owner["id"] != "root":
             _reparent_region(leaf, owner, nodes, kept_ids, placed, stack[-1][1]["id"])
-            continue
-        _place_leaf(leaf, stack, stack[-1][1]["id"])
-    for node in kept:
-        if node["id"] != "root":
-            depth, current = 0, node
-            while current.get("parent_id") in nodes:
-                depth += 1
-                current = nodes[current["parent_id"]]
-            node["level"] = depth
+        else:
+            _place_leaf(leaf, stack, stack[-1][1]["id"])
+    _set_node_depths(kept, nodes)
     tree["nodes"] = kept + created
     tree["structure_method"] = "model_headings_and_clause_titles"
     lines = {chunk for chunk, node in heading_nodes.items() if node["kind"] != "article"}

@@ -566,12 +566,8 @@ def neighbors(scope, seed_ids, limit=None):
         )
 
 
-# Được gọi bởi: document_graph_service._context_graph
-def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
-    """Đọc các cạnh nối với những đoạn đang dùng làm căn cứ.
-
-    Read hierarchy and connected relations for supplied current evidence only."""
-    query = """
+# Mỗi nhánh UNION lấy một loại cạnh quanh đoạn căn cứ e; cuối cùng xen kẽ các loại để loại nào cũng có mặt.
+CONTEXT_EDGES_QUERY = """
     MATCH (s:A3Snapshot {key:$scope.key})
     WHERE s.company_id=$scope.company_id AND s.contract_id=$scope.contract_id
       AND s.version_id=$scope.version_id AND s.run_id=$scope.run_id
@@ -579,34 +575,41 @@ def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
     MATCH (e:A3Node {snapshot_key:s.key, category:'evidence'})
     WHERE e.leaf_id IN $seed_ids
     CALL (e) {
+      // mục chứa đoạn và các mục cha
       MATCH p=(ancestor:A3Node)-[:CONTAINS*0..]->(owner:A3Node)-[:HAS_EVIDENCE]->(e)
       WHERE all(n IN nodes(p) WHERE n.snapshot_key=e.snapshot_key)
       UNWIND relationships(p) AS r RETURN r
       UNION
+      // mọi cạnh nối thẳng với đoạn
       MATCH (e)-[r]-(other:A3Node)
       WHERE other.snapshot_key=e.snapshot_key RETURN r
       UNION
+      // đoạn khác cùng nhắc một thực thể
       MATCH (e)-[first:MENTIONS]->(entity:A3Node {category:'entity'})<-[second:MENTIONS]-(other:A3Node)
       WHERE entity.snapshot_key=e.snapshot_key AND other.snapshot_key=e.snapshot_key
         AND other.leaf_id IN $leaf_ids
       UNWIND [first,second] AS r RETURN r
       UNION
+      // chữ trong hình và đoạn cùng nhắc thực thể với nó
       MATCH (e)-[visual:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE]->(child:A3Node)-[first:MENTIONS]->(entity:A3Node {category:'entity'})<-[second:MENTIONS]-(other:A3Node)
       WHERE child.snapshot_key=e.snapshot_key AND entity.snapshot_key=e.snapshot_key
         AND other.snapshot_key=e.snapshot_key AND child.leaf_id IN $leaf_ids AND other.leaf_id IN $leaf_ids
       UNWIND [visual,first,second] AS r RETURN r
       UNION
+      // chữ trong hình và đoạn liên quan với nó
       MATCH (e)-[visual:HAS_FIGURE_TEXT|FIGURE_CAPTION_CANDIDATE]->(child:A3Node)-[related:RELATED_PASSAGE]-(target:A3Node)
       WHERE child.snapshot_key=e.snapshot_key AND target.snapshot_key=e.snapshot_key
         AND child.leaf_id IN $leaf_ids AND target.leaf_id IN $leaf_ids
       UNWIND [visual,related] AS r RETURN r
       UNION
+      // hàng và ô của bảng
       MATCH (table:A3Node)-[:HAS_EVIDENCE]->(e)
       WHERE table.category='table' OR table.kind='table'
       MATCH p=(table)-[:HAS_ROW|HAS_CELL*1..2]->(cell:A3Node)
       WHERE all(n IN nodes(p) WHERE n.snapshot_key=e.snapshot_key)
       UNWIND relationships(p) AS r RETURN r
       UNION
+      // vật thể trong hình
       MATCH (e)-[:HAS_VISUAL]->(image)<-[r:APPEARS_IN]-(object:A3Node)
       WHERE image.snapshot_key=e.snapshot_key AND object.snapshot_key=e.snapshot_key
         AND (EXISTS {
@@ -617,10 +620,12 @@ def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
           WHERE owned.snapshot_key=e.snapshot_key AND owned.leaf_id IN $leaf_ids
         }) RETURN r
       UNION
+      // quan hệ rút ra từ chính đoạn này
       MATCH (a:A3Node)-[r]->(b:A3Node)
       WHERE type(r) IN $semantic_types AND a.snapshot_key=e.snapshot_key AND b.snapshot_key=e.snapshot_key
         AND r.source_leaf_id=e.leaf_id RETURN r
       UNION
+      // khối đứng cạnh trên trang
       MATCH (a:A3Node)-[:HAS_EVIDENCE]->(e)
       MATCH p=(a)-[:LEFT_OF|ABOVE|NEAR|NEXT]-(b:A3Node)-[:HAS_EVIDENCE]->(other:A3Node)
       WHERE a.snapshot_key=e.snapshot_key AND b.snapshot_key=e.snapshot_key
@@ -641,7 +646,14 @@ def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
              WHEN 'RELATED' THEN 4 WHEN 'MENTIONS' THEN 4 WHEN 'NEXT' THEN 5
              WHEN 'HAS_VISUAL' THEN 6 WHEN 'APPEARS_IN' THEN 6 ELSE 7 END END,
              from_key, to_key, type, predicate, source_leaf_id
-    """
+"""
+
+
+def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
+    """Đọc các cạnh nối với những đoạn đang dùng làm căn cứ.
+
+    Read hierarchy and connected relations for supplied current evidence only."""
+    query = CONTEXT_EDGES_QUERY
     if limit is not None:
         limit = max(1, int(limit))
         query += " LIMIT $limit"
@@ -670,136 +682,118 @@ def context_edges(scope, leaf_ids, limit=None, seed_ids=None):
     )
 
 
-# Được gọi bởi: document_graph_service._stored_graph
+EDGE_PATTERN = "MATCH (a:A3Node {snapshot_key:$key})-[r]->(b:A3Node {snapshot_key:$key}) WHERE "
+
+
+def _on_page(alias):
+    """Điều kiện Cypher: node này nằm trên trang đang xem.
+
+    A heading shared by multiple pages must not pull in evidence from other pages."""
+    return f"""({alias}.page_number=$page OR ({alias}.page_number IS NULL AND (
+      EXISTS {{ MATCH ({alias})-[:HAS_EVIDENCE]->(e:A3Node {{snapshot_key:$key, page_number:$page}}) }}
+      OR EXISTS {{ MATCH ({alias})<-[:MENTIONS]-(e:A3Node {{snapshot_key:$key, page_number:$page}}) }}
+      OR EXISTS {{ MATCH ({alias})<-[:HAS_CELL|HAS_ROW*1..2]-(owner:A3Node {{snapshot_key:$key}})
+                  -[:HAS_EVIDENCE]->(e:A3Node {{snapshot_key:$key, page_number:$page}}) }}
+      OR ({alias}.category='structure' AND EXISTS {{
+        MATCH ({alias})-[:CONTAINS*1..8]->(owner:A3Node {{snapshot_key:$key}})
+              -[:HAS_EVIDENCE]->(e:A3Node {{snapshot_key:$key, page_number:$page}}) }})
+    )))"""
+
+
+def _count_edges(tx, condition, params):
+    """Đếm số cạnh theo từng loại."""
+    rows = tx.run(
+        EDGE_PATTERN + condition + " RETURN type(r) AS kind, count(r) AS count ORDER BY kind",
+        **params,
+    )
+    return {row["kind"]: row["count"] for row in rows}
+
+
+def _edges_for_view(tx, condition, params, fetch_limit):
+    """Lấy một trang các cạnh, xen kẽ các loại để loại nhiều cạnh không chiếm hết chỗ.
+
+    Each type is ordered deterministically before interleaving, so pagination neither drops nor repeats edges."""
+    query = f"""UNWIND range(0, size($kinds)-1) AS kind_index
+    WITH kind_index, $kinds[kind_index] AS kind
+    CALL (kind) {{
+      {EDGE_PATTERN} type(r) = kind AND {condition}
+      WITH a, b, r ORDER BY a.key, b.key LIMIT $fetch_limit
+      RETURN collect({{a:properties(a), b:properties(b), props:properties(r), kind:type(r)}}) AS batch
+    }}
+    UNWIND range(0, size(batch)-1) AS rank
+    WITH batch[rank] AS item, rank, kind_index
+    ORDER BY rank, kind_index SKIP $offset LIMIT $limit
+    RETURN item.a AS a, item.b AS b, item.props AS props, item.kind AS kind
+    """
+    return list(tx.run(query, fetch_limit=fetch_limit, **params))
+
+
+def _read_view(tx, scope, kinds, page, offset, limit, focus):
+    """Đọc số đếm và các cạnh của phần đồ thị đang xem, trong một giao dịch."""
+    snapshot = tx.run(
+        "MATCH (s:A3Snapshot {key:$scope.key}) "
+        "WHERE s.company_id=$scope.company_id AND s.contract_id=$scope.contract_id "
+        "AND s.version_id=$scope.version_id AND s.run_id=$scope.run_id "
+        "AND s.fingerprint=$scope.fingerprint RETURN s.key AS key",
+        scope=scope,
+    ).single()
+    if not snapshot:
+        return dict(
+            status="not_indexed",
+            nodes=[],
+            edges=[],
+            counts={},
+            total_nodes=0,
+            total_edges=0,
+            matched_edges=0,
+            offset=offset,
+            limit=limit,
+        )
+    params = dict(
+        key=scope["key"], kinds=list(kinds), page=page, offset=offset, limit=limit, focus=focus
+    )
+    node_count = tx.run(
+        "MATCH (n:A3Node {snapshot_key:$key}) RETURN count(n) AS count", key=scope["key"]
+    ).single()["count"]
+    counts = _count_edges(tx, "true", params)
+    page_counts, page_nodes = counts, node_count
+    # Both endpoints must belong to the selected page.
+    on_page = "true" if page is None else _on_page("a") + " AND " + _on_page("b")
+    if page is not None:
+        page_counts = _count_edges(tx, on_page, params)
+        page_nodes = tx.run(
+            EDGE_PATTERN + on_page + " UNWIND [a,b] AS n RETURN count(DISTINCT n) AS count", **params
+        ).single()["count"]
+    shown = "($focus IS NULL OR a.key=$focus OR b.key=$focus) AND " + on_page
+    matched = tx.run(
+        EDGE_PATTERN + "type(r) IN $kinds AND " + shown + " RETURN count(r) AS count", **params
+    ).single()["count"]
+    rows = _edges_for_view(tx, shown, params, min(offset + limit, matched + limit))
+    nodes = {row[end]["key"]: row[end] for row in rows for end in ("a", "b")}
+    edges = [
+        dict(from_key=row["a"]["key"], to_key=row["b"]["key"], type=row["kind"], **row["props"])
+        for row in rows
+    ]
+    return dict(
+        status="ready",
+        nodes=list(nodes.values()),
+        edges=edges,
+        counts=counts,
+        page_counts=page_counts,
+        page_nodes=page_nodes,
+        total_nodes=node_count,
+        total_edges=sum(counts.values()),
+        matched_edges=matched,
+        offset=offset,
+        limit=limit,
+    )
+
+
 def visualization(scope, kinds, page=None, offset=0, limit=60, focus=None):
     """Đọc một phần đồ thị để vẽ lên giao diện.
 
     Read a bounded slice of the stored graph, after validating its full scope."""
     limit = max(1, min(100, int(limit)))
     offset = max(0, int(offset))
-
-    def read(tx):
-        snapshot = tx.run(
-            "MATCH (s:A3Snapshot {key:$scope.key}) "
-            "WHERE s.company_id=$scope.company_id AND s.contract_id=$scope.contract_id "
-            "AND s.version_id=$scope.version_id AND s.run_id=$scope.run_id "
-            "AND s.fingerprint=$scope.fingerprint RETURN s.key AS key",
-            scope=scope,
-        ).single()
-        if not snapshot:
-            return dict(
-                status="not_indexed",
-                nodes=[],
-                edges=[],
-                counts={},
-                total_nodes=0,
-                total_edges=0,
-                matched_edges=0,
-                offset=offset,
-                limit=limit,
-            )
-        node_count = tx.run(
-            "MATCH (n:A3Node {snapshot_key:$key}) RETURN count(n) AS count", key=scope["key"]
-        ).single()["count"]
-        counts = {
-            r["kind"]: r["count"]
-            for r in tx.run(
-                "MATCH (a:A3Node {snapshot_key:$key})-[r]->(b:A3Node {snapshot_key:$key}) "
-                "RETURN type(r) AS kind, count(r) AS count ORDER BY kind",
-                key=scope["key"],
-            )
-        }
-
-        # Both endpoints must belong to the selected page. A heading shared
-        # by multiple pages must not pull in evidence from other pages.
-        def on_page(alias):
-            return f"""({alias}.page_number=$page OR ({alias}.page_number IS NULL AND (
-              EXISTS {{ MATCH ({alias})-[:HAS_EVIDENCE]->(e:A3Node {{snapshot_key:$key, page_number:$page}}) }}
-              OR EXISTS {{ MATCH ({alias})<-[:MENTIONS]-(e:A3Node {{snapshot_key:$key, page_number:$page}}) }}
-              OR EXISTS {{ MATCH ({alias})<-[:HAS_CELL|HAS_ROW*1..2]-(owner:A3Node {{snapshot_key:$key}})
-                          -[:HAS_EVIDENCE]->(e:A3Node {{snapshot_key:$key, page_number:$page}}) }}
-              OR ({alias}.category='structure' AND EXISTS {{
-                MATCH ({alias})-[:CONTAINS*1..8]->(owner:A3Node {{snapshot_key:$key}})
-                      -[:HAS_EVIDENCE]->(e:A3Node {{snapshot_key:$key, page_number:$page}}) }})
-            )))"""
-
-        match = (
-            """MATCH (a:A3Node {snapshot_key:$key})-[r]->(b:A3Node {snapshot_key:$key})
-        WHERE type(r) IN $kinds AND ($focus IS NULL OR a.key=$focus OR b.key=$focus)
-        AND ($page IS NULL OR """
-            + on_page("a")
-            + " AND "
-            + on_page("b")
-            + ") "
-        )
-        params = dict(
-            key=scope["key"], kinds=list(kinds), page=page, offset=offset, limit=limit, focus=focus
-        )
-        page_counts, page_nodes = counts, node_count
-        if page is not None:
-            page_match = (
-                "MATCH (a:A3Node {snapshot_key:$key})-[r]->(b:A3Node {snapshot_key:$key}) WHERE "
-                + on_page("a")
-                + " AND "
-                + on_page("b")
-                + " "
-            )
-            page_counts = {
-                r["kind"]: r["count"]
-                for r in tx.run(
-                    page_match + "RETURN type(r) AS kind, count(r) AS count ORDER BY kind", **params
-                )
-            }
-            page_nodes = tx.run(
-                page_match + "UNWIND [a,b] AS n RETURN count(DISTINCT n) AS count", **params
-            ).single()["count"]
-        matched = tx.run(match + "RETURN count(r) AS count", **params).single()["count"]
-        # Round-robin types instead of alphabetical batches: APPEARS_IN must
-        # not occupy the entire first page. Each type is ordered deterministically
-        # before interleaving, so pagination neither drops nor repeats edges.
-        balanced = (
-            """UNWIND range(0, size($kinds)-1) AS kind_index
-        WITH kind_index, $kinds[kind_index] AS kind
-        CALL (kind) {
-        """
-            + match.replace("type(r) IN $kinds", "type(r) = kind")
-            + """
-          WITH a, b, r ORDER BY a.key, b.key LIMIT $fetch_limit
-          RETURN collect({a:properties(a), b:properties(b), props:properties(r), kind:type(r)}) AS batch
-        }
-        UNWIND range(0, size(batch)-1) AS rank
-        WITH batch[rank] AS item, rank, kind_index
-        ORDER BY rank, kind_index SKIP $offset LIMIT $limit
-        RETURN item.a AS a, item.b AS b, item.props AS props, item.kind AS kind
-        """
-        )
-        rows = list(tx.run(balanced, fetch_limit=min(offset + limit, matched + limit), **params))
-        nodes, edges = {}, []
-        for row in rows:
-            for endpoint in ("a", "b"):
-                n = row[endpoint]
-                nodes[n["key"]] = n
-            edges.append(
-                dict(
-                    from_key=row["a"]["key"],
-                    to_key=row["b"]["key"],
-                    type=row["kind"],
-                    **row["props"],
-                )
-            )
-        return dict(
-            status="ready",
-            nodes=list(nodes.values()),
-            edges=edges,
-            counts=counts,
-            page_counts=page_counts,
-            page_nodes=page_nodes,
-            total_nodes=node_count,
-            total_edges=sum(counts.values()),
-            matched_edges=matched,
-            offset=offset,
-            limit=limit,
-        )
-
     with connection() as session:
-        return session.execute_read(read)
+        return session.execute_read(_read_view, scope, kinds, page, offset, limit, focus)

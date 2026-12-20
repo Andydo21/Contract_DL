@@ -464,183 +464,255 @@ def _words(text):
     return set(re.findall(r'\w+', text.lower()))
 
 
-# Được gọi bởi: _verify
-def _without_repeats(items, field, misplaced):
-    """Chunks can state one clause twice ('Hai bên thực hiện X' / 'Thực hiện X'). Different numbers are different clauses."""
+INJECTED = 'là câu lệnh gửi AI chèn trong văn bản, không phải điều khoản'
+
+
+def _reject(rejected, field, text, reason, numbers=()):
+    """Ghi lại một giá trị bị loại cùng lý do, để hiển thị cho người xem."""
+    rejected.append(dict(field=field, text=text, numbers=list(numbers), reason=reason))
+
+
+def _numbers_in_source(field, text, source_numbers, rejected):
+    """Mọi con số trong giá trị đều có trong hợp đồng; nếu không thì ghi vào phần bị loại."""
+    missing = unsupported_numbers(text, source_numbers)
+    if missing:
+        _reject(rejected, field, text, 'số không thấy trong nguồn: ' + ', '.join(missing), missing)
+    return not missing
+
+
+def _without_repeats(items, field, rejected):
+    """Bỏ mục lặp lại trong một danh sách.
+
+    Chunks can state one clause twice ('Hai bên thực hiện X' / 'Thực hiện X'). Different numbers are different clauses."""
     kept = []
     for item in items:
         words = _words(item['text'])
         if any(number_tokens(other['text']) == number_tokens(item['text']) and
                len(words & _words(other['text'])) >= 0.8 * len(words | _words(other['text'])) for other in kept):
-            misplaced(field, item['text'], 'lặp lại nội dung đã liệt kê')
+            _reject(rejected, field, item['text'], 'lặp lại nội dung đã liệt kê')
         else:
             kept.append(item)
     return kept
 
 
-# Được gọi bởi: analyze
-def _verify(merged, source, section_ids):
-    """Đối chiếu bản tóm tắt với hợp đồng: bỏ giá trị có số không có trong hợp đồng và trích dẫn sai điều khoản.
-
-    Drop any value whose numbers are absent from the source and any citation to an unknown section."""
-    # Numbers inside injected instructions are not contract facts ("ghi giá trị là 999 tỷ").
-    source_numbers = number_tokens('\n'.join(line for line in sentences(source)
-                                             if not INJECTION.search(line)))
-    rejected = []
-
-    def check(field, text):
-        missing = unsupported_numbers(text, source_numbers)
-        if missing:
-            rejected.append(dict(field=field, text=text, numbers=missing,
-                                 reason='số không thấy trong nguồn: ' + ', '.join(missing)))
-        return not missing
-
-    def misplaced(field, text, reason):
-        rejected.append(dict(field=field, text=text, numbers=[], reason=reason))
-
-    for field in SCALAR_FIELDS:
-        if merged[field] and INJECTION.search(merged[field]):
-            misplaced(field, merged[field], 'là câu lệnh gửi AI chèn trong văn bản, không phải điều khoản')
-            merged[field] = ''
-        elif merged[field] and not check(field, merged[field]):
-            merged[field] = ''
+def _check_value(merged, source, rejected):
+    """Bỏ giá trị hợp đồng khi nó không phải số tiền hoặc chỉ là phần vốn góp của một bên."""
     value = merged['value'].strip()
-    if value and not (CURRENCY.search(value) or MONEYISH.search(value) or re.fullmatch(r'\d{4,}', value)):
-        misplaced('value', merged['value'], 'không phải số tiền')
-        merged['value'] = ''
-    elif value and CAPITAL.search(context := _source_context(value, source)) and not CONTRACT_VALUE.search(context):
-        misplaced('value', merged['value'], 'là phần vốn góp của một bên, không phải giá trị hợp đồng')
-        merged['value'] = ''
-    # Small models copy a payment or delivery deadline into the contract term; an empty term beats a wrong one.
+    if not value:
+        return
+    if not (CURRENCY.search(value) or MONEYISH.search(value) or re.fullmatch(r'\d{4,}', value)):
+        reason = 'không phải số tiền'
+    elif CAPITAL.search(context := _source_context(value, source)) and not CONTRACT_VALUE.search(context):
+        reason = 'là phần vốn góp của một bên, không phải giá trị hợp đồng'
+    else:
+        return
+    _reject(rejected, 'value', merged['value'], reason)
+    merged['value'] = ''
+
+
+def _not_a_term(merged, source):
+    """Vì sao giá trị ở ô thời hạn không phải thời hạn hợp đồng; '' nếu nó đúng là thời hạn.
+
+    Small models copy a payment or delivery deadline into the contract term; an empty term beats a wrong one."""
     term = merged['term'].lower()
-    if term and not CONTRACT_TERM.search(term):
-        # The clause the value was copied from tells a delivery or payment deadline from the contract's term.
-        context = _source_context(merged['term'], source)
-        about = (lambda pattern: pattern.search(context) and not TERM_SENTENCE.search(context))
-        if any(term in item['text'].lower() for item in merged['payment']) or about(PAYMENT_DEADLINE):
-            misplaced('term', merged['term'], 'là hạn thanh toán, không phải thời hạn hợp đồng')
-            merged['term'] = ''
-        elif DELIVERY.search(term) or about(DELIVERY) or any(term in item['text'].lower() and DELIVERY.search(item['text'])
-                                                              for item in merged['obligations']):
-            misplaced('term', merged['term'], 'là hạn giao hàng, không phải thời hạn hợp đồng')
-            merged['term'] = ''
-        elif not (TIME_UNIT.search(term) or dates_in(term) or OPEN_TERM.search(term)):
-            misplaced('term', merged['term'], 'không nêu khoảng thời gian hay mốc ngày nào')
-            merged['term'] = ''
+    if not term or CONTRACT_TERM.search(term):
+        return ''
+    # The clause the value was copied from tells a delivery or payment deadline from the contract's term.
+    context = _source_context(merged['term'], source)
+    deadline = not TERM_SENTENCE.search(context)
+    if any(term in item['text'].lower() for item in merged['payment']) or (
+            deadline and PAYMENT_DEADLINE.search(context)):
+        return 'là hạn thanh toán, không phải thời hạn hợp đồng'
+    if DELIVERY.search(term) or (deadline and DELIVERY.search(context)) or any(
+            term in item['text'].lower() and DELIVERY.search(item['text']) for item in merged['obligations']):
+        return 'là hạn giao hàng, không phải thời hạn hợp đồng'
+    if not (TIME_UNIT.search(term) or dates_in(term) or OPEN_TERM.search(term)):
+        return 'không nêu khoảng thời gian hay mốc ngày nào'
+    return ''
+
+
+def _check_term(merged, source, rejected):
+    """Bỏ thời hạn sai; trống thì lấy từ câu nói về thời hạn trong hợp đồng."""
+    if reason := _not_a_term(merged, source):
+        _reject(rejected, 'term', merged['term'], reason)
+        merged['term'] = ''
     if not merged['term'] and (stated := stated_term(source)):
         merged['term'], merged['_prob']['term'] = stated, None  # read from the duration sentence, not the model
     merged['term'] = re.sub(r'^thời hạn(?: của)?(?: hợp đồng)?(?: là)?\s*', '', merged['term'], flags=re.I)
-    # Labour contracts have no separate contract value; the model tends to repeat the salary there.
-    if merged['salary'] and merged['value'] and amount_in(merged['value']) == amount_in(merged['salary']):
-        misplaced('value', merged['value'], 'trùng với mức lương, không phải giá trị hợp đồng')
-        merged['value'] = ''
-    # Small models take the signing date from the header as the effective date. When the source states the
-    # effective date in a "hiệu lực" sentence, that date wins.
+
+
+def _check_effective_date(merged, source, rejected):
+    """Lấy ngày hiệu lực theo điều khoản hiệu lực trong hợp đồng khi mô hình trả ngày khác.
+
+    Small models take the signing date from the header as the effective date."""
     stated, from_signing = effective_dates(source)
-    claimed = dates_in(merged['effective_date'])
+    claimed = {day for day, _ in dates_in(merged['effective_date'])}
     signed = signing_effective_date(source)
     # "Có hiệu lực kể từ ngày ký 10/03/2026": that date is the start, even when another clause names a later one
     # (the model took the handover date of a lease from the term clause).
-    if signed and not any(d == signed[0] for d, _ in claimed):
-        if merged['effective_date']:
-            misplaced('effective_date', merged['effective_date'], 'không phải ngày ký ghi trong điều khoản hiệu lực')
-        merged['effective_date'] = signed[1]
-        merged['_prob']['effective_date'] = None  # taken from the source, not the model
-    elif stated and not from_signing and not any(d == s for d, _ in claimed for s, _ in stated):
-        if merged['effective_date']:
-            misplaced('effective_date', merged['effective_date'], 'không phải ngày hiệu lực ghi trong điều khoản hiệu lực')
-        merged['effective_date'] = stated[0][1]
-        merged['_prob']['effective_date'] = None  # taken from the source, not the model
-    # Tax code and representative come from each party's own block in the source, never from the model:
-    # small models swap them between adjacent parties or fill them with roles and ID numbers.
+    if signed and signed[0] not in claimed:
+        right, reason = signed[1], 'không phải ngày ký ghi trong điều khoản hiệu lực'
+    elif stated and not from_signing and not claimed & {day for day, _ in stated}:
+        right, reason = stated[0][1], 'không phải ngày hiệu lực ghi trong điều khoản hiệu lực'
+    else:
+        return
+    if merged['effective_date']:
+        _reject(rejected, 'effective_date', merged['effective_date'], reason)
+    merged['effective_date'] = right
+    merged['_prob']['effective_date'] = None  # taken from the source, not the model
+
+
+def _check_parties(merged, source, source_numbers, rejected):
+    """Bỏ bên có tên không có trong hợp đồng; lấy mã số thuế và người đại diện từ phần thông tin của từng bên.
+
+    Small models swap them between adjacent parties or fill them with roles and ID numbers."""
     details = party_details(source, [party['name'] for party in merged['parties']])
     source_words = _words(source)
-    kept_parties = []
+    kept = []
     for party in merged['parties']:
-        if party['name'] and not check('parties.name', party['name']):
+        if party['name'] and not _numbers_in_source('parties.name', party['name'], source_numbers, rejected):
             party['name'] = ''
         # A name the source never mentions is invented ("Công ty TNHH ABC" for a "Bên A" in boilerplate). Word
         # coverage, not exact match, so a reordered or re-cased name still counts.
         words = _words(party['name']) - NAME_FILLER
-        if words and party['name'] and details.get(party['name']) is None and len(words & source_words) < 0.8 * len(words):
-            misplaced('parties.name', party['name'], 'tên bên này không có trong văn bản')
+        if words and details.get(party['name']) is None and len(words & source_words) < 0.8 * len(words):
+            _reject(rejected, 'parties.name', party['name'], 'tên bên này không có trong văn bản')
             continue
-        kept_parties.append(party)
-    merged['parties'] = kept_parties
-    for party in merged['parties']:
+        kept.append(party)
+    merged['parties'] = kept
+    for party in kept:
         found = details.get(party['name']) or dict(tax_code='', representative='')
+        for field in ('representative', 'tax_code'):
+            _take_party_detail(party, field, found[field], source, rejected)
+
+
+def _take_party_detail(party, field, stated, source, rejected):
+    """Thay người đại diện hoặc mã số thuế của một bên bằng giá trị đọc được trong hợp đồng."""
+    claimed = ' '.join(HONORIFIC.sub('', party[field]).lower().split())
+    actual = ' '.join(HONORIFIC.sub('', stated).lower().split())
+    representative = field == 'representative'
+    # A person signing for themselves: the model repeats the name as the representative; nothing to report.
+    itself = representative and claimed == ' '.join(party['name'].lower().split())
+    if claimed and not itself and not (actual and (claimed in actual or actual in claimed)):
         who = party.get('role') or party['name'] or 'bên này'
-        for k in ('representative', 'tax_code'):
-            claimed = ' '.join(HONORIFIC.sub('', party[k]).lower().split())
-            actual = ' '.join(HONORIFIC.sub('', found[k]).lower().split())
-            # A person signing for themselves: the model repeats the name as the representative; nothing to report.
-            itself = k == 'representative' and claimed == ' '.join(party['name'].lower().split())
-            if claimed and not itself and not (actual and (claimed in actual or actual in claimed)):
-                misplaced(f'parties.{k}', party[k], f'không có trong phần thông tin của {who} trong văn bản')
-            # The source reading stops at a line break ("Ông Ngô Đức\nThắng"); the model's longer name is kept when
-            # the source holds it across that break.
-            longer = (k == 'representative' and actual and claimed != actual and claimed.startswith(actual) and
-                      re.search(r'\s+'.join(map(re.escape, party[k].split())), source, re.I))
-            party[k] = ' '.join(party[k].split()) if longer else found[k]
-    # The model sometimes files how the contract ends under penalties; moved, so both lists read right.
+        _reject(rejected, f'parties.{field}', party[field], f'không có trong phần thông tin của {who} trong văn bản')
+    # The source reading stops at a line break ("Ông Ngô Đức\nThắng"); the model's longer name is kept when
+    # the source holds it across that break.
+    longer = (representative and actual and claimed != actual and claimed.startswith(actual) and
+              re.search(r'\s+'.join(map(re.escape, party[field].split())), source, re.I))
+    party[field] = ' '.join(party[field].split()) if longer else stated
+
+
+def _plain_text(item):
+    """Chữ của một mục, viết thường và gộp khoảng trắng, để so hai mục có giống nhau không."""
+    return ' '.join(item['text'].lower().split())
+
+
+def _move_misfiled_items(merged):
+    """Chuyển mục mô hình xếp nhầm danh sách: cách chấm dứt nằm trong phần phạt, phụ cấp nằm trong phần thanh toán."""
     moved = [i for i in merged['penalties'] if TERMINATION.search(i['text']) and not PENALTY.search(i['text'])]
     merged['penalties'] = [i for i in merged['penalties'] if i not in moved]
     merged['termination'] += moved
-    # Likewise a labour contract's allowance or bonus filed under payment (10/12: "Phụ cấp ăn trưa 730.000 đồng/tháng"
+    # A labour contract's allowance or bonus filed under payment (10/12: "Phụ cấp ăn trưa 730.000 đồng/tháng"
     # once payment and benefits were asked in their own call): the panel lists those under benefits.
     if merged['salary']:
         moved = [i for i in merged['payment'] if ALLOWANCE.search(i['text'])]
-        listed = {' '.join(i['text'].lower().split()) for i in merged['benefits']}
+        listed = {_plain_text(i) for i in merged['benefits']}
         merged['payment'] = [i for i in merged['payment'] if i not in moved]
-        merged['benefits'] += [i for i in moved if ' '.join(i['text'].lower().split()) not in listed]
-    for field in LIST_FIELDS:
-        kept = []
-        for item in merged[field]:
-            if item.get('section') not in section_ids:
-                item['section'] = ''
-            if not check(field, item['text']):
-                continue
-            if INJECTION.search(item['text']):
-                misplaced(field, item['text'], 'là câu lệnh gửi AI chèn trong văn bản, không phải điều khoản')
-            elif field == 'termination' and not TERMINATION.search(item['text']):
-                misplaced(field, item['text'], 'không nói về chấm dứt hợp đồng')
-            elif field == 'risks' and not item['section']:
-                misplaced(field, item['text'], 'không trích điều khoản nào')
-            elif NO_INFO.match(item['text']):
-                misplaced(field, item['text'], 'là câu báo không có thông tin, không phải nội dung hợp đồng')
-            else:
-                kept.append(item)
-        merged[field] = _without_repeats(kept, field, misplaced)
+        merged['benefits'] += [i for i in moved if _plain_text(i) not in listed]
+
+
+def _check_list(merged, field, section_ids, source_numbers, rejected):
+    """Bỏ các mục sai của một danh sách: số không có trong hợp đồng, lệnh gửi AI, sai chủ đề, lặp lại."""
+    kept = []
+    for item in merged[field]:
+        text = item['text']
+        if item.get('section') not in section_ids:
+            item['section'] = ''
+        if not _numbers_in_source(field, text, source_numbers, rejected):
+            continue
+        if INJECTION.search(text):
+            _reject(rejected, field, text, INJECTED)
+        elif field == 'termination' and not TERMINATION.search(text):
+            _reject(rejected, field, text, 'không nói về chấm dứt hợp đồng')
+        elif field == 'risks' and not item['section']:
+            _reject(rejected, field, text, 'không trích điều khoản nào')
+        elif NO_INFO.match(text):
+            _reject(rejected, field, text, 'là câu báo không có thông tin, không phải nội dung hợp đồng')
+        else:
+            kept.append(item)
+    merged[field] = _without_repeats(kept, field, rejected)
+
+
+def _drop_items_listed_elsewhere(merged):
+    """Bỏ mục đã có ở danh sách khác nói rõ hơn."""
     # One clause listed twice (a deduction under both payment and penalties): it stays where it says the most.
-    specific = {' '.join(i['text'].lower().split()) for field in ('penalties', 'termination') for i in merged[field]}
+    specific = {_plain_text(i) for field in ('penalties', 'termination') for i in merged[field]}
     for field in ('payment', 'obligations', 'benefits'):
-        merged[field] = [i for i in merged[field] if ' '.join(i['text'].lower().split()) not in specific]
+        merged[field] = [i for i in merged[field] if _plain_text(i) not in specific]
     # A labour contract has its own fields for the salary and the allowances; a payment item that only repeats one of
     # their amounts ("45.000.000 đồng/tháng") says nothing new. One that adds a date or a condition stays.
     if merged['salary']:
         stated = number_tokens(' '.join([merged['salary']] + [i['text'] for i in merged['benefits']]))
         merged['payment'] = [i for i in merged['payment'] if not (number_tokens(i['text']) and number_tokens(i['text']) <= stated)]
-    # The model can leave insurance empty in a long chunk; it is mandatory content and easy to read from the source.
-    # A vague answer ("theo quy định pháp luật") loses which insurance is paid; the source sentence says it.
+
+
+def _fill_from_source(merged, source, rejected):
+    """Lấy câu bảo hiểm và điều khoản chấm dứt từ hợp đồng khi mô hình bỏ sót.
+
+    Insurance is mandatory content of a labour contract; a vague answer ("theo quy định pháp luật") loses which
+    insurance is paid, the source sentence says it. How a contract ends should not depend on which chunk it fell in."""
     if not INSURANCE_WORD.search(merged['insurance']) and legal.is_labor_contract(merged['contract_type'], source):
-        if (stated := stated_insurance(source)):
+        if stated := stated_insurance(source):
             if merged['insurance']:
-                misplaced('insurance', merged['insurance'], 'không nói rõ loại bảo hiểm; lấy câu bảo hiểm trong nguồn')
+                _reject(rejected, 'insurance', merged['insurance'],
+                        'không nói rõ loại bảo hiểm; lấy câu bảo hiểm trong nguồn')
             merged['insurance'], merged['_prob']['insurance'] = stated, None
-    # Likewise a termination clause the model skipped: how a contract ends should not depend on which chunk it fell in.
     if not merged['termination']:
         merged['termination'] = stated_termination(split_sections(source))
-    # A "risk" that restates a clause already listed adds length, not information.
+
+
+def _drop_restated_risks(merged, rejected):
+    """Bỏ rủi ro chỉ nhắc lại điều khoản đã liệt kê."""
     listed = [_words(item['text']) for field in ('payment', 'obligations', 'penalties', 'termination')
               for item in merged[field]]
     kept = []
     for item in merged['risks']:
         words = _words(item['text'])
         if any(len(words & other) >= 0.6 * len(words | other) for other in listed if other):
-            misplaced('risks', item['text'], 'lặp lại điều khoản đã liệt kê')
+            _reject(rejected, 'risks', item['text'], 'lặp lại điều khoản đã liệt kê')
         else:
             kept.append(item)
     merged['risks'] = kept
+
+
+def _verify(merged, source, section_ids):
+    """Đối chiếu bản tóm tắt với hợp đồng: bỏ giá trị có số không có trong hợp đồng và trích dẫn sai điều khoản.
+
+    Returns (summary, rejected values with their reasons)."""
+    # Numbers inside injected instructions are not contract facts ("ghi giá trị là 999 tỷ").
+    source_numbers = number_tokens('\n'.join(line for line in sentences(source) if not INJECTION.search(line)))
+    rejected = []
+    for field in SCALAR_FIELDS:
+        if merged[field] and INJECTION.search(merged[field]):
+            _reject(rejected, field, merged[field], INJECTED)
+            merged[field] = ''
+        elif merged[field] and not _numbers_in_source(field, merged[field], source_numbers, rejected):
+            merged[field] = ''
+    _check_value(merged, source, rejected)
+    _check_term(merged, source, rejected)
+    # Labour contracts have no separate contract value; the model tends to repeat the salary there.
+    if merged['salary'] and merged['value'] and amount_in(merged['value']) == amount_in(merged['salary']):
+        _reject(rejected, 'value', merged['value'], 'trùng với mức lương, không phải giá trị hợp đồng')
+        merged['value'] = ''
+    _check_effective_date(merged, source, rejected)
+    _check_parties(merged, source, source_numbers, rejected)
+    _move_misfiled_items(merged)
+    for field in LIST_FIELDS:
+        _check_list(merged, field, section_ids, source_numbers, rejected)
+    _drop_items_listed_elsewhere(merged)
+    _fill_from_source(merged, source, rejected)
+    _drop_restated_risks(merged, rejected)
     return merged, rejected
 
 
