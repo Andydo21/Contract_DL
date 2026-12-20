@@ -1,3 +1,5 @@
+// Fabric Gateway: cầu nối REST giữa web và mạng Hyperledger Fabric.
+// Web gọi /enterprise/...; file này gọi chaincode rồi trả về mã giao dịch, số khối và mã khối.
 const express = require('express');
 const grpc = require('@grpc/grpc-js');
 const { connect, signers } = require('@hyperledger/fabric-gateway');
@@ -7,6 +9,7 @@ const crypto = require('crypto');
 
 const app = express();
 app.use(express.json());
+// Chặn request không có token nội bộ; /health thì mở. API cũ ngoài /enterprise/ đã bỏ (410).
 app.use((req, res, next) => {
     if (req.path === '/health') return next();
     const expected = process.env.FABRIC_GATEWAY_TOKEN || '';
@@ -21,7 +24,7 @@ app.use((req, res, next) => {
 
 const PORT = process.env.PORT || 5000;
 
-// Path to crypto materials
+// Khóa và chứng thư để kết nối Fabric
 const mspRoot = path.resolve(__dirname, '..', 'crypto-config', 'peerOrganizations', 'org1.example.com');
 const certPath = path.join(mspRoot, 'users', 'User1@org1.example.com', 'msp', 'signcerts', 'User1@org1.example.com-cert.pem');
 const keyDirectoryPath = path.join(mspRoot, 'users', 'User1@org1.example.com', 'msp', 'keystore');
@@ -31,16 +34,24 @@ const peerEndpoint = process.env.PEER_ENDPOINT || 'localhost:7051';
 const channelName = process.env.CHANNEL_NAME || 'contracts-channel';
 const chaincodeName = process.env.CHAINCODE_NAME || 'ContractVerifyChaincode';
 
+// ========================================================================================
+// KẾT NỐI FABRIC
+// ========================================================================================
+
 let gateway;
 let client;
 let network;
 let contract;
 
+// Chứng thư của tài khoản ứng dụng (User1 thuộc Org1MSP).
+// Được gọi bởi: initGateway
 async function getIdentity() {
     const credentials = fs.readFileSync(certPath);
     return { mspId: 'Org1MSP', credentials };
 }
 
+// Bộ ký giao dịch bằng khóa bí mật của tài khoản ứng dụng.
+// Được gọi bởi: initGateway
 async function getSigner() {
     const files = fs.readdirSync(keyDirectoryPath);
     const keyPath = path.join(keyDirectoryPath, files[0]);
@@ -49,6 +60,8 @@ async function getSigner() {
     return signers.newPrivateKeySigner(privateKey);
 }
 
+// Mở kết nối tới peer, channel và chaincode khi khởi động.
+// Được gọi bởi: lúc nạp file
 async function initGateway() {
     try {
         console.log('Initializing Fabric Gateway...');
@@ -76,25 +89,32 @@ async function initGateway() {
     }
 }
 
-// Protobuf parser for common.Block to extract BlockHeader fields
-function parseBlockBytes(blockBytes) {
-    let offset = 0;
+// ========================================================================================
+// TÍNH MÃ KHỐI (Fabric không trả sẵn mã băm của khối)
+// ========================================================================================
 
-    if (blockBytes[offset] !== 0x0a) {
+// Đọc một số nguyên kiểu varint của protobuf bắt đầu tại offset.
+// Được gọi bởi: parseBlockBytes
+function readVarint(bytes, offset) {
+    let value = 0n;
+    let shift = 0n;
+    while (true) {
+        const b = bytes[offset++];
+        value |= BigInt(b & 0x7f) << shift;
+        if (!(b & 0x80)) return { value, offset };
+        shift += 7n;
+    }
+}
+
+// Lấy số khối, mã băm khối trước và mã băm dữ liệu từ phần đầu (header) của một khối Fabric.
+// Được gọi bởi: getBlockInfoByTxId
+function parseBlockBytes(blockBytes) {
+    if (blockBytes[0] !== 0x0a) {
         throw new Error('Invalid block protobuf: expected field 1 (header) tag 0x0a');
     }
-    offset++;
-
-    let headerLen = 0;
-    let shift = 0;
-    while (true) {
-        const b = blockBytes[offset++];
-        headerLen |= (b & 0x7f) << shift;
-        if (!(b & 0x80)) break;
-        shift += 7;
-    }
-
-    const headerEnd = offset + headerLen;
+    const header = readVarint(blockBytes, 1);
+    let offset = header.offset;
+    const headerEnd = offset + Number(header.value);
     let number = 0n;
     let previousHash = null;
     let dataHash = null;
@@ -104,65 +124,31 @@ function parseBlockBytes(blockBytes) {
         const fieldNum = tag >> 3;
         const wireType = tag & 0x07;
 
-        if (fieldNum === 1 && wireType === 0) {
-            let val = 0n;
-            let shift = 0n;
-            while (true) {
-                const b = blockBytes[offset++];
-                val |= BigInt(b & 0x7f) << shift;
-                if (!(b & 0x80)) break;
-                shift += 7n;
-            }
-            number = val;
-        } else if (fieldNum === 2 && wireType === 2) {
-            let len = 0;
-            let shift = 0;
-            while (true) {
-                const b = blockBytes[offset++];
-                len |= (b & 0x7f) << shift;
-                if (!(b & 0x80)) break;
-                shift += 7;
-            }
-            previousHash = blockBytes.subarray(offset, offset + len);
-            offset += len;
-        } else if (fieldNum === 3 && wireType === 2) {
-            let len = 0;
-            let shift = 0;
-            while (true) {
-                const b = blockBytes[offset++];
-                len |= (b & 0x7f) << shift;
-                if (!(b & 0x80)) break;
-                shift += 7;
-            }
-            dataHash = blockBytes.subarray(offset, offset + len);
-            offset += len;
+        if (wireType === 0) {
+            const field = readVarint(blockBytes, offset);
+            offset = field.offset;
+            if (fieldNum === 1) number = field.value;
+        } else if (wireType === 2) {
+            const length = readVarint(blockBytes, offset);
+            const end = length.offset + Number(length.value);
+            const content = blockBytes.subarray(length.offset, end);
+            offset = end;
+            if (fieldNum === 2) previousHash = content;
+            if (fieldNum === 3) dataHash = content;
+        } else if (wireType === 1) {
+            offset += 8;
+        } else if (wireType === 5) {
+            offset += 4;
         } else {
-            if (wireType === 0) {
-                while (blockBytes[offset++] & 0x80);
-            } else if (wireType === 2) {
-                let len = 0;
-                let shift = 0;
-                while (true) {
-                    const b = blockBytes[offset++];
-                    len |= (b & 0x7f) << shift;
-                    if (!(b & 0x80)) break;
-                    shift += 7;
-                }
-                offset += len;
-            } else if (wireType === 1) {
-                offset += 8;
-            } else if (wireType === 5) {
-                offset += 4;
-            } else {
-                throw new Error(`Unsupported wire type ${wireType}`);
-            }
+            throw new Error(`Unsupported wire type ${wireType}`);
         }
     }
 
     return { number, previousHash, dataHash };
 }
 
-// ASN.1 DER Encoder for BlockHeader
+// Ghép phần đầu khối theo định dạng ASN.1 DER, đúng cách Fabric dùng để tính mã băm khối.
+// Được gọi bởi: getBlockInfoByTxId
 function encodeBlockHeader(number, previousHash, dataHash) {
     let numHex = BigInt(number).toString(16);
     if (numHex.length % 2 !== 0) numHex = '0' + numHex;
@@ -196,6 +182,8 @@ function encodeBlockHeader(number, previousHash, dataHash) {
     return Buffer.concat([Buffer.from([0x30]), lenBuf, body]);
 }
 
+// Số khối và mã băm của khối chứa giao dịch này.
+// Được gọi bởi: enterpriseRecord
 async function getBlockInfoByTxId(txId) {
     const qsccContract = network.getContract('qscc');
     const blockBytes = await qsccContract.evaluateTransaction('GetBlockByTxID', channelName, txId);
@@ -208,6 +196,12 @@ async function getBlockInfoByTxId(txId) {
     };
 }
 
+// ========================================================================================
+// KIỂM TRA SỨC KHỎE
+// ========================================================================================
+
+// Gọi thử chaincode để biết Fabric còn hoạt động không.
+// Được gọi bởi: health_check của blockchain_service
 app.get('/health', async (req, res) => {
     try {
         if (!contract) throw new Error('Fabric Gateway not initialized');
@@ -218,14 +212,21 @@ app.get('/health', async (req, res) => {
     }
 });
 
-// What the chaincode answered when it refused a transaction (a validation error: sending it again cannot succeed),
-// or null when the failure is the network's (peer, orderer or deadline: worth another try).
+// ========================================================================================
+// ĐỌC VÀ GHI YÊU CẦU LEDGER
+// ========================================================================================
+
+// Lý do chaincode từ chối giao dịch (dữ liệu sai, gửi lại cũng vô ích), hoặc null khi lỗi do mạng
+// (peer, orderer, quá giờ: có thể thử lại).
+// Được gọi bởi: các API /enterprise/ bên dưới
 function chaincodeMessage(error) {
     const texts = [error.message, ...(error.details || []).map(detail => detail.message)].filter(Boolean);
     const hit = texts.find(text => text.includes('chaincode response'));
     return hit ? hit.replace(/^.*chaincode response \d+,\s*/, '') : null;
 }
 
+// Đọc một yêu cầu đã ghi trên Fabric, kèm số khối và mã khối.
+// Được gọi bởi: GET /enterprise/operations/:id, POST /enterprise/commit
 async function enterpriseRecord(id) {
     const bytes = await contract.evaluateTransaction('GetEnterpriseOperation', id);
     const record = JSON.parse(Buffer.from(bytes).toString());
@@ -233,6 +234,8 @@ async function enterpriseRecord(id) {
     return { ...record, block_number: block.blockNumber, block_hash: block.blockHash };
 }
 
+// Đọc một yêu cầu; chưa ghi thì trả 404.
+// Được gọi bởi: ledger_service.process, ledger_operations_service (integrity, _verify_operation)
 app.get('/enterprise/operations/:id', async (req, res) => {
     try {
         if (!contract) return res.status(503).json({ error: 'Gateway disconnected' });
@@ -243,8 +246,9 @@ app.get('/enterprise/operations/:id', async (req, res) => {
     }
 });
 
-// 400/409/422: the payload itself is refused (malformed, bound to another payload, or rejected by the chaincode),
-// so the caller must not retry it. 503: the network could not take it now.
+// Ghi một yêu cầu đã ký lên Fabric; đã ghi rồi thì trả về bản ghi cũ.
+// 400/409/422: dữ liệu bị từ chối, bên gọi không được gửi lại. 503: mạng chưa nhận được, thử lại sau.
+// Được gọi bởi: ledger_service.commit
 app.post('/enterprise/commit', async (req, res) => {
     try {
         if (!contract) return res.status(503).json({ error: 'Gateway disconnected' });
@@ -275,8 +279,13 @@ app.post('/enterprise/commit', async (req, res) => {
     }
 });
 
-// A revoked signing key, written to the ledger: from then on the chaincode refuses every signature made with it.
-// Repeating the call answers with the transaction that revoked it first.
+// ========================================================================================
+// THU HỒI KHÓA KÝ
+// ========================================================================================
+
+// Ghi việc thu hồi khóa lên Fabric: từ đó chaincode từ chối mọi chữ ký mới của khóa này.
+// Gọi lại thì trả về đúng giao dịch thu hồi đầu tiên.
+// Được gọi bởi: ledger_service.revoke_pending
 app.post('/enterprise/credentials/revoke', async (req, res) => {
     try {
         if (!contract) return res.status(503).json({ error: 'Gateway disconnected' });

@@ -8,10 +8,12 @@ import (
 	"github.com/hyperledger/fabric-contract-api-go/contractapi"
 )
 
+// SmartContract là chaincode của hệ thống; các hàm nằm ở enterprise.go và contracts.go.
 type SmartContract struct {
 	contractapi.Contract
 }
 
+// main khởi động chaincode: chạy như server riêng khi có CHAINCODE_ID, không thì chạy kiểu thường.
 func main() {
 	cc, err := contractapi.NewChaincode(&SmartContract{})
 	if err != nil {

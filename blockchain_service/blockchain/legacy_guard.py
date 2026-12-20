@@ -2,7 +2,7 @@ from django.http import JsonResponse
 
 
 class LegacyBlockchainGuard:
-    """Retire unsigned, unscoped APIs; historical database rows are retained."""
+    """Chặn các API cũ không có chữ ký; chỉ mở /health/, /book/ và /ca/."""
     def __init__(self, get_response):
         self.get_response = get_response
 

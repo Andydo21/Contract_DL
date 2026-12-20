@@ -16,17 +16,22 @@ CA_COMMON_NAME = 'ContractGuard CA'
 CA_ORG = 'ContractGuard'
 
 
+# Được gọi bởi: ensure_ca
 def _ca_dir():
+    """Thư mục lưu khóa và chứng thư của CA."""
     return Path(os.environ.get('CA_STORE_DIR') or Path(__file__).resolve().parent.parent / 'ca_store')
 
 
+# Được gọi bởi: ensure_ca
 def _ca_passphrase():
+    """Mật khẩu mã hóa khóa bí mật của CA."""
     # shortcut: dev fallback passphrase when CA_KEY_PASSPHRASE is unset, require env secret in production
     return (os.environ.get('CA_KEY_PASSPHRASE') or 'contractguard-dev-ca-pass').encode('utf-8')
 
 
+# Được gọi bởi: root_cert_pem, sign_user_certificate, verify_certificate_pem, build_crl_pem
 def ensure_ca():
-    """Load or create the encrypted Root CA key and self-signed X.509 v3 certificate."""
+    """Lấy khóa và chứng thư gốc của CA; chưa có thì tạo mới rồi lưu."""
     store = _ca_dir()
     key_path, cert_path = store / 'ca_key.enc.pem', store / 'ca_cert.pem'
     passphrase = _ca_passphrase()
@@ -69,13 +74,16 @@ def ensure_ca():
     return key, cert
 
 
+# Được gọi bởi: views.ca_root_pem
 def root_cert_pem():
+    """Chứng thư gốc dạng PEM."""
     _, cert = ensure_ca()
     return cert.public_bytes(serialization.Encoding.PEM).decode('ascii')
 
 
+# Được gọi bởi: book.certificate_for
 def sign_user_certificate(user_id, public_key_pem, *, valid_from=None, valid_to=None):
-    """Sign an X.509 v3 end-entity signing certificate for user's public key."""
+    """CA ký chứng thư X.509 cho khóa công khai của người dùng; trả về số sê-ri và PEM."""
     ca_key, ca_cert = ensure_ca()
     pub_key = serialization.load_pem_public_key(public_key_pem.encode('utf-8'))
     now = datetime.now(timezone.utc)
@@ -108,8 +116,9 @@ def sign_user_certificate(user_id, public_key_pem, *, valid_from=None, valid_to=
     return format(serial_int, 'X'), cert.public_bytes(serialization.Encoding.PEM).decode('ascii')
 
 
+# Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
 def verify_certificate_pem(cert_pem):
-    """Verify that cert_pem was signed by our Root CA and is within its validity window."""
+    """Chứng thư có do CA này ký và còn hạn không."""
     _, ca_cert = ensure_ca()
     cert = x509.load_pem_x509_certificate(cert_pem.encode('utf-8'))
     ca_cert.public_key().verify(
@@ -122,8 +131,9 @@ def verify_certificate_pem(cert_pem):
     return cert.not_valid_before_utc <= now <= cert.not_valid_after_utc
 
 
+# Được gọi bởi: views.ca_crl_pem
 def build_crl_pem(revoked_entries):
-    """Build a CA-signed X.509 CRL v2 from (serial_hex, revoked_at) pairs."""
+    """Tạo danh sách chứng thư đã thu hồi (CRL) có chữ ký của CA."""
     ca_key, ca_cert = ensure_ca()
     now = datetime.now(timezone.utc)
     builder = (

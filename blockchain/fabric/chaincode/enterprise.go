@@ -1,3 +1,5 @@
+// Phần chaincode kiểm tra và ghi yêu cầu ký hợp đồng lên ledger.
+// Gọi từ ngoài vào qua Fabric Gateway (gateway/server.js).
 package main
 
 import (
@@ -16,6 +18,11 @@ import (
     "github.com/hyperledger/fabric-contract-api-go/contractapi"
 )
 
+// ========================================================================================
+// DỮ LIỆU
+// ========================================================================================
+
+// enterpriseManifest là nội dung người dùng ký: phiên bản nào, mã băm file, ai ký.
 type enterpriseManifest struct {
     Schema string `json:"schema"`
     OperationID string `json:"operation_id"`
@@ -28,6 +35,8 @@ type enterpriseManifest struct {
     DocumentHash string `json:"document_hash"`
     CredentialFingerprint string `json:"credential_fingerprint"`
 }
+
+// enterpriseEnvelope là gói gửi lên: manifest, chữ ký, khóa công khai, chủ khóa và người duyệt khóa.
 type enterpriseEnvelope struct {
     Manifest string `json:"manifest"`
     Signature string `json:"signature"`
@@ -36,6 +45,8 @@ type enterpriseEnvelope struct {
     CredentialCompany int64 `json:"credential_company"`
     CredentialApprover *int64 `json:"credential_approver"`
 }
+
+// EnterpriseRecord là bản ghi lưu trên ledger cho mỗi yêu cầu.
 type EnterpriseRecord struct {
     Payload string `json:"payload"`
     PayloadHash string `json:"payload_hash"`
@@ -43,6 +54,12 @@ type EnterpriseRecord struct {
     CompanyID int64 `json:"company_id"`
 }
 
+// ========================================================================================
+// KIỂM TRA TRƯỚC KHI GHI
+// ========================================================================================
+
+// requireEnterpriseGateway chỉ cho tài khoản của Fabric Gateway gọi vào.
+// Được gọi bởi: mọi hàm của SmartContract trong file này.
 func requireEnterpriseGateway(ctx contractapi.TransactionContextInterface) error {
     msp, err := ctx.GetClientIdentity().GetMSPID()
     if err != nil || msp != "Org1MSP" { return fmt.Errorf("unauthorized application MSP") }
@@ -55,6 +72,9 @@ func requireEnterpriseGateway(ctx contractapi.TransactionContextInterface) error
     return nil
 }
 
+// validateEnterpriseEnvelope đọc gói gửi lên và kiểm tra lại từ đầu: đủ thông tin, khóa đúng chủ và được
+// người khác duyệt, chữ ký đúng. Không tin phần kiểm tra của web.
+// Được gọi bởi: CommitEnterpriseOperation.
 func validateEnterpriseEnvelope(raw string) (*enterpriseManifest, *enterpriseEnvelope, error) {
     var envelope enterpriseEnvelope
     var manifest enterpriseManifest
@@ -88,6 +108,13 @@ func validateEnterpriseEnvelope(raw string) (*enterpriseManifest, *enterpriseEnv
     return &manifest, &envelope, nil
 }
 
+// ========================================================================================
+// GHI VÀ ĐỌC YÊU CẦU
+// ========================================================================================
+
+// CommitEnterpriseOperation ghi một yêu cầu lên ledger. Gửi lại đúng nội dung cũ thì bỏ qua; cùng mã mà
+// khác nội dung, hoặc khóa đã bị thu hồi thì từ chối.
+// Được gọi bởi: POST /enterprise/commit (server.js).
 func (s *SmartContract) CommitEnterpriseOperation(ctx contractapi.TransactionContextInterface, raw string) error {
     if err := requireEnterpriseGateway(ctx); err != nil { return err }
     manifest, envelope, err := validateEnterpriseEnvelope(raw)
@@ -119,8 +146,25 @@ func (s *SmartContract) CommitEnterpriseOperation(ctx contractapi.TransactionCon
     return ctx.GetStub().PutState(key, record)
 }
 
-// RevokeEnterpriseCredential marks a signing key as revoked for good: no later signature made with it is accepted.
-// The value kept is the transaction that revoked it; revoking again changes nothing.
+// GetEnterpriseOperation đọc một yêu cầu đã ghi.
+// Được gọi bởi: enterpriseRecord (server.js).
+func (s *SmartContract) GetEnterpriseOperation(ctx contractapi.TransactionContextInterface, operationID string) (*EnterpriseRecord, error) {
+    if err := requireEnterpriseGateway(ctx); err != nil { return nil, err }
+    value, err := ctx.GetStub().GetState("OP_" + operationID)
+    if err != nil { return nil, err }
+    if value == nil { return nil, fmt.Errorf("enterprise operation does not exist") }
+    var record EnterpriseRecord
+    if err = json.Unmarshal(value, &record); err != nil { return nil, err }
+    return &record, nil
+}
+
+// ========================================================================================
+// THU HỒI KHÓA KÝ
+// ========================================================================================
+
+// RevokeEnterpriseCredential đánh dấu khóa bị thu hồi vĩnh viễn, lưu kèm mã giao dịch thu hồi.
+// Thu hồi lại lần nữa không thay đổi gì.
+// Được gọi bởi: POST /enterprise/credentials/revoke (server.js).
 func (s *SmartContract) RevokeEnterpriseCredential(ctx contractapi.TransactionContextInterface, fingerprint string) error {
     if err := requireEnterpriseGateway(ctx); err != nil { return err }
     if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(fingerprint) { return fmt.Errorf("invalid credential fingerprint") }
@@ -130,19 +174,10 @@ func (s *SmartContract) RevokeEnterpriseCredential(ctx contractapi.TransactionCo
     return ctx.GetStub().PutState(key, []byte(ctx.GetStub().GetTxID()))
 }
 
-// GetEnterpriseCredentialRevocation answers the transaction that revoked the key, or "" while it is not revoked.
+// GetEnterpriseCredentialRevocation trả về mã giao dịch đã thu hồi khóa, hoặc "" nếu chưa thu hồi.
+// Được gọi bởi: POST /enterprise/credentials/revoke (server.js).
 func (s *SmartContract) GetEnterpriseCredentialRevocation(ctx contractapi.TransactionContextInterface, fingerprint string) (string, error) {
     if err := requireEnterpriseGateway(ctx); err != nil { return "", err }
     value, err := ctx.GetStub().GetState("REVOKED_" + fingerprint)
     return string(value), err
-}
-
-func (s *SmartContract) GetEnterpriseOperation(ctx contractapi.TransactionContextInterface, operationID string) (*EnterpriseRecord, error) {
-    if err := requireEnterpriseGateway(ctx); err != nil { return nil, err }
-    value, err := ctx.GetStub().GetState("OP_" + operationID)
-    if err != nil { return nil, err }
-    if value == nil { return nil, fmt.Errorf("enterprise operation does not exist") }
-    var record EnterpriseRecord
-    if err = json.Unmarshal(value, &record); err != nil { return nil, err }
-    return &record, nil
 }

@@ -10,12 +10,17 @@ from django.views.decorators.http import require_POST
 from . import book
 
 
+# Được gọi bởi: endpoint
 def token_ok(request):
+    """Request có đúng token nội bộ của web không."""
     expected = os.environ.get('LEDGER_BOOK_TOKEN', '')
     return bool(expected) and hmac.compare_digest(request.headers.get('X-Ledger-Book-Token', ''), expected)
 
 
+# Được gọi bởi: lúc nạp file
 def endpoint(action):
+    """Biến một hàm của book.py thành API POST: kiểm tra token, đọc JSON, trả JSON."""
+
     @csrf_exempt
     @require_POST
     def view(request):
