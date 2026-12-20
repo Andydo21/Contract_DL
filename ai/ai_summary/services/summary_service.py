@@ -120,11 +120,13 @@ _memory_lock = Lock()
 
 # Được gọi bởi: prepare, analyze
 def _cache_key(text, model=None):
+    """Tạo khoá lưu tạm theo nội dung, mô hình và phiên bản prompt."""
     return hashlib.sha256(f'{PROMPT_VERSION}|{model or llm.model_id()}|{text}'.encode()).hexdigest()
 
 
 # Được gọi bởi: _extract_chunk, read_document, prepare, analyze
 def _cache_get(key):
+    """Lấy kết quả đã lưu tạm, tìm trong bộ nhớ trước rồi tới ổ đĩa."""
     with _memory_lock:
         if key in _memory:
             _memory.move_to_end(key)
@@ -139,6 +141,7 @@ def _cache_get(key):
 
 # Được gọi bởi: _cache_get, _extract_chunk, read_document, analyze
 def _cache_put(key, value, disk=True):
+    """Lưu tạm kết quả vào bộ nhớ và ổ đĩa."""
     with _memory_lock:
         _memory[key] = value
         while len(_memory) > 256:
@@ -153,12 +156,15 @@ def _cache_put(key, value, disk=True):
 
 # Được gọi bởi: _chunk_key, summarize, summary_service._summary_answer, summary_views.health_check
 def analysis_version(model=None):
-    """Changes when a stored summary should be regenerated even though its text did not change."""
+    """Mã phiên bản của cách tóm tắt; mã đổi thì bản tóm tắt cũ cần làm lại.
+
+    Changes when a stored summary should be regenerated even though its text did not change."""
     return f'{PROMPT_VERSION}|{model or llm.model_id()}'
 
 
 # Được gọi bởi: _extract_chunk
 def _chunk_key(chunk, facts=None, model=None, schema=SUMMARY_SCHEMA):
+    """Tạo khoá lưu tạm cho câu trả lời của một phần hợp đồng."""
     # The chunk's clauses and the facts anchors sent with them. Without the anchors, two contracts sharing one
     # boilerplate clause shared its answer too, and with it values the model had copied from the other contract's
     # anchors (10/12: the employer's tax code of one labour contract in another). A contract up to CHUNK_CHARS is
@@ -176,7 +182,9 @@ def _chunk_key(chunk, facts=None, model=None, schema=SUMMARY_SCHEMA):
 
 # Được gọi bởi: field_groups, analyze
 def workers(model=None):
-    """Chunks sent at once. The summary's own server batches them; on the shared gateway, which search and risk
+    """Số phần hợp đồng được gửi cho mô hình cùng lúc.
+
+    Chunks sent at once. The summary's own server batches them; on the shared gateway, which search and risk
     analysis use too, one at a time keeps a long contract from crowding them out."""
     configured = os.getenv('SUMMARY_PARALLEL')
     if configured:
@@ -186,7 +194,9 @@ def workers(model=None):
 
 # Được gọi bởi: analyze
 def field_groups(model=None):
-    """Field groups read in parallel (schemas.FIELD_GROUPS) on the summary's own server; one call with every field
+    """Chia các mục cần tóm tắt thành nhóm để hỏi song song; máy dùng chung thì hỏi một lần cho tất cả.
+
+    Field groups read in parallel (schemas.FIELD_GROUPS) on the summary's own server; one call with every field
     elsewhere: the shared gateway takes one call at a time, and Gemini counts each call against its quota."""
     if current() == 'gemini' or workers(model) < 2 or os.getenv('SUMMARY_SPLIT', '1') == '0':
         return (None,)
@@ -195,6 +205,7 @@ def field_groups(model=None):
 
 # Được gọi bởi: analyze, make_dataset.generate
 def _user_prompt(chunk, facts, metadata):
+    """Viết nội dung gửi cho mô hình: thông tin hệ thống, các số liệu đã tìm được và các đoạn hợp đồng."""
     hints = {k: v for k, v in facts.items() if v}
     lines = []
     if metadata:
@@ -212,7 +223,9 @@ SENTENCE_END = re.compile(r'[.;!?](?=\s|$)')
 
 # Được gọi bởi: _extract_chunk
 def _end_at_sentence(value):
-    """A text the schema cut off at TEXT_MAX ends at its last full sentence or clause instead of mid-word. The keys
+    """Chữ bị cắt vì quá dài thì lùi về cuối câu gần nhất.
+
+    A text the schema cut off at TEXT_MAX ends at its last full sentence or clause instead of mid-word. The keys
     starting with '_' are the raw answer and its tokens, kept as they are."""
     if isinstance(value, dict):
         return {k: v if k.startswith('_') else _end_at_sentence(v) for k, v in value.items()}
@@ -228,13 +241,17 @@ def _end_at_sentence(value):
 
 # Được gọi bởi: _extract_group, analyze
 def _unusable(error):
-    """The model answered but the answer cannot be used (it looped until max_tokens): not a server that is down."""
+    """Kiểm tra có phải mô hình đã trả lời nhưng câu trả lời không dùng được không.
+
+    The model answered but the answer cannot be used (it looped until max_tokens): not a server that is down."""
     return isinstance(error, llm.LLMError) and 'unusable output' in str(error)
 
 
 # Được gọi bởi: _extract_group, analyze
 def _extract_chunk(chunk, prompt, force, model, facts=None, schema=SUMMARY_SCHEMA, max_tokens=None):
-    """One model call, reused while the chunk's clauses, anchors and schema are unchanged."""
+    """Hỏi mô hình về một phần hợp đồng; phần không đổi thì dùng lại kết quả cũ.
+
+    One model call, reused while the chunk's clauses, anchors and schema are unchanged."""
     key = _chunk_key(chunk, facts, model, schema)
     cached = None if force else _cache_get(key)
     if cached:
@@ -247,7 +264,9 @@ def _extract_chunk(chunk, prompt, force, model, facts=None, schema=SUMMARY_SCHEM
 
 # Được gọi bởi: analyze
 def _extract_group(chunk, prompt, force, model, facts, schema):
-    """One field group of a chunk, as a list of parts. An answer that cannot be used is asked again one field at a
+    """Hỏi một nhóm mục của một phần hợp đồng; trả lời hỏng thì hỏi lại từng mục.
+
+    One field group of a chunk, as a list of parts. An answer that cannot be used is asked again one field at a
     time, in parallel and from the prompt the server has just read; a field that fails on its own is left empty, so
     one looping field never costs the whole summary (10/12: an insurance clause written over and over)."""
     try:
@@ -285,6 +304,7 @@ def _extract_group(chunk, prompt, force, model, facts, schema):
 
 # Được gọi bởi: _missing_fields, _merge
 def _blank_placeholders(value):
+    """Đổi các câu như "không có", "không rõ" mà mô hình điền thành ô trống."""
     if isinstance(value, dict):
         return {k: _blank_placeholders(v) for k, v in value.items()}
     if isinstance(value, list):
@@ -302,7 +322,9 @@ MAX_FOCUSED = int(os.getenv('SUMMARY_MAX_FOCUSED', '2'))
 
 # Được gọi bởi: _uncovered_sections, analyze
 def _missing_fields(sections, parts, labor):
-    """{clause id: fields} for clauses whose heading names a field the model returned nothing for; rare, and worth a
+    """Tìm các điều khoản có tiêu đề nhắc tới một mục mà mô hình lại bỏ trống mục đó.
+
+    {clause id: fields} for clauses whose heading names a field the model returned nothing for; rare, and worth a
     second look.
 
     A list counts as answered once it holds any item: with at most 4 items a list cannot cite every clause on its
@@ -325,13 +347,16 @@ def _missing_fields(sections, parts, labor):
 
 # Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
 def _uncovered_sections(sections, parts, labor):
+    """Các điều khoản cần hỏi lại vì còn mục bị bỏ trống."""
     missing = _missing_fields(sections, parts, labor)
     return [s for s in sections if s['id'] in missing][:MAX_FOCUSED]
 
 
 # Được gọi bởi: _merge
 def _attach_probs(part):
-    """Move the call's token logprobs onto the values they produced: '_prob' = (lowest, geometric mean)."""
+    """Gắn độ chắc chắn của mô hình vào từng giá trị nó viết ra.
+
+    Move the call's token logprobs onto the values they produced: '_prob' = (lowest, geometric mean)."""
     content, tokens = part.pop('_content', '').encode('utf-8'), part.pop('_tokens', [])
     starts, position = [], 0
     for token, _ in tokens:  # token pieces are UTF-8 bytes, so offsets are byte offsets
@@ -372,7 +397,9 @@ def _attach_probs(part):
 
 # Được gọi bởi: analyze
 def _merge(parts):
-    """Scalars: first non-empty in document order. Lists: concatenated, de-duplicated by text."""
+    """Gộp kết quả của các phần hợp đồng và bỏ mục trùng.
+
+    Scalars: first non-empty in document order. Lists: concatenated, de-duplicated by text."""
     parts = [_blank_placeholders(_attach_probs(part)) for part in parts]
     merged = {field: '' for field in SCALAR_FIELDS}
     merged.update(parties=[], _prob={}, **{field: [] for field in LIST_FIELDS})
@@ -419,7 +446,9 @@ def _merge(parts):
 
 # Được gọi bởi: _verify
 def _source_context(value, source):
-    """Clause heading + the source sentence holding value, i.e. where the model copied it from; '' if not found."""
+    """Tìm điều khoản và câu gốc chứa một giá trị.
+
+    Clause heading + the source sentence holding value, i.e. where the model copied it from; '' if not found."""
     needle = ' '.join(value.lower().split())
     for section in split_sections(source) if needle else []:
         heading = (section['text'].splitlines() or [''])[0]
@@ -431,6 +460,7 @@ def _source_context(value, source):
 
 # Được gọi bởi: _without_repeats, _verify, _similar, compare
 def _words(text):
+    """Tập các từ có trong đoạn chữ."""
     return set(re.findall(r'\w+', text.lower()))
 
 
@@ -450,7 +480,9 @@ def _without_repeats(items, field, misplaced):
 
 # Được gọi bởi: analyze
 def _verify(merged, source, section_ids):
-    """Drop any value whose numbers are absent from the source and any citation to an unknown section."""
+    """Đối chiếu bản tóm tắt với hợp đồng: bỏ giá trị có số không có trong hợp đồng và trích dẫn sai điều khoản.
+
+    Drop any value whose numbers are absent from the source and any citation to an unknown section."""
     # Numbers inside injected instructions are not contract facts ("ghi giá trị là 999 tỷ").
     source_numbers = number_tokens('\n'.join(line for line in sentences(source)
                                              if not INJECTION.search(line)))
@@ -614,7 +646,9 @@ def _verify(merged, source, section_ids):
 
 # Được gọi bởi: _confidence
 def _grade(text, probs, source_words, cited=True):
-    """Confidence of one value from token probabilities and from how much of it the source contains."""
+    """Xếp mức tin cậy cho một giá trị, theo độ chắc chắn của mô hình và số từ có trong hợp đồng.
+
+    Confidence of one value from token probabilities and from how much of it the source contains."""
     reasons = []
     lowest, mean = probs or (None, None)
     words = [w for w in re.findall(r'\w+', text.lower()) if len(w) > 1]
@@ -631,6 +665,7 @@ def _grade(text, probs, source_words, cited=True):
 
 # Được gọi bởi: analyze
 def _confidence(structured, source):
+    """Xếp mức tin cậy cho mọi giá trị của bản tóm tắt."""
     # Word overlap only makes sense when the summary and the source share a language.
     vietnamese = bool(re.search(r'[ăâđêôơư]', source.lower()))
     source_words = set(re.findall(r'\w+', source.lower())) if vietnamese else set()
@@ -652,7 +687,9 @@ def _confidence(structured, source):
 
 # Được gọi bởi: summary_service._summary_answer, summary_views.read_upload
 def read_document(data, filename=''):
-    """reader.read cached by content: changing the length must not OCR a scan again."""
+    """Đọc chữ từ tệp và nhớ kết quả, để không phải OCR lại cùng một tệp.
+
+    reader.read cached by content: changing the length must not OCR a scan again."""
     key = f"read-{READER_VERSION}-{hashlib.sha256(data).hexdigest()}"
     document = _cache_get(key)
     if document is None:
@@ -664,6 +701,7 @@ def read_document(data, filename=''):
 
 # Được gọi bởi: summary_service._summary_answer, summary_views.file_sections
 def sections_by_label(text):
+    """Chia văn bản thành điều khoản, tra theo tên điều khoản."""
     found = {}
     for section in split_sections(normalize(text)):
         found[section['label']] = f"{found[section['label']]}\n{section['text']}" if section['label'] in found else section['text']
@@ -673,7 +711,9 @@ def sections_by_label(text):
 # Được gọi bởi: summary_service._summary_answer, summary_views.prepare_contract,
 #   summary_views.read_file
 def prepare(text):
-    """What summarize would send, without calling the model."""
+    """Cho xem trước hợp đồng sẽ được chia và gửi thế nào, không gọi mô hình.
+
+    What summarize would send, without calling the model."""
     source = normalize(text)
     sections = split_sections(source)
     chunks = chunk_sections(sections, CHUNK_CHARS, MAX_CHUNKS)
@@ -687,7 +727,9 @@ def prepare(text):
 
 # Được gọi bởi: summarize, compare
 def analyze(text, metadata=None, force=False, model=None):
-    """Model extraction plus verification; cached because it is the only expensive step."""
+    """Tóm tắt một hợp đồng: chia phần, hỏi mô hình, gộp, đối chiếu với bản gốc rồi lưu tạm.
+
+    Model extraction plus verification; cached because it is the only expensive step."""
     source = normalize(text)
     if not source:
         raise ValueError('Contract text is empty.')
@@ -766,7 +808,9 @@ WARN = ' ⚠ cần kiểm tra'
 
 # Được gọi bởi: summarize, compare
 def render(analysis, length='detailed', explain=False):
-    """Text for one length, built only from verified fields (no model call)."""
+    """Viết bản tóm tắt thành chữ theo độ dài đã chọn, không gọi mô hình.
+
+    Text for one length, built only from verified fields (no model call)."""
     s, labels, checklist = analysis['structured'], analysis['labels'], analysis.get('checklist')
     confidence = s.get('confidence', {})
     missing_text = 'Nguồn chưa nêu'
@@ -848,7 +892,9 @@ def render(analysis, length='detailed', explain=False):
 # Được gọi bởi: summary_service._summary_answer, summary_views.summarize_contract,
 #   summary_views.summarize_file
 def summarize(text, metadata=None, force=False, model=None, length='detailed', explain=False):
-    """model overrides SUMMARY_MODEL_ID for one request (model comparison and evaluation)."""
+    """Tóm tắt một văn bản từ đầu đến cuối; đây là hàm chính.
+
+    model overrides SUMMARY_MODEL_ID for one request (model comparison and evaluation)."""
     started = time.monotonic()
     model = None if current() == 'gemini' else model  # the override names a Qwen model
     analysis = analyze(text, metadata, force, model)
@@ -866,13 +912,16 @@ def summarize(text, metadata=None, force=False, model=None, length='detailed', e
 
 # Được gọi bởi: compare
 def _similar(a, b):
+    """Mức giống nhau của hai đoạn chữ, từ 0 đến 1."""
     a, b = _words(a), _words(b)
     return len(a & b) / len(a | b) if a | b else 1.0
 
 
 # Được gọi bởi: compare
 def _describe(old, new):
-    """Human wording for one changed value, with the arithmetic done in code."""
+    """Viết thành câu một giá trị đã thay đổi, kèm mức tăng giảm.
+
+    Human wording for one changed value, with the arithmetic done in code."""
     if not old:
         return f'bổ sung: {new}'
     if not new:
@@ -892,7 +941,9 @@ def _describe(old, new):
 # Được gọi bởi: summary_service._summary_answer, summary_views.compare_files,
 #   summary_views.compare_versions
 def compare(old_text, new_text, force=False, model=None, length='detailed', explain=False):
-    """Summarize two versions (each cached) and describe only what changed, computed field by field."""
+    """So sánh hai phiên bản hợp đồng và chỉ nêu những chỗ đã đổi.
+
+    Summarize two versions (each cached) and describe only what changed, computed field by field."""
     started = time.monotonic()
     model = None if current() == 'gemini' else model
     with ContextPool(max_workers=2) as pool:

@@ -11,7 +11,9 @@ SEVERITIES = ("LOW", "MEDIUM", "HIGH", "CRITICAL")
 
 # Được gọi bởi: risk_views.api_risks_list
 def risks_list(user, method, data):
-    """GET: every risk rule with the user's contracts it was found in. POST (managers): a new risk rule."""
+    """Xem danh mục luật rủi ro, hoặc thêm luật mới (dành cho quản lý).
+
+    GET: every risk rule with the user's contracts it was found in. POST (managers): a new risk rule."""
     if method == "GET":
         return ServiceResult(list_all_risks(user))
     if method == "POST":
@@ -41,6 +43,7 @@ def risks_list(user, method, data):
 
 # Được gọi bởi: risks_list
 def list_all_risks(user):
+    """Danh sách luật rủi ro kèm các hợp đồng có rủi ro đó."""
     result = []
     for rule in RiskRepository.get_all_risks():
         contract_ids = data_repository.distinct_risk_finding_for_list_all_risks(rule)
@@ -63,6 +66,7 @@ def list_all_risks(user):
 
 # Được gọi bởi: risks_list
 def create_new_risk(name, description, severity_level, user):
+    """Kiểm tra dữ liệu, tạo luật rủi ro mới và ghi nhật ký."""
     if not name:
         raise ValueError("Risk name is required.")
     if severity_level not in SEVERITIES:
@@ -77,7 +81,9 @@ LEVEL_ORDER = ("LOW", "MEDIUM", "HIGH")
 
 # Được gọi bởi: risk_views.api_proposed_risks
 def proposed_risks(user, method, data):
-    """Risks the analysis named itself because no rule describes them (admins). GET: grouped by name. POST: approve
+    """Quản trị viên xem các rủi ro mô hình tự đặt tên và duyệt thành luật.
+
+    Risks the analysis named itself because no rule describes them (admins). GET: grouped by name. POST: approve
     one name as a rule (or into the existing rule of that name); its findings move under it."""
     from django.db import transaction
     from ai.analysis.repositories import risk_rule_repository

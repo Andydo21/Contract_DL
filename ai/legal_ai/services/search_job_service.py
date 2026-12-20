@@ -20,12 +20,14 @@ logger = logging.getLogger(__name__)
 
 # Được gọi bởi: enqueue_search, finish_search, _process_job
 def access_snapshot(user):
+    """Ghi lại quyền của người hỏi, để lúc trả lời kiểm tra quyền còn như cũ không."""
     return dict(company_id=user.company_id, is_superuser=user.is_superuser)
 
 
 # Được gọi bởi: enqueue_comparison, enqueue_search, contract_search_service.search_contract,
 #   knowledge_search_service.search_knowledge
 def reserve_search(user, query, version=None, generated=False, scope="version"):
+    """Kiểm tra giới hạn rồi tạo câu hỏi; quá giới hạn thì trả về None."""
     if not isinstance(query, str) or not 1 <= len(query.strip()) <= 2000:
         raise ValueError("Câu hỏi cần từ 1 đến 2000 ký tự.")
     # PostgreSQL row lock makes concurrent requests share the same quota.
@@ -39,6 +41,7 @@ def reserve_search(user, query, version=None, generated=False, scope="version"):
 
 # Được gọi bởi: enqueue_search
 def enqueue_comparison(user, data):
+    """Đưa việc so sánh hợp đồng với luật vào hàng đợi."""
     from .contract_search_service import COMPARE_QUERY
 
     if type(data.get("contract_id")) is not int:
@@ -64,6 +67,7 @@ def enqueue_comparison(user, data):
 
 # Được gọi bởi: knowledge_views.search_jobs
 def enqueue_search(user, data):
+    """Đưa câu hỏi vào hàng đợi, tuỳ phạm vi: một hợp đồng, kho tài liệu hay cả hai."""
     if data.get("scope") == "legal_compare":
         return enqueue_comparison(user, data)
     if data.get("scope") == "contract_knowledge":
@@ -140,7 +144,9 @@ def enqueue_search(user, data):
 # Được gọi bởi: contract_search_service.compare_with_law, contract_search_service.search_contract,
 #   knowledge_search_service.search_knowledge
 def update_progress(receipt, stage, **details):
-    """Persist a small phase marker; final results include advisory review notes."""
+    """Lưu bước đang chạy để giao diện hiện tiến độ.
+
+    Persist a small phase marker; final results include advisory review notes."""
     if not hasattr(receipt, "_progress_started"):
         receipt._progress_started = time.perf_counter()
     receipt.result["progress"] = dict(
@@ -154,6 +160,7 @@ def update_progress(receipt, stage, **details):
 
 # Được gọi bởi: contract_search_service.search_contract, knowledge_search_service.search_knowledge
 def finish_search(log, data):
+    """Lưu câu trả lời và nguồn trích dẫn vào nhật ký câu hỏi."""
     citations = data.get("citations", data.get("results", []))
     log.result = dict(
         progress=log.result.get("progress", {}),
@@ -190,6 +197,7 @@ def finish_search(log, data):
 
 # Được gọi bởi: process_next_job
 def _process_job(receipt, search):
+    """Chạy một câu hỏi theo đúng phạm vi của nó rồi lưu kết quả hoặc lỗi."""
     try:
         data = receipt.result["request"]
         if not receipt.user.is_active:
@@ -246,6 +254,7 @@ def _process_job(receipt, search):
 
 # Được gọi bởi: knowledge_worker.process_one
 def process_next_job(search):
+    """Lấy câu hỏi tiếp theo trong hàng đợi và chạy."""
     with transaction.atomic():
         receipt = knowledge_repository.next_queued_search()
         if not receipt:
@@ -258,6 +267,7 @@ def process_next_job(search):
 
 # Được gọi bởi: knowledge_worker.Command.handle
 def recover_stale_jobs():
+    """Đánh dấu lỗi các câu hỏi bị kẹt quá lâu."""
     return knowledge_repository.fail_stale_searches()
 
 
@@ -268,6 +278,7 @@ def recover_stale_jobs():
 
 # Được gọi bởi: knowledge_views.search_jobs
 def read_job(user, search_id):
+    """Đọc trạng thái và kết quả của một câu hỏi."""
     from contract.core.services.access_service import is_manager
 
     receipt = knowledge_repository.get_visible_search(user, search_id)
@@ -283,6 +294,7 @@ def read_job(user, search_id):
 
 # Được gọi bởi: knowledge_views.evidence_sources
 def available_sources(user, version_id):
+    """Danh sách các đoạn nguồn của một phiên bản."""
     version = contract_repository.get_visible_version(user, version_id)
     return dict(
         success=True,

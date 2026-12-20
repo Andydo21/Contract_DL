@@ -71,13 +71,16 @@ LABOR_ARTICLE_21 = [
 # Được gọi bởi: insights_service.preliminary, insights_service.suggest, summary_service._verify,
 #   summary_service.analyze
 def is_labor_contract(title, text):
+    """Kiểm tra có phải hợp đồng lao động không, dựa vào tên và nội dung."""
     return bool(tolerant_search(LABOR_CONTRACT, title or '') or
                 (tolerant_search(r'người lao động', text) and tolerant_search(r'người sử dụng lao động', text)))
 
 
 # Được gọi bởi: insights_service.preliminary, summary_service.analyze
 def labor_checklist(sections):
-    """Each Article 21(1) item with status found/partial/missing and the clause where its wording appears."""
+    """Đối chiếu hợp đồng lao động với từng nội dung bắt buộc ở khoản 1 Điều 21: có, có một phần hay thiếu.
+
+    Each Article 21(1) item with status found/partial/missing and the clause where its wording appears."""
     results = []
     for point, label, parts in LABOR_ARTICLE_21:
         found, missing, cited = [], [], []
@@ -134,7 +137,9 @@ GLOSSARY = [
 
 # Được gọi bởi: summary_service.compare, summary_service.render
 def explain_terms(lines):
-    """Append a plain-language explanation after the first use of each glossary term."""
+    """Thêm lời giải thích dễ hiểu sau lần đầu xuất hiện của mỗi thuật ngữ.
+
+    Append a plain-language explanation after the first use of each glossary term."""
     used = set()
     explained = []
     for line in lines:

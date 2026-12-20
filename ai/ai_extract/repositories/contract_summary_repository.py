@@ -25,6 +25,8 @@ from ai.ai_extract.models import ContractSummary, LayoutExtractionRun
 #   summary_service.summary_lab_contract, summary_service.summary_overview,
 #   summary_service.version_file
 class ContractSummaryRepository:
+    """Đọc và ghi bản tóm tắt hợp đồng trong database."""
+
     # Được gọi bởi: summary_service.SummarizeService.summarize_version, summary_service.export_docx,
     #   summary_service.summary_lab_contract
     @staticmethod

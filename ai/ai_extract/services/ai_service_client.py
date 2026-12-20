@@ -27,7 +27,7 @@ def delegated():
 
 # Được gọi bởi: call, rebuild
 class AIServiceError(RuntimeError):
-    pass
+    """Lỗi khi gọi sang container AI."""
 
 
 # Được gọi bởi: contract_pipeline_service.request_qwen, knowledge_views.search_knowledge

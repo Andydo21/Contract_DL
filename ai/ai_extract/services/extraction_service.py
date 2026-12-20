@@ -7,7 +7,8 @@ from ai.ai_extract.repositories import extraction_repository, layout_repository
 
 # Được gọi bởi: contract_service.ContractService.extract_clauses_from_a3
 class ClauseExtractService:
-    """
+    """Tách điều khoản của một phiên bản hợp đồng và lưu thành các dòng Clause.
+
     Materialize GLiNER clause boundaries into the web's Clause rows.
     Extraction and retrieval share the same source text.
     """
@@ -97,6 +98,8 @@ class ClauseExtractService:
 #   summary_service.version_file, extraction_views.api_summary_export,
 #   extraction_views.extraction_api
 class ExtractionError(ValueError):
+    """Lỗi trích xuất hoặc tóm tắt có thể báo thẳng cho người dùng."""
+
     def __init__(self, message, status=400):
         """Lỗi báo cho người dùng, kèm mã trạng thái HTTP."""
         super().__init__(message)

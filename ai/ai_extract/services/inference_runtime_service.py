@@ -87,7 +87,9 @@ def _schedule_idle_cleanup():
 
 # Được gọi bởi: configure_gateway_logging
 class DockerLogStream:
-    """Send the host GPU gateway's console to an existing Docker container."""
+    """Chuyển log của máy GPU vào một container Docker để xem chung một chỗ.
+
+    Send the host GPU gateway's console to an existing Docker container."""
 
     def __init__(self, container, fallback):
         """Tạo luồng ghi log vào container Docker, có nơi dự phòng."""
@@ -332,7 +334,9 @@ def stream_checkpoint(factory, location, options, device, torch):
 
 # Được gọi bởi: inference_views.register_contract_rag
 class TextModelRuntime:
-    """Cache checkpoints; text models stay on CUDA until memory runs short or OCR needs the GPU."""
+    """Giữ các mô hình văn bản đã nạp và nhường GPU khi thiếu bộ nhớ hoặc khi cần đọc chữ.
+
+    Cache checkpoints; text models stay on CUDA until memory runs short or OCR needs the GPU."""
 
     def __init__(self, device=None):
         """Nơi giữ các mô hình văn bản (BGE-M3, reranker) đã nạp."""
@@ -648,6 +652,8 @@ def read_progress(run_id, status):
 #   layout_extractor._read_page_logged, layout_extractor.document_records,
 #   layout_service.PageExtractionSession.__init__, layout_service.enrich_entity_graph
 class PipelineProgress:
+    """Ghi tiến độ của một lần trích xuất ra log và tệp."""
+
     def __init__(self, run_id):
         """Theo dõi tiến độ của một lần trích xuất."""
         value = str(run_id).removeprefix("contract_run_")

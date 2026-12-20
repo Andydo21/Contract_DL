@@ -6,6 +6,8 @@ from ai.legal_ai.repositories import knowledge_repository
 
 
 class Command(BaseCommand):
+    """Lệnh đánh dấu tài liệu là văn bản pháp luật theo mã hợp đồng."""
+
     help = "Mark contracts by code as legal documents."
 
     # Được gọi bởi: lệnh python manage.py mark_legal_document

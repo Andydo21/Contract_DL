@@ -32,13 +32,17 @@ DOCUMENT_FIELD_LABELS = dict(legal_status="Legal status", legal_note="Legal note
 
 # Được gọi bởi: answer_from_sources, knowledge_search_service.search_knowledge
 def eligible_answer_sources(citations):
-    """Synthetic demo records never become production answer evidence."""
+    """Bỏ các nguồn là dữ liệu mẫu, không cho dùng để trả lời.
+
+    Synthetic demo records never become production answer evidence."""
     return [c for c in citations if not c.get("is_demo")]
 
 
 # Được gọi bởi: answer_from_sources
 def distinct_document_passages(sources):
-    """Avoid separately citing a sentence already inside a fuller same-context source."""
+    """Bỏ đoạn đã nằm trọn trong một đoạn dài hơn của cùng ngữ cảnh.
+
+    Avoid separately citing a sentence already inside a fuller same-context source."""
     from ai.ai_extract.services.document_structure_service import table_context
 
     def context(source):
@@ -68,7 +72,9 @@ def distinct_document_passages(sources):
 
 # Được gọi bởi: generate_checked_answer, answer_from_sources
 def generation_coverage(coverage):
-    """Send scope limits to Qwen, keeping verbose runtime diagnostics in the UI."""
+    """Chọn phần thông tin về phạm vi tìm kiếm cần cho Qwen biết.
+
+    Send scope limits to Qwen, keeping verbose runtime diagnostics in the UI."""
     keys = (
         "mode",
         "access_scope",
@@ -96,7 +102,9 @@ def generation_coverage(coverage):
 
 # Được gọi bởi: generate_checked_answer
 def graph_source_order(contexts, evidence):
-    """Present sources in stored NEXT order where both bindings are unambiguous."""
+    """Xếp các nguồn theo đúng thứ tự đọc trong tài liệu gốc.
+
+    Present sources in stored NEXT order where both bindings are unambiguous."""
     import heapq
 
     # An abstention does not refute native layout. Retain it as a provisional
@@ -171,7 +179,9 @@ def graph_source_order(contexts, evidence):
 # Được gọi bởi: needs_source_images, contract_pipeline_service._image_candidates,
 #   contract_pipeline_service._image_source
 def unresolved_table_image(source):
-    """An unresolved table needs its original pixels, even when OCR produced text; so does a table holding image cells."""
+    """Kiểm tra bảng có cần gửi kèm ảnh gốc không, vì chưa đọc rõ hoặc có ô là hình.
+
+    An unresolved table needs its original pixels, even when OCR produced text; so does a table holding image cells."""
     metadata = source.get("structure_metadata") or {}
     return (
         source.get("layout_type") == "table"
@@ -186,7 +196,9 @@ def unresolved_table_image(source):
 
 # Được gọi bởi: answer_from_sources, file pilot_mainflow, contract_search_service.search_contract
 def needs_source_images(planning, evidence):
-    """Use the model's semantic plan; unreadable primary image hits need pixels."""
+    """Quyết định có gửi ảnh nguồn cho Qwen không.
+
+    Use the model's semantic plan; unreadable primary image hits need pixels."""
     visual = planning.get("intent", {}).get("needs_images") is True
     figures = {
         source["evidence_id"]
@@ -230,7 +242,9 @@ def needs_source_images(planning, evidence):
 
 # Được gọi bởi: answer_source_pods
 def split_title(text, title):
-    """(title as written, the rest) when text opens with the stored title, compared without whitespace so a title the
+    """Tách tiêu đề ra khỏi đầu đoạn chữ để không bị lặp trong prompt.
+
+    (title as written, the rest) when text opens with the stored title, compared without whitespace so a title the
     page wrapped over two lines still matches; (None, text) otherwise. The title is printed as a heading in the
     prompt, and nothing of the source text is dropped or reworded."""
     wanted = re.sub(r"\s+", "", title or "")
@@ -252,7 +266,9 @@ def split_title(text, title):
 # Được gọi bởi: contract_pipeline_service._pod_messages, ablation_adapters.production_pods,
 #   pilot_freeze.production_pods
 def answer_source_pods(sources, graph, *, include_spatial=False):
-    """Render factual sources by stored scope; never assign a requested subject as ownership.
+    """Gom các nguồn theo tài liệu và mục để đưa vào prompt.
+
+    Render factual sources by stored scope; never assign a requested subject as ownership.
     A document's legal status and note describe the whole document, so they are stated once per
     document rather than on each of its passages. evidence_kind tells sources apart only when the
     prompt mixes kinds, as a contract compared with law does."""
@@ -476,6 +492,7 @@ def answer_source_pods(sources, graph, *, include_spatial=False):
 
 # Được gọi bởi: render_source_pods
 def _compact_merged_cells(spans):
+    """Viết gọn thông tin các ô gộp của bảng."""
     out = []
     for span in spans:
         if isinstance(span, dict) and "row" in span and "column" in span:
@@ -489,7 +506,9 @@ def _compact_merged_cells(spans):
 
 # Được gọi bởi: render_source_pods
 def _fill_merged_cells(rows, spans):
-    """Write each merged cell's label directly into its spanned empty cells so models read the grid without
+    """Điền nội dung ô gộp vào mọi ô mà nó phủ lên, để mô hình đọc bảng dễ hơn.
+
+    Write each merged cell's label directly into its spanned empty cells so models read the grid without
     mapping 1-based rXcY coordinates back onto rows."""
     width = max((len(row) for row in rows), default=0)
     grid = [
@@ -516,7 +535,9 @@ def _fill_merged_cells(rows, spans):
 # Được gọi bởi: contract_pipeline_service._pod_messages, ablation_adapters.production_pods,
 #   pilot_freeze.production_pods
 def render_source_pods(pods):
-    """Readable source scopes and grids, without serializing graph machinery."""
+    """Viết các nhóm nguồn thành văn bản dễ đọc cho Qwen.
+
+    Readable source scopes and grids, without serializing graph machinery."""
     blocks = []
     identities = {}
     links_by_source = {}
@@ -683,7 +704,9 @@ def render_source_pods(pods):
 # Được gọi bởi: generate_checked_answer, answer_from_sources,
 #   contract_pipeline_service._graph_context, pilot_freeze.production_pods
 def bind_graph_context(contexts, evidence, max_chars=None, query=""):
-    """Send only graph endpoints bound to evidence actually delivered to Qwen."""
+    """Chỉ giữ phần đồ thị nối với các nguồn thật sự gửi cho Qwen.
+
+    Send only graph endpoints bound to evidence actually delivered to Qwen."""
     import json
 
     by_leaf = {}
@@ -993,7 +1016,9 @@ def bind_graph_context(contexts, evidence, max_chars=None, query=""):
 
 # Được gọi bởi: model_graph_context
 def _prompt_graph_tables(graph):
-    """Fold isolated row/cell branches into grids; keep externally referenced cells explicit."""
+    """Gộp các hàng và ô rời trong đồ thị lại thành bảng.
+
+    Fold isolated row/cell branches into grids; keep externally referenced cells explicit."""
     nodes = {node["id"]: node for node in graph.get("nodes", [])}
     edges = graph.get("edges", [])
     removed = set()
@@ -1097,7 +1122,9 @@ def _prompt_graph_tables(graph):
 
 # Được gọi bởi: model_graph_context
 def _share_graph_values(graph):
-    """Factor repeated metadata, preserving every node, relation and field value."""
+    """Gom các thông tin lặp lại trong đồ thị để prompt ngắn hơn.
+
+    Factor repeated metadata, preserving every node, relation and field value."""
     from collections import Counter
 
     counts = Counter()
@@ -1158,7 +1185,9 @@ def _share_graph_values(graph):
 
 # Được gọi bởi: contract_pipeline_service._review_messages
 def model_graph_context(graph, sources=None):
-    """Group repeated provenance and field names; preserve all values and edges."""
+    """Viết gọn phần đồ thị gửi cho Qwen mà không mất giá trị hay cạnh nào.
+
+    Group repeated provenance and field names; preserve all values and edges."""
 
     def table(records):
         columns = list(dict.fromkeys(key for row in records for key in row))
@@ -1308,7 +1337,9 @@ def model_graph_context(graph, sources=None):
 
 # Được gọi bởi: focus_answer_sources, request_answer_with_context_retry
 def claim_verification_context(graph, sources, claims):
-    """Scope a review to cited sources, without traversing shared page hubs."""
+    """Lấy phần đồ thị và nguồn liên quan tới các ý cần kiểm tra lại.
+
+    Scope a review to cited sources, without traversing shared page hubs."""
     selected = {identity for claim in claims for identity in claim.get("evidence_ids", [])}
     passages = [source for source in sources if source["evidence_id"] in selected]
     nodes = {node["id"]: node for node in graph.get("nodes", [])}
@@ -1365,7 +1396,9 @@ def claim_verification_context(graph, sources, claims):
 
 # Được gọi bởi: answer_source_packets
 def focus_answer_sources(payload, parts, previous_claims=()):
-    """Limit a repair to its ranked sources and direct semantic dependencies."""
+    """Khi sửa câu trả lời, chỉ giữ các nguồn cần cho phần đang sửa.
+
+    Limit a repair to its ranked sources and direct semantic dependencies."""
     wanted = {identity for part in parts for identity in part.get("source_ids", [])}
     part_ids = {part["id"] for part in parts}
     wanted.update(
@@ -1400,7 +1433,9 @@ def focus_answer_sources(payload, parts, previous_claims=()):
 
 # Được gọi bởi: request_answer_with_context_retry
 def split_linked_visual_sources(sources):
-    """Keep figure sources and their linked text together when splitting context."""
+    """Chia nguồn thành hai phần, giữ hình và chữ liên quan ở cùng một phần; không chia được thì trả về None.
+
+    Keep figure sources and their linked text together when splitting context."""
     parent = {s["evidence_id"]: s["evidence_id"] for s in sources}
 
     def root(identity):
@@ -1429,7 +1464,9 @@ def split_linked_visual_sources(sources):
 
 # Được gọi bởi: request_answer_with_context_retry, generate_checked_answer
 def answer_source_packets(sources, parts, graph):
-    """Share source scopes once; question facets are requests, never source facts."""
+    """Đóng gói nguồn cho từng ý của câu hỏi, nguồn dùng chung chỉ ghi một lần.
+
+    Share source scopes once; question facets are requests, never source facts."""
     scopes = []
     by_scope = {}
     source_scope = {}
@@ -1537,7 +1574,9 @@ def answer_source_packets(sources, parts, graph):
 
 # Được gọi bởi: generate_checked_answer, file pilot_mainflow
 def request_answer_with_context_retry(request_model, payload, *, parallel=True, synthesize=True):
-    """Retry shorter output, then map source-bound groups with bounded concurrency.
+    """Gọi Qwen trả lời; quá dài hoặc máy chủ lỗi thì rút ngắn, rồi chia nguồn thành nhóm và gộp kết quả.
+
+    Retry shorter output, then map source-bound groups with bounded concurrency.
 
     Reducing output cannot fit a prompt larger than the entire context. In that
     case split passages, never truncate them or substitute fabricated answers.
@@ -1788,7 +1827,9 @@ NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
 # Được gọi bởi: generate_checked_answer
 def unsupported_values(claims, evidence):
-    """Numbers in a claim that appear in none of the sources it cites."""
+    """Tìm các số trong câu trả lời không có trong nguồn được trích.
+
+    Numbers in a claim that appear in none of the sources it cites."""
 
     def forms(text):
         found = NUMBER.findall(text)
@@ -1829,7 +1870,9 @@ def unsupported_values(claims, evidence):
 
 # Được gọi bởi: answer_from_sources, contract_search_service.search_contract
 def generate_checked_answer(payload, request_model=None, progress=None):
-    """One generation with inline caveats; validate source bindings without a judge call."""
+    """Cho Qwen viết câu trả lời rồi kiểm tra trích dẫn, số liệu và nội dung; chưa đạt thì sửa một lần, vẫn sai thì chỉ hiện nguồn.
+
+    One generation with inline caveats; validate source bindings without a judge call."""
     model = request_model or request_qwen
     evidence = [
         s
@@ -2116,6 +2159,7 @@ def generate_checked_answer(payload, request_model=None, progress=None):
 # Được gọi bởi: file pilot_mainflow, pilot_mainflow.retrieve,
 #   knowledge_search_service.search_knowledge
 def answer_from_sources(query, citations, coverage, progress=None, instruction=None):
+    """Từ các đoạn đã tìm được, chuẩn bị prompt và lấy câu trả lời có trích dẫn."""
     eligible = eligible_answer_sources(citations)
     # Retrieval already selected relevant, source-bound chunks and expansions.
     # Do not cut away their conditions again for generation.

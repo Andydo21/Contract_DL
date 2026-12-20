@@ -36,12 +36,16 @@ AUTO_SLOTS = threading.BoundedSemaphore(int(os.environ.get("AI_SUMMARY_AUTO_PARA
 
 # Được gọi bởi: SummaryCancelled, SummarizeService.summarize_version, _auto_summary, _worker_run
 class SummaryBusy(ExtractionError):
-    """A run for this version is already in progress."""
+    """Lỗi báo phiên bản này đang được tóm tắt.
+
+    A run for this version is already in progress."""
 
 
 # Được gọi bởi: SummarizeService.summarize_version
 class SummaryCancelled(SummaryBusy):
-    """The person cancelled the run while the model was working: its answer is thrown away."""
+    """Lỗi báo người dùng đã huỷ khi mô hình đang chạy; kết quả bị bỏ.
+
+    The person cancelled the run while the model was working: its answer is thrown away."""
 
 
 # Được gọi bởi: call_summary
@@ -344,7 +348,9 @@ def get_status(version_id):
 
 # Được gọi bởi: _auto_summary, _worker_run, summarize, export_docx, bulk_service._run_summary
 class SummarizeService:
-    """Send a version's original file to ai_summary and persist the result."""
+    """Gửi tệp gốc của phiên bản sang ai_summary rồi lưu bản tóm tắt.
+
+    Send a version's original file to ai_summary and persist the result."""
 
     # Được gọi bởi: _auto_summary, _worker_run, summarize, export_docx, bulk_service._run_summary
     def summarize_version(
@@ -612,7 +618,9 @@ def _auto_summary(version_id):
 
 # Được gọi bởi: retry_summaries.Command.handle
 class SettleTracker:
-    """Text arrives page by page, so a version is ready only once its text stayed the same for a while."""
+    """Theo dõi khi nào chữ của một phiên bản không còn thay đổi nữa để bắt đầu tóm tắt.
+
+    Text arrives page by page, so a version is ready only once its text stayed the same for a while."""
 
     def __init__(self, seconds, clock=time.monotonic):
         """Theo dõi văn bản đã ngừng thay đổi bao lâu."""

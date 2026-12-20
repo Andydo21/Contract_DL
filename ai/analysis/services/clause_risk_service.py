@@ -183,11 +183,13 @@ OVERALL_SCHEMA = dict(
 #   grounded, attribute, review_clause, contract_text, overall_brief, finding, summary_text,
 #   analyze_clauses
 def plain(text):
+    """Gộp mọi khoảng trắng và xuống dòng thành một dấu cách."""
     return " ".join((text or "").split())
 
 
 # Được gọi bởi: review_clause, analyze_clauses
 def call(ask, instruction, brief, schema, tokens):
+    """Gọi Qwen một lần, ghi thời gian và kết quả ra log."""
     # Timed so a slow analysis shows whether the model, a key's rate limit wait or the search is the cause.
     step = {CLAUSE_RULES: "clause", OVERALL_RULES: "overall", VERIFY_RULES: "verify"}.get(instruction, "other")
     started, outcome, result = time.monotonic(), "ok", None
@@ -227,7 +229,9 @@ def law_label(law):
 
 # Được gọi bởi: analyze_clauses
 def retrieve_batch(batch, title, search, references=None):
-    """{clause id: [provisions]} for one batch: one search, each clause one question. A provision belongs to the
+    """Tìm luật cho một nhóm điều khoản: mỗi điều khoản là một câu hỏi, nhận lại các điều luật liên quan nhất.
+
+    {clause id: [provisions]} for one batch: one search, each clause one question. A provision belongs to the
     clauses whose question ranked it, best first; references(provisions) adds the provisions they cite. The search's
     graph context (as in MultiModelAndExtract: same article, graph links, uncertain references Qwen confirmed) goes
     to the clause whose provision it was expanded from, marked with that provision."""
@@ -297,7 +301,9 @@ def retrieve_batch(batch, title, search, references=None):
 
 # Được gọi bởi: reference_reader
 def referenced_provisions(seeds, index):
-    """The articles the retrieved provisions cite: in their own document (a passage reference) or a named article of
+    """Tìm thêm các điều luật được dẫn chiếu trong những điều luật vừa tìm được.
+
+    The articles the retrieved provisions cite: in their own document (a passage reference) or a named article of
     another document (a cross-document citation). index(version_id=, run_id=) gives a document's reference parts.
     Each added provision keeps cited_by, the L number of the provision that cites it."""
 
@@ -353,7 +359,9 @@ def referenced_provisions(seeds, index):
 
 # Được gọi bởi: review_version
 def reference_reader(user):
-    """references(provisions) for analyze_clauses: each document's reference parts are read once per analysis."""
+    """Tạo hàm tra dẫn chiếu; mỗi văn bản luật chỉ đọc một lần trong cả lượt phân tích.
+
+    references(provisions) for analyze_clauses: each document's reference parts are read once per analysis."""
     from threading import Lock
     from ai.legal_ai.repositories import contract_repository, knowledge_repository
 
@@ -394,7 +402,9 @@ def reference_reader(user):
 
 # Được gọi bởi: review_clause, build.record
 def clause_schema(law_count, related_ids):
-    """CLAUSE_SCHEMA with the ids this brief supplies as the only values: guided decoding then cannot cite a
+    """Tạo khuôn JSON chỉ cho Qwen trích những điều luật và điều khoản đã được đưa vào.
+
+    CLAUSE_SCHEMA with the ids this brief supplies as the only values: guided decoding then cannot cite a
     document code or a clause the brief does not hold."""
 
     def ids(values, kind):
@@ -420,7 +430,9 @@ def clause_schema(law_count, related_ids):
 
 # Được gọi bởi: review_clause
 def related_clauses(clause, by_id):
-    """Clauses of the same contract a clause refers to, sits with or is linked to, with why."""
+    """Tìm các điều khoản trong cùng hợp đồng có liên quan, kèm lý do.
+
+    Clauses of the same contract a clause refers to, sits with or is linked to, with why."""
     reasons = {}
     for key, why in (
         ("mentions_clause_ids", "được điều khoản này dẫn chiếu"),
@@ -435,7 +447,9 @@ def related_clauses(clause, by_id):
 
 # Được gọi bởi: clause_brief, overall_brief
 def rules_block(rules):
-    """The system's risk rules, set by an administrator; each risk is filed under one of them or under OTHER."""
+    """Viết danh sách luật rủi ro của hệ thống để đưa vào prompt.
+
+    The system's risk rules, set by an administrator; each risk is filed under one of them or under OTHER."""
     if not rules:
         return ["", "## Danh mục rủi ro của hệ thống", f"(trống — dùng {OTHER_RULE})"]
     return (
@@ -451,7 +465,9 @@ def rules_block(rules):
 
 # Được gọi bởi: review_clause, build.record
 def clause_brief(contract_title, parties, clause, related, laws, rules=()):
-    """The Markdown brief Qwen reads for one clause; ids in brackets are what its answer may cite."""
+    """Viết nội dung cho Qwen đọc về một điều khoản: điều khoản, các điều khoản liên quan, luật và luật rủi ro.
+
+    The Markdown brief Qwen reads for one clause; ids in brackets are what its answer may cite."""
     lines = [f"# Hợp đồng: {contract_title}"]
     if parties:
         lines.append(
@@ -500,7 +516,9 @@ def clause_brief(contract_title, parties, clause, related, laws, rules=()):
 
 # Được gọi bởi: attribute, review_clause, build.record
 def law_quoted(quote, cited):
-    """The check copied words that are in a provision the risk cites: the law says what the risk relies on. A model
+    """Kiểm tra câu luật Qwen chép có thật trong điều luật được dẫn không.
+
+    The check copied words that are in a provision the risk cites: the law says what the risk relies on. A model
     may join two sentences of a provision and skip the one between, so each copied sentence is found on its own."""
     import re
 
@@ -516,7 +534,9 @@ def law_quoted(quote, cited):
 
 # Được gọi bởi: review_clause, build.record
 def grounded(risk, clause, law_ids, related_ids):
-    """A risk the clause and the supplied sources can carry: a literal quote, cited ids that were supplied."""
+    """Chỉ nhận rủi ro có trích đúng câu trong điều khoản và chỉ dẫn những nguồn đã được đưa vào.
+
+    A risk the clause and the supplied sources can carry: a literal quote, cited ids that were supplied."""
     # Word for word; the model may change only the case of a letter (a quote that starts a sentence).
     quote = plain(risk.get("contract_quote")).casefold()
     return (
@@ -530,7 +550,9 @@ def grounded(risk, clause, law_ids, related_ids):
 
 # Được gọi bởi: review_clause
 def attribute(risk, laws):
-    """(risk, the provisions it cites), placed by its law_quote. The ids the model named stand when they hold the quote;
+    """Gắn rủi ro với đúng điều luật chứa câu được trích, sửa lại nếu Qwen ghi nhầm mã điều luật.
+
+    (risk, the provisions it cites), placed by its law_quote. The ids the model named stand when they hold the quote;
     otherwise the one provision of the brief that holds it word for word takes their place, since a model may copy the
     right provision and name another. A quote no provision holds, or two hold, leaves the named ids (and the check
     after rejects it)."""
@@ -546,7 +568,9 @@ def attribute(risk, laws):
 
 # Được gọi bởi: analyze_clauses, evaluate.run
 def review_clause(clause, by_id, laws, contract_title, parties, ask, rules=()):
-    """(summary, confirmed risks, rejected count) of one clause."""
+    """Phân tích một điều khoản: Qwen nêu rủi ro, rồi đối chiếu câu trích với hợp đồng và luật; không khớp thì loại.
+
+    (summary, confirmed risks, rejected count) of one clause."""
     related = related_clauses(clause, by_id)
     brief = clause_brief(contract_title, parties, clause, related, laws, rules)
     law_ids = {f"L{i}" for i in range(1, len(laws) + 1)}
@@ -594,7 +618,9 @@ def review_clause(clause, by_id, laws, contract_title, parties, ask, rules=()):
 
 # Được gọi bởi: analyze_clauses
 def contract_text(title, clauses, ids=None):
-    """The named clauses in full, or the whole contract: a missing provision can only be checked against all of it."""
+    """Ghép các điều khoản được chọn, hoặc cả hợp đồng, thành một văn bản.
+
+    The named clauses in full, or the whole contract: a missing provision can only be checked against all of it."""
     lines, used = [f"# Hợp đồng: {title}"], 0
     for clause in clauses:
         if ids is not None and clause["id"] not in ids:
@@ -607,6 +633,7 @@ def contract_text(title, clauses, ids=None):
 
 # Được gọi bởi: analyze_clauses
 def overall_brief(contract_title, parties, clauses, reviews, rules=()):
+    """Viết nội dung cho Qwen xem xét cả hợp đồng: các bên, điều khoản và rủi ro đã xác nhận."""
     lines = [f"# Hợp đồng: {contract_title}"]
     if parties:
         lines.append(
@@ -632,7 +659,9 @@ def overall_brief(contract_title, parties, clauses, reviews, rules=()):
 
 # Được gọi bởi: analyze_clauses
 def finding(risk, clause_title, quote=None, laws=(), clause_titles=(), codes=(), suggestion=False):
-    """suggestion: a drafting point that no supplied law makes a risk; shown apart and not scored."""
+    """Đóng gói một rủi ro thành dữ liệu để lưu và hiển thị.
+
+    suggestion: a drafting point that no supplied law makes a risk; shown apart and not scored."""
     parts = [plain(risk["explanation"])]
     if quote:
         parts.append(f"Trích điều khoản: “{quote}”.")
@@ -658,6 +687,7 @@ def finding(risk, clause_title, quote=None, laws=(), clause_titles=(), codes=(),
 
 # Được gọi bởi: analyze_clauses
 def summary_text(overall, findings, rejected, unresolved):
+    """Viết câu tổng kết: số rủi ro theo mức, phần bị loại và phần chưa phân tích được."""
     suggestions = sum(f["suggestion"] for f in findings)
     findings = [f for f in findings if not f["suggestion"]]
     counts = {level: sum(f["risk_level"] == level for f in findings) for level in LEVELS}
@@ -686,7 +716,9 @@ def summary_text(overall, findings, rejected, unresolved):
 def analyze_clauses(
     clauses, contract_title, parties, ask, search, progress=None, rules=(), references=None
 ):
-    """{overall_score, risk_level, summary, findings}: per-clause risks, then the contract as a whole. Each batch of
+    """Phân tích từng điều khoản rồi cả hợp đồng, trả về điểm, mức rủi ro, tổng kết và các rủi ro.
+
+    {overall_score, risk_level, summary, findings}: per-clause risks, then the contract as a whole. Each batch of
     clauses is reviewed as soon as its law is retrieved, while the next batch is searched."""
     from ai.ai_extract.services.contract_pipeline_service import (
         QwenContextLimitError,
@@ -865,7 +897,9 @@ def analyze_clauses(
 
 # Được gọi bởi: contract_service.ContractService._run_ai_analysis_via_api
 def review_version(version, user, progress=None):
-    """Analyze the latest extraction of a contract version for one user (whose legal library is searched), with the
+    """Phân tích rủi ro một phiên bản hợp đồng; đây là hàm chính.
+
+    Analyze the latest extraction of a contract version for one user (whose legal library is searched), with the
     parties the user entered and the risk rules the administrator set."""
     from ai.ai_extract.services.contract_pipeline_service import request_qwen
     from contract.contracts.repositories import party_tag_repository

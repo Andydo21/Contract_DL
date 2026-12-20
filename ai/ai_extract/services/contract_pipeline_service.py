@@ -80,7 +80,9 @@ _ANSWER_QUERY = ContextVar("answer_query", default="")
 
 # Được gọi bởi: LayoutExtractionService.extract_version
 class WorkflowBusyError(RuntimeError):
-    """Another project workflow owns the shared extraction resource."""
+    """Lỗi báo tài nguyên trích xuất đang được một lượt chạy khác dùng.
+
+    Another project workflow owns the shared extraction resource."""
 
 
 # Được gọi bởi: import_legal_documents.Command.handle, bulk_service._run_extract,
@@ -88,6 +90,8 @@ class WorkflowBusyError(RuntimeError):
 #   layout_service._index_dense_stage, layout_service.rebuild_vector_indexes,
 #   ingest_evaluation_corpus.Command.handle
 class LayoutExtractionService:
+    """Điều phối việc trích xuất một phiên bản hợp đồng: đọc tệp, lưu từng trang, tạo vector."""
+
     pipeline_name = "plan-a-surya-dense"
 
     # Được gọi bởi: bulk_service._run_staged_extract, bulk_service._run_extract,
@@ -290,6 +294,8 @@ FILE_CATEGORIES = {
 
 # Được gọi bởi: LayoutExtractionService._extract_version
 class A3ContractPipeline:
+    """Đọc tệp hợp đồng thành từng trang, mỗi trang gồm các khối chữ."""
+
     # Được gọi bởi: LayoutExtractionService._extract_version
     def extract(self, path, *, document_key, on_page_image=None, on_page_error=None):
         """Đọc tệp và trả về từng trang một.
@@ -353,6 +359,8 @@ class A3ContractPipeline:
 # Được gọi bởi: LayoutExtractionService.index_dense
 @dataclass
 class IndexResult:
+    """Kết quả một lần tạo vector."""
+
     status: str
     indexed_count: int = 0
     error: str = ""
@@ -666,6 +674,8 @@ def _rerank_passage(query, candidate):
 #   document_graph_service.infer_related_passages, gliner_entity_service.enrich_layout_references,
 #   gliner_identity_classifier.find_similar_names, knowledge_search_service.SearchBackend
 class HybridBackend:
+    """Phần tìm kiếm dùng mô hình: đổi chữ thành vector, tìm trong Qdrant và chấm lại điểm liên quan."""
+
     # Được gọi bởi: HybridBackend.dense, HybridBackend.dense_knowledge
     def scope_filter(self, version, run_id):
         """Bộ lọc chỉ tìm trong đúng công ty, hợp đồng, phiên bản và lần trích xuất."""
@@ -2285,20 +2295,22 @@ def _inline_review_claim(claim, evidence):
 #   knowledge_answer_service.request_answer_with_context_retry,
 #   contract_service.ContractService._run_ai_analysis_via_api
 class QwenGatewayError(RuntimeError):
-    pass
+    """Lỗi chung khi gọi mô hình Qwen; các lỗi Qwen bên dưới đều là con của lỗi này."""
 
 
 # Được gọi bởi: _chat, ai_service_client.rebuild,
 #   knowledge_answer_service.request_answer_with_context_retry
 class QwenServerError(QwenGatewayError):
-    """The serving gateway reported an internal error for this request."""
+    """Máy chủ Qwen báo lỗi bên trong khi xử lý yêu cầu.
+
+    The serving gateway reported an internal error for this request."""
 
 
 # Được gọi bởi: _shrink_after_length, ai_service_client.rebuild,
 #   clause_risk_service.analyze_clauses, risk_review_service.analyze_contract,
 #   knowledge_answer_service.generate_checked_answer
 class QwenIncompleteAnswerError(QwenGatewayError):
-    pass
+    """Câu trả lời của Qwen bị cắt giữa chừng vì hết giới hạn độ dài."""
 
 
 # Được gọi bởi: _preflight, _shrink_after_400, _shrink_after_length, ai_service_client.rebuild,
@@ -2306,7 +2318,9 @@ class QwenIncompleteAnswerError(QwenGatewayError):
 #   risk_review_service.analyze_contract, knowledge_answer_service.generate_checked_answer,
 #   knowledge_answer_service.request_answer_with_context_retry
 class QwenContextLimitError(QwenGatewayError):
-    """The active serving engine cannot fit the supplied prompt/output budget."""
+    """Câu hỏi và câu trả lời dài quá sức chứa của mô hình đang chạy.
+
+    The active serving engine cannot fit the supplied prompt/output budget."""
 
     def __init__(self, capacity, prompt_tokens, output_tokens):
         """Lỗi khi câu hỏi và câu trả lời dài quá sức chứa của mô hình."""

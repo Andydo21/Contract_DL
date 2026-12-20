@@ -974,6 +974,8 @@ def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
 #   contract_pipeline_service.LayoutExtractionService._extract_version,
 #   contract_pipeline_service.LayoutExtractionService._resume_graph_publication
 class PageExtractionSession:
+    """Một lượt trích xuất đang chạy: xử lý từng trang, rồi phân tích cả tài liệu khi đọc xong."""
+
     def __init__(self, run, *, force_ocr=False):
         """Theo dõi một lượt trích xuất: trang đã xong, trang lỗi, tiến độ."""
         self.run = run

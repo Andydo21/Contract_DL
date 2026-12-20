@@ -124,7 +124,9 @@ def source_retrieval_eligible(leaf):
 
 # Được gọi bởi: infer_entities, contract_clause_service.infer_contract_clauses
 class Gliner2Spans:
-    """GLiNER2 answering GLiNER's flat-NER call, so callers keep reading spans the same way."""
+    """Bọc mô hình GLiNER2 để mọi nơi gọi theo cùng một kiểu.
+
+    GLiNER2 answering GLiNER's flat-NER call, so callers keep reading spans the same way."""
 
     def __init__(self, model):
         """Bọc mô hình GLiNER2 để gọi theo một kiểu chung."""
@@ -166,7 +168,9 @@ class Gliner2Spans:
 
 # Được gọi bởi: infer_entities
 class ContractSpans:
-    """Contract NER by gliner2.5 with its own labels and overlap policy; overlaps across windows are settled by
+    """Bọc mô hình đọc thực thể hợp đồng, có bộ nhãn và cách xử lý cụm chồng nhau riêng.
+
+    Contract NER by gliner2.5 with its own labels and overlap policy; overlaps across windows are settled by
     flat_source_entities."""
 
     batch = CONTRACT_BLOCKS_PER_READ

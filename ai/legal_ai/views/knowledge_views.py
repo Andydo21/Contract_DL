@@ -20,6 +20,7 @@ from ai.legal_ai.services.errors import KnowledgeError
 
 # Được gọi bởi: search_knowledge, search_jobs, search_contract, ask
 def json_body(request):
+    """Đọc dữ liệu JSON của yêu cầu."""
     data = json.loads(request.body)
     if not isinstance(data, dict):
         raise ValueError("JSON phải là object.")
@@ -28,6 +29,7 @@ def json_body(request):
 
 # Được gọi bởi: search_knowledge, search_jobs, evidence_sources, search_contract, ask
 def knowledge_api(view):
+    """Bọc các API hỏi đáp: bắt buộc đăng nhập và đổi lỗi thành phản hồi JSON."""
     @wraps(view)
     def adapter(request, *args, **kwargs):
         if not request.user.is_authenticated:
@@ -59,6 +61,7 @@ def knowledge_api(view):
 @require_POST
 @knowledge_api
 def search_knowledge(request):
+    """API hỏi đáp trên kho tài liệu."""
     data = json_body(request)
     from ai.ai_extract.services.ai_service_client import delegated, call
 
@@ -88,6 +91,7 @@ def search_knowledge(request):
 @require_http_methods(["GET", "POST"])
 @knowledge_api
 def search_jobs(request):
+    """API gửi câu hỏi vào hàng đợi (POST) hoặc xem kết quả (GET)."""
     if request.method == "GET":
         return JsonResponse(search_job_service.read_job(request.user, request.GET.get("id")))
     return JsonResponse(
@@ -99,6 +103,7 @@ def search_jobs(request):
 @require_http_methods(["GET"])
 @knowledge_api
 def evidence_sources(request, version_id):
+    """API lấy các đoạn nguồn của một phiên bản."""
     return JsonResponse(search_job_service.available_sources(request.user, version_id))
 
 
@@ -111,6 +116,7 @@ def evidence_sources(request, version_id):
 @require_POST
 @knowledge_api
 def search_contract(request, contract_id):
+    """API hỏi đáp trong một hợp đồng, mã hợp đồng nằm trên đường dẫn."""
     result = contract_search_service.search_contract(request.user, contract_id, json_body(request))
     return JsonResponse(dict(result, search_engine="legal_ai_a3"))
 
@@ -119,7 +125,9 @@ def search_contract(request, contract_id):
 @require_POST
 @knowledge_api
 def ask(request):
-    """Body-based endpoint for legal_ai clients that already send contract_id."""
+    """API hỏi đáp trong một hợp đồng, mã hợp đồng nằm trong dữ liệu gửi lên.
+
+    Body-based endpoint for legal_ai clients that already send contract_id."""
     data = json_body(request)
     contract_id = data.get("contract_id")
     if type(contract_id) is not int or contract_id < 1:

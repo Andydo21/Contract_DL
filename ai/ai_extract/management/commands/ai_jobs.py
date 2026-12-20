@@ -6,6 +6,8 @@ from ai.ai_extract.services import bulk_service
 
 
 class Command(BaseCommand):
+    """Lệnh chạy lần lượt các job AI đang chờ."""
+
     help = "Run queued AI jobs (extraction, graph rerun, risk analysis) one at a time."
 
     # Được gọi bởi: lệnh python manage.py ai_jobs

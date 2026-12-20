@@ -817,6 +817,8 @@ def merge_visual_ocr(page, supplemental):
 
 # Được gọi bởi: _html_text
 class _TextParser(HTMLParser):
+    """Lấy chữ thuần từ HTML mà Surya trả về."""
+
     def __init__(self):
         """Bộ lấy chữ thuần từ HTML của Surya."""
         super().__init__(convert_charrefs=True)
@@ -855,6 +857,8 @@ def _html_text(html):
 
 # Được gọi bởi: source_html_metadata
 class _StructureParser(HTMLParser):
+    """Lấy bảng và tiêu đề từ HTML mà Surya trả về."""
+
     def __init__(self):
         """Bộ đọc bảng và tiêu đề từ HTML của Surya."""
         super().__init__(convert_charrefs=True)
@@ -1070,7 +1074,9 @@ TRANSPORT_ERRORS = {"APITimeoutError", "APIConnectionError", "ReadError", "Remot
 
 # Được gọi bởi: _read_full_page, surya_page, surya_visual_page, create_surya_predictor
 class SuryaStreamManager:
-    """Use Surya's prompts/parsers, cancel repetition before decoding a whole page again."""
+    """Gọi Surya đọc ảnh, dừng sớm khi kết quả bị lặp và đọc lại khi cần.
+
+    Use Surya's prompts/parsers, cancel repetition before decoding a whole page again."""
 
     def __init__(self, manager):
         """Bọc Surya để theo dõi và cắt sớm các lượt đọc bị lặp."""
@@ -1440,7 +1446,9 @@ def _close_windows_child_job(job):
 
 # Được gọi bởi: create_surya_predictor
 class ManagedSuryaBackend:
-    """Own the existing local binary, restart crashes without downloading weights."""
+    """Bật, tắt và kiểm tra máy chủ Surya chạy trên máy này.
+
+    Own the existing local binary, restart crashes without downloading weights."""
 
     def __init__(self, backend):
         """Quản lý máy chủ Surya chạy trên máy này."""

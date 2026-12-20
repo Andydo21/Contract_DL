@@ -17,6 +17,7 @@ from django.urls import reverse
 #   knowledge_repository.get_visible_search, ledger_api_repository.operations_for,
 #   ledger_api_repository.version_for, ledger_api_repository.workspace_version
 def visible_contracts(user):
+    """Các hợp đồng mà người dùng được xem."""
     if not user.is_authenticated:
         return Contract.objects.none()
     if user.is_superuser:
@@ -28,12 +29,15 @@ def visible_contracts(user):
 
 # Được gọi bởi: contract_search_service.search_contract, search_job_service.enqueue_comparison
 def get_visible_contract(user, contract_id):
+    """Lấy một hợp đồng nếu người dùng được xem."""
     return visible_contracts(user).get(pk=contract_id)
 
 
 # Được gọi bởi: latest_visible_versions, provision_references
 def legal_contracts(user):
-    """Readable legal texts. A document repealed in full is never evidence; one not yet in force counts from its start date."""
+    """Các văn bản pháp luật người dùng được đọc, trừ văn bản đã hết hiệu lực hoặc chưa có hiệu lực.
+
+    Readable legal texts. A document repealed in full is never evidence; one not yet in force counts from its start date."""
     from datetime import date
     from ai.ai_extract.models import LegalDocument
 
@@ -54,6 +58,7 @@ def legal_contracts(user):
 
 # Được gọi bởi: knowledge_search_service.search_knowledge
 def latest_visible_versions(user, indexed_only=False, *, limit=100, load_sources=True, legal=False):
+    """Phiên bản mới nhất của từng tài liệu được xem, kèm tổng số tài liệu."""
     latest = (
         ContractVersion.objects.filter(contract_id=OuterRef("contract_id"))
         .order_by("-version_number", "-pk")
@@ -86,12 +91,14 @@ def latest_visible_versions(user, indexed_only=False, *, limit=100, load_sources
 # Được gọi bởi: search_job_service._process_job, search_job_service.available_sources,
 #   search_job_service.enqueue_search
 def get_visible_version(user, version_id):
+    """Lấy một phiên bản nếu người dùng được xem hợp đồng của nó."""
     return ContractVersion.objects.filter(contract__in=visible_contracts(user)).get(pk=version_id)
 
 
 # Được gọi bởi: layout_service.inspect_page, contract_search_service.search_contract,
 #   search_job_service.enqueue_comparison
 def contract_version(contract, version_id=None):
+    """Lấy phiên bản theo mã, không có mã thì lấy bản mới nhất."""
     return contract.versions.get(pk=version_id) if version_id else contract.latest_version
 
 
@@ -105,6 +112,7 @@ def contract_version(contract, version_id=None):
 #   contract_search_service.compare_with_law, contract_search_service.search_contract,
 #   knowledge_search_service.refresh_snapshot, knowledge_search_service.search_knowledge
 def completed_extraction_run(version):
+    """Lần trích xuất đã hoàn thành của phiên bản."""
     cached = getattr(version, "_prefetched_objects_cache", {}).get("layout_extraction_runs")
     if cached is not None:
         return next((run for run in cached if run.status == "COMPLETED"), None)
@@ -113,7 +121,9 @@ def completed_extraction_run(version):
 
 # Được gọi bởi: version_sources
 def source_records(version):
-    """Prefer verified page blocks; preserve clause/context provenance as fallback."""
+    """Lấy các đoạn nguồn của một phiên bản, ưu tiên khối đọc từ trang, không có thì dùng điều khoản.
+
+    Prefer verified page blocks; preserve clause/context provenance as fallback."""
     records = []
     contract = version.contract
     common = dict(
@@ -195,12 +205,15 @@ def source_records(version):
 #   contract_search_service.compare_with_law, contract_search_service.search_contract,
 #   knowledge_search_service.refresh_snapshot, search_job_service.available_sources
 def version_sources(version):
+    """Lấy các đoạn nguồn của một phiên bản."""
     return source_records(version)
 
 
 # Được gọi bởi: clause_risk_service.reference_reader
 def provision_references(user, version_ids=(), run_ids=()):
-    """{run id: dict(version, relations, clauses, links)} for the latest completed extraction of each legal version named
+    """Đọc các dẫn chiếu giữa điều luật trong những văn bản luật được chọn.
+
+    {run id: dict(version, relations, clauses, links)} for the latest completed extraction of each legal version named
     and for the runs named (targets of cross-document citations), limited to legal texts the user may read. Only the
     reference parts of the stored tree are read: a code's tree runs to tens of megabytes."""
     from django.db.models import Max
@@ -242,6 +255,7 @@ def provision_references(user, version_ids=(), run_ids=()):
 # Derived retrieval data stays in the repository; source facts remain in A3.
 # Được gọi bởi: replace_snapshot, knowledge_search_service.indexed_corpus
 def metadata_key(version):
+    """Chuỗi gồm mã, tên và phiên bản hợp đồng; chuỗi đổi thì chỉ mục phải dựng lại."""
     return repr(
         (
             version.contract_id,
@@ -255,6 +269,7 @@ def metadata_key(version):
 
 # Được gọi bởi: knowledge_search_service.refresh_snapshot
 def lock_snapshot(version):
+    """Khoá bản chỉ mục của phiên bản để chỉ một lượt được ghi."""
     from ai.ai_extract.models import RetrievalSnapshot
 
     snapshot, _ = RetrievalSnapshot.objects.get_or_create(version=version)
@@ -265,6 +280,7 @@ def lock_snapshot(version):
 
 # Được gọi bởi: knowledge_search_service.refresh_snapshot
 def replace_snapshot(snapshot, version, run, records, tree, scope):
+    """Ghi lại toàn bộ bản chỉ mục tìm kiếm của một phiên bản."""
     from collections import Counter
     from ai.ai_extract.models import RetrievalPassage
     from ai.retrieval.retrieval import tokens
@@ -294,6 +310,7 @@ def replace_snapshot(snapshot, version, run, records, tree, scope):
 
 # Được gọi bởi: knowledge_search_service.indexed_corpus
 def retrieval_snapshots(versions):
+    """Lấy bản chỉ mục của nhiều phiên bản, chưa tải phần dữ liệu nặng."""
     from ai.ai_extract.models import RetrievalSnapshot
 
     return {
@@ -306,9 +323,12 @@ def retrieval_snapshots(versions):
 
 # Được gọi bởi: knowledge_search_service.indexed_corpus
 class IndexedCorpus:
-    """Search authorized postings; hydrate full trees only for admitted documents."""
+    """Kho đoạn văn đã lập chỉ mục để tìm theo từ khoá; chỉ tải cả tài liệu khi cần.
+
+    Search authorized postings; hydrate full trees only for admitted documents."""
 
     def __init__(self, snapshots, knowledge, rebuilt=0):
+        """Gom các bản chỉ mục và tính số đoạn, độ dài trung bình để chấm điểm."""
         from collections import Counter
         from ai.retrieval.retrieval import tokens
         from threading import Lock
@@ -329,6 +349,7 @@ class IndexedCorpus:
         ) / max(1, self.count) or 1
 
     def __getitem__(self, version_id):
+        """Lấy cây cấu trúc của một tài liệu, lần đầu mới tải."""
         with self.load_lock:
             if version_id not in self.loaded:
                 self.loaded[version_id] = self.snapshots[version_id].tree
@@ -336,6 +357,7 @@ class IndexedCorpus:
 
     # Được gọi bởi: IndexedCorpus.keyword_search, IndexedCorpus.identifier_documents
     def _matching(self, terms):
+        """Các đoạn có chứa ít nhất một từ cần tìm."""
         from ai.ai_extract.models import RetrievalPassage
 
         if not terms:
@@ -351,6 +373,7 @@ class IndexedCorpus:
 
     # Được gọi bởi: knowledge_search_service.search_knowledge
     def keyword_search(self, query, limit=60):
+        """Tìm các đoạn khớp từ khoá nhất với câu hỏi."""
         from ai.retrieval.retrieval import tokens, rank_indexed_records
 
         terms = set(tokens(query))
@@ -358,6 +381,7 @@ class IndexedCorpus:
 
     # Được gọi bởi: knowledge_search_service.search_knowledge
     def identifier_documents(self, requested):
+        """Các tài liệu có đoạn chứa đủ mọi mã số được hỏi."""
         return {
             r["document_id"]
             for r, counts, _ in self._matching(set(requested))

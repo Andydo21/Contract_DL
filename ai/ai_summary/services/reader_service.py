@@ -32,23 +32,29 @@ DOCX_SKIPPED = {'del', 'moveFrom', 'Fallback', 'pPr', 'rPr', 'instrText', 'delTe
 # Được gọi bởi: _read_pdf, _pdf, _docx, _txt, read, summary_service.call_summary,
 #   summary_views.summary_api
 class ReadError(ValueError):
-    """The file cannot be turned into text; the message is shown to the user as is."""
+    """Lỗi khi không đọc được chữ từ tệp; thông báo được hiện thẳng cho người dùng.
+
+    The file cannot be turned into text; the message is shown to the user as is."""
 
 
 # Được gọi bởi: _read_pdf, summary_service._summary_answer, summary_views.health_check
 def ocr_available():
+    """Kiểm tra máy có cài Tesseract để đọc ảnh không."""
     return shutil.which('tesseract') is not None
 
 
 # Được gọi bởi: _read_pdf, _docx, _txt
 def _result(kind, text, pages=None, ocr_pages=(), unreadable_pages=(), warnings=()):
+    """Đóng gói chữ đã đọc cùng số trang, trang phải OCR, trang không đọc được và cảnh báo."""
     return dict(text=text, kind=kind, pages=pages, ocr_pages=list(ocr_pages),
                 unreadable_pages=list(unreadable_pages), warnings=list(warnings))
 
 
 # Được gọi bởi: _read_pdf, read
 def looks_garbled(text):
-    """Text layers in legacy Vietnamese encodings (TCVN3, VNI) or broken fonts extract as symbols, not words."""
+    """Kiểm tra chữ có bị lỗi phông hay bảng mã cũ (TCVN3, VNI) không.
+
+    Text layers in legacy Vietnamese encodings (TCVN3, VNI) or broken fonts extract as symbols, not words."""
     visible = [c for c in text if not c.isspace()]
     if len(visible) < 20:
         return False
@@ -63,6 +69,7 @@ def looks_garbled(text):
 
 # Được gọi bởi: _read_pdf
 def _ocr_page(page):
+    """Đọc chữ một trang PDF bằng OCR; lỗi thì trả về chuỗi rỗng."""
     try:
         textpage = page.get_textpage_ocr(language=OCR_LANGUAGES, dpi=OCR_DPI, full=True)
         return page.get_text('text', textpage=textpage, sort=True)
@@ -73,7 +80,9 @@ def _ocr_page(page):
 
 # Được gọi bởi: _read_pdf
 def _ranges(numbers):
-    """[1, 2, 3, 7] -> '1-3, 7'."""
+    """Viết gọn danh sách số trang thành khoảng.
+
+    [1, 2, 3, 7] -> '1-3, 7'."""
     spans, start = [], None
     for index, number in enumerate(numbers):
         if start is None:
@@ -86,6 +95,7 @@ def _ranges(numbers):
 
 # Được gọi bởi: _pdf
 def _read_pdf(document):
+    """Đọc từng trang PDF; trang không có chữ hoặc chữ lỗi phông thì dùng OCR."""
     if document.needs_pass:
         raise ReadError('PDF có mật khẩu; hãy gỡ mật khẩu rồi tải lên lại.')
     can_ocr = ocr_available()
@@ -123,6 +133,7 @@ def _read_pdf(document):
 
 # Được gọi bởi: read
 def _pdf(data):
+    """Mở tệp PDF, đọc chữ rồi đóng lại; mỗi lúc chỉ đọc một tệp."""
     import pymupdf
 
     with _PDF_LOCK:  # MuPDF is not thread-safe and the web server handles requests in threads
@@ -143,6 +154,7 @@ def _pdf(data):
 
 # Được gọi bởi: read
 def _is_docx(data):
+    """Kiểm tra dữ liệu có phải tệp Word (.docx) không."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return 'word/document.xml' in archive.namelist()
@@ -152,7 +164,9 @@ def _is_docx(data):
 
 # Được gọi bởi: _docx_blocks
 def _xml_text(element):
-    """Visible text of a paragraph from the XML: python-docx's Paragraph.text misses tracked insertions and text boxes."""
+    """Lấy chữ nhìn thấy được của một đoạn Word, gồm cả phần chèn thêm và hộp chữ.
+
+    Visible text of a paragraph from the XML: python-docx's Paragraph.text misses tracked insertions and text boxes."""
     parts = []
     for child in element:
         tag = child.tag.rsplit('}', 1)[-1] if isinstance(child.tag, str) else ''
@@ -171,7 +185,9 @@ def _xml_text(element):
 
 # Được gọi bởi: _docx_table, _docx
 def _docx_blocks(parent):
-    """Paragraphs and tables in document order, also inside content controls (w:sdt)."""
+    """Lấy các đoạn và bảng trong tệp Word theo đúng thứ tự.
+
+    Paragraphs and tables in document order, also inside content controls (w:sdt)."""
     lines = []
     for child in parent:
         tag = child.tag.rsplit('}', 1)[-1] if isinstance(child.tag, str) else ''
@@ -186,7 +202,9 @@ def _docx_blocks(parent):
 
 # Được gọi bởi: _docx_table
 def _children(element, *tags):
-    """Direct children with these tags, looking through content-control wrappers."""
+    """Lấy các phần tử con trực tiếp có tên thẻ cho trước.
+
+    Direct children with these tags, looking through content-control wrappers."""
     found = []
     for child in element:
         tag = child.tag.rsplit('}', 1)[-1] if isinstance(child.tag, str) else ''
@@ -199,6 +217,7 @@ def _children(element, *tags):
 
 # Được gọi bởi: _docx_blocks
 def _docx_table(table):
+    """Đổi bảng Word thành các dòng chữ, các ô cách nhau bằng dấu |."""
     lines = []
     for row in _children(table, 'tr', 'sdt', 'sdtContent'):
         cells = []
@@ -213,6 +232,7 @@ def _docx_table(table):
 
 # Được gọi bởi: read
 def _docx(data):
+    """Đọc chữ từ tệp Word."""
     import docx
 
     try:
@@ -224,6 +244,7 @@ def _docx(data):
 
 # Được gọi bởi: read
 def _txt(data):
+    """Đọc tệp chữ thuần, tự nhận bảng mã."""
     encoding = 'utf-16' if data[:2] in (b'\xff\xfe', b'\xfe\xff') else 'utf-8-sig'
     try:
         return _result('txt', data.decode(encoding))
@@ -241,7 +262,9 @@ def _txt(data):
 
 # Được gọi bởi: summary_service.read_document
 def read(data: bytes, filename: str = '') -> dict:
-    """{'text', 'kind', 'pages', 'ocr_pages', 'unreadable_pages', 'chars', 'warnings'} for one file."""
+    """Đọc chữ từ tệp PDF, Word hoặc TXT; đây là hàm chính của file này.
+
+    {'text', 'kind', 'pages', 'ocr_pages', 'unreadable_pages', 'chars', 'warnings'} for one file."""
     if not data:
         raise ReadError('File rỗng.')
     if len(data) > MAX_BYTES:

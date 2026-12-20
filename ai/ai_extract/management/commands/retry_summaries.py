@@ -13,6 +13,8 @@ logger = logging.getLogger("ai_extract")
 
 
 class Command(BaseCommand):
+    """Lệnh tóm tắt các hợp đồng đang chờ và chạy lại các lần lỗi vì mô hình không hoạt động."""
+
     help = "Summarize waiting text and retry runs that failed while the Kaggle model was offline. --watch keeps checking."
 
     # Được gọi bởi: lệnh python manage.py retry_summaries

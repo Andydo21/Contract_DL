@@ -180,12 +180,16 @@ VERIFY_SCHEMA = dict(
 
 # Được gọi bởi: contract_from_graph, contract_service.ContractService._run_ai_analysis_via_api
 class RiskReviewUnavailable(ValueError):
-    """The contract has no current graph to read; the message is safe to show."""
+    """Lỗi báo hợp đồng chưa có đồ thị mới nhất để phân tích.
+
+    The contract has no current graph to read; the message is safe to show."""
 
 
 # Được gọi bởi: clause_risk_service.review_version
 def contract_from_graph(version):
-    """Read the published graph, then bind each clause to its extraction text and fingerprint."""
+    """Đọc các điều khoản của hợp đồng từ đồ thị và ghép với chữ đã trích xuất.
+
+    Read the published graph, then bind each clause to its extraction text and fingerprint."""
     from ai.ai_extract.repositories import document_graph_repository
     from ai.ai_extract.services.document_graph_service import graph_scope
     from ai.legal_ai.repositories import contract_repository
@@ -264,11 +268,13 @@ def contract_from_graph(version):
 
 # Được gọi bởi: _grounded, _finding, run_check
 def _plain(text):
+    """Gộp mọi khoảng trắng và xuống dòng thành một dấu cách."""
     return " ".join(text.split())
 
 
 # Được gọi bởi: run_check
 def _call(ask, instruction, content, schema, tokens):
+    """Gọi Qwen với hướng dẫn và khuôn JSON cho trước."""
     return ask(
         "contract_risk_review",
         dict(instruction=instruction, contract=content, schema=schema, max_tokens=tokens),
@@ -277,7 +283,9 @@ def _call(ask, instruction, content, schema, tokens):
 
 # Được gọi bởi: run_check
 def _grounded(evidence, by_id, min_clauses):
-    """Keep literal quotes only: OCR line breaks may differ, the words may not."""
+    """Chỉ giữ các câu trích có thật trong hợp đồng.
+
+    Keep literal quotes only: OCR line breaks may differ, the words may not."""
     kept = [
         row
         for row in evidence
@@ -294,6 +302,7 @@ def _grounded(evidence, by_id, min_clauses):
 
 # Được gọi bởi: run_check
 def _finding(check, explanation, evidence, by_id, party, laws):
+    """Đóng gói một rủi ro của danh sách kiểm tra để lưu và hiển thị."""
     cited = "; ".join(
         f"“{_plain(row['quote'])}” ({by_id[row['clause_id']]['title']})" for row in evidence
     )
@@ -321,7 +330,9 @@ def _finding(check, explanation, evidence, by_id, party, laws):
 
 # Được gọi bởi: analyze_contract
 def run_check(check, contract, by_id, laws, ask):
-    """Return the confirmed findings of one checklist question and how many proposals failed verification."""
+    """Hỏi Qwen một mục trong danh sách kiểm tra, trả về rủi ro đã xác nhận và số đề xuất bị loại.
+
+    Return the confirmed findings of one checklist question and how many proposals failed verification."""
     legal_text = "\n\n".join(laws[key] for key in check.get("laws", ()) if laws.get(key))
     content = json.dumps(dict(contract, legal_text=legal_text), ensure_ascii=False)
     findings, rejected = [], 0
@@ -405,6 +416,7 @@ def run_check(check, contract, by_id, laws, ask):
 
 # Được gọi bởi: analyze_contract
 def _summary(findings, rejected, unresolved):
+    """Viết câu tổng kết của danh sách kiểm tra."""
     counts = {
         level: [f["risk_category"] for f in findings if f["risk_level"] == level]
         for level in LEVEL_POINTS
@@ -429,7 +441,9 @@ def _summary(findings, rejected, unresolved):
 
 # Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
 def analyze_contract(clauses, lookup_law, ask, title="", parties=()):
-    """A question the model cannot answer is reported, never treated as clean; a Qwen outage stops the review."""
+    """Phân tích hợp đồng theo danh sách câu hỏi kiểm tra có sẵn.
+
+    A question the model cannot answer is reported, never treated as clean; a Qwen outage stops the review."""
     from ai.ai_extract.services.contract_pipeline_service import (
         QwenContextLimitError,
         QwenIncompleteAnswerError,

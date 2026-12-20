@@ -4,11 +4,15 @@ from ai.analysis.repositories.ai_analysis_repository import AIAnalysisRepository
 
 # Được gọi bởi: file analysis_service
 class AnalysisHistoryService:
+    """Chuẩn bị dữ liệu cho trang lịch sử phân tích."""
+
     def __init__(self):
+        """Chuẩn bị nơi đọc dữ liệu phân tích."""
         self.analysis_repo = AIAnalysisRepository()
 
     # Được gọi bởi: analysis_service.analyses_list
     def list_all_analyses(self, company=None):
+        """Danh sách các lần phân tích kèm điểm, mức rủi ro và tên các rủi ro không trùng nhau."""
         if company:
             analyses = data_repository.order_by_ai_analysis_for_list_all_analyses(company)
         else:

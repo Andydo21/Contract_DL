@@ -32,7 +32,9 @@ from .search_evidence_service import (
 # Được gọi bởi: indexed_corpus, layout_service.PageExtractionSession._cleanup_and_link,
 #   layout_service.enrich_entity_graph
 def refresh_snapshot(version):
-    """Build the source tree in the service; repository persists its index atomically."""
+    """Dựng lại bản chỉ mục tìm kiếm của một phiên bản.
+
+    Build the source tree in the service; repository persists its index atomically."""
     from django.db import transaction
     from ai.ai_extract.services.document_structure_service import structure_for_version
     from ai.ai_extract.services.document_graph_service import graph_scope
@@ -52,6 +54,7 @@ def refresh_snapshot(version):
 
 # Được gọi bởi: search_knowledge
 def indexed_corpus(versions, runs, knowledge):
+    """Chuẩn bị kho tìm theo từ khoá; chỉ mục nào cũ thì dựng lại."""
     snapshots = contract_repository.retrieval_snapshots(versions)
     rebuilt = 0
     for version in versions:
@@ -70,13 +73,17 @@ def indexed_corpus(versions, runs, knowledge):
 
 # Được gọi bởi: search_knowledge
 class SearchBackend(HybridBackend):
+    """Phần tìm kiếm dùng trong một câu hỏi, nhớ vector đã tính để không tính lại."""
+
     def __init__(self):
+        """Tạo chỗ nhớ các vector đã tính."""
         self.embeddings = {}
         self.embedding_lock = Lock()
 
     # Được gọi bởi: SearchBackend.embedding
     @staticmethod
     def _cached(cache, key, lock, operation, argument):
+        """Lấy kết quả đã nhớ, chưa có thì tính; lỗi cũng được nhớ để không thử lại nhiều lần."""
         # Shared by parallel document searches. Store failures too so an
         # unavailable model is not retried once for every selected document.
         with lock:
@@ -93,6 +100,7 @@ class SearchBackend(HybridBackend):
     # Được gọi bởi: HybridBackend.dense, HybridBackend.dense_knowledge (class cha,
     #   contract_pipeline_service)
     def embedding(self, texts, purpose="query"):
+        """Đổi câu hỏi thành vector, câu đã tính thì dùng lại."""
         # This backend embeds only questions and their planned parts.
         parent = super().embedding
         return self._cached(
@@ -105,7 +113,9 @@ class SearchBackend(HybridBackend):
 
     # Được gọi bởi: search_knowledge
     def prime_embeddings(self, queries):
-        """One BGE batch for the question and all model-planned parts."""
+        """Tính trước vector cho câu hỏi và mọi câu hỏi con trong một lần gọi.
+
+        One BGE batch for the question and all model-planned parts."""
         with self.embedding_lock:
             pending = [q for q in dict.fromkeys(queries) if (q,) not in self.embeddings]
             if not pending:
@@ -135,7 +145,9 @@ PER_ENTITY = 3
 
 # Được gọi bởi: search_knowledge
 def cross_document_context(query, candidates, trees, runs, backend):
-    """Passages of other documents reached from the seeds, kept only when the reranker finds them relevant.
+    """Tìm thêm đoạn liên quan ở tài liệu khác, chỉ giữ đoạn được reranker chấm là phù hợp.
+
+    Passages of other documents reached from the seeds, kept only when the reranker finds them relevant.
 
     Two ways across: citation links (a seed cites a provision of another law, or is cited by one), both kept by
     each document at extraction; and entity names GLiNER2 confirmed as the same thing in two documents, read from
@@ -236,7 +248,9 @@ def cross_document_context(query, candidates, trees, runs, backend):
 
 # Được gọi bởi: search_knowledge
 def whole_clauses(sources, runs):
-    """One source per clause the clause step found, holding the clause's full text. Passages of one
+    """Thay các đoạn rời bằng toàn văn điều khoản chứa chúng.
+
+    One source per clause the clause step found, holding the clause's full text. Passages of one
     article otherwise fill the seeds: four of six for a birth-registration question were Điều 16,
     and the competent-authority article had no seat. The best rank of any passage stands for the
     clause in each search; a passage outside every clause stays as it is."""
@@ -281,7 +295,9 @@ def whole_clauses(sources, runs):
 
 # Được gọi bởi: search_knowledge
 def rerank_query(query, focused):
-    """The part being answered leads; the whole request follows so a passage about another subject
+    """Ghép câu hỏi con với câu hỏi gốc để chấm điểm liên quan.
+
+    The part being answered leads; the whole request follows so a passage about another subject
     still ranks lower. Led by the whole request, "where is it filed" ranked the competent-authority
     article 22nd behind the documents article; led by the part, 13th."""
     return query if focused == query else f"{focused}\nPart of the request: {query}"
@@ -289,7 +305,9 @@ def rerank_query(query, focused):
 
 # Được gọi bởi: search_knowledge
 def collect_questions(queries, collect):
-    """Bound corpus I/O, preserve question order and close worker DB connections."""
+    """Tìm nguồn cho nhiều câu hỏi con song song, giữ đúng thứ tự.
+
+    Bound corpus I/O, preserve question order and close worker DB connections."""
     workers = min(2, max(1, int(getattr(settings, "A2_SEARCH_WORKERS", 1))))
     if workers == 1 or len(queries) < 2:
         return [(q, *collect(q)) for q in queries]
@@ -309,6 +327,7 @@ def collect_questions(queries, collect):
 
 # Được gọi bởi: search_knowledge
 def _log_retrieval(query, citations, latency_ms, search_id):
+    """Ghi các nguồn tìm được ra log."""
     lines = [
         f"[RETRIEVAL #{search_id}] {len(citations)} sources ({latency_ms:.0f} ms) | query={str(query or '')[:160]!r}"
     ]
@@ -341,7 +360,9 @@ def search_knowledge(
     planning=None,
     contract=None,
 ):
-    """Search stored knowledge once per vector space, then rerank all sources together.
+    """Hỏi đáp trên kho tài liệu: tách câu hỏi, tìm nguồn, chấm lại rồi trả lời; đây là hàm chính.
+
+    Search stored knowledge once per vector space, then rerank all sources together.
     corpus='legal' searches only documents marked as legal. contract holds the passages and
     instruction of a contract compared with that law; keywords cannot cross languages, so vector or
     rerank failure stops a comparison rather than reporting less law than exists."""

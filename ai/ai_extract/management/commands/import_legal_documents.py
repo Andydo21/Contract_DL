@@ -79,6 +79,8 @@ def register(row, company, font_path):
 
 
 class Command(BaseCommand):
+    """Lệnh nạp văn bản pháp luật từ tệp JSON Lines rồi trích xuất từng văn bản."""
+
     help = "Register legal documents from a JSON Lines file and run the normal extraction on each."
 
     # Được gọi bởi: lệnh python manage.py import_legal_documents

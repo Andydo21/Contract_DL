@@ -46,6 +46,8 @@ def extraction_label(contract):
 
 @admin.register(ContractSummary)
 class ContractSummaryAdmin(admin.ModelAdmin):
+    """Trang quản trị các bản tóm tắt hợp đồng."""
+
     list_display = ("__str__", "model_id", "created_at", "updated_at")
     list_filter = ("model_id",)
     search_fields = (
@@ -59,6 +61,8 @@ class ContractSummaryAdmin(admin.ModelAdmin):
 
 @admin.register(Clause)
 class ClauseAdmin(admin.ModelAdmin):
+    """Trang quản trị các điều khoản đã tách."""
+
     list_display = ("clause_title", "version", "clause_type")
     list_filter = ("clause_type", "version__contract")
     search_fields = ("clause_title", "clause_content")
@@ -66,6 +70,8 @@ class ClauseAdmin(admin.ModelAdmin):
 
 @admin.register(ExtractedEntity)
 class ExtractedEntityAdmin(admin.ModelAdmin):
+    """Trang quản trị các thực thể đã trích xuất."""
+
     list_display = ("entity_type", "entity_value", "clause", "confidence_score")
     list_filter = ("entity_type",)
     search_fields = ("entity_value", "clause__clause_title")
@@ -73,6 +79,8 @@ class ExtractedEntityAdmin(admin.ModelAdmin):
 
 @admin.register(LayoutExtractionRun)
 class LayoutExtractionRunAdmin(admin.ModelAdmin):
+    """Trang quản trị các lần trích xuất."""
+
     list_display = (
         "version",
         "pipeline_name",
@@ -89,19 +97,25 @@ class LayoutExtractionRunAdmin(admin.ModelAdmin):
 
 @admin.register(LayoutExtractionPage)
 class LayoutExtractionPageAdmin(admin.ModelAdmin):
+    """Trang quản trị các trang đã đọc."""
+
     list_display = ("run", "page_number", "width", "height")
     list_filter = ("run__status",)
 
 
 @admin.register(LayoutExtractionBlock)
 class LayoutExtractionBlockAdmin(admin.ModelAdmin):
+    """Trang quản trị các khối chữ, bảng và hình trên trang."""
+
     list_display = ("page", "block_order", "layout_type", "confidence")
     list_filter = ("layout_type",)
 
 
 @admin.register(LegalDocument)
 class LegalDocumentAdmin(admin.ModelAdmin):
-    """The legal texts of the knowledge base, with a bulk rerun of their graph, links and vectors."""
+    """Trang quản trị văn bản pháp luật: bật, tắt và chạy lại trích xuất, đồ thị, vector cho nhiều văn bản.
+
+    The legal texts of the knowledge base, with a bulk rerun of their graph, links and vectors."""
 
     list_display = (
         "number_label",

@@ -65,6 +65,8 @@ def build_page(run, page, page_blocks, image):
 
 
 class Command(BaseCommand):
+    """Lệnh xuất ảnh trang và các cặp chữ - hình để người gán nhãn."""
+
     help = "Export source pages and unlabeled text/figure pairs for human review."
 
     # Được gọi bởi: lệnh python manage.py export_layout_relation_dataset

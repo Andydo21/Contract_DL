@@ -9,7 +9,9 @@ from ai.retrieval.retrieval import evidence_identity, tokens
 
 # Được gọi bởi: knowledge_search_service.search_knowledge
 def select_retrieval_seeds(candidates, limit=None):
-    """Cover requested parts, then balance ranked relevance and marginal information.
+    """Chọn các đoạn tốt nhất, sao cho mỗi ý của câu hỏi đều có nguồn và ít bị trùng.
+
+    Cover requested parts, then balance ranked relevance and marginal information.
 
     Ranks are produced by the existing retrieval/reranker, never inferred from
     document language or domain. Similar passages are downranked, not discarded:
@@ -53,7 +55,9 @@ def select_retrieval_seeds(candidates, limit=None):
 
 # Được gọi bởi: knowledge_search_service.search_knowledge
 def visual_source_context(seeds, leaves):
-    """Keep Surya child text and nearby caption candidates with selected figures."""
+    """Lấy thêm chữ bên trong và chú thích gần các hình được chọn.
+
+    Keep Surya child text and nearby caption candidates with selected figures."""
     from ai.ai_extract.services.document_graph_service import figure_caption_candidates
 
     pages = {}
@@ -103,7 +107,9 @@ def visual_source_context(seeds, leaves):
 
 # Được gọi bởi: knowledge_search_service.search_knowledge
 def select_answer_sources(candidates, limit=None):
-    """Bound ranked seeds, preserving all source context of admitted seeds."""
+    """Giới hạn số đoạn chính và giữ đủ ngữ cảnh của chúng.
+
+    Bound ranked seeds, preserving all source context of admitted seeds."""
     limit = limit if limit is not None else getattr(settings, "A2_ANSWER_SOURCE_LIMIT", 24)
     matches, context, seen, text_seen = [], [], {}, {}
     for contextual in (False, True):
@@ -154,7 +160,9 @@ EXPERT_INSTRUCTION = (
 
 # Được gọi bởi: contract_search_service.search_contract, knowledge_search_service.search_knowledge
 def matched_structure_nodes(tree, citations, version, run=None):
-    """Node lookup through authorized retrieved leaves, not unscoped graph names."""
+    """Tìm các mục trong cây cấu trúc chứa những đoạn được trích.
+
+    Node lookup through authorized retrieved leaves, not unscoped graph names."""
     by_id = {n["id"]: n for n in tree.get("nodes", [])}
     matches = {}
     scope = (

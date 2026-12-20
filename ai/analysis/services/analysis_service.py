@@ -12,7 +12,8 @@ analysis_history_service = AnalysisHistoryService()
 
 # Được gọi bởi: analysis_views.api_analyze_contract
 def analyze_contract(contract_id, user, method, data, form, query):
-    """
+    """Đưa việc phân tích rủi ro của phiên bản mới nhất vào hàng đợi.
+
     POST: Queue the risk analysis of the contract's latest version as a background job.
     """
     if method == "POST":
@@ -52,7 +53,8 @@ def analyze_contract(contract_id, user, method, data, form, query):
 
 # Được gọi bởi: analysis_views.api_submit_review
 def submit_review(analysis_id, method, data, user=None):
-    """
+    """Lưu đánh giá của chuyên gia pháp lý cho một lần phân tích.
+
     POST: Submit legal expert review.
     """
     if method == "POST":
@@ -86,7 +88,8 @@ def submit_review(analysis_id, method, data, user=None):
 
 # Được gọi bởi: analysis_views.api_analyses_list
 def analyses_list(user, method, data):
-    """
+    """Trả về danh sách các lần phân tích mà người dùng được xem.
+
     GET: Return full list of all AI analyses ordered by most recent.
     """
     if method == "GET":

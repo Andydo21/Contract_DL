@@ -24,6 +24,7 @@ LABOR_ROLES = ((re.compile(r'^\W*nguoi\s*su\s*dung\s*lao\s*dong\W*[:：]'), 'Ng�
 
 # Được gọi bởi: _first_date, key_dates
 def _date(parts):
+    """Đổi bộ (ngày, tháng, năm) thành ngày; ngày không có thật thì trả về None."""
     try:
         return date(parts[2], parts[1], parts[0])
     except ValueError:
@@ -32,6 +33,7 @@ def _date(parts):
 
 # Được gọi bởi: key_dates, suggest
 def _first_date(text):
+    """Ngày đầu tiên có trong đoạn chữ."""
     found = dates_in(text or '')
     return _date(found[0][0]) if found else None
 
@@ -54,7 +56,9 @@ def _after(start, number, unit):
 
 # Được gọi bởi: summary_service.summarize
 def key_dates(structured, source):
-    """Start, end and notice period; an end date worked out from a duration is marked computed."""
+    """Lấy ngày bắt đầu, ngày kết thúc và thời hạn báo trước; ngày kết thúc tự tính thì có đánh dấu.
+
+    Start, end and notice period; an end date worked out from a duration is marked computed."""
     term, items = structured.get('term', ''), []
     found = [d for d in (_date(parts) for parts, _ in dates_in(term)) if d]
     start = found[0] if found else _first_date(structured.get('effective_date'))
@@ -82,6 +86,7 @@ def key_dates(structured, source):
 
 # Được gọi bởi: preliminary
 def _labor_parties(source):
+    """Tìm tên người lao động và người sử dụng lao động trong hợp đồng lao động."""
     found = []
     for line in source.splitlines():
         for pattern, role in LABOR_ROLES:
@@ -92,7 +97,9 @@ def _labor_parties(source):
 
 # Được gọi bởi: summary_service._summary_answer, summary_views.read_file
 def preliminary(text):
-    """Values copied from the source by regex, shown when the model is unreachable. Not a summary of meaning."""
+    """Lấy nhanh vài thông tin chép từ hợp đồng, dùng khi không gọi được mô hình.
+
+    Values copied from the source by regex, shown when the model is unreachable. Not a summary of meaning."""
     source = normalize(text)
     facts = extract_facts(source)
     # Labour contracts name their parties by role, which the Bên A/Bên B pattern in extract_facts does not cover.
@@ -126,13 +133,17 @@ def _contract_type(title):
 
 # Được gọi bởi: suggest
 def _sentence_with(source, part):
-    """The sentence of source that contains part (a regex match or a copied phrase), or part itself."""
+    """Câu trong hợp đồng có chứa đoạn cho trước.
+
+    The sentence of source that contains part (a regex match or a copied phrase), or part itself."""
     return next((s.strip() for s in sentences(source) if part.strip() and part.strip() in s), part.strip())
 
 
 # Được gọi bởi: summary_service._summary_answer, summary_views.read_file
 def suggest(text):
-    """Upload form values read from the document; the person reviews them before saving."""
+    """Gợi ý sẵn các ô trong form tải hợp đồng; người dùng xem lại trước khi lưu.
+
+    Upload form values read from the document; the person reviews them before saving."""
     source = normalize(text)
     facts = extract_facts(source)
     # The title starts with the document type, so a clause like 'Điều 2. Thời hạn hợp đồng' is never taken for it.

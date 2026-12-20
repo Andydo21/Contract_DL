@@ -5,8 +5,11 @@
 #   search_job_service.enqueue_search, search_job_service.read_job, knowledge_views.knowledge_api,
 #   contract_service.ContractService._run_ai_analysis_via_api
 class KnowledgeError(Exception):
-    """A rejected knowledge operation, with an HTTP status for the API adapter."""
+    """Lỗi hỏi đáp có thể báo thẳng cho người dùng, kèm mã trạng thái HTTP.
+
+    A rejected knowledge operation, with an HTTP status for the API adapter."""
 
     def __init__(self, message, status=400):
+        """Lưu thông báo và mã trạng thái HTTP."""
         super().__init__(message)
         self.status = status

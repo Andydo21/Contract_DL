@@ -3,6 +3,8 @@ from ai.ai_extract.services import layout_service
 
 
 class Command(BaseCommand):
+    """Lệnh tạo lại vector cho lần trích xuất mới nhất của từng phiên bản."""
+
     help = "Reindex dense text vectors for the latest completed extraction per version; preserve source files."
 
     # Được gọi bởi: lệnh python manage.py reindex_contract_versions

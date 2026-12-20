@@ -19,17 +19,20 @@ from collections import Counter
 #   contract_repository.replace_snapshot, knowledge_search_service.cross_document_context,
 #   search_evidence_service.select_retrieval_seeds
 def tokens(text):
+    """Tách văn bản thành các từ viết thường."""
     text = unicodedata.normalize("NFC", str(text)).casefold()
     return re.findall(r"[^\W_]+(?:[-./][^\W_]+)*", text, re.UNICODE)
 
 
 # Được gọi bởi: query_policy, evidence_window, knowledge_search_service.search_knowledge
 def identifiers(text):
+    """Lấy các từ có cả chữ và số, ví dụ mã hợp đồng."""
     return {t for t in tokens(text) if any(c.isdigit() for c in t) and any(c.isalpha() for c in t)}
 
 
 # Được gọi bởi: contract_pipeline_service.retrieve_hybrid_candidates
 def query_policy(query):
+    """Đặt trọng số cho từng cách tìm và ghi loại câu hỏi; hiện các trọng số bằng nhau."""
     words = set(tokens(query))
     # Equal baseline until a held-out contract benchmark supports tuning.
     # Intent remains descriptive; it does not silently change weights.
@@ -44,6 +47,7 @@ def query_policy(query):
 
 # Được gọi bởi: LexicalOnlyReranker.reciprocal_rank_fusion
 def fusion_rank(stream_name, record, ordinal):
+    """Thứ hạng của đoạn khi gộp các danh sách; hiện giữ nguyên thứ tự gốc."""
     return ordinal
 
 
@@ -56,7 +60,9 @@ def fusion_rank(stream_name, record, ordinal):
 #   contract_pipeline_service.retrieve_hybrid_candidates,
 #   contract_pipeline_service.structural_retrieve
 def lexical_search(query, records, limit=30):
-    """BM25 with token boundaries, IDF and length normalization over all chunks."""
+    """Tìm theo từ khoá bằng BM25 trên toàn bộ các đoạn.
+
+    BM25 with token boundaries, IDF and length normalization over all chunks."""
     records = [r for r in records if not r.get("retrieval_excluded")]
     terms = set(tokens(query))
     if not terms or not records:
@@ -84,7 +90,9 @@ def lexical_search(query, records, limit=30):
 
 # Được gọi bởi: contract_repository.IndexedCorpus.keyword_search
 def rank_indexed_records(terms, rows, count, average, limit=60):
-    """BM25 over authorized postings supplied by a repository; no database access."""
+    """Chấm điểm BM25 cho các đoạn đã lập chỉ mục sẵn.
+
+    BM25 over authorized postings supplied by a repository; no database access."""
     import math
     from collections import Counter
 
@@ -108,6 +116,7 @@ def rank_indexed_records(terms, rows, count, average, limit=60):
 #   knowledge_search_service.search_knowledge, knowledge_search_service.whole_clauses,
 #   search_evidence_service.select_answer_sources
 def evidence_identity(item):
+    """Tạo mã nhận dạng cho một đoạn nguồn, để nhận ra đoạn trùng."""
     doc = item.get("document_id") or item.get("original_name") or "unknown"
     page = item.get("page_number", 1)
     chunk = item.get("chunk_id")
@@ -119,12 +128,15 @@ def evidence_identity(item):
 # Được gọi bởi: contract_pipeline_service.retrieve_hybrid_candidates,
 #   knowledge_search_service.search_knowledge
 class LexicalOnlyReranker:
-    """Explicit degraded mode for demos without neural runtime dependencies."""
+    """Gộp và xếp hạng kết quả tìm kiếm mà không cần mô hình.
+
+    Explicit degraded mode for demos without neural runtime dependencies."""
 
     # Được gọi bởi: contract_pipeline_service.retrieve_hybrid_candidates,
     #   knowledge_search_service.search_knowledge
     @staticmethod
     def reciprocal_rank_fusion(ranked_lists, k=60, weights=None):
+        """Gộp nhiều danh sách kết quả thành một theo thứ hạng (RRF)."""
         weights = weights or {}
         fused = {}
         for name, stream in ranked_lists.items():
@@ -142,6 +154,7 @@ class LexicalOnlyReranker:
     # Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
     @staticmethod
     def rerank(query, candidates, top_k=8, max_context_tokens=3000, **kwargs):
+        """Xếp hạng chỉ theo từ khoá và giới hạn tổng độ dài."""
         ranked = lexical_search(query, candidates, limit=top_k)
         output = []
         remaining = max_context_tokens
@@ -162,6 +175,7 @@ class LexicalOnlyReranker:
 
 # Được gọi bởi: contract_pipeline_service.review_contract, contract_pipeline_service.validate_answer
 def check_citation_ids(answer, citations):
+    """Kiểm tra các mã trích dẫn [E1], [E2]... trong câu trả lời có thật không."""
     valid = {c["evidence_id"] for c in citations}
     used = set(re.findall(r"\[(E\d+)\]", answer))
     return {
@@ -175,6 +189,7 @@ def check_citation_ids(answer, citations):
 # Được gọi bởi: contract_search_service.search_contract,
 #   knowledge_answer_service.answer_from_sources, knowledge_answer_service.generate_checked_answer
 def source_excerpt(citations):
+    """Chép vài đoạn nguồn để hiển thị khi không có câu trả lời tổng hợp."""
     lines = ["Chưa thể xác minh câu trả lời tổng hợp. Các đoạn nguồn để đối chiếu:"]
     for c in citations[:4]:
         location = c.get("source_location") or f"trang {c.get('page_number', 1)}"
@@ -187,7 +202,9 @@ def source_excerpt(citations):
 
 # Được gọi bởi: contract_pipeline_service._rerank_passage
 def evidence_window(query, text, max_chars=2000):
-    """A bounded, verbatim source window containing the best exact query term."""
+    """Cắt đoạn chữ quanh từ khoá quan trọng nhất của câu hỏi.
+
+    A bounded, verbatim source window containing the best exact query term."""
     if len(text) <= max_chars:
         return text
     terms = sorted(
@@ -210,6 +227,7 @@ def evidence_window(query, text, max_chars=2000):
 
 # Được gọi bởi: cached_inference, cache_inference
 def _inference_key(namespace, identity):
+    """Tạo khoá lưu tạm cho một kết quả của mô hình."""
     return (
         "inference:v1:"
         + namespace
@@ -222,6 +240,7 @@ def _inference_key(namespace, identity):
 
 # Được gọi bởi: chưa có chỗ nào trong hệ thống
 def cached_inference(namespace, identity):
+    """Lấy kết quả mô hình đã lưu tạm."""
     from django.core.cache import cache
 
     try:
@@ -232,6 +251,7 @@ def cached_inference(namespace, identity):
 
 # Được gọi bởi: chưa có chỗ nào trong hệ thống
 def cache_inference(namespace, identity, value, timeout=1800):
+    """Lưu tạm một kết quả của mô hình."""
     from django.core.cache import cache
 
     try:

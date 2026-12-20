@@ -32,13 +32,14 @@ _served = {}
 #   summary_service.call_summary, summary_service._extract_group, summary_service._unusable,
 #   summary_service.analyze, summary_views.summary_api
 class LLMError(RuntimeError):
-    pass
+    """Lỗi khi gọi mô hình tóm tắt."""
 
 
 # Được gọi bởi: endpoint, is_connected, chat_json, summary_service._summary_answer,
 #   summary_service._cache_key, summary_service.analysis_version, summary_service.analyze,
 #   summary_views.health_check
 def model_id():
+    """Tên mô hình đang dùng để tóm tắt."""
     if current() == 'gemini':
         return gemini_model()
     # Not the shared QWEN_MODEL_ID: the summary keeps Qwen3-8B whichever model the rest of the team serves.
@@ -47,13 +48,16 @@ def model_id():
 
 # Được gọi bởi: endpoint
 def _servers():
-    """(url, dedicated) to try in order: the summary's own server, then the shared gateway."""
+    """Danh sách máy chủ để thử theo thứ tự: máy riêng của tóm tắt trước, máy dùng chung sau.
+
+    (url, dedicated) to try in order: the summary's own server, then the shared gateway."""
     own, shared = (os.getenv(name, '').rstrip('/') for name in ('SUMMARY_LLM_URL', 'VLLM_BASE_URL'))
     return [(url, url == own) for url in dict.fromkeys(u for u in (own, shared) if u)]
 
 
 # Được gọi bởi: endpoint, is_connected
 def _serves(url, model):
+    """Kiểm tra máy chủ có đang chạy mô hình này không; kết quả được nhớ trong thời gian ngắn."""
     hit = _served.get((url, model))
     if hit and time.monotonic() - hit[1] < PROBE_SECONDS:
         return hit[0]
@@ -68,7 +72,9 @@ def _serves(url, model):
 
 # Được gọi bởi: base_url, is_dedicated, is_connected, chat_json, summary_service.workers
 def endpoint(model=None):
-    """(url, dedicated) of the server to call: the first serving the model, else the first configured."""
+    """Chọn máy chủ sẽ gọi: máy đầu tiên đang chạy mô hình cần dùng.
+
+    (url, dedicated) of the server to call: the first serving the model, else the first configured."""
     if current() == 'gemini':
         return GEMINI_BASE, False
     servers = _servers()
@@ -78,18 +84,22 @@ def endpoint(model=None):
 
 # Được gọi bởi: summary_service._summary_answer, summary_views.health_check
 def base_url():
+    """Địa chỉ của máy chủ đang được chọn."""
     return endpoint()[0]
 
 
 # Được gọi bởi: chưa có chỗ nào trong hệ thống, chỉ có test dùng
 def is_dedicated():
-    """Whether requests go to the summary's own server, which batches parallel chunks."""
+    """Kiểm tra có đang dùng máy chủ riêng của tóm tắt không.
+
+    Whether requests go to the summary's own server, which batches parallel chunks."""
     return endpoint()[1]
 
 
 # Được gọi bởi: entity_review_service.ask, summary_service._summary_answer,
 #   summary_views.health_check
 def is_connected(model=None):
+    """Kiểm tra lúc này có gọi được mô hình không."""
     if current() == 'off':
         return False
     if current() == 'gemini':
@@ -105,6 +115,7 @@ def is_connected(model=None):
 
 # Được gọi bởi: chat_json
 def _parse(content):
+    """Đọc JSON trong câu trả lời của mô hình."""
     fenced = re.search(r'```(?:json)?\s*(.*?)\s*```', content, re.DOTALL)
     if fenced:
         content = fenced.group(1)
@@ -119,7 +130,9 @@ TRAILING_SPACE = re.compile(r'\s{20,}$')
 
 # Được gọi bởi: chat_json
 def close_json(content):
-    """The object an answer cut off in a run of whitespace was writing, or None. The grammar lets the model put any
+    """Cứu câu trả lời JSON bị cắt giữa chừng vì mô hình viết toàn khoảng trắng; không cứu được thì trả về None.
+
+    The object an answer cut off in a run of whitespace was writing, or None. The grammar lets the model put any
     whitespace between tokens, and it sometimes writes nothing else until max_tokens once a value is done (10/12:
     after a value closed at its length limit). Everything before that run is complete: close the open lists and
     objects. An answer cut off anywhere else is not repaired: a value would be missing or half written."""
@@ -152,7 +165,9 @@ def close_json(content):
 
 # Được gọi bởi: entity_review_service.ask, summary_service._extract_chunk
 def chat_json(system, user, schema, max_tokens, model=None):
-    """One schema-constrained call; a malformed reply is retried once before failing.
+    """Gọi mô hình một lần và nhận JSON đúng khuôn; trả lời hỏng thì thử lại một lần.
+
+    One schema-constrained call; a malformed reply is retried once before failing.
 
     The parsed object also carries '_content' (the raw JSON text) and '_tokens' ([(token, logprob)]),
     used to grade per-field confidence; callers strip both before use.

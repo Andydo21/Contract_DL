@@ -2,6 +2,8 @@ from django.apps import AppConfig
 
 
 class AiExtractConfig(AppConfig):
+    """Khai báo app trích xuất với Django."""
+
     default_auto_field = "django.db.models.BigAutoField"
     name = "ai.ai_extract"
     verbose_name = "AI Extract & Summarize"

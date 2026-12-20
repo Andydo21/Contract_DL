@@ -10,6 +10,7 @@ from ai.analysis.services import analysis_service
 @api_login_required
 @service_errors
 def api_analyze_contract(request, contract_id):
+    """API yêu cầu phân tích rủi ro một hợp đồng."""
     return respond(
         request,
         analysis_service.analyze_contract(
@@ -27,6 +28,7 @@ def api_analyze_contract(request, contract_id):
 @api_login_required
 @service_errors
 def api_submit_review(request, analysis_id):
+    """API gửi đánh giá của chuyên gia pháp lý."""
     return respond(
         request,
         analysis_service.submit_review(
@@ -39,6 +41,7 @@ def api_submit_review(request, analysis_id):
 @api_manager_required
 @service_errors
 def api_analyses_list(request):
+    """API lấy danh sách các lần phân tích."""
     return respond(
         request,
         analysis_service.analyses_list(
@@ -50,5 +53,7 @@ def api_analyses_list(request):
 # Được gọi bởi: đường dẫn web "analyses/"
 @manager_required
 def analysis_history(request):
-    """Render the AI analysis history page."""
+    """Trang lịch sử phân tích.
+
+    Render the AI analysis history page."""
     return render(request, "analysis/analysis_history.html")

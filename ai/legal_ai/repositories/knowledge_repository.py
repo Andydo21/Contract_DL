@@ -15,6 +15,7 @@ from contract.contracts.models import KnowledgeSearchLog
 
 # Được gọi bởi: search_job_service.reserve_search
 def lock_user(user):
+    """Khoá dòng của người dùng để các yêu cầu cùng lúc tính chung một giới hạn."""
     return get_user_model().objects.select_for_update().get(pk=user.pk)
 
 
@@ -23,6 +24,7 @@ STALE_SEARCH_AFTER = timedelta(minutes=30)
 
 # Được gọi bởi: search_job_service.reserve_search
 def search_quota(user):
+    """Đếm số câu hỏi trong một phút qua và số câu đang chạy của người dùng."""
     recent = KnowledgeSearchLog.objects.filter(
         user=user, created_at__gte=timezone.now() - timedelta(minutes=1)
     )
@@ -39,6 +41,7 @@ def search_quota(user):
 
 # Được gọi bởi: pilot_mainflow.retrieve, search_job_service.reserve_search
 def create_search(user, query, version, generated, scope):
+    """Tạo một dòng nhật ký cho câu hỏi."""
     return KnowledgeSearchLog.objects.create(
         user=user, version=version, query=query, generated=generated, scope=scope
     )
@@ -49,11 +52,13 @@ def create_search(user, query, version, generated, scope):
 #   search_job_service.enqueue_search, search_job_service.finish_search,
 #   search_job_service.process_next_job, search_job_service.update_progress
 def save_search(log, *fields):
+    """Lưu các trường đã đổi của một câu hỏi."""
     log.save(update_fields=list(fields))
 
 
 # Được gọi bởi: search_job_service.read_job
 def get_visible_search(user, search_id, completed_own=False):
+    """Lấy một câu hỏi nếu người dùng được xem."""
     from .contract_repository import visible_contracts
 
     company_scope = Q(user=user, scope="company", version__isnull=True) & (
@@ -80,6 +85,7 @@ def get_visible_search(user, search_id, completed_own=False):
 
 # Được gọi bởi: search_job_service.process_next_job
 def next_queued_search():
+    """Lấy câu hỏi đang chờ lâu nhất và khoá lại để không bị xử lý hai lần."""
     from django.db import connection
 
     jobs = KnowledgeSearchLog.objects.filter(status="QUEUED").order_by("created_at")
@@ -93,6 +99,7 @@ def next_queued_search():
 
 # Được gọi bởi: search_job_service.recover_stale_jobs
 def fail_stale_searches():
+    """Đánh dấu lỗi các câu hỏi chạy quá hai giờ."""
     return KnowledgeSearchLog.objects.filter(
         status__in=["RUNNING", "FINALIZING"],
         generated=True,
@@ -107,6 +114,7 @@ def fail_stale_searches():
 
 # Được gọi bởi: legal_fields
 def legal_note(document):
+    """Viết ghi chú về hiệu lực của một văn bản luật."""
     if document.status == LegalDocument.UPLOADED:
         return "Tài liệu do người dùng tải lên; hiệu lực chưa được xác minh."
     notes = []
@@ -123,7 +131,9 @@ def legal_note(document):
 
 # Được gọi bởi: clause_risk_service.reference_reader, knowledge_search_service.search_knowledge
 def legal_fields(versions):
-    """What each legal source must state about its document, by version id."""
+    """Thông tin pháp lý của từng văn bản, tra theo mã phiên bản.
+
+    What each legal source must state about its document, by version id."""
     rows = LegalDocument.objects.filter(contract__versions__in=versions).values_list(
         "contract__versions__pk", "pk"
     )
@@ -145,18 +155,22 @@ def legal_fields(versions):
 #   contract_operations_service._anchor_after_upload, contract_operations_service._law_of_admin,
 #   contract_service.ContractService.get_contract_details, legal_mark_service.contract_legal
 def legal_document_for(contract):
+    """Lấy thông tin văn bản luật của một tài liệu; là hợp đồng thì trả về None."""
     return LegalDocument.objects.filter(contract=contract).first()
 
 
 # Được gọi bởi: administration_service.admin_delete_legal,
 #   administration_service.admin_switch_legal, administration_service.admin_update_legal
 def legal_document_by_id(document_id):
+    """Lấy một văn bản luật theo mã."""
     return LegalDocument.objects.select_related("contract").filter(pk=document_id).first()
 
 
 # Được gọi bởi: administration_service.admin_legal_documents
 def legal_documents_for_admin(user):
-    """The legal texts an administrator sees: all of them for the system administrator, otherwise the public ones and
+    """Các văn bản luật mà quản trị viên được quản lý.
+
+    The legal texts an administrator sees: all of them for the system administrator, otherwise the public ones and
     the company's own."""
     rows = LegalDocument.objects.select_related("contract").order_by("pk")
     if user.is_superuser:
@@ -170,7 +184,9 @@ def legal_documents_for_admin(user):
 
 # Được gọi bởi: admin.LegalDocumentAdmin.applied, administration_service._legal_row
 def legal_applied(document):
-    """Whether search and risk analysis read this text now (the same rule as contract_repository.legal_contracts)."""
+    """Kiểm tra tìm kiếm và phân tích rủi ro có đang dùng văn bản luật này không.
+
+    Whether search and risk analysis read this text now (the same rule as contract_repository.legal_contracts)."""
     from datetime import date
 
     if document.status in (*LegalDocument.IN_FORCE, LegalDocument.UPLOADED):
@@ -191,7 +207,9 @@ def legal_applied(document):
 #   administration_service.admin_create_legal, contract_operations_service.create_contract,
 #   legal_mark_service.contract_legal
 def mark_legal(contract, **fields):
-    """The row is the mark. Without published details the document counts as an unverified upload."""
+    """Đánh dấu một tài liệu là văn bản pháp luật.
+
+    The row is the mark. Without published details the document counts as an unverified upload."""
     document, _ = LegalDocument.objects.update_or_create(
         contract=contract,
         defaults=dict(
@@ -211,7 +229,9 @@ def mark_legal(contract, **fields):
 # Được gọi bởi: switch_legal, administration_service.admin_update_legal,
 #   legal_mark_service.contract_legal
 def update_legal(document, **fields):
-    """The details a user set on a marked document; the other fields (source, kind) stay as they were."""
+    """Sửa thông tin của một văn bản luật.
+
+    The details a user set on a marked document; the other fields (source, kind) stay as they were."""
     for name, value in fields.items():
         setattr(document, name, value)
     document.save(update_fields=list(fields))
@@ -220,7 +240,9 @@ def update_legal(document, **fields):
 
 # Được gọi bởi: admin.LegalDocumentAdmin.set_status, administration_service.admin_switch_legal
 def switch_legal(document, on):
-    """Turn a legal text off (kept in store, never read as law) or on again (back to the status it had before).
+    """Tắt hoặc bật lại một văn bản luật; trả về có thay đổi hay không.
+
+    Turn a legal text off (kept in store, never read as law) or on again (back to the status it had before).
     Answers whether anything changed: a text already off, or one that was not turned off, is left as it is."""
     off_now = document.status == LegalDocument.REPEALED
     if on != off_now:
@@ -238,4 +260,5 @@ def switch_legal(document, on):
 
 # Được gọi bởi: mark_legal_document.Command.handle, legal_mark_service.contract_legal
 def unmark_legal(contract):
+    """Bỏ đánh dấu văn bản luật, tài liệu trở lại là hợp đồng."""
     LegalDocument.objects.filter(contract=contract).delete()

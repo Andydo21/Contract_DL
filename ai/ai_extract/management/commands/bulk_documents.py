@@ -3,6 +3,8 @@ from ai.ai_extract.services import bulk_service
 
 
 class Command(BaseCommand):
+    """Lệnh chạy một job xử lý nhiều tài liệu, do trang quản trị bật lên."""
+
     help = "Process one bulk job of the AI Extract dashboard: rerun or extract its documents in order (started by the dashboard)."
 
     # Được gọi bởi: lệnh python manage.py bulk_documents

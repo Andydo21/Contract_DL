@@ -8,6 +8,8 @@ Length = Literal['one_sentence', 'short', 'detailed']
 # Được gọi bởi: SummarizeRequest, CompareRequest, summary_service._summary_answer,
 #   summary_views.form_options
 class RenderOptions(BaseModel):
+    """Tuỳ chọn hiển thị: độ dài bản tóm tắt và có giải thích thuật ngữ hay không."""
+
     length: Length = 'detailed'
     explain_terms: bool = False
 
@@ -15,6 +17,8 @@ class RenderOptions(BaseModel):
 # Được gọi bởi: summary_service._summary_answer, summary_views.prepare_contract,
 #   summary_views.summarize_contract
 class SummarizeRequest(RenderOptions):
+    """Dữ liệu đầu vào khi yêu cầu tóm tắt một hợp đồng."""
+
     model_config = {'protected_namespaces': ()}
 
     text: str = Field(min_length=1)
@@ -24,6 +28,8 @@ class SummarizeRequest(RenderOptions):
 
 
 class SummarizeResponse(BaseModel):
+    """Dữ liệu trả về của một bản tóm tắt."""
+
     model_config = {"protected_namespaces": ()}
 
     summary: str
@@ -41,6 +47,8 @@ class SummarizeResponse(BaseModel):
 
 # Được gọi bởi: summary_service._summary_answer, summary_views.compare_versions
 class CompareRequest(RenderOptions):
+    """Dữ liệu đầu vào khi so sánh hai phiên bản."""
+
     model_config = {'protected_namespaces': ()}
 
     old_text: str = Field(min_length=1)
@@ -113,7 +121,9 @@ LABOUR_PAYMENT_ITEMS = 2  # how and when the salary is paid; the amounts are in 
 
 # Được gọi bởi: summary_service.analyze
 def summary_schema(labour, parties=MAX_PARTIES, fields=None):
-    """The schema of one call. A labour contract has no contract value (the model wrote the monthly salary there) and
+    """Tạo khuôn JSON mà mô hình phải điền, tuỳ là hợp đồng lao động hay hợp đồng khác.
+
+    The schema of one call. A labour contract has no contract value (the model wrote the monthly salary there) and
     a short payment list; any other contract has no labour fields. parties: the slots for the parties the contract
     names. fields: only these fields (one group)."""
     keep = [k for k in SUMMARY_SCHEMA['required']

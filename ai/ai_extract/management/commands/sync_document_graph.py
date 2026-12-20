@@ -6,6 +6,8 @@ from ai.ai_extract.services.document_graph_service import sync_graph
 
 
 class Command(BaseCommand):
+    """Lệnh đưa một lần trích xuất đã xong lên đồ thị Neo4j."""
+
     help = "Sync a completed AI Extract run into Neo4j; optionally extract source-backed knowledge."
 
     # Được gọi bởi: lệnh python manage.py sync_document_graph

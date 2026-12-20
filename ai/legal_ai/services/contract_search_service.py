@@ -34,6 +34,7 @@ CONTRACT_KNOWLEDGE_INSTRUCTION = (
 
 # Được gọi bởi: answer_with_knowledge
 def _contract_review_sources(version, tree, title, query=None):
+    """Lấy các đoạn của hợp đồng đang xem: theo câu hỏi nếu có, không thì lấy cả hợp đồng."""
     from ai.ai_extract.services.contract_clause_service import source_text
 
     if query:
@@ -72,7 +73,9 @@ def _contract_review_sources(version, tree, title, query=None):
 
 # Được gọi bởi: search_job_service._process_job
 def answer_with_knowledge(receipt, corpus="knowledge"):
-    """Answer a user question about the selected contract using both the contract and the knowledge base."""
+    """Trả lời câu hỏi về một hợp đồng, dùng cả hợp đồng đó và kho tài liệu.
+
+    Answer a user question about the selected contract using both the contract and the knowledge base."""
     from .knowledge_search_service import search_knowledge
 
     version = receipt.version
@@ -101,7 +104,9 @@ def answer_with_knowledge(receipt, corpus="knowledge"):
 
 # Được gọi bởi: search_job_service._process_job
 def compare_with_law(receipt):
-    """Worker entry. Qwen reads the contract and plans the questions; retrieval and the checked answer are the usual ones."""
+    """So sánh hợp đồng với luật: Qwen đọc hợp đồng, đặt câu hỏi, rồi tìm luật và trả lời.
+
+    Worker entry. Qwen reads the contract and plans the questions; retrieval and the checked answer are the usual ones."""
     from ai.ai_extract.services.contract_clause_service import source_text
     from ai.ai_extract.services.contract_pipeline_service import plan_legal_questions
     from .knowledge_search_service import search_knowledge
@@ -151,6 +156,7 @@ def compare_with_law(receipt):
 
 # Được gọi bởi: knowledge_worker.process_one, knowledge_views.ask, knowledge_views.search_contract
 def search_contract(user, contract_id, data, existing_receipt=None):
+    """Hỏi đáp trong một hợp đồng: tìm các đoạn liên quan rồi cho Qwen trả lời nếu được yêu cầu."""
     contract = contract_repository.get_visible_contract(user, contract_id)
     started = time.perf_counter()
     receipt = None

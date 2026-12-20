@@ -22,6 +22,8 @@ PROCESSES = {
 
 
 class Command(BaseCommand):
+    """Lệnh chạy container AI: API nội bộ, vòng lặp job và các tiến trình AI."""
+
     help = "Run the AI service: internal API, job loop and AI workers."
 
     # Được gọi bởi: lệnh python manage.py run_ai_service
