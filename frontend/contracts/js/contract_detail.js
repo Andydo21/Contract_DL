@@ -1449,11 +1449,11 @@ document.addEventListener('DOMContentLoaded', () => {
         sources.replaceChildren();
         status.textContent = stages.queued;
         try {
-            const job = await call('/api/newidea/jobs/', {query, version_id: Number(form.dataset.versionId), generate: true, scope: 'contract_knowledge', corpus: 'knowledge'});
+            const job = await call('/api/legal-ai/jobs/', {query, version_id: Number(form.dataset.versionId), generate: true, scope: 'contract_knowledge', corpus: 'knowledge'});
             let result = null;
             for (let attempt = 0; attempt < 300 && !result; attempt++) {
                 await new Promise(resolve => setTimeout(resolve, 2000));
-                const receipt = await call(`/api/newidea/jobs/?id=${job.search_id}`);
+                const receipt = await call(`/api/legal-ai/jobs/?id=${job.search_id}`);
                 if (receipt.status === 'COMPLETED') result = receipt.result.response || {};
                 else if (receipt.status === 'FAILED') throw new Error(receipt.result.error || 'Không trả lời được câu hỏi.');
                 else status.textContent = stages[(receipt.result.progress || {}).stage] || stages.queued;

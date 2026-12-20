@@ -1251,14 +1251,14 @@ class CorpusKnowledgeAnswers(TestCase):
         receipt = reserve_search(self.user, "Question", generated=True, scope="knowledge")
         finish_search(receipt, dict(answer="Answer", qwen_outputs=raw))
         self.client.force_login(self.user)
-        response = self.client.get("/api/newidea/jobs/", dict(id=receipt.pk))
+        response = self.client.get("/api/legal-ai/jobs/", dict(id=receipt.pk))
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["result"]["qwen_outputs"], raw)
         self.client.force_login(self.outsider)
-        response = self.client.get("/api/newidea/jobs/", dict(id=receipt.pk))
+        response = self.client.get("/api/legal-ai/jobs/", dict(id=receipt.pk))
         self.assertIn(response.status_code, (403, 404))
 
-    def post(self, path="/api/newidea/search/", **body):
+    def post(self, path="/api/legal-ai/search/", **body):
         return self.client.post(
             path,
             json.dumps({"query": "payment", "generate": True, **body}),
@@ -1344,10 +1344,10 @@ class CorpusKnowledgeAnswers(TestCase):
         self.user.company = None
         self.user.is_superuser = True
         self.user.save(update_fields=["company", "is_superuser"])
-        queued = self.post("/api/newidea/jobs/", scope="knowledge", query="EVP2")
+        queued = self.post("/api/legal-ai/jobs/", scope="knowledge", query="EVP2")
         self.assertEqual(queued.status_code, 202)
         pk = queued.json()["search_id"]
-        self.assertEqual(self.client.get("/api/newidea/jobs/", {"id": pk}).status_code, 200)
+        self.assertEqual(self.client.get("/api/legal-ai/jobs/", {"id": pk}).status_code, 200)
         with patch(
             "ai.legal_ai.services.knowledge_answer_service.request_qwen",
             side_effect=lambda task, payload: (
@@ -1357,7 +1357,7 @@ class CorpusKnowledgeAnswers(TestCase):
             ),
         ):
             process_next_job(lambda *args, **kwargs: self.fail("Unexpected version job"))
-        receipt = self.client.get("/api/newidea/jobs/", {"id": pk}).json()
+        receipt = self.client.get("/api/legal-ai/jobs/", {"id": pk}).json()
         self.assertEqual(receipt["status"], "COMPLETED")
         self.assertEqual(
             {c["version_id"] for c in receipt["result"]["sources"]}, {self.foreign_version.pk}
@@ -1366,7 +1366,7 @@ class CorpusKnowledgeAnswers(TestCase):
     @patch.dict("os.environ", GEMINI_API_KEYS="k1")
     def test_queued_search_is_answered_by_the_model_the_user_chose(self):
         self.client.cookies["ai_provider"] = "gemini"
-        self.post("/api/newidea/jobs/", scope="knowledge", query="EVP2")
+        self.post("/api/legal-ai/jobs/", scope="knowledge", query="EVP2")
         with patch(
             "ai.legal_ai.services.knowledge_search_service.search_knowledge",
             side_effect=lambda *args, **kwargs: dict(model=current_model_id()),
@@ -1378,13 +1378,13 @@ class CorpusKnowledgeAnswers(TestCase):
     def test_revoking_admin_access_hides_corpus_job_and_prevents_execution(self):
         self.user.is_superuser = True
         self.user.save(update_fields=["is_superuser"])
-        pk = self.post("/api/newidea/jobs/", scope="knowledge").json()["search_id"]
+        pk = self.post("/api/legal-ai/jobs/", scope="knowledge").json()["search_id"]
         self.user.is_superuser = False
         self.user.save(update_fields=["is_superuser"])
         with patch("ai.legal_ai.services.knowledge_search_service.search_knowledge") as search:
             process_next_job(lambda *args, **kwargs: self.fail("Unexpected version job"))
         search.assert_not_called()
-        self.assertEqual(self.client.get("/api/newidea/jobs/", {"id": pk}).status_code, 404)
+        self.assertEqual(self.client.get("/api/legal-ai/jobs/", {"id": pk}).status_code, 404)
 
     def test_answers_without_contract_selection_and_only_from_indexed_knowledge(self):
         self.index()
@@ -1420,10 +1420,10 @@ class CorpusKnowledgeAnswers(TestCase):
 
     def test_company_job_is_queued_and_readable_without_version(self):
         self.index()
-        response = self.post("/api/newidea/jobs/", scope="company")
+        response = self.post("/api/legal-ai/jobs/", scope="company")
         self.assertEqual(response.status_code, 202)
         pk = response.json()["search_id"]
-        self.assertEqual(self.client.get("/api/newidea/jobs/", {"id": pk}).status_code, 200)
+        self.assertEqual(self.client.get("/api/legal-ai/jobs/", {"id": pk}).status_code, 200)
         with (
             patch(
                 "ai.ai_extract.services.contract_pipeline_service.request_qwen",
@@ -1436,15 +1436,15 @@ class CorpusKnowledgeAnswers(TestCase):
             process_next_job(
                 lambda *args, **kwargs: self.fail("Version worker must not run for company job")
             )
-        receipt = self.client.get("/api/newidea/jobs/", {"id": pk}).json()
+        receipt = self.client.get("/api/legal-ai/jobs/", {"id": pk}).json()
         self.assertEqual(receipt["status"], "COMPLETED")
         self.assertEqual(receipt["result"]["response"]["generation_status"], "generated")
         self.user.company = self.other
         self.user.save(update_fields=["company"])
-        self.assertEqual(self.client.get("/api/newidea/jobs/", {"id": pk}).status_code, 404)
+        self.assertEqual(self.client.get("/api/legal-ai/jobs/", {"id": pk}).status_code, 404)
 
     def test_company_change_before_worker_prevents_execution(self):
-        pk = self.post("/api/newidea/jobs/", scope="company").json()["search_id"]
+        pk = self.post("/api/legal-ai/jobs/", scope="company").json()["search_id"]
         self.user.company = self.other
         self.user.save(update_fields=["company"])
         with patch("ai.legal_ai.services.knowledge_search_service.search_knowledge") as search:

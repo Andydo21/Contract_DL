@@ -19,7 +19,7 @@ class EnterpriseKnowledgeTests(TestCase):
 
     def discovery(self, **data):
         return self.client.post(
-            "/api/newidea/search/",
+            "/api/legal-ai/search/",
             json.dumps({"query": "payment", **data}),
             content_type="application/json",
         )
@@ -131,7 +131,7 @@ class EnterpriseKnowledgeTests(TestCase):
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.user)
         self.assertEqual(
-            client.post("/api/newidea/search/", "{}", content_type="application/json").status_code,
+            client.post("/api/legal-ai/search/", "{}", content_type="application/json").status_code,
             403,
         )
         self.client.logout()
@@ -140,11 +140,11 @@ class EnterpriseKnowledgeTests(TestCase):
     def test_evidence_picker_is_scoped(self):
         self.assertEqual(
             self.client.get(
-                f"/api/newidea/versions/{self.foreign_version.pk}/sources/"
+                f"/api/legal-ai/versions/{self.foreign_version.pk}/sources/"
             ).status_code,
             404,
         )
-        body = self.client.get(f"/api/newidea/versions/{self.version.pk}/sources/").json()
+        body = self.client.get(f"/api/legal-ai/versions/{self.version.pk}/sources/").json()
         self.assertEqual(body["sources"][0]["chunk_id"], self.fields["source_reference"])
 
     def test_queued_search_runs_once_and_preserves_receipt(self):
@@ -159,7 +159,7 @@ class EnterpriseKnowledgeTests(TestCase):
             ),
         ) as model:
             response = self.client.post(
-                "/api/newidea/jobs/",
+                "/api/legal-ai/jobs/",
                 json.dumps(dict(query="payment", version_id=self.new_version.pk)),
                 content_type="application/json",
             )
@@ -170,18 +170,18 @@ class EnterpriseKnowledgeTests(TestCase):
             self.assertTrue(process_one())
             self.assertFalse(process_one())
         self.assertEqual(KnowledgeSearchLog.objects.count(), 1)
-        body = self.client.get(f"/api/newidea/jobs/?id={pk}").json()
+        body = self.client.get(f"/api/legal-ai/jobs/?id={pk}").json()
         self.assertEqual(body["status"], "COMPLETED")
         self.assertEqual(body["result"]["response"]["generation_status"], "generated")
         self.assertIn("sha256", body["result"]["sources"][0])
         self.client.force_login(self.outsider)
-        self.assertEqual(self.client.get(f"/api/newidea/jobs/?id={pk}").status_code, 404)
+        self.assertEqual(self.client.get(f"/api/legal-ai/jobs/?id={pk}").status_code, 404)
 
     def test_failed_worker_does_not_leave_running_job(self):
         from ai.analysis.management.commands.knowledge_worker import process_one
 
         response = self.client.post(
-            "/api/newidea/jobs/",
+            "/api/legal-ai/jobs/",
             json.dumps(dict(query="payment", version_id=self.new_version.pk)),
             content_type="application/json",
         )
@@ -198,7 +198,7 @@ class EnterpriseKnowledgeTests(TestCase):
         from ai.analysis.management.commands.knowledge_worker import process_one
 
         queued = self.client.post(
-            "/api/newidea/jobs/",
+            "/api/legal-ai/jobs/",
             json.dumps(dict(query="payment", version_id=self.new_version.pk)),
             content_type="application/json",
         )
@@ -214,13 +214,13 @@ class EnterpriseKnowledgeTests(TestCase):
     def test_pending_job_limit_prevents_unbounded_queue(self):
         for _ in range(3):
             response = self.client.post(
-                "/api/newidea/jobs/",
+                "/api/legal-ai/jobs/",
                 json.dumps(dict(query="payment", version_id=self.new_version.pk)),
                 content_type="application/json",
             )
             self.assertEqual(response.status_code, 202)
         response = self.client.post(
-            "/api/newidea/jobs/",
+            "/api/legal-ai/jobs/",
             json.dumps(dict(query="payment", version_id=self.new_version.pk)),
             content_type="application/json",
         )

@@ -4,17 +4,17 @@ from django.urls import path
 from .views import knowledge_views
 
 urlpatterns = [
-    path("api/newidea/ask/", knowledge_views.ask, name="newidea_ask"),
-    path("api/newidea/search/", knowledge_views.search_knowledge, name="newidea_knowledge_search"),
-    path("api/newidea/jobs/", knowledge_views.search_jobs, name="newidea_search_jobs"),
+    path("api/legal-ai/ask/", knowledge_views.ask, name="legal_ai_ask"),
+    path("api/legal-ai/search/", knowledge_views.search_knowledge, name="legal_ai_knowledge_search"),
+    path("api/legal-ai/jobs/", knowledge_views.search_jobs, name="legal_ai_search_jobs"),
     path(
-        "api/newidea/versions/<int:version_id>/sources/",
+        "api/legal-ai/versions/<int:version_id>/sources/",
         knowledge_views.evidence_sources,
-        name="newidea_sources",
+        name="legal_ai_sources",
     ),
     path(
-        "api/newidea/contracts/<int:contract_id>/search/",
+        "api/legal-ai/contracts/<int:contract_id>/search/",
         knowledge_views.search_contract,
-        name="newidea_search",
+        name="legal_ai_search",
     ),
 ]

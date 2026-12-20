@@ -10,7 +10,7 @@ from ai.ai_extract.models import ContractSummary
 
 
 class LayerBoundaryTests(SimpleTestCase):
-    def test_newidea_views_use_services_and_repositories_do_not_call_services(self):
+    def test_legal_ai_views_use_services_and_repositories_do_not_call_services(self):
         root=Path(__file__).resolve().parents[3]/'ai/legal_ai'
         for layer in ('views','repositories'):
             for path in (root/layer).glob('*.py'):

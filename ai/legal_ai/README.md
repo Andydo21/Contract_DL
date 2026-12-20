@@ -1,6 +1,6 @@
 # legal_ai tìm kiếm và hỏi đáp tài liệu
 
-Mở `/newidea/` bằng tài khoản web hợp đồng. Luồng chính đọc nguồn A3 đã lưu,
+Mở phần hỏi đáp ở trang chi tiết hợp đồng (API `/api/legal-ai/`). Luồng chính đọc nguồn A3 đã lưu,
 không tạo dữ liệu nhà máy hay đáp án mẫu khi thiếu nguồn hoặc model.
 
 ## Luồng hiện tại

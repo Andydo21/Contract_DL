@@ -64,7 +64,7 @@ class ContractIntelligenceTests(TestCase):
 
     def search(self, contract=None, **values):
         return self.client.post(
-            f"/api/newidea/contracts/{(contract or self.contract).pk}/search/",
+            f"/api/legal-ai/contracts/{(contract or self.contract).pk}/search/",
             json.dumps({"query": "payment", **values}),
             content_type="application/json",
         )
@@ -403,7 +403,7 @@ class ContractIntelligenceTests(TestCase):
         self.assertIn("[E1]", messages[1]["content"])
         self.assertNotIn("cơ khí", messages[0]["content"])
 
-    def test_newidea_preserves_a3_image_only_block(self):
+    def test_legal_ai_preserves_a3_image_only_block(self):
         from ai.legal_ai.repositories.contract_repository import version_sources
         from ai.ai_extract.services.document_structure_service import build_document_structure as build_structure
 

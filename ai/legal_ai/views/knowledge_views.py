@@ -91,7 +91,7 @@ def evidence_sources(request, version_id):
 @knowledge_api
 def search_contract(request, contract_id):
     result = contract_search_service.search_contract(request.user, contract_id, json_body(request))
-    return JsonResponse(dict(result, search_engine="newidea_a3"))
+    return JsonResponse(dict(result, search_engine="legal_ai_a3"))
 
 
 @require_POST
@@ -103,4 +103,4 @@ def ask(request):
     if type(contract_id) is not int or contract_id < 1:
         raise ValueError("Chọn hợp đồng trước khi tìm tài liệu A3.")
     result = contract_search_service.search_contract(request.user, contract_id, data)
-    return JsonResponse(dict(result, search_engine="newidea_a3"))
+    return JsonResponse(dict(result, search_engine="legal_ai_a3"))

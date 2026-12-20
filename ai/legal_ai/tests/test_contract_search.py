@@ -32,7 +32,7 @@ class ContractSearchTests(TestCase):
         data = dict(query="payment", contract_id=self.contract.pk, version_id=self.version.pk)
         data.update(updates)
         return self.client.post(
-            "/api/newidea/ask/", json.dumps(data), content_type="application/json"
+            "/api/legal-ai/ask/", json.dumps(data), content_type="application/json"
         )
 
     def persist_source(self, version=None, text="Article 1. Payment\nPay within 15 days."):
@@ -71,7 +71,7 @@ class ContractSearchTests(TestCase):
             response = self.post()
             self.assertEqual(response.status_code, 200)
             body = response.json()
-            self.assertEqual(body["search_engine"], "newidea_a3")
+            self.assertEqual(body["search_engine"], "legal_ai_a3")
             self.assertIn("7300 USD", " ".join(c["text"] for c in body["citations"]))
             # Plain paragraph OCR supplies no heading level. The removed
             # article-name rules must not invent structure from this text.
@@ -80,7 +80,7 @@ class ContractSearchTests(TestCase):
             self.assertIn("version_id=" + str(self.version.pk), body["citations"][0]["source_url"])
 
     @override_settings(A3_HYBRID_ENABLED=True)
-    def test_newidea_uses_dense_of_the_same_completed_a3_run(self):
+    def test_legal_ai_uses_dense_of_the_same_completed_a3_run(self):
         run, block = self.persist_source()
         point = SimpleNamespace(
             score=0.9,
@@ -151,11 +151,11 @@ class ContractSearchTests(TestCase):
         self.assertIn("60 days", " ".join(c["text"] for c in body["citations"]))
         self.assertNotIn("15 days", " ".join(c["text"] for c in body["citations"]))
 
-    def test_newidea_search_retains_csrf_protection(self):
+    def test_legal_ai_search_retains_csrf_protection(self):
         client = Client(enforce_csrf_checks=True)
         client.force_login(self.user)
         response = client.post(
-            "/api/newidea/ask/",
+            "/api/legal-ai/ask/",
             json.dumps(dict(query="payment", contract_id=self.contract.pk)),
             content_type="application/json",
         )

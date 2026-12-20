@@ -372,11 +372,11 @@ truncated model content remains inspectable while the answer stays rejected.
 Calls are captured within a request-local context, so concurrent requests
 cannot share response lists. No prompt, image data or credentials are added.
 
-On `/newidea/`, ask again and open **JSON output của Qwen** below the answer.
+On the contract detail page, ask again and open **JSON output của Qwen** below the answer.
 Each call shows the model content and expandable original API envelope;
 **Tải JSON** exports all captured responses. Expert submissions show the same
 panel. Job results persist the outputs under the existing access rules at
-`/api/newidea/jobs/?id=<search_id>`; old jobs have no reconstructed raw output.
+`/api/legal-ai/jobs/?id=<search_id>`; old jobs have no reconstructed raw output.
 The fixture tests are not live JSON; `scratch/qwen-output-live.json` is written
 only by the real worker/API acceptance script after actual gateway responses.
 
