@@ -1621,19 +1621,14 @@ def ungrounded_numbers(answer, citations):
             int(n)
             for c in citations
             if c.get("evidence_id") in used
-            for n in re.findall(r"\d+", source_numbers_text(c) + " " + source_label(c))
+            for n in re.findall(
+                r"\d+", f"{c.get('text', '')} {c.get('legal_note', '')} {source_label(c)}"
+            )
         }
         found.extend(
             n for n in re.findall(r"\d+", re.sub(r"\[E\d+\]", "", claim)) if int(n) not in held
         )
     return list(dict.fromkeys(found))
-
-
-def source_numbers_text(citation):
-    """Phần chữ của nguồn dùng để đối chiếu con số.
-
-    What a source says: its text and its legal note, without the article heading or document number."""
-    return " ".join(str(citation.get(part, "")) for part in ("text", "legal_note"))
 
 
 def source_label(citation):
@@ -2046,10 +2041,14 @@ LENGTH_RETRY_NOTE = (
 
 # --- cited claim schema ---
 
-def build_cited_claim_schema(evidence, natural_prose=False, answer_parts=None, explanatory=False, inline_review=False):
-    """Khuôn JSON buộc mô hình chọn nguồn cho từng ý.
+def cited_claim_schema(
+    evidence, natural_prose=False, answer_parts=None, explanatory=False, inline_review=False
+):
+    """Khuôn JSON buộc mô hình chọn nguồn cho từng ý; không có nguồn thì báo lỗi.
 
     Constrain Qwen to select a supplied source for each answer claim."""
+    if not evidence:
+        raise QwenGatewayError("Cited claims require source evidence")
     identifiers = list(dict.fromkeys(item["evidence_id"] for item in evidence))
     claim = _claim_item(identifiers, natural_prose, explanatory)
     schema = dict(
@@ -3215,17 +3214,6 @@ def _clean_notes(structured, evidence):
 # ---------------------------------------------------------------------------------------------------------
 # Qwen output: schema, claim merge, citation rendering
 # ---------------------------------------------------------------------------------------------------------
-
-
-def cited_claim_schema(
-    evidence, natural_prose=False, answer_parts=None, explanatory=False, inline_review=False
-):
-    """Khuôn JSON của câu trả lời có trích dẫn; không có nguồn thì báo lỗi.
-
-    Constrain Qwen to select a supplied source for each answer claim."""
-    if not evidence:
-        raise QwenGatewayError("Cited claims require source evidence")
-    return build_cited_claim_schema(evidence, natural_prose, answer_parts, explanatory, inline_review)
 
 
 def merge_repeated_claims(claims):

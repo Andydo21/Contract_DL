@@ -31,16 +31,6 @@ def version_for(contract, version_id=None):
     return contract.versions.get(pk=version_id) if version_id else contract.latest_version
 
 
-def lock_version(version):
-    """Khoá dòng phiên bản trong database để tránh hai lượt ghi cùng lúc."""
-    return ContractVersion.objects.select_for_update().get(pk=version.pk)
-
-
-def delete_version_clauses(version):
-    """Xoá các điều khoản đã trích của phiên bản."""
-    return version.ai_extract_clauses.all().delete()
-
-
 def replace_contract_clauses(version, clauses):
     """Xoá các điều khoản cũ và lưu điều khoản mới của phiên bản.
 
@@ -49,8 +39,9 @@ def replace_contract_clauses(version, clauses):
     from django.db import transaction
 
     with transaction.atomic():
-        lock_version(version)
-        delete_version_clauses(version)
+        # Lock the version so two runs cannot write its clauses at once.
+        ContractVersion.objects.select_for_update().get(pk=version.pk)
+        version.ai_extract_clauses.all().delete()
         saved = [
             Clause.objects.create(
                 version=version,

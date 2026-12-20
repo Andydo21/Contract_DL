@@ -141,10 +141,12 @@ def delete_indexes(company_id, contract_id, keys=()):
 
 def get_extraction_status(user, contract_id):
     """Trạng thái và tiến độ trích xuất, để giao diện hỏi định kỳ."""
+    from . import bulk_service
+
     contract = layout_repository.contract_for(user, contract_id, include_layout=False)
     run = layout_repository.latest_run(contract.latest_version, status_only=True)
     if not run:
-        queued = _is_contract_queued(contract.pk)
+        queued = bulk_service.waiting_contract(contract.pk)
         return dict(
             success=True,
             status="QUEUED" if queued else "NOT_STARTED",
@@ -171,25 +173,9 @@ def get_extraction_status(user, contract_id):
         graph=graph,
         identity=identity,
         progress=read_progress(run.pk, run.status),
-        queued=_is_contract_queued(contract.pk),
-        risk=_risk_job(contract.pk) if run.status == "COMPLETED" else None,
+        queued=bulk_service.waiting_contract(contract.pk),
+        risk=bulk_service.risk_job(contract.pk) if run.status == "COMPLETED" else None,
     )
-
-
-def _risk_job(contract_id):
-    """Job phân tích rủi ro của hợp đồng, nếu có."""
-    from . import bulk_service
-
-    return bulk_service.risk_job(contract_id)
-
-
-def _is_contract_queued(contract_id):
-    """Hợp đồng còn đang chờ trích xuất không.
-
-    Whether a bulk job still waits to extract this contract (it shows as queued before its run exists)."""
-    from . import bulk_service
-
-    return bulk_service.waiting_contract(contract_id)
 
 
 def rebuild_vector_indexes(version_id=None, *, dense_only=False):

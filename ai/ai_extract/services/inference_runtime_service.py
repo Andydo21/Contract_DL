@@ -460,13 +460,6 @@ def model_inputs(batch, network):
     return {key: tensor.to(network.device) for key, tensor in batch.items()}
 
 
-def rerank_passages(runtime, query, passages):
-    """Chấm điểm một câu hỏi với nhiều đoạn.
-
-    Shared BGE scoring for the HTTP gateway and optional local backend."""
-    return rerank_pairs(runtime, [[query, text] for text in passages])
-
-
 def rerank_pairs(runtime, pairs):
     """Chấm điểm nhiều cặp câu hỏi - đoạn văn.
 

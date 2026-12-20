@@ -410,11 +410,6 @@ def set_status(version_id, state, error=""):
     ContractSummaryRepository.set_run_status(version_id, state, error)
 
 
-def _row_state(row):
-    """Trạng thái hiện tại từ một dòng dữ liệu."""
-    return (_status_of(row) or {}).get("state") if row and row.get("run_status") else None
-
-
 def _run_row(row):
     """Phần trạng thái trong một dòng tóm tắt.
 
@@ -502,12 +497,6 @@ def _recycle_connection():
         close_old_connections()
 
 
-def _auto_summary(version_id):
-    """Tự tóm tắt ở nền, giới hạn số lượt chạy cùng lúc."""
-    with AUTO_SLOTS:  # a bulk upload waits as 'queued' instead of flooding the single model
-        _auto_summary_now(version_id)
-
-
 def _source_fingerprint(version_id):
     """Mã băm của nội dung sẽ được tóm tắt.
 
@@ -532,22 +521,23 @@ def _cancelled(version_id):
     )
 
 
-def _auto_summary_now(version_id):
-    """Chạy một lượt tự tóm tắt và ghi lỗi nếu có."""
-    _recycle_connection()
-    try:
-        if _cancelled(version_id):
-            return
-        version = ContractSummaryRepository.version_by_id(version_id)
-        with ai_provider.using(ContractSummaryRepository.stored_result(version_id).get("provider")):
-            SummarizeService().summarize_version(version)
-    except SummaryBusy:
-        logger.info("[summarize] version %s already being summarized", version_id)
-    except Exception as error:
-        logger.warning("[summarize] automatic summary of version %s failed: %s", version_id, error)
-        set_status(version_id, "failed", str(error))
-    finally:
+def _auto_summary(version_id):
+    """Tự tóm tắt ở nền, giới hạn số lượt chạy cùng lúc, và ghi lỗi nếu có."""
+    with AUTO_SLOTS:  # a bulk upload waits as 'queued' instead of flooding the single model
         _recycle_connection()
+        try:
+            if _cancelled(version_id):
+                return
+            version = ContractSummaryRepository.version_by_id(version_id)
+            with ai_provider.using(ContractSummaryRepository.stored_result(version_id).get("provider")):
+                SummarizeService().summarize_version(version)
+        except SummaryBusy:
+            logger.info("[summarize] version %s already being summarized", version_id)
+        except Exception as error:
+            logger.warning("[summarize] automatic summary of version %s failed: %s", version_id, error)
+            set_status(version_id, "failed", str(error))
+        finally:
+            _recycle_connection()
 
 
 def model_info():
@@ -771,7 +761,7 @@ def summary_overview(user):
         row = rows.get(version_id, {})
         result = row.get("result") or {}
         fingerprint = fingerprints.get(version_id)
-        state = _row_state(row)
+        state = (_status_of(row) or {}).get("state") if row.get("run_status") else None
         if state == "cancelled" and row.get("summary"):
             state = "done"  # a cancelled re-run leaves the earlier summary in place
         if (

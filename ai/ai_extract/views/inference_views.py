@@ -19,7 +19,6 @@ from ai.ai_extract.services.inference_runtime_service import (
     gpu_stage,
     model_inputs,
     rerank_pairs,
-    rerank_passages,
     run_batches,
 )
 
@@ -439,12 +438,8 @@ def register_contract_rag(app):
         _check_rerank_request(pairs, query, passages)
 
         def score():
-            scores = (
-                rerank_pairs(runtime, pairs)
-                if pairs is not None
-                else rerank_passages(runtime, query, passages)
-            )
-            return dict(model="BAAI/bge-reranker-v2-m3", scores=scores)
+            rows = pairs if pairs is not None else [[query, text] for text in passages]
+            return dict(model="BAAI/bge-reranker-v2-m3", scores=rerank_pairs(runtime, rows))
 
         try:
             # GLiNER2 stays resident beside bge-m3; make_room frees it only when the GPU runs short.
