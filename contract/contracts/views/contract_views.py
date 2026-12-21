@@ -67,7 +67,7 @@ def api_contracts_list(request):
 @service_errors
 def api_create_contract(request):
     return respond(request, contract_operations_service.create_contract(user=request.user, method=request.method, form=request.POST, uploads=request.FILES))
-    # LUỒNG TRÍCH XUẤT 01: BẮT ĐẦU, Ctrl+click create_contract
+    # [TRÍCH XUẤT 01] BẮT ĐẦU, Ctrl+click create_contract
 
 
 @_allow('GET', 'POST')

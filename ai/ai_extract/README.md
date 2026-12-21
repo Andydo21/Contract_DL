@@ -35,6 +35,17 @@ upload
 Mỗi bước ở phần 2 chạy cho mọi tài liệu của lô rồi mới sang bước sau, để mỗi model chỉ nạp vào GPU một lần.
 Lỗi OCR một trang không làm dừng các trang khác, nhưng lần chạy đó không xuất đồ thị.
 
+### Lần theo luồng trong code
+
+Dưới mỗi lời gọi hàm có ghi chú `# [TÊN LUỒNG số] Ctrl+click tên_hàm`. Tìm `[TRÍCH XUẤT` để thấy mọi bước.
+Mỗi luồng có tên và số thứ tự riêng, bắt đầu từ 01. Chỗ nhiều luồng cùng đi qua thì mỗi luồng một dòng:
+
+```python
+_run_item(job, item, index, contract, finished)
+# [TRÍCH XUẤT 12] Ctrl+click _run_item
+# [RỦI RO 08] Ctrl+click _run_item
+```
+
 ## Luồng hỏi đáp
 
 ```
