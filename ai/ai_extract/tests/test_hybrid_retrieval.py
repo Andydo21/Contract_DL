@@ -439,6 +439,7 @@ class RuntimeBusyRetryTests(SimpleTestCase):
         self.assertEqual(post.call_count, len(service.RUNTIME_BUSY_WAITS) + 1)
 
 
+@override_settings(A2_VERIFY_CLAIMS=True)
 class AnswerNumberTests(SimpleTestCase):
     """Article and document numbers come from stored data; the model's prose may hold only numbers its sources state."""
 

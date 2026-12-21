@@ -157,6 +157,7 @@ class LiveFlowRegressionTests(SimpleTestCase):
         self.assertEqual(claim["quotes"], [dict(evidence_id="E1", quote=source["text"])])
         self.assertEqual(claim["text"], "Supported paraphrase.")
 
+    @override_settings(A2_VERIFY_CLAIMS=True)
     def test_insufficient_evidence_is_reconsidered_once_with_same_sources(self):
         from ai.legal_ai.services.knowledge_answer_service import generate_checked_answer
 
@@ -182,6 +183,27 @@ class LiveFlowRegressionTests(SimpleTestCase):
         self.assertEqual([t for t, _ in seen], ["contract_qa", "contract_qa", "verify_claim"])
         self.assertEqual(seen[1][1]["evidence"], evidence)
         self.assertIn("Re-examine", seen[1][1]["repair_feedback"])
+
+    @override_settings(A2_VERIFY_CLAIMS=False)
+    def test_with_the_model_check_off_only_a_number_missing_from_the_source_withholds_an_answer(self):
+        from ai.legal_ai.services.knowledge_answer_service import generate_checked_answer
+
+        for number, status in (("30", "generated"), ("99", "source_excerpt")):
+            tasks = []
+
+            def model(task, payload):
+                tasks.append(task)
+                text = f"Payment within {number} days."
+                return dict(
+                    answer=text + " [E1]", citation_claims=[dict(text=text, evidence_ids=["E1"])]
+                )
+
+            result = generate_checked_answer(
+                dict(query="When?", evidence=[dict(evidence_id="E1", text="Pay within 30 days.")]),
+                request_model=model,
+            )
+            self.assertEqual(result["generation_status"], status)
+            self.assertNotIn("verify_claim", tasks)
 
     def test_natural_answer_schema_keeps_direct_quotes_and_internal_source_bindings_separate(self):
         schema = cited_claim_schema([dict(evidence_id="E1", text="Source")], natural_prose=True)

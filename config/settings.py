@@ -249,7 +249,8 @@ A2_SECTION_CONTEXT_CHARS = int(os.environ.get('A2_SECTION_CONTEXT_CHARS', '12000
 A2_RERANK_CANDIDATES = int(os.environ.get('A2_RERANK_CANDIDATES', '20'))
 # Qwen checks each answer paragraph against the passages it cites; unsupported content gets one repair, then
 # the answer is replaced by the law itself. On 51 evaluation questions 9 answers were wrong without this check.
-A2_VERIFY_CLAIMS = os.environ.get('A2_VERIFY_CLAIMS', 'True').lower() == 'true'
+# Off: it also withheld correct answers (4 of 7 wordings of one question). Source IDs and numbers are still checked.
+A2_VERIFY_CLAIMS = os.environ.get('A2_VERIFY_CLAIMS', 'False').lower() == 'true'
 QDRANT_URL = os.environ.get("QDRANT_URL", "")
 QDRANT_API_KEY = os.environ.get("QDRANT_API_KEY", "")
 RAG_INFERENCE_URL = os.environ.get("RAG_INFERENCE_URL", "")
