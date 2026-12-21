@@ -105,6 +105,17 @@ class InternalEndpointTests(SimpleTestCase):
             response = ai_internal_views.qwen(self.post())
         self.assertEqual(json.loads(response.content), dict(result=dict(summary="ok")))
 
+    @override_settings(**AI)
+    def test_an_error_goes_back_to_the_web_and_becomes_the_same_error_there(self):
+        for error in (qwen.QwenContextLimitError(16384, 17000, 800), ValueError("bad"), KeyError("task")):
+            with self.subTest(error=error), patch.object(qwen, "request_qwen", side_effect=error):
+                response = ai_internal_views.qwen(self.post())
+                raised = ai_service_client.rebuild(json.loads(response.content)["error"])
+                self.assertEqual(response.status_code, 502)
+                self.assertEqual(str(raised), str(error))
+                if not isinstance(error, KeyError):  # a type the web does not know becomes AIServiceError
+                    self.assertIs(type(raised), type(error))
+
 
 class JobQueueTests(SimpleTestCase):
     def jobs(self, *rows):

@@ -124,7 +124,7 @@ def passage_link_supported(decision):
     )
 
 
-# Được gọi bởi: inference_views._gliner_passages
+# Được gọi bởi: inference_views.gliner2_passages
 def infer_passage_links(pairs, predictor=None):
     """Dùng GLiNER2 xét các cặp đoạn có liên quan thật không."""
     if (
@@ -336,7 +336,7 @@ def decision_supported(row, status):
 IDENTITY_BATCH = 128
 
 
-# Được gọi bởi: inference_views._gliner_identity
+# Được gọi bởi: inference_views.gliner2_identity
 def infer_pairs(pairs, predictor=None):
     """Dùng GLiNER2 chấm các cặp tên có cùng một đối tượng không.
 

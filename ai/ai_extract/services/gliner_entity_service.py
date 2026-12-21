@@ -256,7 +256,7 @@ def release_gliner25():
         torch.cuda.empty_cache()
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_service.with_surya, inference_service.release_idle_models
 def unload():
     """Gỡ GLiNER2 khỏi bộ nhớ.
 
@@ -382,7 +382,7 @@ def flat_source_entities(items):
     return result
 
 
-# Được gọi bởi: inference_views._gliner_entities
+# Được gọi bởi: inference_views.gliner_entities
 def infer_entities(units, predictor=None, *, contract=False):
     """Chạy mô hình trên máy GPU để tìm thực thể, chia văn bản dài thành từng cửa sổ."""
     started = time.perf_counter()
@@ -972,7 +972,7 @@ def _read_reference_spans(model, blocks, policy, contract):
     )
 
 
-# Được gọi bởi: inference_views._gliner_references
+# Được gọi bởi: inference_views.gliner2_references
 def infer_reference_entities(blocks, predictor=None, contract=False):
     """Phần chạy trên máy GPU: tìm cụm tham chiếu và nhãn của bảng, hình.
 

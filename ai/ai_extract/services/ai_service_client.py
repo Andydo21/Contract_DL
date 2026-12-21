@@ -59,6 +59,23 @@ def call(name, payload, timeout=None):
     )
 
 
+# Được gọi bởi: ai_internal_views.run_for_web
+def error_body(error):
+    """Container AI: đóng gói lỗi để gửi về web; hàm rebuild bên dưới dựng lại."""
+    from ai.ai_extract.services.contract_pipeline_service import QwenContextLimitError
+
+    if isinstance(error, QwenContextLimitError):
+        args = [error.capacity, error.prompt_tokens, error.output_tokens]
+    else:
+        args = [a if isinstance(a, (int, float, str, type(None))) else str(a) for a in error.args]
+    return dict(
+        type=type(error).__name__,
+        message=str(error),
+        args=args,
+        status=getattr(error, "status", None),
+    )
+
+
 # Được gọi bởi: call
 def rebuild(error):
     """Dựng lại đúng loại lỗi mà container AI đã báo.

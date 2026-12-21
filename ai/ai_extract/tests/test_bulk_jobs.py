@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from django.core.exceptions import ObjectDoesNotExist
 from django.test import SimpleTestCase
 
 from ai.ai_extract.services import bulk_service
@@ -40,6 +41,18 @@ class BulkJobTests(SimpleTestCase):
         )
         bulk_service.write_job(job)
         return job
+
+    def test_a_job_is_hidden_from_other_users(self):
+        bulk_service.write_job(self.job([1]))
+        for user, visible in [((1, False), True), ((2, False), False), ((3, True), True)]:
+            user = SimpleNamespace(pk=user[0], is_superuser=user[1])
+            with self.subTest(user=user):
+                if visible:
+                    self.assertEqual(bulk_service.visible_job(user, "a" * 32)["user_id"], 1)
+                else:
+                    self.assertRaises(
+                        ObjectDoesNotExist, bulk_service.visible_job, user, "a" * 32
+                    )
 
     def run_job(
         self,

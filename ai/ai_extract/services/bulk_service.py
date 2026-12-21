@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 
 from django.conf import settings
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ObjectDoesNotExist, PermissionDenied
 
 from ai.ai_extract.repositories import layout_repository
 from shared.ai_provider import current, using
@@ -55,7 +55,7 @@ def job_path(job_id):
     return job_dir() / f"{job_id}.json"
 
 
-# Được gọi bởi: start, cancel_job, _cancelled, _run_job, run_job, layout_views.api_bulk_status
+# Được gọi bởi: visible_job, start, cancel_job, _cancelled, _run_job, run_job
 def read_job(job_id):
     """Đọc job từ tệp."""
     path = job_path(job_id)
@@ -82,6 +82,15 @@ def jobs():
     Every job file, oldest first."""
     rows = [json.loads(path.read_text(encoding="utf-8")) for path in job_dir().glob("*.json")]
     return sorted(rows, key=lambda job: job.get("created_at", 0))
+
+
+# Được gọi bởi: layout_views.api_bulk_status
+def visible_job(user, job_id):
+    """Đọc một job; job của người khác thì coi như không có."""
+    job = read_job(job_id)
+    if job.get("user_id") != user.pk and not user.is_superuser:
+        raise ObjectDoesNotExist("Bulk job not found")
+    return job
 
 
 # Được gọi bởi: layout_views.api_bulk_status

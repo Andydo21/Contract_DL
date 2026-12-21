@@ -2152,7 +2152,7 @@ def _recognize_physical_table(
     )
 
 
-# Được gọi bởi: inference_views._add_ocr_routes
+# Được gọi bởi: inference_service.read_table
 def recognize_physical_table(
     image, predictor, source_cells=(), *, column_predictor=None, vietocr_scale=1.0
 ):

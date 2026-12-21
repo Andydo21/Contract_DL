@@ -65,11 +65,8 @@ def summary_lab(request):
 
     Test screen for the contract summary: a pasted text, an uploaded file, two versions or a stored contract.
     Admins only: it shows the pipeline's internals (chunks, cache, confidence)."""
-    from contract.core.services.access_service import is_admin
     from ai.ai_extract.services import summary_service
 
-    if not is_admin(request.user):
-        raise PermissionDenied("Summary Lab chỉ dành cho quản trị viên.")
     return render(
         request, "document_viewer/summary_lab.html", summary_service.summary_lab_page(request.user)
     )
@@ -155,10 +152,7 @@ def api_bulk_status(request, job_id=None):
         return JsonResponse(
             bulk_payload(bulk_service.active_job() or bulk_service.latest_job(request.user))
         )
-    job = bulk_service.read_job(job_id)
-    if job.get("user_id") != request.user.pk and not request.user.is_superuser:
-        raise Http404("Bulk job not found")
-    return JsonResponse(bulk_payload(job))
+    return JsonResponse(bulk_payload(bulk_service.visible_job(request.user, job_id)))
 
 
 # Được gọi bởi: đường dẫn web "bulk/<str:job_id>/cancel/"

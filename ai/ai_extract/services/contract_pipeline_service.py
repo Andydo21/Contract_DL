@@ -2359,7 +2359,7 @@ class QwenIncompleteAnswerError(QwenGatewayError):
 
 
 # Được gọi bởi: _preflight, _shrink_after_400, _shrink_after_length, ai_service_client.rebuild,
-#   ai_internal_views.error_body, clause_risk_service._model_failures,
+#   ai_service_client.error_body, clause_risk_service._model_failures,
 #   risk_review_service.analyze_contract, knowledge_answer_service._failure_diagnostics,
 #   knowledge_answer_service.request_answer_with_context_retry
 class QwenContextLimitError(QwenGatewayError):
@@ -2484,7 +2484,7 @@ def _messages_in_answer_language(messages, query):
 
 
 # Được gọi bởi: confirm_described_references, plan_retrieval_questions, plan_legal_questions,
-#   ai_internal_views.qwen, clause_risk_service.review_version,
+#   ai_internal_service.ask_qwen, clause_risk_service.review_version,
 #   contract_search_service._answer_from_citations, contract_search_service._review_whole_contract,
 #   knowledge_answer_service.generate_checked_answer, evaluate.run
 def request_qwen(task: str, payload: dict) -> dict:

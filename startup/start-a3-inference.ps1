@@ -63,4 +63,4 @@ if ($taskLlama -and (Test-Path -LiteralPath "$taskModels\surya\surya-2.gguf") -a
 }
 & $Python -B -c "import torch,transformers,surya,fastapi,uvicorn; print('Existing runtime:',torch.__version__,'CUDA:',torch.cuda.is_available())"
 if ($LASTEXITCODE -ne 0) { throw 'Existing inference runtime is incomplete; no dependencies were installed.' }
-& $Python -B -m uvicorn ai.ai_extract.views.inference_app:app --host 0.0.0.0 --port $Port --workers 1
+& $Python -B -m uvicorn ai.ai_extract.inference_app:app --host 0.0.0.0 --port $Port --workers 1

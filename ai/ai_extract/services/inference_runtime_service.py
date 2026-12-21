@@ -28,7 +28,7 @@ _idle_seconds = 120.0
 # ========================================================================================
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_app.lifespan
 def configure_idle_model_cleanup(callback, seconds=120):
     """Cài đặt tự giải phóng mô hình sau một lúc không dùng.
 
@@ -155,7 +155,7 @@ class DockerLogStream:
         return getattr(self.fallback, name)
 
 
-# Được gọi bởi: file inference_app
+# Được gọi bởi: inference_app.lifespan
 def configure_gateway_logging():
     """Chuyển log của máy GPU vào Docker.
 
@@ -185,7 +185,7 @@ def configure_gateway_logging():
 GPU_QUEUE_SECONDS = float(os.getenv("GPU_QUEUE_SECONDS", "100"))
 
 
-# Được gọi bởi: rerank_pairs, inference_views._on_gpu, inference_views.register_contract_rag
+# Được gọi bởi: rerank_pairs, inference_service.on_gpu, inference_service.with_surya
 @contextmanager
 def gpu_stage(timeout=None):
     """Xếp hàng dùng GPU; chờ quá lâu thì từ chối.
@@ -332,7 +332,7 @@ def stream_checkpoint(factory, location, options, device, torch):
     return network
 
 
-# Được gọi bởi: inference_views._add_text_routes, inference_views.register_contract_rag
+# Được gọi bởi: file inference_service
 class TextModelRuntime:
     """Giữ các mô hình văn bản đã nạp và nhường GPU khi thiếu bộ nhớ hoặc khi cần đọc chữ.
 
@@ -361,7 +361,7 @@ class TextModelRuntime:
             return "cpu"
         return "cuda"
 
-    # Được gọi bởi: rerank_pairs, inference_views.register_contract_rag
+    # Được gọi bởi: rerank_pairs, inference_service.embed_on_cpu, inference_service.embed_batches
     def get(self, name, classification=False):
         """Lấy mô hình; chưa nạp thì giải phóng chỗ trên GPU rồi nạp."""
         import torch
@@ -422,7 +422,7 @@ class TextModelRuntime:
         )
         return self.models[name]
 
-    # Được gọi bởi: inference_views.register_contract_rag
+    # Được gọi bởi: inference_service.with_surya
     def park(self, except_name=None):
         """Nhường GPU cho bước đọc chữ.
 
@@ -463,7 +463,7 @@ class TextModelRuntime:
 
             torch.cuda.empty_cache()
 
-    # Được gọi bởi: inference_views.register_contract_rag
+    # Được gọi bởi: inference_service.release_idle_models
     def unload_all(self):
         """Gỡ mọi mô hình văn bản khỏi bộ nhớ."""
         from .gliner_identity_classifier import release_classifier
@@ -478,7 +478,7 @@ class TextModelRuntime:
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
 
-    # Được gọi bởi: inference_views.register_contract_rag
+    # Được gọi bởi: inference_service.health
     def health(self):
         """Tình trạng các mô hình đã nạp, cho trang kiểm tra."""
         return dict(
@@ -496,7 +496,7 @@ class TextModelRuntime:
 # ========================================================================================
 
 
-# Được gọi bởi: rerank_pairs, inference_views._bge_vectors
+# Được gọi bởi: rerank_pairs, inference_service.bge_vectors
 def model_inputs(batch, network):
     """Đưa dữ liệu vào cùng thiết bị với mô hình.
 
@@ -504,7 +504,7 @@ def model_inputs(batch, network):
     return {key: tensor.to(network.device) for key, tensor in batch.items()}
 
 
-# Được gọi bởi: rerank_pairs, inference_views._add_text_routes
+# Được gọi bởi: rerank_pairs, inference_service.embed_batches
 def run_batches(items, batch_size, operation, torch):
     """Chạy theo lô; hết bộ nhớ GPU thì chia lô nhỏ hơn.
 
@@ -525,7 +525,7 @@ def run_batches(items, batch_size, operation, torch):
     return result
 
 
-# Được gọi bởi: inference_views._add_text_routes
+# Được gọi bởi: inference_service.rerank
 def rerank_pairs(runtime, pairs):
     """Chấm điểm nhiều cặp câu hỏi - đoạn văn.
 

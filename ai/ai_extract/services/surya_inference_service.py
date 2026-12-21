@@ -279,7 +279,7 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     return SimpleNamespace(blocks=blocks, text_engine="vietocr+surya" if foreign else "vietocr")
 
 
-# Được gọi bởi: layout_extractor.read_page, inference_views._add_ocr_routes
+# Được gọi bởi: layout_extractor.read_page, inference_service.read_page
 def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"):
     """Đọc đầy đủ một trang: bố cục, chữ và chữ trong hình.
 
@@ -1101,7 +1101,7 @@ class SuryaStreamManager:
         self.begin_page()
 
     # Được gọi bởi: surya_page, surya_visual_page, SuryaStreamManager.__init__,
-    #   inference_views._add_ocr_routes
+    #   inference_service.read_table
     def begin_page(self):
         """Bắt đầu đo thời gian cho một trang mới."""
         self.started = time.perf_counter()
@@ -1592,7 +1592,7 @@ class ManagedSuryaBackend:
                 print(json.dumps(dict(event="surya_backend", status="released")), flush=True)
 
 
-# Được gọi bởi: layout_extractor.local_predictor, inference_views.register_contract_rag
+# Được gọi bởi: layout_extractor.local_predictor, inference_service.with_surya
 def create_surya_predictor():
     """Tạo bộ đọc Surya.
 
@@ -1609,7 +1609,7 @@ def create_surya_predictor():
     return RecognitionPredictor(SuryaStreamManager(manager))
 
 
-# Được gọi bởi: inference_views._on_gpu, inference_views.register_contract_rag
+# Được gọi bởi: inference_service.on_gpu, inference_service.release_idle_models
 def release_surya_backend():
     """Tắt máy chủ Surya để lấy lại bộ nhớ GPU.
 

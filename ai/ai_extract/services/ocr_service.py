@@ -90,7 +90,7 @@ def _load_orientation():
     return _orient_model[0]
 
 
-# Được gọi bởi: detect, inference_views._add_ocr_routes
+# Được gọi bởi: detect, inference_service.page_orientation
 def infer(image):
     """Phần chạy trên máy GPU: tìm góc xoay của trang.
 
@@ -210,7 +210,7 @@ def _load_vietocr():
     return _vietocr_models["detector"], _vietocr_models["reader"]
 
 
-# Được gọi bởi: inference_views.register_contract_rag
+# Được gọi bởi: inference_service.release_idle_models
 def unload():
     """Gỡ VietOCR khỏi bộ nhớ GPU."""
     with _vietocr_lock:

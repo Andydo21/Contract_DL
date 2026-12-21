@@ -587,7 +587,7 @@ def candidate(leaf):
     )
 
 
-# Được gọi bởi: inference_views._heading_roles
+# Được gọi bởi: inference_views.heading_roles
 def infer_roles(units, predictor=None, task="role"):
     """Phần chạy trên máy GPU: đoán vai trò của từng dòng chữ.
 

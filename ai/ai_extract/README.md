@@ -9,7 +9,7 @@ cùng lời gọi Qwen để trả lời câu hỏi kèm trích dẫn. Tóm tắ
 |---|---|
 | `riskdl_web` (Django) | Trang web và API; không tự chạy model |
 | `riskdl_ai` (cùng mã nguồn) | Chạy hàng đợi trích xuất, tìm kiếm, gọi Qwen |
-| Runtime GPU, cổng 8010 (Windows, `views/inference_app.py`) | Surya, VietOCR, GLiNER2, Contractner, BGE-M3, reranker |
+| Runtime GPU, cổng 8010 (Windows, `inference_app.py`) | Surya, VietOCR, GLiNER2, Contractner, BGE-M3, reranker |
 | Qwen (máy chủ vLLM riêng) | Duyệt thực thể, trả lời câu hỏi, rủi ro |
 
 Runtime GPU nạp mã khi khởi động: sửa code OCR hoặc GLiNER xong phải bật lại nó.
@@ -70,10 +70,13 @@ câu hỏi
 | `document_graph_service.py` | Dựng node và cạnh, đọc lại đồ thị |
 | `layout_service.py` | Thứ tự các bước của một lần chạy, trạng thái, xoá dữ liệu cũ |
 | `summary_service.py` | Tóm tắt hợp đồng |
+| `inference_service.py` | Các việc của máy GPU: chờ lượt GPU, đọc trang, đọc bảng, tạo vector, xếp hạng |
 | `inference_runtime_service.py` | Nạp và giải phóng model, khoá GPU, ghi tiến độ |
 | `ai_service_client.py` | `riskdl_web` gọi sang `riskdl_ai` |
+| `ai_internal_service.py` | Việc `riskdl_ai` làm thay cho `riskdl_web` |
 
 `repositories/` là nơi duy nhất đọc, ghi PostgreSQL và Neo4j. `views/` chỉ nhận yêu cầu và trả JSON hoặc HTML.
+`inference_app.py` khởi động chương trình FastAPI của máy GPU, `inference_schemas.py` khai báo dữ liệu gửi lên các API đó.
 
 ## Quy tắc khi sửa
 

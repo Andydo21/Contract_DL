@@ -10,4 +10,4 @@ export LLAMA_CPP_BINARY="$binary"
 export LD_LIBRARY_PATH="$(find "$llama" -type f -name '*.so*' -printf '%h\n' | sort -u | paste -sd ':' -):${LD_LIBRARY_PATH:-}"
 export TMPDIR=/app/runtime/tmp
 export PYTHONDONTWRITEBYTECODE=1
-exec "$runtime/bin/python" -B -m uvicorn ai.ai_extract.views.inference_app:app --host 0.0.0.0 --port 8010 --workers 1
+exec "$runtime/bin/python" -B -m uvicorn ai.ai_extract.inference_app:app --host 0.0.0.0 --port 8010 --workers 1

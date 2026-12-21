@@ -1057,6 +1057,11 @@ def summary_lab_page(user):
     """Dữ liệu cho trang phòng thử tóm tắt.
 
     The Summary Lab page: the contracts the user may open, each with its latest version."""
+    from django.core.exceptions import PermissionDenied
+    from contract.core.services.access_service import is_admin
+
+    if not is_admin(user):
+        raise PermissionDenied("Summary Lab chỉ dành cho quản trị viên.")
     return dict(
         cards=[
             dict(contract=c, version=c.latest_version)

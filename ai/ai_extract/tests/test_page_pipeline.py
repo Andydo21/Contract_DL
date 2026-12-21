@@ -691,49 +691,6 @@ class PagePipelineTests(SimpleTestCase):
                 session.finish()
         self.assertEqual(run.dense_index_status, "FAILED")
 
-    def test_health_does_not_wait_for_ocr_lock(self):
-        from concurrent.futures import ThreadPoolExecutor
-        from PIL import Image
-        import base64, io
-        from ai.ai_extract.views.inference_views import register_contract_rag
-
-        routes = {}
-        app = SimpleNamespace(
-            get=lambda path: lambda fn: routes.setdefault(path, fn),
-            post=lambda path: lambda fn: routes.setdefault(path, fn),
-        )
-        entered, release = Event(), Event()
-
-        def ocr(*args):
-            entered.set()
-            if not release.wait(3):
-                raise AssertionError("Health blocked behind OCR")
-            return {"layout": []}
-
-        buffer = io.BytesIO()
-        Image.new("RGB", (2, 2)).save(buffer, "PNG")
-        with (
-            patch(
-                "ai.ai_extract.services.surya_inference_service.create_surya_predictor",
-                return_value=object(),
-            ),
-            patch("ai.ai_extract.services.surya_inference_service.surya_page", side_effect=ocr),
-            patch.dict("sys.modules", fastapi=SimpleNamespace(HTTPException=RuntimeError)),
-        ):
-            register_contract_rag(app)
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                task = pool.submit(
-                    routes["/rag/extract_page"],
-                    {"image_base64": base64.b64encode(buffer.getvalue()).decode()},
-                )
-                try:
-                    self.assertTrue(entered.wait(2))
-                    health = pool.submit(routes["/rag/health"]).result(timeout=1)
-                    self.assertEqual(health["model_family"], "contract-a3")
-                finally:
-                    release.set()
-                task.result(timeout=2)
-
     def test_failed_ocr_is_recorded_and_all_failed_document_is_not_completed(self):
         run = self.run_object()
         with (
