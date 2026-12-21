@@ -656,7 +656,7 @@ def _log_retrieval(query, citations, latency_ms, search_id):
 # ========================================================================================
 
 
-# Được gọi bởi: ai_internal_service.search_for_user, clause_risk_service.review_version,
+# Được gọi bởi: ai_service_client.search_for_user, clause_risk_service.review_version,
 #   pilot_freeze.retrieve, pilot_mainflow.retrieve, contract_search_service.answer_with_knowledge,
 #   contract_search_service.compare_with_law, search_job_service._process_job,
 #   knowledge_views.search_knowledge

@@ -174,7 +174,7 @@ def contract_exists(contract_id):
 
 
 # Được gọi bởi: bulk_service._run_risk, bulk_service._run_summary,
-#   bulk_service.analyze_after_extraction, ai_internal_service.search_for_user
+#   bulk_service.analyze_after_extraction, ai_service_client.search_for_user
 def user_by_id(user_id):
     """Lấy người dùng theo mã."""
     return get_user_model().objects.get(pk=user_id)

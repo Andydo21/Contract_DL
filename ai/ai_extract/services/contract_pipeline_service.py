@@ -2484,7 +2484,7 @@ def _messages_in_answer_language(messages, query):
 
 
 # Được gọi bởi: confirm_described_references, plan_retrieval_questions, plan_legal_questions,
-#   ai_internal_service.ask_qwen, clause_risk_service.review_version,
+#   ai_service_client.ask_qwen, clause_risk_service.review_version,
 #   contract_search_service._answer_from_citations, contract_search_service._review_whole_contract,
 #   knowledge_answer_service.generate_checked_answer, evaluate.run
 def request_qwen(task: str, payload: dict) -> dict:

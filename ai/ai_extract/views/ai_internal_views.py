@@ -10,7 +10,7 @@ from django.http import Http404, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from ai.ai_extract.services import ai_internal_service, ai_service_client
+from ai.ai_extract.services import ai_service_client
 from shared.ai_provider import using
 
 
@@ -19,7 +19,7 @@ from shared.ai_provider import using
 @require_POST
 def qwen(request):
     """Gọi Qwen (hoặc Gemini) thay cho web."""
-    return run_for_web(request, ai_internal_service.ask_qwen)
+    return run_for_web(request, ai_service_client.ask_qwen)
 
 
 # Được gọi bởi: POST /internal/ai/knowledge-search/
@@ -27,7 +27,7 @@ def qwen(request):
 @require_POST
 def knowledge_search(request):
     """Tìm kiếm và trả lời câu hỏi thay cho web."""
-    return run_for_web(request, ai_internal_service.search_for_user)
+    return run_for_web(request, ai_service_client.search_for_user)
 
 
 # Được gọi bởi: qwen, knowledge_search

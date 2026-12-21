@@ -72,8 +72,7 @@ câu hỏi
 | `summary_service.py` | Tóm tắt hợp đồng |
 | `inference_service.py` | Các việc của máy GPU: chờ lượt GPU, đọc trang, đọc bảng, tạo vector, xếp hạng |
 | `inference_runtime_service.py` | Nạp và giải phóng model, khoá GPU, ghi tiến độ |
-| `ai_service_client.py` | `riskdl_web` gọi sang `riskdl_ai` |
-| `ai_internal_service.py` | Việc `riskdl_ai` làm thay cho `riskdl_web` |
+| `ai_service_client.py` | `riskdl_web` gọi sang `riskdl_ai`, và phần `riskdl_ai` làm thay |
 
 `repositories/` là nơi duy nhất đọc, ghi PostgreSQL và Neo4j. `views/` chỉ nhận yêu cầu và trả JSON hoặc HTML.
 `inference_app.py` khởi động chương trình FastAPI của máy GPU, `inference_schemas.py` khai báo dữ liệu gửi lên các API đó.
