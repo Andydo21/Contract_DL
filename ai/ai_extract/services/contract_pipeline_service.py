@@ -142,20 +142,20 @@ class LayoutExtractionService:
 
             with PageExtractionSession(run, force_ocr=force_ocr) as session:
                 page_count = 0
-                for page in A3ContractPipeline().extract(  # ◄ LUỒNG 16: đọc chữ từng trang, Ctrl+click extract
+                for page in A3ContractPipeline().extract(  # ◄ LUỒNG 16: đọc chữ từng trang (không cần bấm vào)
                     temporary_path,
                     document_key=f"contract_run_{run.id}",
                     on_page_image=session.start_page_image,
                     on_page_error=session.fail_page,
                 ):
-                    session.process_page(page)  # ◄ LUỒNG 30: xử lý trang vừa đọc, Ctrl+click process_page
+                    session.process_page(page)  # ◄ LUỒNG 17: đọc bảng, lưu trang (không cần bấm vào)
                     page_count += 1
                 if not page_count and not session.failed_pages:
                     raise ValueError("PlanA pipeline returned no document pages.")
                 if ocr_only and not session.failed_pages:
                     session._save_progress("ocr_complete")
                 else:
-                    session.finish()  # ◄ LUỒNG 40: hết các trang, xử lý cả tài liệu, Ctrl+click finish
+                    session.finish()  # ◄ LUỒNG 18: hết các trang, Ctrl+click finish
             return run
         except Exception as exc:
             progress.emit("pipeline", "failed", error_type=type(exc).__name__)
@@ -310,7 +310,7 @@ class A3ContractPipeline:
         category = FILE_CATEGORIES.get(path.suffix.lower())
         if category is None:
             raise ValueError(f"Unsupported AI Extract file type: {path.suffix.lower()}")
-        for page_number, records in document_records(  # ◄ LUỒNG 17: Ctrl+click document_records
+        for page_number, records in document_records(
             path, category, document_key, on_page_image, on_page_error
         ):
             yield self._page(path, document_key, category, page_number, records)

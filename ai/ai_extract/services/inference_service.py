@@ -176,13 +176,13 @@ def read_page(image_base64, sharper_image_base64, text_engine):
         options["high_resolution_image"] = decode_image(sharper_image_base64, max_pixels=24_000_000)
     if text_engine != "surya":
         options["text_engine"] = text_engine
-    return with_surya(surya_inference_service.surya_page, image, **options)  # ◄ LUỒNG 23: Ctrl+click surya_page
+    return with_surya(surya_inference_service.surya_page, image, **options)
 
 
 # Được gọi bởi: inference_views.table_cells
 def read_table_cells(image_base64, cells, vietocr_scale):
     """Đọc chữ trong từng ô của bảng."""
-    return with_surya(read_table, decode_image(image_base64), cells, vietocr_scale)  # ◄ LUỒNG 35: Ctrl+click read_table
+    return with_surya(read_table, decode_image(image_base64), cells, vietocr_scale)
 
 
 # Được gọi bởi: read_table_cells
@@ -191,7 +191,7 @@ def read_table(image, surya, cells, vietocr_scale):
     from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
     surya.manager.begin_page()
-    return recognize_physical_table(image, surya, cells, vietocr_scale=vietocr_scale)  # ◄ LUỒNG 36: Ctrl+click recognize_physical_table
+    return recognize_physical_table(image, surya, cells, vietocr_scale=vietocr_scale)
 
 
 # Được gọi bởi: inference_views.page_orientation

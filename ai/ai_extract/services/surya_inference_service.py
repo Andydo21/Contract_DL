@@ -245,10 +245,10 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
             return SimpleNamespace(
                 blocks=blocks, text_engine="surya+vietocr" if vietnamese else "surya"
             )
-    blocks = _read_with_surya(predictor, layout[0], image, sharp, other_boxes)  # ◄ LUỒNG 25: Surya đọc bảng, hình, Ctrl+click _read_with_surya; rồi quay lại _layout_ocr_page
+    blocks = _read_with_surya(predictor, layout[0], image, sharp, other_boxes)
     # VietOCR invents words at the end of long lines on sharper pages. Measured on 10 law pages against
     # their source: 300 dpi 19 invented numbers and 98.30% of characters, 150 dpi none and 99.71%.
-    read = ocr_service.read_blocks(  # ◄ LUỒNG 26: VietOCR đọc chữ tiếng Việt, Ctrl+click read_blocks; rồi quay lại surya_page
+    read = ocr_service.read_blocks(
         image, [list(box.bbox) for box in text_boxes], confidence=text_engine == "auto"
     )
     if text_engine != "auto":
@@ -294,7 +294,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
     used_layout = False
     if text_engine in {"vietocr", "auto"}:
         try:
-            result = _layout_ocr_page(image, predictor, high_resolution_image, text_engine)  # ◄ LUỒNG 24: đọc bố cục và chữ, Ctrl+click _layout_ocr_page
+            result = _layout_ocr_page(image, predictor, high_resolution_image, text_engine)
             text_engine = result.text_engine
             mode = "surya_layout_" + text_engine
             used_layout = True
@@ -308,7 +308,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
     if not used_layout:
         result = _read_full_page(image, predictor, high_resolution_image, manager)
     source = "surya_layout_model" if used_layout else "surya_full_page_model"
-    regions, lines = _page_regions(result.blocks, source)  # ◄ LUỒNG 27: xếp vùng theo thứ tự đọc, Ctrl+click _page_regions; rồi quay lại surya_page
+    regions, lines = _page_regions(result.blocks, source)
     metrics = dict(
         elapsed_s=round(time.perf_counter() - started, 3),
         body_ocr_policy=BODY_OCR_POLICY,
@@ -330,7 +330,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
     if any(normalize_layout(r["label"]) == "figure" for r in regions):
         page = merge_visual_ocr(
             page,
-            surya_visual_page(  # ◄ LUỒNG 28: đọc chữ trong hình, Ctrl+click surya_visual_page; rồi quay lại _read_page_logged (layout_extractor.py)
+            surya_visual_page(
                 image,
                 predictor,
                 regions,

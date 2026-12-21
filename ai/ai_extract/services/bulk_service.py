@@ -103,7 +103,7 @@ def start(user, contract_ids, mode, options=None):
         options=dict(options or {}),
         provider=current(),
     )
-    write_job(job)  # ◄ LUỒNG 05: ghi tệp job, web dừng ở đây. MỞ TỆP management/commands/ai_jobs.py
+    write_job(job)  # ◄ LUỒNG 05: ghi tệp job (không cần bấm vào). MỞ TỆP management/commands/ai_jobs.py
     # One job at a time: the GPU runtime serves one document anyway. A new job waits for the one running.
     running = active_job()
     return read_job(job["id"]) if running is None or running["id"] != job["id"] else running
@@ -283,7 +283,7 @@ def _run_extract(job, contract):
         raise RuntimeError(run.error_message or f"Extraction ended {run.status}")
     # Queued before this item ends, so the page following it never sees a gap between the two.
     if job["mode"] == "extract":
-        analyze_after_extraction(job["user_id"], contract)  # ◄ LUỒNG 67: HẾT TRÍCH XUẤT, tạo job phân tích rủi ro, Ctrl+click analyze_after_extraction
+        analyze_after_extraction(job["user_id"], contract)
     return run
 
 

@@ -2167,7 +2167,7 @@ def recognize_physical_table(
         )
     prediction = infer_table_structure(image)
     try:
-        return _recognize_physical_table(  # ◄ LUỒNG 37: đọc từng ô, Ctrl+click _recognize_physical_table; rồi quay lại process_page (layout_service.py)
+        return _recognize_physical_table(
             image,
             predictor,
             source_cells,

@@ -128,7 +128,7 @@ def rerank(data: RerankRequest):
 @router.post("/extract_page")
 def extract_page(data: ExtractPageRequest):
     """Đọc chữ và bố cục của cả trang."""
-    return inference_service.read_page(  # ◄ LUỒNG 22: Ctrl+click read_page
+    return inference_service.read_page(
         data.image_base64, data.high_resolution_image_base64, data.text_engine
     )
 
@@ -137,7 +137,7 @@ def extract_page(data: ExtractPageRequest):
 def table_cells(data: TableCellsRequest):
     """Đọc chữ trong từng ô của bảng."""
     cells = [cell.model_dump(exclude_unset=True) for cell in data.source_cells]
-    return inference_service.read_table_cells(data.image_base64, cells, data.vietocr_scale)  # ◄ LUỒNG 34: Ctrl+click read_table_cells
+    return inference_service.read_table_cells(data.image_base64, cells, data.vietocr_scale)
 
 
 @router.post("/page_orientation")
