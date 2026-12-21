@@ -47,7 +47,8 @@ def extract_after_upload(user, contract_id):
     if not getattr(settings, "AI_EXTRACT_ON_UPLOAD", True):
         return None
     try:
-        return start(user, [contract_id], "extract")  # ◄ LUỒNG 04: Ctrl+click start
+        return start(user, [contract_id], "extract")
+        #      ↑ LUỒNG 04: Ctrl+click start
     except (PermissionDenied, ValueError):
         return None
 
@@ -103,7 +104,8 @@ def start(user, contract_ids, mode, options=None):
         options=dict(options or {}),
         provider=current(),
     )
-    write_job(job)  # ◄ LUỒNG 05: ghi tệp job (không cần bấm vào). MỞ TỆP management/commands/ai_jobs.py
+    write_job(job)
+    # ↑ LUỒNG 05: ghi tệp job (không cần bấm vào). MỞ TỆP management/commands/ai_jobs.py
     # One job at a time: the GPU runtime serves one document anyway. A new job waits for the one running.
     running = active_job()
     return read_job(job["id"]) if running is None or running["id"] != job["id"] else running
@@ -120,7 +122,8 @@ def run_queue(poll_seconds=3, once=False):
 
     The AI service's job loop: start the oldest waiting job whenever none runs (see active_job)."""
     while True:
-        active_job()  # ◄ LUỒNG 07: Ctrl+click active_job
+        active_job()
+        # ↑ LUỒNG 07: Ctrl+click active_job
         if once:
             return
         time.sleep(poll_seconds)
@@ -153,7 +156,8 @@ def active_job():
             continue
         return job
     if waiting is not None and runs_jobs():
-        return launch(waiting)  # ◄ LUỒNG 08: Ctrl+click launch
+        return launch(waiting)
+        #      ↑ LUỒNG 08: Ctrl+click launch
     return None
 
 
@@ -174,7 +178,8 @@ def launch(job):
     write_job(job)
     log = open(job_dir() / f"{job['id']}.log", "ab")
     process = subprocess.Popen(
-        [sys.executable, "manage.py", "bulk_documents", "--job", job["id"]],  # ◄ LUỒNG 09: chạy lệnh này. MỞ TỆP management/commands/bulk_documents.py
+        [sys.executable, "manage.py", "bulk_documents", "--job", job["id"]],
+        # ↑ LUỒNG 09: chạy lệnh này. MỞ TỆP management/commands/bulk_documents.py
         cwd=str(settings.BASE_DIR),
         stdout=log,
         stderr=subprocess.STDOUT,
@@ -206,7 +211,8 @@ def run_job(job_id):
 
     Background side: process each document in order, with the model chosen by whoever started the job."""
     with using(read_job(job_id).get("provider")):
-        return _run_job(job_id)  # ◄ LUỒNG 11: Ctrl+click _run_job
+        return _run_job(job_id)
+        #      ↑ LUỒNG 11: Ctrl+click _run_job
 
 
 # Được gọi bởi: run_job
@@ -233,7 +239,8 @@ def _run_job(job_id):
         item.update(status="running", started_at=time.time())
         write_job(job)
         try:
-            _run_item(job, item, index, contract, finished)  # ◄ LUỒNG 12: Ctrl+click _run_item
+            _run_item(job, item, index, contract, finished)
+            # ↑ LUỒNG 12: Ctrl+click _run_item
         except Exception as error:
             failed.add(item["contract_id"])
             item.update(status="failed", error=f"{type(error).__name__}: {str(error)[:300]}")
@@ -267,7 +274,8 @@ def _run_item(job, item, index, contract, finished):
     elif job["mode"] == "rerun" and run is not None:
         finished.append((run.pk, _run_rerun(job, index, contract, run)))
     else:
-        run = _run_extract(job, contract)  # ◄ LUỒNG 13: Ctrl+click _run_extract
+        run = _run_extract(job, contract)
+        #     ↑ LUỒNG 13: Ctrl+click _run_extract
     item.update(status="complete", run_id=run.pk if run else None)
 
 
@@ -276,7 +284,8 @@ def _run_extract(job, contract):
     """Trích xuất một tài liệu, xong thì xếp hàng phân tích rủi ro."""
     from .layout_service import LayoutExtractionService
 
-    run = LayoutExtractionService().extract_version(  # ◄ LUỒNG 14: Ctrl+click extract_version
+    run = LayoutExtractionService().extract_version(
+    #                               ↑ LUỒNG 14: Ctrl+click extract_version
         contract.latest_version, **job.get("options", {})
     )
     if run.status != "COMPLETED":
