@@ -37,13 +37,13 @@ Lỗi OCR một trang không làm dừng các trang khác, nhưng lần chạy �
 
 ### Lần theo luồng trong code
 
-Dưới mỗi lời gọi hàm có ghi chú `# [TÊN LUỒNG số] Ctrl+click tên_hàm`. Tìm `[TRÍCH XUẤT HỢP ĐỒNG` để thấy mọi bước.
+Dưới mỗi lời gọi hàm có ghi chú `# [TÊN LUỒNG số] mô tả hàm`. Tìm `[TRÍCH XUẤT HỢP ĐỒNG` để thấy mọi bước.
 Mỗi luồng có tên và số thứ tự riêng, bắt đầu từ 01. Chỗ nhiều luồng cùng đi qua thì mỗi luồng một dòng:
 
 ```python
 _run_item(job, item, index, contract, finished)
-# [TRÍCH XUẤT HỢP ĐỒNG 12] Ctrl+click _run_item
-# [PHÂN TÍCH RỦI RO 08] Ctrl+click _run_item
+# [TRÍCH XUẤT HỢP ĐỒNG 12] chọn việc theo loại job: trích xuất, rủi ro, tóm tắt
+# [PHÂN TÍCH RỦI RO 08] chọn việc theo loại job: trích xuất, rủi ro, tóm tắt
 ```
 
 ## Luồng hỏi đáp

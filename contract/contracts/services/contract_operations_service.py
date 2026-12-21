@@ -420,7 +420,7 @@ def _extract_after_upload(user, contract_id):
     from ai.ai_extract.services.bulk_service import extract_after_upload
     try:
         return extract_after_upload(user, contract_id)
-        # [TRÍCH XUẤT HỢP ĐỒNG 03] Ctrl+click extract_after_upload
+        # [TRÍCH XUẤT HỢP ĐỒNG 03] tự trích xuất sau khi upload, nếu cấu hình cho phép
     except Exception:
         logger.exception('Could not queue extraction of contract %s', contract_id)
         return None
@@ -490,7 +490,7 @@ def create_contract(user, method, form, uploads):
         return ServiceResult({'error': INTERNAL_ERROR}, status=500)
     _anchor_after_upload(user, contract.latest_version)
     job = _extract_after_upload(user, contract.id) if file_obj or raw_content else None
-    # [TRÍCH XUẤT HỢP ĐỒNG 02] Ctrl+click _extract_after_upload
+    # [TRÍCH XUẤT HỢP ĐỒNG 02] xếp hợp đồng vừa lưu vào hàng đợi trích xuất
     return ServiceResult({'success': True, 'contract_id': contract.id, 'contract_code': contract.contract_code, 'status': contract.status,
                           'extraction_job_id': job and job['id']})
 

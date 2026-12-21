@@ -20,4 +20,4 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         """Chạy vòng lặp lấy job trong hàng đợi."""
         bulk_service.run_queue(poll_seconds=options["poll"], once=options["once"])
-        # [TRÍCH XUẤT HỢP ĐỒNG 06] Ctrl+click run_queue
+        # [TRÍCH XUẤT HỢP ĐỒNG 06] vòng lặp tìm job, 3 giây một lần

@@ -110,7 +110,7 @@ class LayoutExtractionService:
                     "AI Extract is processing extraction or entity identity; retry after the current document."
                 )
             return self._extract_version(version, force_ocr=force_ocr, ocr_only=ocr_only)
-            # [TRÍCH XUẤT HỢP ĐỒNG 15] Ctrl+click _extract_version
+            # [TRÍCH XUẤT HỢP ĐỒNG 15] giải mã file rồi làm từng trang và cả tài liệu
 
     # Được gọi bởi: LayoutExtractionService.extract_version
     def _extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
@@ -144,14 +144,14 @@ class LayoutExtractionService:
             with PageExtractionSession(run, force_ocr=force_ocr) as session:
                 page_count = 0
                 for page in A3ContractPipeline().extract(
-                # [TRÍCH XUẤT HỢP ĐỒNG 16] ĐỌC CHỮ từng trang, Ctrl+click extract
+                # [TRÍCH XUẤT HỢP ĐỒNG 16] ĐỌC CHỮ: mở file và trả về từng trang
                     temporary_path,
                     document_key=f"contract_run_{run.id}",
                     on_page_image=session.start_page_image,
                     on_page_error=session.fail_page,
                 ):
                     session.process_page(page)
-                    # [TRÍCH XUẤT HỢP ĐỒNG 22] xử lý trang vừa đọc, Ctrl+click process_page
+                    # [TRÍCH XUẤT HỢP ĐỒNG 22] xử lý trang vừa đọc
                     page_count += 1
                 if not page_count and not session.failed_pages:
                     raise ValueError("PlanA pipeline returned no document pages.")
@@ -159,7 +159,7 @@ class LayoutExtractionService:
                     session._save_progress("ocr_complete")
                 else:
                     session.finish()
-                    # [TRÍCH XUẤT HỢP ĐỒNG 26] hết các trang, xử lý cả tài liệu, Ctrl+click finish
+                    # [TRÍCH XUẤT HỢP ĐỒNG 26] đọc hết các trang, xử lý cả tài liệu
             return run
         except Exception as exc:
             progress.emit("pipeline", "failed", error_type=type(exc).__name__)
@@ -315,7 +315,7 @@ class A3ContractPipeline:
         if category is None:
             raise ValueError(f"Unsupported AI Extract file type: {path.suffix.lower()}")
         for page_number, records in document_records(
-        # [TRÍCH XUẤT HỢP ĐỒNG 17] Ctrl+click document_records
+        # [TRÍCH XUẤT HỢP ĐỒNG 17] chọn cách đọc theo loại file (PDF, ảnh, Word...)
             path, category, document_key, on_page_image, on_page_error
         ):
             yield self._page(path, document_key, category, page_number, records)
