@@ -419,8 +419,7 @@ def _extract_after_upload(user, contract_id):
     """An uploaded document starts extracting at once, in the background job queue."""
     from ai.ai_extract.services.bulk_service import extract_after_upload
     try:
-        # [LUỒNG 03] Ctrl+click: extract_after_upload
-        return extract_after_upload(user, contract_id)
+        return extract_after_upload(user, contract_id)  # ◄ LUỒNG 03: Ctrl+click extract_after_upload
     except Exception:
         logger.exception('Could not queue extraction of contract %s', contract_id)
         return None
@@ -489,8 +488,7 @@ def create_contract(user, method, form, uploads):
         logger.exception('Creating contract %s failed', code)
         return ServiceResult({'error': INTERNAL_ERROR}, status=500)
     _anchor_after_upload(user, contract.latest_version)
-    # [LUỒNG 02] Ctrl+click: _extract_after_upload
-    job = _extract_after_upload(user, contract.id) if file_obj or raw_content else None
+    job = _extract_after_upload(user, contract.id) if file_obj or raw_content else None  # ◄ LUỒNG 02: Ctrl+click _extract_after_upload
     return ServiceResult({'success': True, 'contract_id': contract.id, 'contract_code': contract.contract_code, 'status': contract.status,
                           'extraction_job_id': job and job['id']})
 
