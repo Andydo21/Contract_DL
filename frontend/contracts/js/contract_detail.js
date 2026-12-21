@@ -1268,7 +1268,7 @@ window.refreshContractDetailViaAjax = async function(contractId, versionId = nul
                             </div>` : ''}
                             <div class="finding-block">
                                 <div class="block-label">Giải thích rủi ro</div>
-                                <div class="block-text">${escapeHtml(f.explanation)}</div>
+                                <div class="block-text" style="white-space: pre-line;">${escapeHtml(f.explanation)}</div>
                             </div>
                             ${f.disadvantaged_party ? `
                             <div class="finding-block" style="margin-top: 8px;">

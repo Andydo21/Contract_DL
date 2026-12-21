@@ -77,6 +77,15 @@ def _safe_code(code):
     return ''.join(x for x in code if x.isalnum() or x in '-_')
 
 
+# Được gọi bởi: ContractService._analysis_shown
+def explanation_lines(text):
+    """Cho lời giải thích rủi ro xuống dòng trước từng phần: trích điều khoản, liên quan, căn cứ, trích luật."""
+    # Stored as one paragraph by clause_risk_service.finding; split here so saved analyses need no new run.
+    for label in ('Trích điều khoản: “', 'Liên quan: ', 'Căn cứ pháp lý: ', 'Trích luật: “'):
+        text = text.replace(f' {label}', f'\n{label}')
+    return text
+
+
 class ContractService:
 
     def __init__(self):
@@ -151,7 +160,7 @@ class ContractService:
                      'clause_title': f.clause.clause_title if f.clause else '',
                      'risk_name': f.proposed_name or f.rule.rule_name,
                      'rule_code': f.rule.rule_code if f.rule else '', 'rule_name': f.rule.rule_name if f.rule else '',
-                     'risk_level': f.risk_level, 'explanation': f.explanation, 'recommendation': f.recommendation,
+                     'risk_level': f.risk_level, 'explanation': explanation_lines(f.explanation), 'recommendation': f.recommendation,
                      'disadvantaged_party': f.disadvantaged_party, 'is_suggestion': f.is_suggestion}
                     for f in data_repository.findings_of_analysis(analysis)]
         # Legal risks first, then the drafting suggestions under their own heading.

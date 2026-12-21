@@ -202,7 +202,7 @@
                                         {% endif %}
                                         <div class="finding-block">
                                             <div class="block-label">Giải thích rủi ro</div>
-                                            <div class="block-text">{{ f.explanation }}</div>
+                                            <div class="block-text" style="white-space: pre-line;">{{ f.explanation }}</div>
                                         </div>
                                         {% if f.disadvantaged_party %}
                                         <div class="finding-block" style="margin-top: 8px;">
@@ -587,7 +587,7 @@
     <script src="{% static 'contracts/js/summary_panel.js' %}?v=1.15.0"></script>
     <script src="{% static 'contracts/js/contract_actions.js' %}?v=1.4.0"></script>
     <script src="{% static 'contracts/js/document_viewer.js' %}?v=1.2.4"></script>
-    <script src="{% static 'contracts/js/contract_detail.js' %}?v=2.17.1"></script>
+    <script src="{% static 'contracts/js/contract_detail.js' %}?v=2.17.2"></script>
     <script>DocumentViewer.load({{ contract.id }}, '{{ contract.active_version_id|default:"" }}');</script>
     <script>
         (() => {
