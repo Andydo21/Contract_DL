@@ -374,12 +374,12 @@ def infer_related_passages(
 
         backend = HybridBackend()
     groups, bindings = _candidate_groups(leaves, backend, candidate_limit)
-    # [TRÍCH XUẤT HỢP ĐỒNG 92] với mỗi đoạn, lấy các đoạn gần nghĩa nhất (BGE-M3)
+    # [TRÍCH XUẤT HỢP ĐỒNG 100] với mỗi đoạn, lấy các đoạn gần nghĩa nhất (BGE-M3)
     proposals = _rerank_proposals(backend, groups, bindings, link_limit, min_logit)
-    # [TRÍCH XUẤT HỢP ĐỒNG 93] chấm lại điểm từng cặp (BGE reranker)
+    # [TRÍCH XUẤT HỢP ĐỒNG 101] chấm lại điểm từng cặp (BGE reranker)
     pending, rejected = _admit_proposals(proposals, policy)
     links, reviews = _review_pending(pending, reviewer)
-    # [TRÍCH XUẤT HỢP ĐỒNG 94] xét hai đoạn có cùng chủ đề không (GLiNER2). Xong thì quay lại finish (layout_service.py)
+    # [TRÍCH XUẤT HỢP ĐỒNG 102] xét hai đoạn có cùng chủ đề không (GLiNER2). Xong thì quay lại finish (layout_service.py)
     repository.validate_passage_links(links)
     return dict(
         result,

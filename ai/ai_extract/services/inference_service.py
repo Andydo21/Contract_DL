@@ -128,7 +128,7 @@ def embed(texts, purpose):
     if purpose == "query" and os.getenv("RAG_QUERY_EMBED_DEVICE", "cpu") == "cpu":
         return {"model": EMBED_MODEL, "embeddings": embed_on_cpu(texts), "device": "cpu"}
     return {"model": EMBED_MODEL, "embeddings": on_gpu(embed_batches, texts)}
-    # [TRÍCH XUẤT HỢP ĐỒNG 88] chạy BGE-M3 tạo vector (embed_batches). Xong thì quay lại index_dense (contract_pipeline_service.py)
+    # [TRÍCH XUẤT HỢP ĐỒNG 96] chạy BGE-M3 tạo vector (embed_batches). Xong thì quay lại index_dense (contract_pipeline_service.py)
 
 
 # Được gọi bởi: embed
@@ -187,7 +187,7 @@ def read_page(image_base64, sharper_image_base64, text_engine):
 def read_table_cells(image_base64, cells, vietocr_scale):
     """Đọc chữ trong từng ô của bảng."""
     return with_surya(read_table, decode_image(image_base64), cells, vietocr_scale)
-    # [TRÍCH XUẤT HỢP ĐỒNG 37] nạp Surya rồi đọc bảng bằng read_table
+    # [TRÍCH XUẤT HỢP ĐỒNG 38] nạp Surya rồi đọc bảng bằng read_table
 
 
 # Được gọi bởi: read_table_cells
@@ -197,7 +197,7 @@ def read_table(image, surya, cells, vietocr_scale):
 
     surya.manager.begin_page()
     return recognize_physical_table(image, surya, cells, vietocr_scale=vietocr_scale)
-    # [TRÍCH XUẤT HỢP ĐỒNG 38] đọc bảng theo đường kẻ
+    # [TRÍCH XUẤT HỢP ĐỒNG 39] đọc bảng theo đường kẻ
 
 
 # Được gọi bởi: inference_views.page_orientation

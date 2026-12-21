@@ -377,7 +377,7 @@ def _read_page_logged(image, sharp, page_num, total_pages, doc_id, image_path, f
         page = read_page(image, sharp)
         # [TRÍCH XUẤT HỢP ĐỒNG 20] đọc chữ và bố cục của một trang
         records = page_records(page, image, page_num, doc_id, image_path, image_url, first_id)
-        # [TRÍCH XUẤT HỢP ĐỒNG 31] đổi kết quả máy GPU trả về thành các khối của trang. Xong thì quay lại _extract_version (contract_pipeline_service.py)
+        # [TRÍCH XUẤT HỢP ĐỒNG 32] đổi kết quả máy GPU trả về thành các khối của trang. Xong thì quay lại _extract_version (contract_pipeline_service.py)
         details.update(blocks=len(records), cache_hit=bool(page.get("cache_hit")))
         metrics = page.get("metrics", {})
         if metrics:

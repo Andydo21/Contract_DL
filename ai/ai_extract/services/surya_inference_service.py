@@ -88,6 +88,7 @@ def _page_regions(blocks, source):
     Layout regions and OCR lines of a page, in the model's reading order."""
     regions, lines = ([], [])
     for block, order in native_reading_order(blocks, source=source):
+    # [TRÍCH XUẤT HỢP ĐỒNG 30] THỨ TỰ ĐỌC TRONG TRANG: kiểm tra và dùng số thứ tự Surya đưa ra. Xong thì quay lại surya_page
         bbox = [float(value) for value in block.bbox]
         score = float(getattr(block, "confidence", None) or 0)
         region_id = f"surya:{len(regions)}"
@@ -337,7 +338,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
         page = merge_visual_ocr(
             page,
             surya_visual_page(
-            # [TRÍCH XUẤT HỢP ĐỒNG 30] đọc chữ nằm trong hình, nếu trang có hình (Surya). Xong thì quay lại _read_page_logged (layout_extractor.py)
+            # [TRÍCH XUẤT HỢP ĐỒNG 31] đọc chữ nằm trong hình, nếu trang có hình (Surya). Xong thì quay lại _read_page_logged (layout_extractor.py)
                 image,
                 predictor,
                 regions,
