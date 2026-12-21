@@ -221,7 +221,7 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     if text_engine == "auto":
         sample = language_sample(text_boxes, image.width * image.height)
         sampled = _read_with_surya(predictor, layout[0], image, sharp, sample)
-        # [TRÍCH XUẤT HỢP ĐỒNG 26] đọc thử vài khối để biết trang viết tiếng gì (Surya, fastText)
+        # [TRÍCH XUẤT HỢP ĐỒNG 26] đọc thử tối đa 2 khối (Surya); if ngay dưới dùng fastText xem là tiếng gì
         if (
             ocr_service.language(" ".join(_html_text(block.html or "") for block in sampled))
             != "vi"
