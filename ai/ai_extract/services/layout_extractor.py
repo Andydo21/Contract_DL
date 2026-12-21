@@ -155,6 +155,7 @@ def read_page(image, sharp=None):
     read_timeout = getattr(settings, "SURYA_PAGE_READ_TIMEOUT", 0) or None
     try:
         response = requests.post(
+        # LUỒNG TRÍCH XUẤT 21: gửi ảnh trang sang máy GPU để Surya/VietOCR đọc chữ; rồi quay lại _extract_version (contract_pipeline_service.py)
             settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/extract_page",
             json=request_data,
             headers=NGROK_HEADERS,
@@ -374,6 +375,7 @@ def _read_page_logged(image, sharp, page_num, total_pages, doc_id, image_path, f
     image_url = f"{settings.MEDIA_URL}extracted_images/{image_path.name}"
     with PipelineProgress(doc_id).stage("surya", page=page_num, total_pages=total_pages) as details:
         page = read_page(image, sharp)
+        # LUỒNG TRÍCH XUẤT 20: Ctrl+click read_page
         records = page_records(page, image, page_num, doc_id, image_path, image_url, first_id)
         details.update(blocks=len(records), cache_hit=bool(page.get("cache_hit")))
         metrics = page.get("metrics", {})
@@ -434,6 +436,7 @@ def pdf_pages(path, doc_id, on_page_image=None, on_page_error=None):
                     )
                 try:
                     records, page = _read_page_logged(
+                    # LUỒNG TRÍCH XUẤT 19: Ctrl+click _read_page_logged
                         image, sharp, page_num, len(document), doc_id, image_path, first_id
                     )
                 except Exception as error:
@@ -506,6 +509,7 @@ def document_records(path, category, doc_id, on_page_image=None, on_page_error=N
         check_surya()
     if category == "pdf":
         for page_number, records in pdf_pages(path, doc_id, on_page_image, on_page_error):
+        # LUỒNG TRÍCH XUẤT 18: Ctrl+click pdf_pages
             with PipelineProgress(doc_id).stage("chunking", page=page_number) as details:
                 records = process_hierarchical_chunks(records, doc_title=path.name)
                 details["blocks"] = len(records)
