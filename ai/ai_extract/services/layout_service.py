@@ -988,7 +988,7 @@ def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
         # [TRÍCH XUẤT HỢP ĐỒNG 114] GHI ĐỒ THỊ: đưa node và quan hệ vào Neo4j (sync_graph trong document_graph_service.py)
         details.update(status=run.structure["graph_index"]["status"])
     session.finalize_graph(link_cross_documents=link_cross_documents)
-    # [TRÍCH XUẤT HỢP ĐỒNG 115] ghi trạng thái cuối, dọn dữ liệu lượt cũ
+    # [TRÍCH XUẤT HỢP ĐỒNG 128] ghi trạng thái cuối, dọn dữ liệu lượt cũ
 
 
 # Được gọi bởi: finish_extraction_batch,
@@ -1268,7 +1268,7 @@ class PageExtractionSession:
         self._save_progress("finished")
         visual_missing, body_missing, entity_missing, related_missing = self._processing_gaps()
         run.status = "FAILED" if self.failed_pages else "COMPLETED"
-        # [TRÍCH XUẤT HỢP ĐỒNG 116] XONG: đánh dấu COMPLETED (hoặc FAILED nếu có trang lỗi)
+        # [TRÍCH XUẤT HỢP ĐỒNG 129] XONG: đánh dấu COMPLETED (hoặc FAILED nếu có trang lỗi)
         if self.failed_pages:
             run.error_message = (
                 "OCR incomplete on pages: "
