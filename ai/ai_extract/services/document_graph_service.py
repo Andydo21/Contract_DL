@@ -62,6 +62,8 @@ QUERY_GATED_REASONS = {
     "shared_entity_mention",
     "spatial_candidate",
 }
+# Reached only by going down from a shared heading: adaptive expansion (G4) scores it when it lies in another section.
+SECTION_GATED_REASONS = QUERY_GATED_REASONS | {"contained_structure_relation"}
 RELATIONS = tuple(
     dict.fromkeys(
         (
@@ -1670,6 +1672,13 @@ def read_context_graph(run, tree, selected, seed_ids=None):
         return dict(empty, state="unavailable", error_type=type(error).__name__)
 
 
+# Được gọi bởi: expand_graph
+def _same_scope(seed, leaf):
+    """Đoạn nằm cùng mục với đoạn gốc, hoặc ở mục cha ngay trên."""
+    own, other = seed["heading_path"], leaf["heading_path"]
+    return other == own or bool(other) and other == own[:-1]
+
+
 # Được gọi bởi: contract_pipeline_service.expand_retrieval_context
 def expand_graph(run, tree, seeds):
     """Tìm thêm các đoạn lân cận qua đồ thị.
@@ -1702,6 +1711,18 @@ def expand_graph(run, tree, seeds):
             target for target, why in reasons.items() if why == {"described_reference"}
         }
         related = {target for targets in by_seed.values() for target in targets}
+        by_id = {leaf["chunk_id"]: leaf for leaf in tree["leaves"]}
+        other_section = {
+            target
+            for target, why in reasons.items()
+            if "contained_structure_relation" in why
+            and why <= SECTION_GATED_REASONS
+            and not any(
+                _same_scope(by_id[seed], by_id[target])
+                for seed, targets in by_seed.items()
+                if target in targets
+            )
+        }
         leaves = [
             dict(
                 leaf,
@@ -1713,6 +1734,7 @@ def expand_graph(run, tree, seeds):
                 graph_similarity_only_chunk_ids=sorted(
                     similarity_only & set(by_seed[leaf["chunk_id"]])
                 ),
+                graph_other_section_chunk_ids=sorted(other_section & set(by_seed[leaf["chunk_id"]])),
                 graph_described_reference_chunk_ids=sorted(
                     reference_only & set(by_seed[leaf["chunk_id"]])
                 ),

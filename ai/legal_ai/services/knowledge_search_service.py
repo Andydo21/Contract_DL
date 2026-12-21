@@ -507,7 +507,7 @@ def _seed_limit(planning, generate):
 
 
 # Được gọi bởi: _retrieve
-def _expand_in_documents(query, seeds, versions, trees, backend, trace, receipt):
+def _expand_in_documents(query, seeds, versions, trees, backend, trace, receipt, adaptive=False):
     """Trong từng tài liệu có hạt giống, lấy thêm đoạn nối bằng cạnh đồ thị và hình liên quan.
 
     Only context expansion is document-specific. No second vector lookup."""
@@ -520,7 +520,13 @@ def _expand_in_documents(query, seeds, versions, trees, backend, trace, receipt)
     for done, version in enumerate(selected, 1):
         own_seeds = seeds_by_version[version.pk]
         context, coverage = expand_retrieval_context(
-            query, trees[version.pk], version, own_seeds, dict(trace), backend=backend
+            query,
+            trees[version.pk],
+            version,
+            own_seeds,
+            dict(trace),
+            backend=backend,
+            adaptive=adaptive,
         )
         expanded.extend(c for c in context if c["expansion_reason"] != "query_match")
         expanded.extend(visual_source_context(own_seeds, trees[version.pk]["leaves"]))
@@ -782,7 +788,7 @@ def _retrieve(user, query, receipt, generate, corpus, planning, contract):
         fusion="equal_weight_rrf",
     )
     selected_versions, expanded, details = _expand_in_documents(
-        query, seeds, versions, trees, backend, trace, receipt
+        query, seeds, versions, trees, backend, trace, receipt, adaptive=generate
     )
     expanded, diagnostics["cross_document"] = _add_cross_documents(
         query, seeds, expanded, trees, runs, backend

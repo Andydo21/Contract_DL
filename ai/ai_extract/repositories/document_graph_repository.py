@@ -498,7 +498,8 @@ def neighbors(scope, seed_ids, limit=None):
         }
       RETURN target, CASE WHEN type(link) IN ['LEFT_OF','ABOVE','NEAR']
         AND EXISTS { MATCH (:A3Node {snapshot_key:seed.snapshot_key,category:'contract_clause'}) }
-        THEN 'spatial_candidate' ELSE 'direct_structure_relation' END AS reason
+        THEN 'spatial_candidate' WHEN type(link)='CONTAINS' THEN 'contained_structure_relation'
+        ELSE 'direct_structure_relation' END AS reason
       UNION
       MATCH (seed)-[:MENTIONS]->(entity:A3Node {category:'entity'})<-[:MENTIONS]-(target:A3Node)
       WHERE entity.snapshot_key=seed.snapshot_key AND target.snapshot_key=seed.snapshot_key

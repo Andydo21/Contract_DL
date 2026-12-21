@@ -17,7 +17,7 @@ import re
 import tempfile
 import time
 import urllib.parse
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +56,11 @@ DENSE_DIM = 1024
 DENSE_WRITE_BATCH = 256
 # Query-gated neighbours (shared entity, similarity, spatial) a document's seeds may send to the reranker.
 OPTIONAL_NEIGHBOUR_LIMIT = 20
+# Adaptive expansion (G4 of the HEP-RAG paper): a passage of another section needs a score of at least 0, or a
+# place in the top 10 within 4 points of the best seed; one seed brings at most 3 of them.
+OTHER_SECTION_TOP_RANK = 10
+OTHER_SECTION_MARGIN = 4
+OTHER_SECTION_PER_SEED = 3
 COMBINE_GROUP_CHARS = 5000
 LANGUAGE_NAMES = dict(
     en="English",
@@ -1091,7 +1096,7 @@ def retrieve_hybrid(query, tree, version, backend=None, queries=None):
         coverage["retrieval_questions"] = plans
     coverage["reranker_state"] = rerank_state
     selected, coverage = expand_retrieval_context(
-        query, tree, version, candidates, coverage, backend=backend
+        query, tree, version, candidates, coverage, backend=backend, adaptive=True
     )
     if rerank_state == "ready" and any(
         item.get("expansion_reason") != "query_match" for item in selected
@@ -1099,6 +1104,67 @@ def retrieve_hybrid(query, tree, version, backend=None, queries=None):
         selected = _rerank_expanded(query, selected, coverage, backend)
     coverage["retrieval_latency_ms"] = round((time.perf_counter() - started) * 1000, 2)
     return (selected, coverage)
+
+
+# Được gọi bởi: _gate_similarity_neighbours, _gate_other_sections
+def _without_neighbours(tree, rejected):
+    """Bỏ các đoạn bị loại khỏi danh sách lân cận của mọi đoạn."""
+    return dict(
+        tree,
+        leaves=[
+            dict(
+                l,
+                graph_related_chunk_ids=[
+                    i for i in l["graph_related_chunk_ids"] if i not in rejected
+                ],
+            )
+            if "graph_related_chunk_ids" in l
+            else l
+            for l in tree["leaves"]
+        ],
+    )
+
+
+# Được gọi bởi: expand_retrieval_context
+def _gate_other_sections(query, tree, seeds, backend):
+    """Lọc thích ứng G4: đoạn ở mục khác chỉ được kéo vào khi reranker thấy đủ liên quan tới câu hỏi.
+
+    Đoạn cùng mục, liền kề hoặc được dẫn chiếu bằng số thì luôn giữ, dù điểm thấp. Không chấm được thì giữ tất cả."""
+    seed_ids = {s["chunk_id"] for s in seeds}
+    seed_of = {}
+    for leaf in tree["leaves"]:
+        for target in leaf.get("graph_other_section_chunk_ids", []):
+            if target not in seed_ids:
+                seed_of.setdefault(target, leaf["chunk_id"])
+    if not seed_of:
+        return tree, {}
+    passages = [dict(l, heading_path=[]) for l in tree["leaves"] if l["chunk_id"] in seed_of]
+    try:
+        ranked = (backend or HybridBackend()).rerank(query, passages)
+        scores = {c["chunk_id"]: c["neural_logit"] for c in ranked}
+        if set(scores) != set(seed_of) or not all(math.isfinite(s) for s in scores.values()):
+            raise ValueError("Invalid relevance scores for passages of other sections")
+    except (RuntimeError, ValueError, KeyError, TypeError, requests.RequestException):
+        return tree, dict(other_section_gate="unavailable", other_section_candidates=len(seed_of))
+    seed_scores = [s["neural_logit"] for s in seeds if s.get("neural_logit") is not None]
+    floor = max(seed_scores, default=0) - OTHER_SECTION_MARGIN
+    # shortcut: ranks count only seeds and these passages, use the whole search pool if the gate proves too loose
+    top = sorted([*seed_scores, *scores.values()], reverse=True)[:OTHER_SECTION_TOP_RANK]
+    accepted, brought = set(), Counter()
+    for target in sorted(scores, key=scores.get, reverse=True):
+        score = scores[target]
+        relevant = score >= 0 or score >= floor and score >= top[-1]
+        if relevant and brought[seed_of[target]] < OTHER_SECTION_PER_SEED:
+            accepted.add(target)
+            brought[seed_of[target]] += 1
+    rejected = set(seed_of) - accepted
+    # The section step reads this set, so it cannot bring a rejected passage back.
+    tree = dict(_without_neighbours(tree, rejected), rejected_chunk_ids=rejected)
+    return tree, dict(
+        other_section_gate="ready",
+        other_section_candidates=len(seed_of),
+        other_section_omitted=len(rejected),
+    )
 
 
 # Được gọi bởi: expand_retrieval_context
@@ -1145,21 +1211,7 @@ def _gate_similarity_neighbours(query, tree, candidates, backend):
     except (RuntimeError, ValueError, KeyError, TypeError, requests.RequestException):
         pass
     rejected = optional_ids - accepted
-    tree = dict(
-        tree,
-        leaves=[
-            dict(
-                l,
-                graph_related_chunk_ids=[
-                    i for i in l.get("graph_related_chunk_ids", []) if i not in rejected
-                ],
-            )
-            if "graph_related_chunk_ids" in l
-            else l
-            for l in tree["leaves"]
-        ],
-    )
-    return tree, dict(
+    return _without_neighbours(tree, rejected), dict(
         similarity_query_gate=state,
         similarity_candidates=len(optional_ids),
         similarity_omitted=len(rejected),
@@ -1253,8 +1305,12 @@ def confirm_described_references(tree, checks, request_model=None):
 
 
 # Được gọi bởi: retrieve_hybrid, knowledge_search_service._expand_in_documents
-def expand_retrieval_context(query, tree, version, candidates, coverage, backend=None):
+def expand_retrieval_context(
+    query, tree, version, candidates, coverage, backend=None, adaptive=False
+):
     """Mở rộng từ đoạn tìm được sang đoạn cha, tham chiếu và quan hệ đồ thị.
+
+    adaptive: lọc thêm đoạn ở mục khác theo G4; chỉ hỏi đáp bật, phân tích rủi ro giữ cách cũ.
 
     Expand ranked source leaves to related graph/parent/reference context."""
     run = layout_repository.latest_run(version, completed=True)
@@ -1268,6 +1324,9 @@ def expand_retrieval_context(query, tree, version, candidates, coverage, backend
     tree, similarity = _gate_similarity_neighbours(query, tree, candidates, backend)
     tree, references = _drop_unconfirmed_references(tree, candidates)
     graph_diagnostics = dict(graph_diagnostics, **similarity, **references)
+    if adaptive:
+        tree, sections = _gate_other_sections(query, tree, candidates, backend)
+        graph_diagnostics.update(sections)
     selected, structural_coverage = structural_retrieve(query, tree, seeds=seeds)
     if (tree.get("contract_clauses") or {}).get("status") == "complete":
         selected = [dict(item, contract_document=True) for item in selected]
@@ -1366,6 +1425,7 @@ def _add_section_context(tree, ranked, seen, add):
                     for l in leaves
                     if section in l["ancestor_ids"]
                     and l["chunk_id"] not in seen
+                    and l["chunk_id"] not in tree.get("rejected_chunk_ids", ())
                     and l["text"].strip()
                 ),
                 key=lambda l: abs((l.get("reading_document_position") or 0) - here),

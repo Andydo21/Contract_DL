@@ -327,7 +327,7 @@ class CompareTests(LegalBase):
             patch.object(
                 knowledge_search_service,
                 "expand_retrieval_context",
-                side_effect=lambda q, t, v, ranked, c, backend=None: (ranked, {}),
+                side_effect=lambda q, t, v, ranked, c, backend=None, adaptive=False: (ranked, {}),
             ),
             patch(
                 "ai.legal_ai.services.knowledge_answer_service.answer_from_sources",
@@ -475,7 +475,7 @@ class CompareTests(LegalBase):
             patch.object(
                 knowledge_search_service,
                 "expand_retrieval_context",
-                side_effect=lambda q, t, v, ranked, c, backend=None: (ranked, {}),
+                side_effect=lambda q, t, v, ranked, c, backend=None, adaptive=False: (ranked, {}),
             ),
             patch(
                 "ai.legal_ai.services.knowledge_answer_service.answer_from_sources",
