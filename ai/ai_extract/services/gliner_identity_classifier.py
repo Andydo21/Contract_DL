@@ -412,7 +412,7 @@ def request_identity_pairs(pairs):
     from django.conf import settings
 
     response = requests.post(
-    # [TRÍCH XUẤT HỢP ĐỒNG 72] gửi các cặp tên sang máy GPU. MỞ TỆP views/inference_views.py, hàm gliner2_identity
+    # [TRÍCH XUẤT HỢP ĐỒNG 76] gửi các cặp tên sang máy GPU. MỞ TỆP views/inference_views.py, hàm gliner2_identity
         settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/gliner2_identity",
         json=dict(pairs=pairs),
         timeout=(5, 600),
@@ -595,7 +595,7 @@ def _ask(identities, request_model, run, pairs, verdicts):
     for offset in range(0, len(batch), IDENTITY_BATCH):
         part = batch[offset : offset + IDENTITY_BATCH]
         response = request_model(part)
-        # [TRÍCH XUẤT HỢP ĐỒNG 71] gửi từng lô; request_model ở đây là request_identity_pairs trong cùng tệp
+        # [TRÍCH XUẤT HỢP ĐỒNG 75] gửi từng lô; request_model ở đây là request_identity_pairs trong cùng tệp
         decisions = response.get("decisions", [])
         if len(decisions) != len(part) or {d["id"] for d in decisions} != {
             p["id"] for p in part
@@ -848,7 +848,7 @@ def resolve_identities(run, tree, request_model=None, propose_names=find_similar
     # 2. Tên gần giống nhau: tìm cặp rồi hỏi GLiNER2.
     look_alike = _propose_look_alikes(firsts, propose_names, pairs, bindings)
     _ask([row["pair_id"] for row in look_alike], request_model, run, pairs, verdicts)
-    # [TRÍCH XUẤT HỢP ĐỒNG 70] hỏi các cặp tên gần giống nhau
+    # [TRÍCH XUẤT HỢP ĐỒNG 74] hỏi các cặp tên gần giống nhau
     # 3. Gộp theo các kết luận.
     similar, approved = _judge_look_alikes(look_alike, pairs, bindings, verdicts)
     equal, prohibited, rejections = _judge_equal_names(look_alike, pairs, bindings, verdicts)

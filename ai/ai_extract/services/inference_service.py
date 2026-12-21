@@ -128,7 +128,7 @@ def embed(texts, purpose):
     if purpose == "query" and os.getenv("RAG_QUERY_EMBED_DEVICE", "cpu") == "cpu":
         return {"model": EMBED_MODEL, "embeddings": embed_on_cpu(texts), "device": "cpu"}
     return {"model": EMBED_MODEL, "embeddings": on_gpu(embed_batches, texts)}
-    # [TRÍCH XUẤT HỢP ĐỒNG 102] chạy BGE-M3 tạo vector (embed_batches). Xong thì quay lại index_dense (contract_pipeline_service.py)
+    # [TRÍCH XUẤT HỢP ĐỒNG 106] chạy BGE-M3 tạo vector (embed_batches). Xong thì quay lại index_dense (contract_pipeline_service.py)
 
 
 # Được gọi bởi: embed

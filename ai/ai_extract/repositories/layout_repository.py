@@ -399,6 +399,7 @@ def persist_pages(run, result, *, incremental=False, cumulative=True):
         )
         if incremental:
             page, created = LayoutExtractionPage.objects.update_or_create(
+            # [TRÍCH XUẤT HỢP ĐỒNG 53] LƯU TRANG (bảng LayoutExtractionPage); đọc lại trang cũ thì xoá khối cũ
                 run=run, page_number=page_result.page_number, defaults=defaults
             )
             # Retrying a page replaces its derived blocks instead of appending
@@ -422,6 +423,7 @@ def persist_pages(run, result, *, incremental=False, cumulative=True):
             for block in page_result.blocks
         ]
         LayoutExtractionBlock.objects.bulk_create(blocks)
+        # [TRÍCH XUẤT HỢP ĐỒNG 54] LƯU CÁC KHỐI (bảng LayoutExtractionBlock), mỗi khối một dòng, mã đoạn là block:<id>
         new_records.extend(
             dict(
                 chunk_id=f"block:{block.pk}",
@@ -451,6 +453,7 @@ def persist_pages(run, result, *, incremental=False, cumulative=True):
         contexts_query = contexts_query.filter(source__in=[c.source for c in contexts])
     contexts_query.delete()
     ContractContext.objects.bulk_create(contexts)
+    # [TRÍCH XUẤT HỢP ĐỒNG 55] lưu chữ cả trang (bảng ContractContext). Xong thì quay lại process_page (layout_service.py)
     if not cumulative:
         return new_records, total_blocks
     records = [
