@@ -374,12 +374,12 @@ def infer_related_passages(
 
         backend = HybridBackend()
     groups, bindings = _candidate_groups(leaves, backend, candidate_limit)
-    # [TRÍCH XUẤT HỢP ĐỒNG 110] với mỗi đoạn, lấy các đoạn gần nghĩa nhất (BGE-M3)
+    # [TRÍCH XUẤT HỢP ĐỒNG 114] với mỗi đoạn, lấy các đoạn gần nghĩa nhất (BGE-M3)
     proposals = _rerank_proposals(backend, groups, bindings, link_limit, min_logit)
-    # [TRÍCH XUẤT HỢP ĐỒNG 111] chấm lại điểm từng cặp (BGE reranker)
+    # [TRÍCH XUẤT HỢP ĐỒNG 115] chấm lại điểm từng cặp (BGE reranker)
     pending, rejected = _admit_proposals(proposals, policy)
     links, reviews = _review_pending(pending, reviewer)
-    # [TRÍCH XUẤT HỢP ĐỒNG 112] xét hai đoạn có cùng chủ đề không (GLiNER2). Xong thì quay lại finish (layout_service.py)
+    # [TRÍCH XUẤT HỢP ĐỒNG 116] xét hai đoạn có cùng chủ đề không (GLiNER2). Xong thì quay lại finish (layout_service.py)
     repository.validate_passage_links(links)
     return dict(
         result,
@@ -1342,33 +1342,33 @@ def projection(run, tree):
     edge = partial(_record_edge, edges, set(), scope["key"])
     node_ids = {n["id"] for n in tree["nodes"]}
     _structure_nodes(tree, node_ids, node, edge)
-    # [TRÍCH XUẤT HỢP ĐỒNG 116] node mục (phần, chương, điều), cạnh CONTAINS cha - con
+    # [TRÍCH XUẤT HỢP ĐỒNG 120] node mục (phần, chương, điều), cạnh CONTAINS cha - con
     leaf_ids = {l["chunk_id"] for l in tree["leaves"]}
     _leaf_nodes(tree, node_ids, node, edge)
-    # [TRÍCH XUẤT HỢP ĐỒNG 117] node đoạn, cạnh HAS_EVIDENCE từ mục tới đoạn
+    # [TRÍCH XUẤT HỢP ĐỒNG 121] node đoạn, cạnh HAS_EVIDENCE từ mục tới đoạn
     _figure_edges(tree, edge)
-    # [TRÍCH XUẤT HỢP ĐỒNG 118] hình với chú thích (FIGURE_CAPTION_CANDIDATE) và chữ trong hình (HAS_FIGURE_TEXT)
+    # [TRÍCH XUẤT HỢP ĐỒNG 122] hình với chú thích (FIGURE_CAPTION_CANDIDATE) và chữ trong hình (HAS_FIGURE_TEXT)
     originals = {l["chunk_id"]: l for l in tree["leaves"]}
     knowledge = tree.get("knowledge_graph", {})
     entities = {e["key"]: e for e in knowledge.get("entities", [])}
     entity_nodes = _entity_nodes(entities, leaf_ids, originals, node, edge)
-    # [TRÍCH XUẤT HỢP ĐỒNG 119] node thực thể (GLiNER2), cạnh MENTIONS từ đoạn tới thực thể
+    # [TRÍCH XUẤT HỢP ĐỒNG 123] node thực thể (GLiNER2), cạnh MENTIONS từ đoạn tới thực thể
     _look_alike_edges(tree, entity_nodes, edge)
-    # [TRÍCH XUẤT HỢP ĐỒNG 120] SAME_AS_UNCERTAIN: hai tên gần giống mà chưa chắc là một
+    # [TRÍCH XUẤT HỢP ĐỒNG 124] SAME_AS_UNCERTAIN: hai tên gần giống mà chưa chắc là một
     _source_relation_edges(knowledge, entities, leaf_ids, edge)
-    # [TRÍCH XUẤT HỢP ĐỒNG 121] REFERENCES: tham chiếu GLiNER2 tìm được, như "xem Bảng 1", "Điều 5"
+    # [TRÍCH XUẤT HỢP ĐỒNG 125] REFERENCES: tham chiếu GLiNER2 tìm được, như "xem Bảng 1", "Điều 5"
     _related_passage_edges(tree, edge)
-    # [TRÍCH XUẤT HỢP ĐỒNG 122] RELATED_PASSAGE: các đoạn có nội dung liên quan
+    # [TRÍCH XUẤT HỢP ĐỒNG 126] RELATED_PASSAGE: các đoạn có nội dung liên quan
     append_layout_edges(tree, node, edge)
-    # [TRÍCH XUẤT HỢP ĐỒNG 123] khối chữ, ảnh trang, bảng - hàng - ô; NEXT theo thứ tự đọc; LEFT_OF, ABOVE, NEAR theo vị trí
+    # [TRÍCH XUẤT HỢP ĐỒNG 127] khối chữ, ảnh trang, bảng - hàng - ô; NEXT theo thứ tự đọc; LEFT_OF, ABOVE, NEAR theo vị trí
     edges = compact_relations(edges)
-    # [TRÍCH XUẤT HỢP ĐỒNG 124] bỏ cạnh thừa
+    # [TRÍCH XUẤT HỢP ĐỒNG 128] bỏ cạnh thừa
     contract = tree.get("contract_clauses") or {}
     if contract.get("status") == "complete" and contract.get(
         "source_fingerprint"
     ) == tree.get("source_fingerprint"):
         _clause_nodes(contract, node_ids, leaf_ids, originals, scope["key"], nodes, edges, node)
-        # [TRÍCH XUẤT HỢP ĐỒNG 125] node điều khoản, cạnh HAS_CLAUSE và CONTAINS tới các đoạn. Xong thì quay lại sync_graph
+        # [TRÍCH XUẤT HỢP ĐỒNG 129] node điều khoản, cạnh HAS_CLAUSE và CONTAINS tới các đoạn. Xong thì quay lại sync_graph
     return scope, nodes, edges
 
 
@@ -1412,7 +1412,7 @@ def _publish_snapshot(scope, nodes, edges):
     for attempt in range(3):
         try:
             repository.replace_snapshot(scope, nodes, edges)
-            # [TRÍCH XUẤT HỢP ĐỒNG 127] ghi một lần, lỗi kết nối thì thử lại tối đa 3 lần. Xong thì quay lại _finalize_graph_stage (layout_service.py)
+            # [TRÍCH XUẤT HỢP ĐỒNG 131] ghi một lần, lỗi kết nối thì thử lại tối đa 3 lần. Xong thì quay lại _finalize_graph_stage (layout_service.py)
             break
         except (ServiceUnavailable, SessionExpired, TransientError):
             if attempt == 2:
@@ -1442,12 +1442,12 @@ def sync_graph(run):
         if getattr(settings, "A3_KNOWLEDGE_ENABLED", False):
             validate_prepared(tree)
         scope, nodes, edges = projection(run, tree)
-        # [TRÍCH XUẤT HỢP ĐỒNG 115] dựng toàn bộ node và cạnh của tài liệu
+        # [TRÍCH XUẤT HỢP ĐỒNG 119] dựng toàn bộ node và cạnh của tài liệu
         identity = tree.get("identity_resolution")
         if tree.get("pregraph_analysis") and identity:
             scope.update(_identity_scope(identity))
         _publish_snapshot(scope, nodes, edges)
-        # [TRÍCH XUẤT HỢP ĐỒNG 126] GHI NEO4J: thay đồ thị cũ của tài liệu bằng đồ thị mới
+        # [TRÍCH XUẤT HỢP ĐỒNG 130] GHI NEO4J: thay đồ thị cũ của tài liệu bằng đồ thị mới
         return dict(
             status="ready",
             fingerprint=scope["fingerprint"],

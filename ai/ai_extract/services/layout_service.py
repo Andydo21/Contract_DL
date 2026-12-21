@@ -424,7 +424,7 @@ def _read_table_cells(metadata, crop):
         raise ValueError("Surya table endpoint unavailable")
     # The 300 dpi structure image is halved for VietOCR, which reads 150 dpi best.
     response = requests.post(
-    # [TRÍCH XUẤT HỢP ĐỒNG 42] gửi ảnh bảng sang máy GPU. MỞ TỆP views/inference_views.py, hàm table_cells
+    # [TRÍCH XUẤT HỢP ĐỒNG 46] gửi ảnh bảng sang máy GPU. MỞ TỆP views/inference_views.py, hàm table_cells
         endpoint + "/rag/table_cells",
         json=dict(
             image_base64=base64.b64encode(blob).decode(),
@@ -509,7 +509,7 @@ def extract_page_tables(page, progress):
             try:
                 path, box, (width, height), crop = _table_crop(page, block, metadata, root)
                 result, digest = _read_table_cells(metadata, crop)
-                # [TRÍCH XUẤT HỢP ĐỒNG 41] đọc các ô của một bảng
+                # [TRÍCH XUẤT HỢP ĐỒNG 45] đọc các ô của một bảng
                 review = dict(
                     result["table_structure_review"],
                     source_image_sha256=digest,
@@ -604,7 +604,7 @@ def _stage_entities(run, progress, reuse, stored_graph):
         knowledge = reuse(stored_graph, CONTRACT_ENTITY_SCHEMA if contract else ENTITY_SCHEMA)
         details.update(reused=knowledge is not None)
         knowledge = knowledge or extract_graph_entities(tree, contract=contract)
-        # [TRÍCH XUẤT HỢP ĐỒNG 67] TÌM THỰC THỂ: tên người, tổ chức, dự án (GLiNER2)
+        # [TRÍCH XUẤT HỢP ĐỒNG 71] TÌM THỰC THỂ: tên người, tổ chức, dự án (GLiNER2)
         if knowledge["status"] not in {"complete", "empty"}:
             raise RuntimeError(
                 "Whole-document entity extraction incomplete: " + str(knowledge["errors"])
@@ -642,7 +642,7 @@ def _stage_identity(run, progress, reuse, previous, contract):
         details.update(reused=result is not None)
         if result is None:
             result = resolve_identities(run, tree, contract=contract)
-            # [TRÍCH XUẤT HỢP ĐỒNG 73] GỘP TÊN TRÙNG: các tên có cùng chỉ một đối tượng không (GLiNER2)
+            # [TRÍCH XUẤT HỢP ĐỒNG 77] GỘP TÊN TRÙNG: các tên có cùng chỉ một đối tượng không (GLiNER2)
         else:
             tree["identity_resolution"] = result
         details.update(
@@ -665,7 +665,7 @@ def _review_entities(run):
 
     if settings.A3_ENTITY_REVIEW_ENABLED:
         review_entities(run.structure)
-        # [TRÍCH XUẤT HỢP ĐỒNG 86] DUYỆT THỰC THỂ: bỏ từ chung chung, ghi vai trò (Qwen). Xong thì quay lại analyze_document
+        # [TRÍCH XUẤT HỢP ĐỒNG 90] DUYỆT THỰC THỂ: bỏ từ chung chung, ghi vai trò (Qwen). Xong thì quay lại analyze_document
     mark_common_names(run.structure)
     layout_repository.save_run(run, ["structure"])
 
@@ -685,7 +685,7 @@ def extract_clauses_stage(run, progress, previous=None):
             details.update(reused=clauses is not None)
             if clauses is None:
                 clauses = prepare_contract_clauses(tree, run.version)
-                # [TRÍCH XUẤT HỢP ĐỒNG 79] TÁCH ĐIỀU KHOẢN và lưu vào PostgreSQL (GLiNER2)
+                # [TRÍCH XUẤT HỢP ĐỒNG 83] TÁCH ĐIỀU KHOẢN và lưu vào PostgreSQL (GLiNER2)
             else:
                 tree["contract_clauses"] = clauses
         except Exception as error:
@@ -699,7 +699,7 @@ def extract_clauses_stage(run, progress, previous=None):
             parties=len(clauses["parties"]),
         )
         _review_entities(run)
-        # [TRÍCH XUẤT HỢP ĐỒNG 85] bước duyệt lại thực thể
+        # [TRÍCH XUẤT HỢP ĐỒNG 89] bước duyệt lại thực thể
     return clauses
 
 
@@ -737,7 +737,7 @@ def _stage_headings(run, progress, reuse, previous):
         else:
             try:
                 headings = find_headings(tree)
-                # [TRÍCH XUẤT HỢP ĐỒNG 88] TÌM TIÊU ĐỀ: phần, chương, mục (GLiNER2)
+                # [TRÍCH XUẤT HỢP ĐỒNG 92] TÌM TIÊU ĐỀ: phần, chương, mục (GLiNER2)
                 apply_heading_hierarchy(tree, headings, RANK)
                 details.update(
                     status="complete", headings=dict(Counter(h[0] for h in headings.values()))
@@ -785,7 +785,7 @@ def _stage_layout_references(run, progress, reuse, stored_graph, legal):
                 )
                 if stored is not None
                 else enrich_layout_references(tree, knowledge, clauses=not legal)
-                # [TRÍCH XUẤT HỢP ĐỒNG 93] THAM CHIẾU tới bảng, hình, chú thích (GLiNER2)
+                # [TRÍCH XUẤT HỢP ĐỒNG 97] THAM CHIẾU tới bảng, hình, chú thích (GLiNER2)
             )
             report = result["document_relations"]
             tree["knowledge_graph"] = dict(
@@ -819,7 +819,7 @@ def _stage_document_references(run, progress, reuse, stored_graph, legal):
         details.update(reused=references is not None)
         if references is None:
             references = attach_document_references(tree, legal=legal)
-            # [TRÍCH XUẤT HỢP ĐỒNG 98] THAM CHIẾU kiểu "khoản 2 Điều 5" trong văn bản luật; hợp đồng bỏ qua vì đã nối ở bước trên. Xong thì quay lại finish
+            # [TRÍCH XUẤT HỢP ĐỒNG 102] THAM CHIẾU kiểu "khoản 2 Điều 5" trong văn bản luật; hợp đồng bỏ qua vì đã nối ở bước trên. Xong thì quay lại finish
         else:
             tree["knowledge_graph"]["document_relations"] = references
         details.update(
@@ -836,7 +836,7 @@ def build_related_passages(run, progress, previous=None):
     with progress.stage("related_passages", pages=run.total_pages, provider="bge") as details:
         try:
             run.structure["related_passages"] = infer_related_passages(
-            # [TRÍCH XUẤT HỢP ĐỒNG 109] tìm và chọn các cặp đoạn liên quan
+            # [TRÍCH XUẤT HỢP ĐỒNG 113] tìm và chọn các cặp đoạn liên quan
                 run.structure,
                 candidate_limit=getattr(settings, "A3_RELATED_PASSAGE_CANDIDATES", 5),
                 link_limit=getattr(settings, "A3_RELATED_PASSAGE_LIMIT", 2),
@@ -877,22 +877,22 @@ def analyze_document(
     for key in ("pregraph_analysis", "identity_resolution", "knowledge_graph", "related_passages"):
         tree.pop(key, None)
     _stage_reading(run, progress)
-    # [TRÍCH XUẤT HỢP ĐỒNG 65] tính lại thứ tự đọc khi đã đủ mọi trang
+    # [TRÍCH XUẤT HỢP ĐỒNG 69] tính lại thứ tự đọc khi đã đủ mọi trang
     legal = _stage_entities(run, progress, reuse, stored_graph)
-    # [TRÍCH XUẤT HỢP ĐỒNG 66] bước tìm thực thể
+    # [TRÍCH XUẤT HỢP ĐỒNG 70] bước tìm thực thể
     _stage_identity(run, progress, reuse, previous, contract=not legal)
-    # [TRÍCH XUẤT HỢP ĐỒNG 72] bước xử lý các tên trùng nhau
+    # [TRÍCH XUẤT HỢP ĐỒNG 76] bước xử lý các tên trùng nhau
     if not skip_clauses:
         extract_clauses_stage(run, progress, previous=previous)
-        # [TRÍCH XUẤT HỢP ĐỒNG 78] bước tách điều khoản
+        # [TRÍCH XUẤT HỢP ĐỒNG 82] bước tách điều khoản
     elif not legal:
         _review_entities(run)
     _stage_headings(run, progress, reuse, previous)
-    # [TRÍCH XUẤT HỢP ĐỒNG 87] bước tìm tiêu đề và dựng lại cây mục
+    # [TRÍCH XUẤT HỢP ĐỒNG 91] bước tìm tiêu đề và dựng lại cây mục
     _stage_layout_references(run, progress, reuse, stored_graph, legal)
-    # [TRÍCH XUẤT HỢP ĐỒNG 92] bước nối tham chiếu tới bảng, hình
+    # [TRÍCH XUẤT HỢP ĐỒNG 96] bước nối tham chiếu tới bảng, hình
     _stage_document_references(run, progress, reuse, stored_graph, legal)
-    # [TRÍCH XUẤT HỢP ĐỒNG 97] bước nối tham chiếu tới điều khoản
+    # [TRÍCH XUẤT HỢP ĐỒNG 101] bước nối tham chiếu tới điều khoản
     related = getattr(settings, "A3_RELATED_PASSAGES_ENABLED", True)
     if related and not defer_related_passages:
         build_related_passages(run, progress, previous.get("related_passages"))
@@ -961,7 +961,7 @@ def _index_dense_stage(run, session):
         "dense_index", pages=run.total_pages, chunks=len(run.structure.get("leaves", []))
     ) as details:
         dense = LayoutExtractionService.index_dense(run)
-        # [TRÍCH XUẤT HỢP ĐỒNG 100] TẠO VECTOR cho từng đoạn, ghi vào Qdrant (BGE-M3)
+        # [TRÍCH XUẤT HỢP ĐỒNG 104] TẠO VECTOR cho từng đoạn, ghi vào Qdrant (BGE-M3)
         dense.apply_to(run)
         details.update(status=dense.status, points=dense.indexed_count)
     if (
@@ -969,7 +969,7 @@ def _index_dense_stage(run, session):
         and "related_passages" not in run.structure
     ):
         build_related_passages(run, session.progress)
-        # [TRÍCH XUẤT HỢP ĐỒNG 108] ĐOẠN LIÊN QUAN: nối các đoạn có nội dung gần nhau
+        # [TRÍCH XUẤT HỢP ĐỒNG 112] ĐOẠN LIÊN QUAN: nối các đoạn có nội dung gần nhau
 
 
 # Được gọi bởi: PageExtractionSession.finish, finish_extraction_batch
@@ -985,10 +985,10 @@ def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
         structure_review={},
     ) as details:
         run.structure["graph_index"] = sync_graph(run)
-        # [TRÍCH XUẤT HỢP ĐỒNG 114] GHI ĐỒ THỊ: đưa node và quan hệ vào Neo4j (sync_graph trong document_graph_service.py)
+        # [TRÍCH XUẤT HỢP ĐỒNG 118] GHI ĐỒ THỊ: đưa node và quan hệ vào Neo4j (sync_graph trong document_graph_service.py)
         details.update(status=run.structure["graph_index"]["status"])
     session.finalize_graph(link_cross_documents=link_cross_documents)
-    # [TRÍCH XUẤT HỢP ĐỒNG 128] ghi trạng thái cuối, dọn dữ liệu lượt cũ
+    # [TRÍCH XUẤT HỢP ĐỒNG 132] ghi trạng thái cuối, dọn dữ liệu lượt cũ
 
 
 # Được gọi bởi: finish_extraction_batch,
@@ -1069,9 +1069,9 @@ class PageExtractionSession:
             raise ValueError("Duplicate extraction page")
         run = self.run
         table_counts = extract_page_tables(page, self.progress)
-        # [TRÍCH XUẤT HỢP ĐỒNG 40] ĐỌC BẢNG: đọc chữ từng ô của các bảng trong trang
+        # [TRÍCH XUẤT HỢP ĐỒNG 44] ĐỌC BẢNG: đọc chữ từng ô của các bảng trong trang
         records = self._persist_page(page)
-        # [TRÍCH XUẤT HỢP ĐỒNG 51] LƯU TRANG và các khối chữ vào PostgreSQL
+        # [TRÍCH XUẤT HỢP ĐỒNG 55] LƯU TRANG và các khối chữ vào PostgreSQL
         state = next((s for s in self.page_states if s["page_number"] == page.page_number), None)
         if state is None:
             state = dict(page_number=page.page_number, dense="DEFERRED")
@@ -1080,7 +1080,7 @@ class PageExtractionSession:
             "structure", page=page.page_number, total_pages=self.expected_pages
         ) as details:
             run.structure = analyze_document_structure(self.records, run.version.contract.title)
-            # [TRÍCH XUẤT HỢP ĐỒNG 56] CÂY MỤC TẠM: dựng từ các trang đã đọc
+            # [TRÍCH XUẤT HỢP ĐỒNG 60] CÂY MỤC TẠM: dựng từ các trang đã đọc
             details.update(
                 status=run.structure["structure_status"], chunks=len(run.structure["leaves"])
             )
@@ -1116,7 +1116,7 @@ class PageExtractionSession:
         layout_repository.ensure_write_connection()
         with transaction.atomic():
             records, _ = layout_repository.persist_pages(
-            # [TRÍCH XUẤT HỢP ĐỒNG 52] lưu trang và các khối trong một transaction
+            # [TRÍCH XUẤT HỢP ĐỒNG 56] lưu trang và các khối trong một transaction
                 self.run, SimpleNamespace(pages=[page]), incremental=True, cumulative=False
             )
         self.records.extend(records)
@@ -1199,15 +1199,15 @@ class PageExtractionSession:
                     "The current whole-document pipeline requires the configured GLiNER provider"
                 )
             analyze_document(run, self.progress, defer_related_passages=True)
-            # [TRÍCH XUẤT HỢP ĐỒNG 64] phân tích cả tài liệu: thực thể, điều khoản, tiêu đề, tham chiếu
+            # [TRÍCH XUẤT HỢP ĐỒNG 68] phân tích cả tài liệu: thực thể, điều khoản, tiêu đề, tham chiếu
             for state in self.page_states:
                 state["entities"] = run.structure["knowledge_graph"]["status"]
             self._save_progress("analysis_complete_before_graph")
         # Dense text uses the completed source hierarchy.
         _index_dense_stage(run, self)
-        # [TRÍCH XUẤT HỢP ĐỒNG 99] bước tạo vector
+        # [TRÍCH XUẤT HỢP ĐỒNG 103] bước tạo vector
         _finalize_graph_stage(run, self, sync_graph, link_cross_documents=True)
-        # [TRÍCH XUẤT HỢP ĐỒNG 113] bước tạo đồ thị và kết thúc
+        # [TRÍCH XUẤT HỢP ĐỒNG 117] bước tạo đồ thị và kết thúc
 
     # Được gọi bởi: PageExtractionSession.finalize_graph
     def _processing_gaps(self):
@@ -1268,7 +1268,7 @@ class PageExtractionSession:
         self._save_progress("finished")
         visual_missing, body_missing, entity_missing, related_missing = self._processing_gaps()
         run.status = "FAILED" if self.failed_pages else "COMPLETED"
-        # [TRÍCH XUẤT HỢP ĐỒNG 129] XONG: đánh dấu COMPLETED (hoặc FAILED nếu có trang lỗi)
+        # [TRÍCH XUẤT HỢP ĐỒNG 133] XONG: đánh dấu COMPLETED (hoặc FAILED nếu có trang lỗi)
         if self.failed_pages:
             run.error_message = (
                 "OCR incomplete on pages: "

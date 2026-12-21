@@ -119,6 +119,7 @@ def detect(image):
     buffer = io.BytesIO()
     small.save(buffer, format="PNG")
     response = requests.post(
+    # [TRÍCH XUẤT HỢP ĐỒNG 21] gửi ảnh thu nhỏ sang máy GPU. MỞ TỆP views/inference_views.py, hàm page_orientation
         url.rstrip("/") + "/rag/page_orientation",
         headers=NGROK_HEADERS,
         timeout=(5, 120),
@@ -141,6 +142,7 @@ def upright(image, *companions):
         return (image, *companions, 0)
     try:
         found = detect(image)
+        # [TRÍCH XUẤT HỢP ĐỒNG 20] hỏi docTR trang bị xoay bao nhiêu độ; chắc từ 0,9 mới xoay
     except Exception as error:
         # A failed orientation call must not fail the document; read the page as it lies.
         logging.getLogger(__name__).warning(

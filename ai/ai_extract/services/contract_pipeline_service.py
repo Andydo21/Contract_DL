@@ -151,7 +151,7 @@ class LayoutExtractionService:
                     on_page_error=session.fail_page,
                 ):
                     session.process_page(page)
-                    # [TRÍCH XUẤT HỢP ĐỒNG 39] xử lý trang vừa đọc
+                    # [TRÍCH XUẤT HỢP ĐỒNG 43] xử lý trang vừa đọc
                     page_count += 1
                 if not page_count and not session.failed_pages:
                     raise ValueError("PlanA pipeline returned no document pages.")
@@ -159,7 +159,7 @@ class LayoutExtractionService:
                     session._save_progress("ocr_complete")
                 else:
                     session.finish()
-                    # [TRÍCH XUẤT HỢP ĐỒNG 63] đọc hết các trang, xử lý cả tài liệu
+                    # [TRÍCH XUẤT HỢP ĐỒNG 67] đọc hết các trang, xử lý cả tài liệu
             return run
         except Exception as exc:
             progress.emit("pipeline", "failed", error_type=type(exc).__name__)
@@ -253,7 +253,7 @@ class LayoutExtractionService:
             ]
             progress = PipelineProgress(run.id)
             vectors = _embed(texts, progress)
-            # [TRÍCH XUẤT HỢP ĐỒNG 101] đổi các đoạn thành vector
+            # [TRÍCH XUẤT HỢP ĐỒNG 105] đổi các đoạn thành vector
             if len(vectors) != len(leaves):
                 raise ValueError("Embedding count does not match source leaves")
             points = _points(run, leaves, vectors, by_block)
@@ -267,7 +267,7 @@ class LayoutExtractionService:
                     "qdrant_dense_write", points=len(batch), points_total=len(points)
                 ):
                     client.upsert(collection_name=DENSE_COLLECTION, points=batch, wait=True)
-                    # [TRÍCH XUẤT HỢP ĐỒNG 107] GHI VECTOR vào Qdrant. Xong thì quay lại _index_dense_stage (layout_service.py)
+                    # [TRÍCH XUẤT HỢP ĐỒNG 111] GHI VECTOR vào Qdrant. Xong thì quay lại _index_dense_stage (layout_service.py)
             return IndexResult("COMPLETED", len(points))
         except Exception as exc:
             return IndexResult("FAILED", error=str(exc))
@@ -465,7 +465,7 @@ def _embed(texts, progress):
             chunks_total=len(texts),
         ):
             vectors.extend(HybridBackend().embedding(batch))
-            # [TRÍCH XUẤT HỢP ĐỒNG 102] mỗi lần 16 đoạn
+            # [TRÍCH XUẤT HỢP ĐỒNG 106] mỗi lần 16 đoạn
     return vectors
 
 
@@ -720,7 +720,7 @@ class HybridBackend:
         pending = list(dict.fromkeys(texts))
         if pending:
             vectors = self._embedding_uncached(pending, purpose)
-            # [TRÍCH XUẤT HỢP ĐỒNG 103] bỏ đoạn trùng rồi mới gửi
+            # [TRÍCH XUẤT HỢP ĐỒNG 107] bỏ đoạn trùng rồi mới gửi
             if len(vectors) != len(pending):
                 raise ValueError("Incomplete query embedding batch")
             cached = dict(zip(pending, vectors))
@@ -736,7 +736,7 @@ class HybridBackend:
         for offset in range(0, len(texts), 16):
             batch = texts[offset : offset + 16]
             response = runtime_post(
-            # [TRÍCH XUẤT HỢP ĐỒNG 104] gửi các đoạn sang máy GPU. MỞ TỆP views/inference_views.py, hàm embed
+            # [TRÍCH XUẤT HỢP ĐỒNG 108] gửi các đoạn sang máy GPU. MỞ TỆP views/inference_views.py, hàm embed
                 url + "/rag/embed",
                 {"texts": batch, **({"purpose": purpose} if purpose else {})},
             )

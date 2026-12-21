@@ -2077,7 +2077,7 @@ def _recognize_physical_table(
         raise ValueError("Table model did not confirm column boundaries")
     if isinstance(prediction, dict):
         grid = corroborated_table_grid(image, rules, prediction, source_cells)
-        # [TRÍCH XUẤT HỢP ĐỒNG 48] DỰNG LƯỚI Ô từ đường kẻ và các cột vừa tìm
+        # [TRÍCH XUẤT HỢP ĐỒNG 52] DỰNG LƯỚI Ô từ đường kẻ và các cột vừa tìm
     else:
         grid = physical_table_grid(
             image.width, image.height, rules["horizontal"], rules["vertical"], columns, spans
@@ -2091,11 +2091,11 @@ def _recognize_physical_table(
         if cell.get("text", "").strip() and type(cell.get("header")) is bool:
             header_roles.setdefault(normalized(cell["text"]), set()).add(cell["header"])
     rebuilt, body, rebuilt_engine, boxes = _rebuild_from_lines(
-    # [TRÍCH XUẤT HỢP ĐỒNG 49] chia lại hàng theo dòng chữ, nếu đường kẻ không tách đủ hàng
+    # [TRÍCH XUẤT HỢP ĐỒNG 53] chia lại hàng theo dòng chữ, nếu đường kẻ không tách đủ hàng
         image, predictor, grid, rules, vietocr_scale
     )
     read_physical_cells(
-    # [TRÍCH XUẤT HỢP ĐỒNG 50] ĐỌC CHỮ TỪNG Ô (VietOCR, ô không chắc thì Surya). Xong thì quay lại process_page (layout_service.py)
+    # [TRÍCH XUẤT HỢP ĐỒNG 54] ĐỌC CHỮ TỪNG Ô (VietOCR, ô không chắc thì Surya). Xong thì quay lại process_page (layout_service.py)
         image,
         predictor,
         grid["cells"],
@@ -2169,10 +2169,10 @@ def recognize_physical_table(
             vietocr_scale=vietocr_scale,
         )
     prediction = infer_table_structure(image)
-    # [TRÍCH XUẤT HỢP ĐỒNG 46] TÌM CỘT và ô gộp của bảng (Table Transformer)
+    # [TRÍCH XUẤT HỢP ĐỒNG 50] TÌM CỘT và ô gộp của bảng (Table Transformer)
     try:
         return _recognize_physical_table(
-        # [TRÍCH XUẤT HỢP ĐỒNG 47] dựng lưới rồi đọc từng ô
+        # [TRÍCH XUẤT HỢP ĐỒNG 51] dựng lưới rồi đọc từng ô
             image,
             predictor,
             source_cells,
