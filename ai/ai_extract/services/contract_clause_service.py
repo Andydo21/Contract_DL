@@ -283,6 +283,7 @@ def request_contract_clauses(text, units=None):
     from django.conf import settings
 
     response = requests.post(
+    # [TRÍCH XUẤT HỢP ĐỒNG 64] gửi văn bản sang máy GPU. MỞ TỆP views/inference_views.py, hàm contract_clauses
         settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/contract_clauses",
         json=dict(text=text, units=units),
         timeout=(5, 600),
@@ -304,6 +305,7 @@ def extract_from_text(text, sources=(), requester=None, heading_units=None, titl
         text,
         sources,
         (requester or request_contract_clauses)(text, units),
+        # [TRÍCH XUẤT HỢP ĐỒNG 63] hỏi máy GPU chỗ bắt đầu từng điều (request_contract_clauses)
         title_ranges=title_ranges,
     )
 
@@ -369,6 +371,7 @@ def prepare_contract_clauses(tree, version, requester=None):
         (a, b) for a, b, cid in sources if layouts.get(cid) == "title"
     )
     result = extract_from_text(
+    # [TRÍCH XUẤT HỢP ĐỒNG 62] tách cả văn bản thành các điều khoản
         text,
         sources,
         requester,
@@ -385,6 +388,7 @@ def prepare_contract_clauses(tree, version, requester=None):
 
         layout_repository.ensure_write_connection()
         extraction_repository.replace_contract_clauses(version, result["clauses"])
+        # [TRÍCH XUẤT HỢP ĐỒNG 66] LƯU ĐIỀU KHOẢN vào PostgreSQL. Xong thì quay lại extract_clauses_stage (layout_service.py)
     tree["contract_clauses"] = result
     if result["status"] == "complete":
         attach_clause_headings(tree, result["clauses"])

@@ -639,6 +639,7 @@ def request_roles(units, task="role"):
     for offset in range(0, len(units), 256):
         # Waits while the GPU serves another request, as every other runtime call does.
         response = runtime_post(
+        # [TRÍCH XUẤT HỢP ĐỒNG 72] gửi các dòng sang máy GPU. MỞ TỆP views/inference_views.py, hàm heading_roles
             settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/heading_roles",
             dict(units=units[offset : offset + 256], task=task),
             timeout=(5, 600),
@@ -696,6 +697,7 @@ def find_headings(tree, requester=None):
         if candidate(leaf) and leaf["chunk_id"] not in articles
     ]
     roles = {row["id"]: row for row in requester(units)} if units else {}
+    # [TRÍCH XUẤT HỢP ĐỒNG 71] hỏi từng dòng có phải tiêu đề không; requester ở đây là request_roles trong cùng tệp
     headings = dict(articles)
     # Page numbers, running heads and footers sit between a heading at the foot of a page and its name at the top
     # of the next; the pairing looks past them.

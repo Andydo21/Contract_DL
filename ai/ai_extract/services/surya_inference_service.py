@@ -207,6 +207,7 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     from surya.layout import LayoutPredictor  # lazy: GPU library
 
     layout = LayoutPredictor(predictor.manager)([image])
+    # [TRÍCH XUẤT HỢP ĐỒNG 25] TÌM BỐ CỤC: khối nào là đoạn văn, tiêu đề, bảng, hình (Surya)
     if len(layout) != 1 or layout[0].error:
         raise RuntimeError("Surya could not detect source layout")
     sharp = high_resolution_image or image
@@ -219,6 +220,7 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
     if text_engine == "auto":
         sample = language_sample(text_boxes, image.width * image.height)
         sampled = _read_with_surya(predictor, layout[0], image, sharp, sample)
+        # [TRÍCH XUẤT HỢP ĐỒNG 26] đọc thử vài khối để biết trang viết tiếng gì (Surya, fastText)
         if (
             ocr_service.language(" ".join(_html_text(block.html or "") for block in sampled))
             != "vi"
@@ -246,9 +248,11 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
                 blocks=blocks, text_engine="surya+vietocr" if vietnamese else "surya"
             )
     blocks = _read_with_surya(predictor, layout[0], image, sharp, other_boxes)
+    # [TRÍCH XUẤT HỢP ĐỒNG 27] trang tiếng Việt: đọc các khối không phải đoạn văn (Surya)
     # VietOCR invents words at the end of long lines on sharper pages. Measured on 10 law pages against
     # their source: 300 dpi 19 invented numbers and 98.30% of characters, 150 dpi none and 99.71%.
     read = ocr_service.read_blocks(
+    # [TRÍCH XUẤT HỢP ĐỒNG 28] trang tiếng Việt: ĐỌC CHỮ các đoạn văn (VietOCR). Xong thì quay lại surya_page
         image, [list(box.bbox) for box in text_boxes], confidence=text_engine == "auto"
     )
     if text_engine != "auto":
@@ -295,6 +299,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
     if text_engine in {"vietocr", "auto"}:
         try:
             result = _layout_ocr_page(image, predictor, high_resolution_image, text_engine)
+            # [TRÍCH XUẤT HỢP ĐỒNG 24] tìm bố cục rồi đọc chữ
             text_engine = result.text_engine
             mode = "surya_layout_" + text_engine
             used_layout = True
@@ -309,6 +314,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
         result = _read_full_page(image, predictor, high_resolution_image, manager)
     source = "surya_layout_model" if used_layout else "surya_full_page_model"
     regions, lines = _page_regions(result.blocks, source)
+    # [TRÍCH XUẤT HỢP ĐỒNG 29] đổi kết quả đọc thành các vùng và dòng chữ
     metrics = dict(
         elapsed_s=round(time.perf_counter() - started, 3),
         body_ocr_policy=BODY_OCR_POLICY,
@@ -331,6 +337,7 @@ def surya_page(image, predictor, high_resolution_image=None, text_engine="surya"
         page = merge_visual_ocr(
             page,
             surya_visual_page(
+            # [TRÍCH XUẤT HỢP ĐỒNG 30] đọc chữ nằm trong hình, nếu trang có hình (Surya). Xong thì quay lại _read_page_logged (layout_extractor.py)
                 image,
                 predictor,
                 regions,
