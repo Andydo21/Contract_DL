@@ -12,7 +12,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 
 import requests
 
@@ -69,16 +69,13 @@ def using(name):
         _provider.reset(token)
 
 
-def _call_using(name, function, *args, **kwargs):
-    with using(name):
-        return function(*args, **kwargs)
-
-
 class ContextPool(ThreadPoolExecutor):
-    """A thread pool whose workers answer with the provider of the code that submitted the work."""
+    """Như ThreadPoolExecutor, nhưng luồng mới dùng cùng AI (Qwen/Gemini) với nơi gọi.
+
+    Luồng mới không tự biết lựa chọn đó, nên copy_context() chép nó sang."""
 
     def submit(self, fn, /, *args, **kwargs):
-        return super().submit(_call_using, current(), fn, *args, **kwargs)
+        return super().submit(copy_context().run, fn, *args, **kwargs)
 
 
 def simplify_json_schema(obj):
