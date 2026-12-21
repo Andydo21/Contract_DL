@@ -10,7 +10,7 @@ echo.
 netstat -ano | findstr /R ":8003.*LISTENING" >nul
 if %errorlevel% neq 0 (
     echo [*] Dang khoi dong Workflow Service o cong 8003...
-    start /b "" "%~dp0.venv\Scripts\python.exe" "%~dp0workflow_service\manage.py" runserver 0.0.0.0:8003 >nul 2>&1
+    start /b "" "%~dp0..\.venv\Scripts\python.exe" "%~dp0..\workflow_service\manage.py" runserver 0.0.0.0:8003 >nul 2>&1
     timeout /t 2 >nul
     echo [+] Workflow Service da duoc bat thanh cong!
 ) else (
@@ -19,7 +19,7 @@ if %errorlevel% neq 0 (
 
 :: 2. Khoi dong AI Knowledge Worker (xu ly tim kiem hoi dap toan cuc)
 echo [*] Dang khoi dong AI Knowledge Worker...
-start /b "" "%~dp0.venv\Scripts\python.exe" "%~dp0manage.py" knowledge_worker >nul 2>&1
+start /b "" "%~dp0..\.venv\Scripts\python.exe" "%~dp0..\manage.py" knowledge_worker >nul 2>&1
 echo [+] AI Knowledge Worker da san sang!
 
 :: 2. Kiem tra cong 80 (Gateway) hoac cong 8000 (Django Web)
@@ -38,7 +38,7 @@ if %errorlevel% equ 0 (
 )
 
 echo [*] Dang khoi dong Django Web o cong 8000...
-start /b "" "%~dp0.venv\Scripts\python.exe" "%~dp0manage.py" runserver 0.0.0.0:8000 >nul 2>&1
+start /b "" "%~dp0..\.venv\Scripts\python.exe" "%~dp0..\manage.py" runserver 0.0.0.0:8000 >nul 2>&1
 timeout /t 3 >nul
 set TARGET_PORT=8000
 
@@ -49,5 +49,5 @@ echo [*] Dang tao duong link HTTPS Online cho bat cu ai truy cap...
 echo [*] Hay copy duong link ket thuc bang ".trycloudflare.com" ben duoi gui cho moi nguoi!
 echo ========================================================
 echo.
-"%~dp0scripts\cloudflared.exe" tunnel --url http://localhost:%TARGET_PORT%
+"%~dp0..\scripts\cloudflared.exe" tunnel --url http://localhost:%TARGET_PORT%
 pause

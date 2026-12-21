@@ -1,7 +1,7 @@
 ﻿# Bật toàn bộ dự án Contract Guard AI bằng một lệnh:
-#   powershell -ExecutionPolicy Bypass -File .\run-all.ps1            (bật tất cả, mở trình duyệt)
-#   powershell -ExecutionPolicy Bypass -File .\run-all.ps1 -NoGpu     (không bật GPU runtime cổng 8010)
-#   powershell -ExecutionPolicy Bypass -File .\run-all.ps1 -Logs      (bật xong thì xem log)
+#   powershell -ExecutionPolicy Bypass -File .\startup\run-all.ps1            (bật tất cả, mở trình duyệt)
+#   powershell -ExecutionPolicy Bypass -File .\startup\run-all.ps1 -NoGpu     (không bật GPU runtime cổng 8010)
+#   powershell -ExecutionPolicy Bypass -File .\startup\run-all.ps1 -Logs      (bật xong thì xem log)
 # Thứ tự: Docker Desktop -> PostgreSQL (chờ healthy) -> Neo4j, Qdrant, Fabric -> các dịch vụ Django -> GPU runtime.
 param(
     [switch]$NoGpu,
@@ -11,7 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = $OutputEncoding
-Set-Location $PSScriptRoot
+$root = Split-Path $PSScriptRoot  # script nằm trong startup\
+Set-Location $root
 if (-not (Test-Path -LiteralPath '.env')) { throw 'Chưa có file .env ở thư mục gốc dự án.' }
 
 function Step($text) { Write-Host "`n==> $text" -ForegroundColor Cyan }
@@ -80,9 +81,9 @@ if (-not $NoGpu) {
     if (Get-NetTCPConnection -LocalPort 8010 -State Listen -ErrorAction SilentlyContinue) {
         Write-Host 'GPU runtime đã chạy sẵn.'
     } else {
-        New-Item -ItemType Directory -Path (Join-Path $PSScriptRoot 'runtime\logs') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $root 'runtime\logs') -Force | Out-Null
         $runtimeArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $PSScriptRoot 'start-a3-inference.ps1') + '"'))
-        Start-Process powershell.exe -ArgumentList $runtimeArgs -WorkingDirectory $PSScriptRoot -WindowStyle Hidden `
+        Start-Process powershell.exe -ArgumentList $runtimeArgs -WorkingDirectory $root -WindowStyle Hidden `
             -RedirectStandardOutput 'runtime\logs\inference-out.log' -RedirectStandardError 'runtime\logs\inference-error.log' | Out-Null
         Write-Host 'Đã bật GPU runtime chạy ngầm; log: runtime\logs\inference-error.log'
     }
@@ -109,6 +110,6 @@ $summary | Format-Table -AutoSize
 
 Write-Host "`nỨng dụng: http://localhost:8000/" -ForegroundColor Green
 Write-Host 'Lưu ý: mô hình Qwen3-8B chạy trên Kaggle; mở notebook và điền địa chỉ ngrok vào .env nếu cần phân tích rủi ro / hỏi đáp.'
-Write-Host 'Xem log: .\show-logs.ps1   |   Tắt: docker compose stop'
+Write-Host 'Xem log: .\startup\show-logs.ps1   |   Tắt: docker compose stop'
 if (-not $NoBrowser) { Start-Process 'http://localhost:8000/' }
 if ($Logs) { & (Join-Path $PSScriptRoot 'show-logs.ps1') }

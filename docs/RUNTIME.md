@@ -59,7 +59,7 @@ tái lập chỉ mục dữ liệu cũ khi cập nhật code này.
 ### Log tiến trình A3
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\show-logs.ps1 -Service Web
+powershell -NoProfile -ExecutionPolicy Bypass -File .\startup\show-logs.ps1 -Service Web
 ```
 
 ### Surya ưu tiên tốc độ — 2026-10-13
@@ -148,9 +148,9 @@ Execution policy chỉ thay đổi cho tiến trình PowerShell này.
 Chỉ xem log, không bật/dừng dịch vụ:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\show-logs.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File .\show-logs.ps1 -Service Worker
-powershell -NoProfile -ExecutionPolicy Bypass -File .\show-logs.ps1 -Service Models
+powershell -NoProfile -ExecutionPolicy Bypass -File .\startup\show-logs.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\startup\show-logs.ps1 -Service Worker
+powershell -NoProfile -ExecutionPolicy Bypass -File .\startup\show-logs.ps1 -Service Models
 ```
 
 `-Service` nhận All/Web/Worker/Models/Surya/Neo4j/Qdrant. `-Tail 100` đổi số dòng

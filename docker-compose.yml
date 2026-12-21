@@ -345,7 +345,7 @@ services:
     networks:
       - riskdl-net
 
-  # Tuỳ chọn: chạy GPU runtime trong Docker thay cho start-a3-inference.ps1 trên Windows.
+  # Tuỳ chọn: chạy GPU runtime trong Docker thay cho startup/start-a3-inference.ps1 trên Windows.
   #   docker compose --profile linux-runtime up -d a3-inference
   a3-inference:
     profiles: [linux-runtime]
