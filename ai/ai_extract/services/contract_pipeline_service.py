@@ -110,7 +110,7 @@ class LayoutExtractionService:
                     "AI Extract is processing extraction or entity identity; retry after the current document."
                 )
             return self._extract_version(version, force_ocr=force_ocr, ocr_only=ocr_only)
-            #           ↑ LUỒNG 15: Ctrl+click _extract_version
+            #           ↑ LUỒNG TRÍCH XUẤT 15: Ctrl+click _extract_version
 
     # Được gọi bởi: LayoutExtractionService.extract_version
     def _extract_version(self, version, *, force_ocr=False, ocr_only=False) -> LayoutExtractionRun:
@@ -144,14 +144,14 @@ class LayoutExtractionService:
             with PageExtractionSession(run, force_ocr=force_ocr) as session:
                 page_count = 0
                 for page in A3ContractPipeline().extract(
-                # ↑ LUỒNG 16: đọc chữ từng trang (không cần bấm vào)
+                # ↑ LUỒNG TRÍCH XUẤT 16: đọc chữ từng trang (không cần bấm vào)
                     temporary_path,
                     document_key=f"contract_run_{run.id}",
                     on_page_image=session.start_page_image,
                     on_page_error=session.fail_page,
                 ):
                     session.process_page(page)
-                    # ↑ LUỒNG 17: đọc bảng, lưu trang (không cần bấm vào)
+                    # ↑ LUỒNG TRÍCH XUẤT 17: đọc bảng, lưu trang (không cần bấm vào)
                     page_count += 1
                 if not page_count and not session.failed_pages:
                     raise ValueError("PlanA pipeline returned no document pages.")
@@ -159,7 +159,7 @@ class LayoutExtractionService:
                     session._save_progress("ocr_complete")
                 else:
                     session.finish()
-                    #       ↑ LUỒNG 18: hết các trang, Ctrl+click finish
+                    #       ↑ LUỒNG TRÍCH XUẤT 18: hết các trang, Ctrl+click finish
             return run
         except Exception as exc:
             progress.emit("pipeline", "failed", error_type=type(exc).__name__)

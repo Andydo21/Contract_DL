@@ -968,7 +968,7 @@ def _finalize_graph_stage(run, session, sync_graph, link_cross_documents=False):
         run.structure["graph_index"] = sync_graph(run)
         details.update(status=run.structure["graph_index"]["status"])
     session.finalize_graph(link_cross_documents=link_cross_documents)
-    #       ↑ LUỒNG 22: Ctrl+click finalize_graph
+    #       ↑ LUỒNG TRÍCH XUẤT 22: Ctrl+click finalize_graph
 
 
 # Được gọi bởi: finish_extraction_batch,
@@ -1175,15 +1175,15 @@ class PageExtractionSession:
                     "The current whole-document pipeline requires the configured GLiNER provider"
                 )
             analyze_document(run, self.progress, defer_related_passages=True)
-            # ↑ LUỒNG 19: tìm thực thể, điều khoản, tiêu đề, tham chiếu (không cần bấm vào)
+            # ↑ LUỒNG TRÍCH XUẤT 19: tìm thực thể, điều khoản, tiêu đề, tham chiếu (không cần bấm vào)
             for state in self.page_states:
                 state["entities"] = run.structure["knowledge_graph"]["status"]
             self._save_progress("analysis_complete_before_graph")
         # Dense text uses the completed source hierarchy.
         _index_dense_stage(run, self)
-        # ↑ LUỒNG 20: tạo vector, ghi vào Qdrant (không cần bấm vào)
+        # ↑ LUỒNG TRÍCH XUẤT 20: tạo vector, ghi vào Qdrant (không cần bấm vào)
         _finalize_graph_stage(run, self, sync_graph, link_cross_documents=True)
-        # ↑ LUỒNG 21: ghi đồ thị vào Neo4j, Ctrl+click _finalize_graph_stage
+        # ↑ LUỒNG TRÍCH XUẤT 21: ghi đồ thị vào Neo4j, Ctrl+click _finalize_graph_stage
 
     # Được gọi bởi: PageExtractionSession.finalize_graph
     def _processing_gaps(self):
@@ -1244,7 +1244,7 @@ class PageExtractionSession:
         self._save_progress("finished")
         visual_missing, body_missing, entity_missing, related_missing = self._processing_gaps()
         run.status = "FAILED" if self.failed_pages else "COMPLETED"
-        # ↑ LUỒNG 23: XONG: đánh dấu COMPLETED
+        # ↑ LUỒNG TRÍCH XUẤT 23: XONG: đánh dấu COMPLETED
         if self.failed_pages:
             run.error_message = (
                 "OCR incomplete on pages: "
