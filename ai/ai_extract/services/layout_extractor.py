@@ -169,9 +169,11 @@ def pdf_pages(path, doc_id, on_page_image=None, on_page_error=None):
                 # 300 dpi is for text inside figures: enlarging the 150 dpi glyphs would not help.
                 # Sideways scans are turned before storing, so image and OCR coordinates agree.
                 image, sharp, rotation = upright(_render(pdf_page, 150), _render(pdf_page, 300))
+                # [TRÍCH XUẤT HỢP ĐỒNG 19] TẠO ẢNH TRANG: 150 dpi và 300 dpi, quét ngang thì xoay lại (docTR)
                 image_path = directory / f"pdf_page_{doc_id}_p{page_num}.png"
                 structure_path = directory / f"pdf_page_{doc_id}_p{page_num}_structure.png"
                 image.save(image_path, format="PNG")
+                # [TRÍCH XUẤT HỢP ĐỒNG 20] lưu ảnh trang vào media/extracted_images
                 sharp.save(structure_path, format="PNG")
                 if on_page_image:
                     on_page_image(
@@ -179,7 +181,7 @@ def pdf_pages(path, doc_id, on_page_image=None, on_page_error=None):
                     )
                 try:
                     records, page = _read_page_logged(
-                    # [TRÍCH XUẤT HỢP ĐỒNG 19] đọc một trang và ghi thời gian
+                    # [TRÍCH XUẤT HỢP ĐỒNG 21] đọc một trang và ghi thời gian
                         image, sharp, page_num, len(document), doc_id, image_path, first_id
                     )
                 except Exception as error:
@@ -273,9 +275,9 @@ def _read_page_logged(image, sharp, page_num, total_pages, doc_id, image_path, f
     image_url = f"{settings.MEDIA_URL}extracted_images/{image_path.name}"
     with PipelineProgress(doc_id).stage("surya", page=page_num, total_pages=total_pages) as details:
         page = read_page(image, sharp)
-        # [TRÍCH XUẤT HỢP ĐỒNG 20] đọc chữ và bố cục của một trang
+        # [TRÍCH XUẤT HỢP ĐỒNG 22] đọc chữ và bố cục của một trang
         records = page_records(page, image, page_num, doc_id, image_path, image_url, first_id)
-        # [TRÍCH XUẤT HỢP ĐỒNG 32] đổi kết quả máy GPU trả về thành các khối của trang. Xong thì quay lại _extract_version (contract_pipeline_service.py)
+        # [TRÍCH XUẤT HỢP ĐỒNG 34] đổi kết quả máy GPU trả về thành các khối của trang
         details.update(blocks=len(records), cache_hit=bool(page.get("cache_hit")))
         metrics = page.get("metrics", {})
         if metrics:
@@ -319,7 +321,7 @@ def read_page(image, sharp=None):
     read_timeout = getattr(settings, "SURYA_PAGE_READ_TIMEOUT", 0) or None
     try:
         response = requests.post(
-        # [TRÍCH XUẤT HỢP ĐỒNG 21] gửi ảnh trang sang máy GPU để đọc. MỞ TỆP views/inference_views.py, hàm extract_page
+        # [TRÍCH XUẤT HỢP ĐỒNG 23] gửi ảnh trang sang máy GPU để đọc. MỞ TỆP views/inference_views.py, hàm extract_page
             settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/extract_page",
             json=request_data,
             headers=NGROK_HEADERS,
@@ -362,6 +364,7 @@ def page_records(page, image, page_num, doc_id, image_path, image_url, first_id=
     if any(not getattr(region, "region_id", None) for region in regions):
         raise ValueError("Surya regions require source IDs; refresh the legacy OCR cache.")
     by_region, unbound = _group_lines_by_region(regions, page["ocr_lines"])
+    # [TRÍCH XUẤT HỢP ĐỒNG 35] gom các dòng chữ vào đúng khối chứa nó
     caption_regions = [
         r
         for r in regions
@@ -372,8 +375,10 @@ def page_records(page, image, page_num, doc_id, image_path, image_url, first_id=
     for region in regions:
         kind = normalize_layout(region.label)
         metadata = _region_metadata(region, len(found))
+        # [TRÍCH XUẤT HỢP ĐỒNG 36] lấy thông tin của khối: loại, thứ tự đọc, khối cha
         if kind == "figure":
             text = _figure_text(region, by_region, caption_regions, page_num, metadata)
+            # [TRÍCH XUẤT HỢP ĐỒNG 37] khối hình: ghép chú thích và chữ trong hình
         else:
             text = "\n".join(by_region.get(region.region_id, []))
         found.append((kind, text, region.bbox, getattr(region, "confidence", 0), metadata))
@@ -391,6 +396,7 @@ def page_records(page, image, page_num, doc_id, image_path, image_url, first_id=
         ]
         crop_url = (
             _save_region_crop(image_path, normalized, f"crop_doc{doc_id}_p{page_num}_b{number}.png")
+            # [TRÍCH XUẤT HỢP ĐỒNG 38] khối bảng, hình: cắt ảnh riêng và lưu lại. Xong thì quay lại _extract_version (contract_pipeline_service.py)
             if kind in {"figure", "table"}
             else ""
         )

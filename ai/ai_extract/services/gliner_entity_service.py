@@ -508,7 +508,7 @@ def _request_runtime(route, payload, timeout=600, *, expected_model=MODEL_ID):
 def request_entities(units, contract=False):
     """Nhờ máy GPU tìm thực thể và kiểm tra đúng phiên bản nhãn."""
     result = _request_runtime(
-    # [TRÍCH XUẤT HỢP ĐỒNG 60] gửi các đoạn văn sang máy GPU. MỞ TỆP views/inference_views.py, hàm gliner_entities
+    # [TRÍCH XUẤT HỢP ĐỒNG 66] gửi các đoạn văn sang máy GPU. MỞ TỆP views/inference_views.py, hàm gliner_entities
         "gliner_entities", dict(units=units, contract=contract), timeout=(5, None),
         expected_model=MODEL_ID,
     )
@@ -617,7 +617,7 @@ def _read_entity_batches(batches, request_model, contract):
         sources = {u["id"]: u["text"] for u in batch}
         try:
             result = request_model(batch) if request_model else request_entities(batch, contract)
-            # [TRÍCH XUẤT HỢP ĐỒNG 59] hỏi máy GPU một lô (request_entities)
+            # [TRÍCH XUẤT HỢP ĐỒNG 65] hỏi máy GPU một lô (request_entities)
             # Validate the whole batch before accepting any proposal.
             _check_entity_batch(result, sources, contract)
             for item in result.get("entities", []):
@@ -662,7 +662,7 @@ def extract_graph_entities(tree, request_model=None, contract=False):
         else [units[i : i + size] for i in range(0, len(units), size)]
     )
     entities, completed, errors, metrics = _read_entity_batches(batches, request_model, contract)
-    # [TRÍCH XUẤT HỢP ĐỒNG 58] đọc từng lô đoạn văn
+    # [TRÍCH XUẤT HỢP ĐỒNG 64] đọc từng lô đoạn văn
     if contract:
         # After every batch: the longer reading of a name is often in another batch than the cut one.
         entities = complete_cut_names(entities, originals)
@@ -1028,7 +1028,7 @@ def request_reference_entities(blocks, contract=False):
     """Nhờ máy GPU tìm các cụm tham chiếu."""
     policy = layout_reference_policy(contract)
     result = _request_runtime(
-    # [TRÍCH XUẤT HỢP ĐỒNG 85] gửi các đoạn sang máy GPU. MỞ TỆP views/inference_views.py, hàm gliner2_references
+    # [TRÍCH XUẤT HỢP ĐỒNG 91] gửi các đoạn sang máy GPU. MỞ TỆP views/inference_views.py, hàm gliner2_references
         "gliner2_references",
         dict(blocks=blocks, contract=contract),
         expected_model=policy["model"],
@@ -1299,7 +1299,7 @@ def enrich_layout_references(tree, knowledge, request_model=None, embedding=None
 
         embedding = HybridBackend().embedding
     result = request_model(blocks) if request_model else request_reference_entities(blocks, clauses)
-    # [TRÍCH XUẤT HỢP ĐỒNG 84] hỏi máy GPU các cụm tham chiếu (request_reference_entities)
+    # [TRÍCH XUẤT HỢP ĐỒNG 90] hỏi máy GPU các cụm tham chiếu (request_reference_entities)
     taken = {(m["block_id"], m["start"]) for m in marks}
     model_spans = [
         x

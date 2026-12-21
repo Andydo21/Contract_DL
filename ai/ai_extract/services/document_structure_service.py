@@ -341,7 +341,7 @@ def build_document_structure(records, title="Document", child_chars=900):
             nodes.append(_supplied_heading(source, content, metadata, stack, len(nodes)))
             owner_stack = stack
         leaves += _source_leaves(source, kind, content, metadata, owner_stack, atomic, child_chars)
-        # [TRÍCH XUẤT HỢP ĐỒNG 48] CHIA ĐOẠN (chunk): mỗi khối Surya là một đoạn; file Word, văn bản thì cắt tối đa 900 ký tự
+        # [TRÍCH XUẤT HỢP ĐỒNG 54] CHIA ĐOẠN (chunk): mỗi khối Surya là một đoạn; file Word, văn bản thì cắt tối đa 900 ký tự
     tree = dict(
         schema="document-structure-v2",
         nodes=nodes,
@@ -351,7 +351,7 @@ def build_document_structure(records, title="Document", child_chars=900):
         unsupported_heading_inference=False,
     )
     return attach_reading_streams(tree)
-    # [TRÍCH XUẤT HỢP ĐỒNG 49] THỨ TỰ ĐỌC CẢ TÀI LIỆU, làm ngay sau khi chia đoạn
+    # [TRÍCH XUẤT HỢP ĐỒNG 55] THỨ TỰ ĐỌC CẢ TÀI LIỆU, làm ngay sau khi chia đoạn
 
 
 # ========================================================================================
@@ -503,11 +503,11 @@ def attach_reading_streams(tree):
 
     Project source scopes into separate streams; never infer semantic continuation."""
     streams, regions, sources = _streams(tree)
-    # [TRÍCH XUẤT HỢP ĐỒNG 50] chia các đoạn theo trang, tách riêng đầu trang, chân trang, chú thích
+    # [TRÍCH XUẤT HỢP ĐỒNG 56] chia các đoạn theo trang, tách riêng đầu trang, chân trang, chú thích
     _link_region_streams(streams, regions, sources)
-    # [TRÍCH XUẤT HỢP ĐỒNG 51] sắp theo số thứ tự Surya, gắn chữ trong hình vào khối hình
+    # [TRÍCH XUẤT HỢP ĐỒNG 57] sắp theo số thứ tự Surya, gắn chữ trong hình vào khối hình
     sequence = _reading_sequence(tree, streams)
-    # [TRÍCH XUẤT HỢP ĐỒNG 52] nối thành một danh sách đoạn theo thứ tự đọc. Xong thì quay lại _extract_version (contract_pipeline_service.py)
+    # [TRÍCH XUẤT HỢP ĐỒNG 58] nối thành một danh sách đoạn theo thứ tự đọc. Xong thì quay lại _extract_version (contract_pipeline_service.py)
     tree.update(
         reading_structure_schema="source-reading-streams-v1",
         reading_streams=list(streams.values()),
@@ -644,7 +644,7 @@ def request_roles(units, task="role"):
     for offset in range(0, len(units), 256):
         # Waits while the GPU serves another request, as every other runtime call does.
         response = runtime_post(
-        # [TRÍCH XUẤT HỢP ĐỒNG 80] gửi các dòng sang máy GPU. MỞ TỆP views/inference_views.py, hàm heading_roles
+        # [TRÍCH XUẤT HỢP ĐỒNG 86] gửi các dòng sang máy GPU. MỞ TỆP views/inference_views.py, hàm heading_roles
             settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/heading_roles",
             dict(units=units[offset : offset + 256], task=task),
             timeout=(5, 600),
@@ -702,7 +702,7 @@ def find_headings(tree, requester=None):
         if candidate(leaf) and leaf["chunk_id"] not in articles
     ]
     roles = {row["id"]: row for row in requester(units)} if units else {}
-    # [TRÍCH XUẤT HỢP ĐỒNG 79] hỏi từng dòng có phải tiêu đề không; requester ở đây là request_roles trong cùng tệp
+    # [TRÍCH XUẤT HỢP ĐỒNG 85] hỏi từng dòng có phải tiêu đề không; requester ở đây là request_roles trong cùng tệp
     headings = dict(articles)
     # Page numbers, running heads and footers sit between a heading at the foot of a page and its name at the top
     # of the next; the pairing looks past them.
@@ -1264,7 +1264,7 @@ def analyze_document_structure(records, title):
     from django.conf import settings
 
     tree = build_document_structure(records, title)
-    # [TRÍCH XUẤT HỢP ĐỒNG 47] dựng cây từ các khối chữ
+    # [TRÍCH XUẤT HỢP ĐỒNG 53] dựng cây từ các khối chữ
     tree["source_fingerprint"] = source_fingerprint(records)
     tree["analysis"] = dict(
         provider="source",
