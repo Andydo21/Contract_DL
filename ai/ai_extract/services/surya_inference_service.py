@@ -249,11 +249,11 @@ def _layout_ocr_page(image, predictor, high_resolution_image, text_engine):
                 blocks=blocks, text_engine="surya+vietocr" if vietnamese else "surya"
             )
     blocks = _read_with_surya(predictor, layout[0], image, sharp, other_boxes)
-    # [TRÍCH XUẤT HỢP ĐỒNG 27] trang tiếng Việt: đọc các khối không phải đoạn văn (Surya)
+    # [TRÍCH XUẤT HỢP ĐỒNG 27] trang tiếng Việt: đọc bảng, hình, công thức... (Surya)
     # VietOCR invents words at the end of long lines on sharper pages. Measured on 10 law pages against
     # their source: 300 dpi 19 invented numbers and 98.30% of characters, 150 dpi none and 99.71%.
     read = ocr_service.read_blocks(
-    # [TRÍCH XUẤT HỢP ĐỒNG 28] trang tiếng Việt: ĐỌC CHỮ các đoạn văn (VietOCR). Xong thì quay lại surya_page
+    # [TRÍCH XUẤT HỢP ĐỒNG 28] trang tiếng Việt: ĐỌC CHỮ đoạn văn, tiêu đề, danh sách... (VietOCR). Xong thì quay lại surya_page
         image, [list(box.bbox) for box in text_boxes], confidence=text_engine == "auto"
     )
     if text_engine != "auto":
