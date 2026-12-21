@@ -16,6 +16,7 @@ class Command(BaseCommand):
     def handle(self, **options):
         """Chạy một job và in số tài liệu hoàn tất."""
         try:
+            # [LUỒNG 10] Ctrl+click: run_job
             job = bulk_service.run_job(options["job"])
         except ValueError as error:
             raise CommandError(str(error)) from error

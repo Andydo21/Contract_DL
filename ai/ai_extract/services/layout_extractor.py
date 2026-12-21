@@ -154,6 +154,7 @@ def read_page(image, sharp=None):
         request_data["text_engine"] = text_engine
     read_timeout = getattr(settings, "SURYA_PAGE_READ_TIMEOUT", 0) or None
     try:
+        # [LUỒNG 21] gửi ảnh sang máy GPU. MỞ TỆP: views/inference_views.py, hàm extract_page
         response = requests.post(
             settings.RAG_INFERENCE_URL.rstrip("/") + "/rag/extract_page",
             json=request_data,
@@ -373,6 +374,7 @@ def _read_page_logged(image, sharp, page_num, total_pages, doc_id, image_path, f
     (records, page) of one stored page image, timed as the "surya" stage."""
     image_url = f"{settings.MEDIA_URL}extracted_images/{image_path.name}"
     with PipelineProgress(doc_id).stage("surya", page=page_num, total_pages=total_pages) as details:
+        # [LUỒNG 20] Ctrl+click: read_page
         page = read_page(image, sharp)
         records = page_records(page, image, page_num, doc_id, image_path, image_url, first_id)
         details.update(blocks=len(records), cache_hit=bool(page.get("cache_hit")))
@@ -433,6 +435,7 @@ def pdf_pages(path, doc_id, on_page_image=None, on_page_error=None):
                         page_num, image_path, image.width, image.height, total_pages=len(document)
                     )
                 try:
+                    # [LUỒNG 19] Ctrl+click: _read_page_logged
                     records, page = _read_page_logged(
                         image, sharp, page_num, len(document), doc_id, image_path, first_id
                     )
@@ -505,6 +508,7 @@ def document_records(path, category, doc_id, on_page_image=None, on_page_error=N
     if category in ("pdf", "image"):
         check_surya()
     if category == "pdf":
+        # [LUỒNG 18] Ctrl+click: pdf_pages
         for page_number, records in pdf_pages(path, doc_id, on_page_image, on_page_error):
             with PipelineProgress(doc_id).stage("chunking", page=page_number) as details:
                 records = process_hierarchical_chunks(records, doc_title=path.name)

@@ -109,6 +109,7 @@ class LayoutExtractionService:
                 raise WorkflowBusyError(
                     "AI Extract is processing extraction or entity identity; retry after the current document."
                 )
+            # [LUỒNG 15] Ctrl+click: _extract_version
             return self._extract_version(version, force_ocr=force_ocr, ocr_only=ocr_only)
 
     # Được gọi bởi: LayoutExtractionService.extract_version
@@ -142,12 +143,14 @@ class LayoutExtractionService:
 
             with PageExtractionSession(run, force_ocr=force_ocr) as session:
                 page_count = 0
+                # [LUỒNG 16] đọc chữ từng trang. Ctrl+click: extract
                 for page in A3ContractPipeline().extract(
                     temporary_path,
                     document_key=f"contract_run_{run.id}",
                     on_page_image=session.start_page_image,
                     on_page_error=session.fail_page,
                 ):
+                    # [LUỒNG 24] Ctrl+click: process_page
                     session.process_page(page)
                     page_count += 1
                 if not page_count and not session.failed_pages:
@@ -155,6 +158,7 @@ class LayoutExtractionService:
                 if ocr_only and not session.failed_pages:
                     session._save_progress("ocr_complete")
                 else:
+                    # [LUỒNG 33] đọc xong mọi trang, xử lý cả tài liệu. Ctrl+click: finish
                     session.finish()
             return run
         except Exception as exc:
@@ -310,6 +314,7 @@ class A3ContractPipeline:
         category = FILE_CATEGORIES.get(path.suffix.lower())
         if category is None:
             raise ValueError(f"Unsupported AI Extract file type: {path.suffix.lower()}")
+        # [LUỒNG 17] Ctrl+click: document_records
         for page_number, records in document_records(
             path, category, document_key, on_page_image, on_page_error
         ):

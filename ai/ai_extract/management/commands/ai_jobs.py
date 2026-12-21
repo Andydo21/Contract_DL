@@ -19,4 +19,5 @@ class Command(BaseCommand):
     # Được gọi bởi: lệnh python manage.py ai_jobs
     def handle(self, *args, **options):
         """Chạy vòng lặp lấy job trong hàng đợi."""
+        # [LUỒNG 06] Ctrl+click: run_queue
         bulk_service.run_queue(poll_seconds=options["poll"], once=options["once"])
