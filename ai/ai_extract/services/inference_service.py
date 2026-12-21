@@ -46,6 +46,7 @@ def on_gpu(call, *args, autocast=False, **kwargs):
     with gpu_stage(), torch.inference_mode(), cast:
         surya_inference_service.release_surya_backend()
         return call(*args, **kwargs)
+        # call là hàm được đưa vào, ví dụ infer_entities; xem chỗ gọi on_gpu trong inference_views.py
 
 
 # Được gọi bởi: read_page, read_table_cells
@@ -57,6 +58,7 @@ def with_surya(read, image, *args, **kwargs):
         if "surya" not in surya_models:
             surya_models["surya"] = surya_inference_service.create_surya_predictor()
         return read(image, surya_models["surya"], *args, **kwargs)
+        # read là hàm được đưa vào: surya_page (khi đọc trang) hoặc read_table (khi đọc bảng)
 
 
 # Được gọi bởi: inference_app.lifespan (khi không ai dùng GPU một lúc)
