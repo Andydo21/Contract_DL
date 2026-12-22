@@ -36,160 +36,8 @@ class LedgerRejected(Exception):
 
 
 # ========================================================================================
-# DÙNG CHUNG: chuỗi JSON cố định, nhật ký, quyền
+# BƯỚC 1. TẠO YÊU CẦU: băm file và soạn nội dung cần ghi (manifest)
 # ========================================================================================
-
-
-# Được gọi bởi: audit, snapshot, prepare, accept
-def canonical(value):
-    """Đổi dữ liệu thành chuỗi JSON luôn giống nhau (khóa xếp theo bảng chữ cái, không khoảng trắng).
-
-    Chữ ký và mã băm tính trên chuỗi này, nên khác một ký tự là không khớp."""
-    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-
-
-# Được gọi bởi: prepare, accept, process, ledger_operations_service._retry,
-#   ledger_operations_service.credential_action, ledger_operations_service.credentials,
-#   ledger_operations_service.replace_old_keys, ledger_operations_service.verify
-def audit(user, action, resource):
-    """Ghi một dòng nhật ký: ai làm gì với yêu cầu hoặc khóa nào."""
-    data_repository.create_audit_log_for_audit(user, action, canonical({"resource": resource}))
-
-
-# Được gọi bởi: allowed, workflow_step, ledger_operations_service._retry,
-#   ledger_operations_service.credential_action, ledger_operations_service.credentials,
-#   ledger_operations_service.workflow_steps, ledger_operations_service.workspace
-def manager(user):
-    """Người dùng có phải quản lý không."""
-    from contract.core.services.access_service import is_manager
-
-    return is_manager(user)
-
-
-# Được gọi bởi: prepare, accept, commit, ledger_operations_service.credentials,
-#   ledger_operations_service.workspace, account_registration_service.register_signing_key,
-#   account_registration_service.registration_context
-def allowed(user, permission):
-    """Người dùng có được làm việc này trên ledger không: quản lý, người ký, hoặc vai trò có quyền đó."""
-    if manager(user):
-        return True
-    return bool(
-        user.role
-        and (
-            user.role.role_name.upper() == "SIGNER"
-            or data_repository.role_has_permission(user.role, permission)
-        )
-    )
-
-
-# Được gọi bởi: prepare, accept, commit
-def permission_for(kind):
-    """Quyền cần có cho loại yêu cầu: SIGN (ký) hoặc ANCHOR (chỉ ghi mã băm)."""
-    return "ledger.sign" if kind == "SIGN" else "ledger.anchor"
-
-
-# ========================================================================================
-# KHÓA VÀ CHỮ KÝ
-# ========================================================================================
-
-
-# Được gọi bởi: verify_signature, ledger_operations_service.credentials
-def public_key(pem):
-    """Đọc khóa công khai, chỉ nhận RSA từ 3072 bit; trả về khóa, dạng PEM chuẩn và mã nhận diện khóa."""
-    key = serialization.load_pem_public_key(pem.encode())
-    if (
-        not isinstance(key, rsa.RSAPublicKey)
-        or key.key_size < 3072
-        or key.public_numbers().e != 65537
-    ):
-        raise ValueError("Cần public key RSA ít nhất 3072 bit, exponent 65537.")
-    key_format = serialization.PublicFormat.SubjectPublicKeyInfo
-    normalized = key.public_bytes(serialization.Encoding.PEM, key_format).decode()
-    der = key.public_bytes(serialization.Encoding.DER, key_format)
-    return key, normalized, hashlib.sha256(der).hexdigest()
-
-
-# Được gọi bởi: accept, ledger_operations_service._verify_operation,
-#   ledger_operations_service.approved_by_rule
-def verify_signature(pem, signature, manifest):
-    """Chữ ký có đúng là do khóa này ký trên đúng nội dung này không."""
-    try:
-        key, _, _ = public_key(pem)
-        signed = base64.b64decode(signature, validate=True)
-        key.verify(signed, manifest.encode("utf-8"), padding.PKCS1v15(), hashes.SHA256())
-        return True
-    except (InvalidSignature, ValueError, TypeError):
-        return False
-
-
-# Được gọi bởi: prepare, accept, commit
-def credential_for(user, key_id):
-    """Lấy khóa đang dùng của người ký; khóa phải do người khác duyệt, không được tự duyệt."""
-    key = data_repository.get_contract_signing_credential_for_credential_for(key_id, user)
-    if key.owner_id == key.approved_by_id or not key.approved_by_id:
-        raise PermissionDenied("Public key phải được người quản lý khác duyệt.")
-    return key
-
-
-# ========================================================================================
-# BƯỚC 1: chuẩn bị nội dung cần ký (manifest)
-# ========================================================================================
-
-
-# Được gọi bởi: prepare, accept, commit, ledger_operations_service.integrity,
-#   ledger_operations_service.verify
-def snapshot(version):
-    """Băm SHA-256 các file của phiên bản: mã của từng file và một mã chung cho cả phiên bản."""
-    from contract.core.services.stored_file_service import physical_path
-
-    files = []
-    for file in data_repository.order_by_files_for_snapshot(version):
-        path = physical_path(file.file_path)
-        if path is None:
-            raise ValueError("Đường dẫn file nằm ngoài kho hợp đồng.")
-        try:
-            data = decrypt_pdf(path.read_bytes())
-        except (OSError, InvalidTag, ValueError) as exc:
-            raise ValueError("Không đọc/giải mã được file nguồn của phiên bản.") from exc
-        files.append(
-            {"file_id": file.pk, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
-        )
-    if not files:
-        raise ValueError("Phiên bản chưa có file để kiểm chứng.")
-    if len(files) == 1:
-        digest = files[0]["sha256"]
-    else:
-        digest = hashlib.sha256(canonical(files).encode()).hexdigest()
-    return {"files": files, "document_hash": digest}
-
-
-# Được gọi bởi: accept, commit
-def rejecting(op):
-    """Nội dung đã ký là từ chối bước duyệt (không ghi quyết định nghĩa là đồng ý)."""
-    return json.loads(op.manifest).get("decision") == "REJECTED"
-
-
-# Được gọi bởi: prepare, accept, commit
-def workflow_step(user, version, step_id, reject=False):
-    """Kiểm tra người này có được ký (hoặc từ chối) bước duyệt này lúc này không; không được thì báo lỗi."""
-    if reject and not manager(user):
-        raise PermissionDenied("Chỉ quản lý được từ chối quy trình.")
-    if not step_id:
-        if reject:
-            raise ValueError("Cần chọn bước để từ chối.")
-        return
-    row, blocked = ledger_workflow_repository.signing_step(step_id)
-    if not row or row[2] != version.pk:
-        raise PermissionDenied("Bước ký không thuộc phiên bản này.")
-    role_id, status, _ = row
-    if status == "REJECTED" or (not manager(user) and role_id and role_id != user.role_id):
-        raise PermissionDenied("Không được ký bước workflow này.")
-    if reject and status != "PENDING":
-        raise PermissionDenied("Bước này đã được duyệt, không từ chối được nữa.")
-    if blocked:
-        raise PermissionDenied(
-            "Các bước trước của quy trình chưa được duyệt xong, hoặc quy trình đã bị từ chối."
-        )
 
 
 # Được gọi bởi: ledger_operations_service.operations,
@@ -265,8 +113,67 @@ def prepare(user, version, kind, credential_id=None, step_id=0, rejection=None):
         return op
 
 
+# Được gọi bởi: prepare, accept, commit
+def credential_for(user, key_id):
+    """Lấy khóa đang dùng của người ký; khóa phải do người khác duyệt, không được tự duyệt."""
+    key = data_repository.get_contract_signing_credential_for_credential_for(key_id, user)
+    if key.owner_id == key.approved_by_id or not key.approved_by_id:
+        raise PermissionDenied("Public key phải được người quản lý khác duyệt.")
+    return key
+
+
+# Được gọi bởi: prepare, accept, commit
+def workflow_step(user, version, step_id, reject=False):
+    """Kiểm tra người này có được ký (hoặc từ chối) bước duyệt này lúc này không; không được thì báo lỗi."""
+    if reject and not manager(user):
+        raise PermissionDenied("Chỉ quản lý được từ chối quy trình.")
+    if not step_id:
+        if reject:
+            raise ValueError("Cần chọn bước để từ chối.")
+        return
+    row, blocked = ledger_workflow_repository.signing_step(step_id)
+    if not row or row[2] != version.pk:
+        raise PermissionDenied("Bước ký không thuộc phiên bản này.")
+    role_id, status, _ = row
+    if status == "REJECTED" or (not manager(user) and role_id and role_id != user.role_id):
+        raise PermissionDenied("Không được ký bước workflow này.")
+    if reject and status != "PENDING":
+        raise PermissionDenied("Bước này đã được duyệt, không từ chối được nữa.")
+    if blocked:
+        raise PermissionDenied(
+            "Các bước trước của quy trình chưa được duyệt xong, hoặc quy trình đã bị từ chối."
+        )
+
+
+# Được gọi bởi: prepare, accept, commit, ledger_operations_service.integrity,
+#   ledger_operations_service.verify
+def snapshot(version):
+    """Băm SHA-256 các file của phiên bản: mã của từng file và một mã chung cho cả phiên bản."""
+    from contract.core.services.stored_file_service import physical_path
+
+    files = []
+    for file in data_repository.order_by_files_for_snapshot(version):
+        path = physical_path(file.file_path)
+        if path is None:
+            raise ValueError("Đường dẫn file nằm ngoài kho hợp đồng.")
+        try:
+            data = decrypt_pdf(path.read_bytes())
+        except (OSError, InvalidTag, ValueError) as exc:
+            raise ValueError("Không đọc/giải mã được file nguồn của phiên bản.") from exc
+        files.append(
+            {"file_id": file.pk, "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+        )
+    if not files:
+        raise ValueError("Phiên bản chưa có file để kiểm chứng.")
+    if len(files) == 1:
+        digest = files[0]["sha256"]
+    else:
+        digest = hashlib.sha256(canonical(files).encode()).hexdigest()
+    return {"files": files, "document_hash": digest}
+
+
 # ========================================================================================
-# BƯỚC 2: nhận chữ ký, đưa vào hàng chờ
+# BƯỚC 2. NHẬN YÊU CẦU: kiểm tra lại file và chữ ký, đưa vào hàng chờ
 # ========================================================================================
 
 
@@ -322,26 +229,44 @@ def same_version(manifest, version):
     return signed == (version.contract_id, version.version_number)
 
 
-# ========================================================================================
-# BƯỚC 3: worker lấy từng yêu cầu trong hàng chờ và ghi lên Fabric
-# ========================================================================================
+# Được gọi bởi: accept, commit
+def rejecting(op):
+    """Nội dung đã ký là từ chối bước duyệt (không ghi quyết định nghĩa là đồng ý)."""
+    return json.loads(op.manifest).get("decision") == "REJECTED"
 
 
-# Được gọi bởi: commit, process, revoke_pending, ledger_operations_service._verify_operation,
-#   ledger_operations_service.integrity
-def gateway(path, payload=None):
-    """Gọi Fabric Gateway: có payload thì gửi lên (POST), không có thì đọc về (GET)."""
-    base = getattr(settings, "FABRIC_GATEWAY_URL", "http://fabric-gateway:5000").rstrip("/")
-    token = getattr(settings, "FABRIC_GATEWAY_TOKEN", "")
-    if not token:
-        raise RuntimeError("Thiếu FABRIC_GATEWAY_TOKEN.")
-    headers = {"X-Contract-Gateway-Token": token}
-    if payload is None:
-        response = requests.get(base + path, headers=headers, timeout=15)
-    else:
-        response = requests.post(base + path, json=payload, headers=headers, timeout=80)
-    response.raise_for_status()
-    return response.json()
+# Được gọi bởi: accept, ledger_operations_service._verify_operation,
+#   ledger_operations_service.approved_by_rule
+def verify_signature(pem, signature, manifest):
+    """Chữ ký có đúng là do khóa này ký trên đúng nội dung này không."""
+    try:
+        key, _, _ = public_key(pem)
+        signed = base64.b64decode(signature, validate=True)
+        key.verify(signed, manifest.encode("utf-8"), padding.PKCS1v15(), hashes.SHA256())
+        return True
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+
+
+# Được gọi bởi: verify_signature, ledger_operations_service.credentials
+def public_key(pem):
+    """Đọc khóa công khai, chỉ nhận RSA từ 3072 bit; trả về khóa, dạng PEM chuẩn và mã nhận diện khóa."""
+    key = serialization.load_pem_public_key(pem.encode())
+    if (
+        not isinstance(key, rsa.RSAPublicKey)
+        or key.key_size < 3072
+        or key.public_numbers().e != 65537
+    ):
+        raise ValueError("Cần public key RSA ít nhất 3072 bit, exponent 65537.")
+    key_format = serialization.PublicFormat.SubjectPublicKeyInfo
+    normalized = key.public_bytes(serialization.Encoding.PEM, key_format).decode()
+    der = key.public_bytes(serialization.Encoding.DER, key_format)
+    return key, normalized, hashlib.sha256(der).hexdigest()
+
+
+# ========================================================================================
+# BƯỚC 3. GHI LÊN FABRIC: worker lấy từng yêu cầu trong hàng chờ
+# ========================================================================================
 
 
 # Được gọi bởi: ledger_worker.Command.handle
@@ -360,18 +285,56 @@ def claim():
         return op
 
 
-# Được gọi bởi: process, ledger_operations_service._verify_operation
-def valid_receipt(op, record):
-    """Bản ghi đọc từ Fabric có đúng là của yêu cầu này và có đủ mã giao dịch, số khối, mã khối không."""
-    return (
-        record.get("payload") == op.ledger_payload
-        and record.get("company_id") == op.company_id
-        and record.get("payload_hash") == hashlib.sha256(op.ledger_payload.encode()).hexdigest()
-        and bool(re.fullmatch(SHA256_HEX, record.get("tx_id", "")))
-        and bool(re.fullmatch(SHA256_HEX, record.get("block_hash", "")))
-        and type(record.get("block_number")) is int
-        and record["block_number"] >= 0
-    )
+# Được gọi bởi: ledger_worker.Command.handle
+def process(op):
+    """Xử lý một yêu cầu đã nhận: hỏi Fabric xem đã ghi chưa, chưa thì ghi, rồi lưu mã giao dịch.
+
+    Hỏi trước khi ghi để gửi lại sau khi mất mạng không bị ghi trùng."""
+    try:
+        record = None
+        try:
+            record = gateway("/enterprise/operations/" + str(op.id))
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code != 404:
+                raise
+        if record is None:
+            record = commit(op)
+        if not valid_receipt(op, record):
+            raise ValueError("Bằng chứng ledger không khớp yêu cầu.")
+        with transaction.atomic():
+            current = data_repository.get_contract_ledger_operation_for_process(op)
+            if current.lease_token != op.lease_token:
+                return
+            current.state = "CONFIRMED"
+            current.tx_id = record["tx_id"]
+            current.block_number = record["block_number"]
+            current.block_hash = record["block_hash"]
+            current.confirmed_at = timezone.now()
+            current.last_error = ""
+            current.lease_until = None
+            data_repository.save_current_for_process(current)
+            audit(current.actor, "LEDGER_CONFIRMED", str(current.id))
+    except LedgerRejected as exc:
+        data_repository.reject_contract_ledger_operation_for_process(exc, op)
+    except Exception as exc:
+        data_repository.update_contract_ledger_operation_for_process(exc, op)
+
+
+# Được gọi bởi: commit, process, revoke_pending, ledger_operations_service._verify_operation,
+#   ledger_operations_service.integrity
+def gateway(path, payload=None):
+    """Gọi Fabric Gateway: có payload thì gửi lên (POST), không có thì đọc về (GET)."""
+    base = getattr(settings, "FABRIC_GATEWAY_URL", "http://fabric-gateway:5000").rstrip("/")
+    token = getattr(settings, "FABRIC_GATEWAY_TOKEN", "")
+    if not token:
+        raise RuntimeError("Thiếu FABRIC_GATEWAY_TOKEN.")
+    headers = {"X-Contract-Gateway-Token": token}
+    if payload is None:
+        response = requests.get(base + path, headers=headers, timeout=15)
+    else:
+        response = requests.post(base + path, json=payload, headers=headers, timeout=80)
+    response.raise_for_status()
+    return response.json()
 
 
 # Được gọi bởi: process
@@ -412,53 +375,23 @@ def commit(op):
         raise
 
 
-# Được gọi bởi: ledger_worker.Command.handle
-def process(op):
-    """Xử lý một yêu cầu đã nhận: hỏi Fabric xem đã ghi chưa, chưa thì ghi, rồi lưu mã giao dịch.
-
-    Hỏi trước khi ghi để gửi lại sau khi mất mạng không bị ghi trùng."""
-    try:
-        record = None
-        try:
-            record = gateway("/enterprise/operations/" + str(op.id))
-        except requests.HTTPError as exc:
-            if exc.response is None or exc.response.status_code != 404:
-                raise
-        if record is None:
-            record = commit(op)
-        if not valid_receipt(op, record):
-            raise ValueError("Bằng chứng ledger không khớp yêu cầu.")
-        with transaction.atomic():
-            current = data_repository.get_contract_ledger_operation_for_process(op)
-            if current.lease_token != op.lease_token:
-                return
-            current.state = "CONFIRMED"
-            current.tx_id = record["tx_id"]
-            current.block_number = record["block_number"]
-            current.block_hash = record["block_hash"]
-            current.confirmed_at = timezone.now()
-            current.last_error = ""
-            current.lease_until = None
-            data_repository.save_current_for_process(current)
-            audit(current.actor, "LEDGER_CONFIRMED", str(current.id))
-    except LedgerRejected as exc:
-        data_repository.reject_contract_ledger_operation_for_process(exc, op)
-    except Exception as exc:
-        data_repository.update_contract_ledger_operation_for_process(exc, op)
+# Được gọi bởi: process, ledger_operations_service._verify_operation
+def valid_receipt(op, record):
+    """Bản ghi đọc từ Fabric có đúng là của yêu cầu này và có đủ mã giao dịch, số khối, mã khối không."""
+    return (
+        record.get("payload") == op.ledger_payload
+        and record.get("company_id") == op.company_id
+        and record.get("payload_hash") == hashlib.sha256(op.ledger_payload.encode()).hexdigest()
+        and bool(re.fullmatch(SHA256_HEX, record.get("tx_id", "")))
+        and bool(re.fullmatch(SHA256_HEX, record.get("block_hash", "")))
+        and type(record.get("block_number")) is int
+        and record["block_number"] >= 0
+    )
 
 
 # ========================================================================================
-# BƯỚC 4: việc worker làm thêm sau khi ghi
+# BƯỚC 4. SAU KHI GHI: việc worker làm thêm mỗi vòng
 # ========================================================================================
-
-
-# Được gọi bởi: ledger_worker.Command.handle
-def sync_workflow(op):
-    """Cập nhật bước duyệt theo chữ ký đã ghi lên Fabric (đồng ý hoặc từ chối)."""
-    if not op.step_id or op.kind != "SIGN":
-        return
-    ledger_workflow_repository.synchronize_confirmed_signature(op)
-    data_repository.update_contract_ledger_operation_for_sync_workflow(op)
 
 
 # Được gọi bởi: ledger_worker.Command.handle
@@ -478,3 +411,65 @@ def revoke_pending():
             data_repository.mark_revoked_on_ledger(key, record["tx_id"])
             done += 1
     return done
+
+
+# Được gọi bởi: ledger_worker.Command.handle
+def sync_workflow(op):
+    """Cập nhật bước duyệt theo chữ ký đã ghi lên Fabric (đồng ý hoặc từ chối)."""
+    if not op.step_id or op.kind != "SIGN":
+        return
+    ledger_workflow_repository.synchronize_confirmed_signature(op)
+    data_repository.update_contract_ledger_operation_for_sync_workflow(op)
+
+
+# ========================================================================================
+# DÙNG CHUNG: quyền, chuỗi JSON cố định, nhật ký
+# ========================================================================================
+
+
+# Được gọi bởi: prepare, accept, commit, ledger_operations_service.credentials,
+#   ledger_operations_service.workspace, account_registration_service.register_signing_key,
+#   account_registration_service.registration_context
+def allowed(user, permission):
+    """Người dùng có được làm việc này trên ledger không: quản lý, người ký, hoặc vai trò có quyền đó."""
+    if manager(user):
+        return True
+    return bool(
+        user.role
+        and (
+            user.role.role_name.upper() == "SIGNER"
+            or data_repository.role_has_permission(user.role, permission)
+        )
+    )
+
+
+# Được gọi bởi: allowed, workflow_step, ledger_operations_service._retry,
+#   ledger_operations_service.credential_action, ledger_operations_service.credentials,
+#   ledger_operations_service.workflow_steps, ledger_operations_service.workspace
+def manager(user):
+    """Người dùng có phải quản lý không."""
+    from contract.core.services.access_service import is_manager
+
+    return is_manager(user)
+
+
+# Được gọi bởi: prepare, accept, commit
+def permission_for(kind):
+    """Quyền cần có cho loại yêu cầu: SIGN (ký) hoặc ANCHOR (chỉ ghi mã băm)."""
+    return "ledger.sign" if kind == "SIGN" else "ledger.anchor"
+
+
+# Được gọi bởi: audit, snapshot, prepare, accept
+def canonical(value):
+    """Đổi dữ liệu thành chuỗi JSON luôn giống nhau (khóa xếp theo bảng chữ cái, không khoảng trắng).
+
+    Chữ ký và mã băm tính trên chuỗi này, nên khác một ký tự là không khớp."""
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+
+
+# Được gọi bởi: prepare, accept, process, ledger_operations_service._retry,
+#   ledger_operations_service.credential_action, ledger_operations_service.credentials,
+#   ledger_operations_service.replace_old_keys, ledger_operations_service.verify
+def audit(user, action, resource):
+    """Ghi một dòng nhật ký: ai làm gì với yêu cầu hoặc khóa nào."""
+    data_repository.create_audit_log_for_audit(user, action, canonical({"resource": resource}))
