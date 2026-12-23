@@ -474,7 +474,7 @@ def _apply_table_cells(block, metadata, result, review):
 def _mark_table_unresolved(block, metadata, error):
     """Đánh dấu bảng chưa đọc được.
 
-    Keep page OCR for diagnostics, but never substitute it for the table-specific cell reading."""
+    Keep the page OCR as the block text: an empty text hides the table from search. No cells are published."""
     metadata = dict(
         metadata,
         table_original_text=block.text,
@@ -486,7 +486,6 @@ def _mark_table_unresolved(block, metadata, error):
     )
     for key in ("table_rows", "table_cells", "table_values"):
         metadata.pop(key, None)
-    block.text = ""
     return metadata
 
 

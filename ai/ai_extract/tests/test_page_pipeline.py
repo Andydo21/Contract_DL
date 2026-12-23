@@ -268,7 +268,7 @@ class WriteConnectionTests(SimpleTestCase):
         with override_settings(MEDIA_ROOT=Path("/private/media")):
             counts = extract_page_tables(page, PipelineProgress(1))
         self.assertEqual(counts, dict(completed=0, unresolved=1))
-        self.assertEqual(block.text, "")
+        self.assertEqual(block.text, "Original OCR")
         self.assertEqual(block.structure_metadata["table_original_text"], "Original OCR")
         self.assertEqual(block.structure_metadata["table_structure_status"], "unresolved")
         self.assertNotIn("table_cells", block.structure_metadata)
