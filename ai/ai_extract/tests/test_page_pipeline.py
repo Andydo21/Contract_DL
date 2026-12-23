@@ -260,7 +260,7 @@ class WriteConnectionTests(SimpleTestCase):
             structure_metadata=dict(
                 text_source="surya_ocr",
                 structure_image_path="../outside.png",
-                table_rows=[["Candidate"]],
+                table_rows=[["Đợt 1", "30%"], ["Đợt 2", ""]],
                 table_cells=[dict(text="Candidate")],
             ),
         )
@@ -268,7 +268,8 @@ class WriteConnectionTests(SimpleTestCase):
         with override_settings(MEDIA_ROOT=Path("/private/media")):
             counts = extract_page_tables(page, PipelineProgress(1))
         self.assertEqual(counts, dict(completed=0, unresolved=1))
-        self.assertEqual(block.text, "Original OCR")
+        self.assertEqual(block.text, "Đợt 1\t30%\nĐợt 2\t")
+        self.assertNotIn("table_rows", block.structure_metadata)
         self.assertEqual(block.structure_metadata["table_original_text"], "Original OCR")
         self.assertEqual(block.structure_metadata["table_structure_status"], "unresolved")
         self.assertNotIn("table_cells", block.structure_metadata)

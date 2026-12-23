@@ -472,9 +472,9 @@ def _apply_table_cells(block, metadata, result, review):
 
 # Được gọi bởi: extract_page_tables
 def _mark_table_unresolved(block, metadata, error):
-    """Đánh dấu bảng chưa đọc được.
+    """Đánh dấu bảng chưa đọc được, giữ bảng Surya đọc lần đầu làm chữ của khối.
 
-    Keep the page OCR as the block text: an empty text hides the table from search. No cells are published."""
+    The text keeps the rows and columns of the page OCR; no cells are published, they are unverified."""
     metadata = dict(
         metadata,
         table_original_text=block.text,
@@ -484,6 +484,8 @@ def _mark_table_unresolved(block, metadata, error):
             status="unresolved", error_type=type(error).__name__, reason=str(error)[:300]
         ),
     )
+    if metadata.get("table_rows"):
+        block.text = "\n".join("\t".join(row) for row in metadata["table_rows"])
     for key in ("table_rows", "table_cells", "table_values"):
         metadata.pop(key, None)
     return metadata
