@@ -45,14 +45,14 @@ class WorkflowService:
         self.repo = WorkflowRepository()
 
     def list_workflows_for_user(self, user):
-        """Every workflow for a superuser, the workflows of the user's company otherwise; nothing for a request whose
-        user or company is unknown (the tenant guard should never let one through, this is the safe default)."""
+        """The workflows of the user's company, a superuser's included: nobody can sign another company's steps.
+        Only a superuser without a company sees every workflow; any other unknown user or company sees none."""
         if not user or not getattr(user, 'is_authenticated', False):
             return []
-        if getattr(user, 'is_superuser', False):
-            return self.repo.get_all_workflows()
         company_id = getattr(user, 'company_id', None)
-        return self.repo.get_workflows_by_company(company_id) if company_id else []
+        if company_id:
+            return self.repo.get_workflows_by_company(company_id)
+        return self.repo.get_all_workflows() if getattr(user, 'is_superuser', False) else []
 
     def active_workflow_exists(self, version_id):
         return self.repo.active_workflow_exists(version_id)
