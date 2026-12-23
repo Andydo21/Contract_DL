@@ -53,7 +53,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_table_cell_keeps_high_accuracy_superscript(self):
         import numpy as np
-        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
         grid = dict(
             rows=1,
@@ -86,7 +86,7 @@ class SuryaOCRTests(SimpleTestCase):
                 {"surya.inference.schema": SimpleNamespace(BatchInputItem=SimpleNamespace)},
             ),
         ):
-            result = _recognize_physical_table(
+            result = recognize_physical_table(
                 Image.new("RGB", (100, 100)),
                 predictor,
                 [dict(row=2, column=1, text="0.2kgm2")],
@@ -99,7 +99,7 @@ class SuryaOCRTests(SimpleTestCase):
     def test_cell_ocr_text_is_kept_when_page_ocr_disagrees(self):
         # Policy: page OCR informs structure only; it never selects cell text.
         import numpy as np
-        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
         ink = np.zeros((200, 100), dtype=np.uint8)
         ink[30:50, 30:60] = 255
@@ -139,7 +139,7 @@ class SuryaOCRTests(SimpleTestCase):
                 {"surya.inference.schema": SimpleNamespace(BatchInputItem=SimpleNamespace)},
             ),
         ):
-            result = _recognize_physical_table(
+            result = recognize_physical_table(
                 Image.new("RGB", (100, 200)),
                 predictor,
                 [dict(row=1, column=1, text="Label"), dict(row=2, column=1, text="32 mm")],
@@ -150,30 +150,6 @@ class SuryaOCRTests(SimpleTestCase):
         self.assertEqual(result["table_structure_review"]["text_source"], "surya_table_cell_ocr")
         self.assertEqual(result["table_structure_review"]["structure_warnings"], [])
         predictor.manager.generate.assert_called_once()
-
-    def test_subcolumn_boundary_can_move_between_rows(self):
-        import numpy as np
-        from ai.ai_extract.services.table_lines_service import corroborated_table_grid
-
-        rules = dict(
-            ink=np.ones((200, 200)),
-            horizontal=[[0, y, 200, y] for y in (0, 100, 200)],
-            vertical=[[80, 0, 80, 100], [120, 100, 120, 200]],
-        )
-        prediction = dict(
-            rows=[[0, 0, 200, 100], [0, 100, 200, 200]],
-            columns=[[0, 0, 100, 200], [100, 0, 200, 200]],
-            spans=[],
-            structure_provider="surya_table_rec",
-        )
-        grid = corroborated_table_grid(
-            Image.new("RGB", (200, 200)), rules, prediction, [dict(row=2, column=2, text="Value")]
-        )
-        cells = {(c["row"], c["column"]): c for c in grid["cells"]}
-        self.assertEqual(cells[1, 1]["bbox"][2], 80)
-        self.assertEqual(cells[1, 2]["bbox"][0], 80)
-        self.assertEqual(cells[2, 1]["bbox"][2], 120)
-        self.assertEqual(cells[2, 2]["bbox"][0], 120)
 
     def test_short_axis_separators_veto_only_the_span_they_divide(self):
         import numpy as np
@@ -190,7 +166,6 @@ class SuryaOCRTests(SimpleTestCase):
             rows=[[0, y, 200, y + 100] for y in (0, 100, 200)],
             columns=[[0, 0, 100, 300], [100, 0, 200, 300]],
             spans=[[0, 0, 100, 300], [100, 0, 200, 300]],
-            structure_provider="surya_table_rec",
         )
         grid = corroborated_table_grid(image, rules, prediction, [dict(row=3, column=2, text="J3")])
         self.assertEqual(len(grid["cells"]), 4)
@@ -216,7 +191,6 @@ class SuryaOCRTests(SimpleTestCase):
             rows=[[0, y, 200, y + 100] for y in (0, 100, 200)],
             columns=[[0, 0, 100, 300], [100, 0, 200, 300]],
             spans=[],
-            structure_provider="surya_table_rec",
         )
         grid = corroborated_table_grid(
             Image.new("RGB", (200, 300)), rules, prediction, [dict(row=3, column=2, text="J3")]
@@ -247,7 +221,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_failed_cell_ocr_is_marked_instead_of_inventing_text(self):
         import numpy as np
-        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
         ink = np.zeros((100, 100), dtype=np.uint8)
         ink[30:60, 30:65] = 255
@@ -277,7 +251,7 @@ class SuryaOCRTests(SimpleTestCase):
                 {"surya.inference.schema": SimpleNamespace(BatchInputItem=SimpleNamespace)},
             ),
         ):
-            result = _recognize_physical_table(
+            result = recognize_physical_table(
                 Image.new("RGB", (100, 100)),
                 predictor,
                 [dict(row=1, column=1, text="32 mm")],
@@ -293,7 +267,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_mismatched_ocr_result_count_is_rejected(self):
         import numpy as np
-        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
         ink = np.zeros((100, 100), dtype=np.uint8)
         ink[30:60, 30:65] = 255
@@ -321,7 +295,7 @@ class SuryaOCRTests(SimpleTestCase):
             ),
             self.assertRaisesRegex(ValueError, "count mismatch"),
         ):
-            _recognize_physical_table(
+            recognize_physical_table(
                 Image.new("RGB", (100, 100)),
                 predictor,
                 [],
@@ -341,44 +315,9 @@ class SuryaOCRTests(SimpleTestCase):
         ink[5:95, 70:73] = 255
         self.assertTrue(table_crop_has_text(ink[:, 65:80]))
 
-    def test_native_recovery_trims_pixel_empty_padding_not_content(self):
-        import numpy as np
-        from ai.ai_extract.services.table_lines_service import native_table_structure
-
-        ink = np.zeros((100, 200), dtype=np.uint8)
-        ink[40:60, 30:60] = 255
-        result = SimpleNamespace(
-            error=False,
-            rows=[SimpleNamespace(bbox=b) for b in ([0, 0, 200, 20], [0, 20, 200, 100])],
-            cols=[SimpleNamespace(bbox=b) for b in ([0, 0, 100, 100], [100, 0, 200, 100])],
-        )
-        with (
-            patch.dict(
-                "sys.modules",
-                {
-                    "surya.table_rec": SimpleNamespace(
-                        TableRecPredictor=Mock(return_value=Mock(return_value=[result]))
-                    )
-                },
-            ),
-            patch(
-                "ai.ai_extract.services.table_lines_service.table_rule_observations",
-                return_value=dict(ink=ink, horizontal_mask=np.zeros_like(ink)),
-            ),
-        ):
-            prediction = native_table_structure(
-                Image.new("RGB", (200, 100)),
-                SimpleNamespace(manager=Mock()),
-                dict(rows=[], columns=[[0, 0, 200, 100]]),
-                [dict(row=1, column=2, text="IP65")],
-            )
-        self.assertEqual(prediction["rows"], [[0, 20, 200, 100]])
-        self.assertEqual(len(prediction["columns"]), 2)
-        self.assertTrue(prediction["columns_confirmed"])
-
     def test_empty_ocr_cell_needs_second_prompt_and_preserves_all_source_text(self):
         import numpy as np
-        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
         grid = dict(
             rows=1,
@@ -418,7 +357,7 @@ class SuryaOCRTests(SimpleTestCase):
                 {"surya.inference.schema": SimpleNamespace(BatchInputItem=SimpleNamespace)},
             ),
         ):
-            result = _recognize_physical_table(
+            result = recognize_physical_table(
                 Image.new("RGB", (200, 100)),
                 predictor,
                 [dict(row=1, column=1, text="32 mm")],
@@ -432,7 +371,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def test_a_cell_holding_only_ruling_is_empty_without_ocr_but_a_filled_cell_is_read(self):
         import numpy as np
-        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
         grid = dict(
             rows=1,
@@ -467,7 +406,7 @@ class SuryaOCRTests(SimpleTestCase):
                 {"surya.inference.schema": SimpleNamespace(BatchInputItem=SimpleNamespace)},
             ),
         ):
-            result = _recognize_physical_table(
+            result = recognize_physical_table(
                 Image.new("RGB", (200, 100)),
                 predictor,
                 [],
@@ -479,7 +418,7 @@ class SuryaOCRTests(SimpleTestCase):
 
     def table_with_vietocr(self, read, language):
         import numpy as np
-        from ai.ai_extract.services.table_lines_service import _recognize_physical_table
+        from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
         grid = dict(
             rows=1,
@@ -517,7 +456,7 @@ class SuryaOCRTests(SimpleTestCase):
                 {"surya.inference.schema": SimpleNamespace(BatchInputItem=SimpleNamespace)},
             ),
         ):
-            result = _recognize_physical_table(
+            result = recognize_physical_table(
                 Image.new("RGB", (200, 100)),
                 predictor,
                 [],
@@ -563,7 +502,7 @@ class SuryaOCRTests(SimpleTestCase):
         for vietocr, surya, expected in cases:
             with self.subTest(surya=surya, vietocr=vietocr[0]):
                 import numpy as np
-                from ai.ai_extract.services.table_lines_service import _recognize_physical_table
+                from ai.ai_extract.services.table_lines_service import recognize_physical_table
 
                 grid = dict(
                     rows=1,
@@ -598,7 +537,7 @@ class SuryaOCRTests(SimpleTestCase):
                         {"surya.inference.schema": SimpleNamespace(BatchInputItem=SimpleNamespace)},
                     ),
                 ):
-                    result = _recognize_physical_table(
+                    result = recognize_physical_table(
                         Image.new("RGB", (200, 100)),
                         predictor,
                         [],
@@ -793,17 +732,19 @@ class SuryaOCRTests(SimpleTestCase):
         self.assertEqual(len(grid["cells"]), 8)
         self.assertTrue(all(c["colspan"] == 1 and c["rowspan"] == 1 for c in grid["cells"]))
 
-    def test_independent_column_disagreement_withholds_structure(self):
+    def test_the_table_model_wins_when_the_page_ocr_counts_other_columns(self):
         import numpy as np
         from ai.ai_extract.services.table_lines_service import corroborated_table_grid
 
-        with self.assertRaisesRegex(ValueError, "column predictions disagree"):
-            corroborated_table_grid(
-                Image.new("RGB", (200, 100)),
-                dict(ink=np.ones((100, 200)), horizontal=[], vertical=[]),
-                dict(columns=[[0, 0, 200, 100]], rows=[], spans=[]),
-                [dict(row=1, column=2, text="Two columns")],
-            )
+        grid = corroborated_table_grid(
+            Image.new("RGB", (200, 100)),
+            dict(ink=np.ones((100, 200)), horizontal=[], vertical=[]),
+            dict(
+                columns=[[0, 0, 100, 100], [100, 0, 200, 100]], rows=[[0, 0, 200, 100]], spans=[]
+            ),
+            [dict(row=1, column=3, text="Three columns")],
+        )
+        self.assertEqual((grid["rows"], grid["columns"]), (1, 2))
 
     def test_unrelated_vertical_stroke_below_closed_grid_is_not_a_clipped_border(self):
         from ai.ai_extract.services.table_lines_service import physical_table_grid

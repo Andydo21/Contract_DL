@@ -1003,7 +1003,7 @@ def _html_grid(parser, metadata, strict_table):
     return metadata
 
 
-# Được gọi bởi: _page_regions, _add_figure_child, table_lines_service.native_table_structure
+# Được gọi bởi: _page_regions, _add_figure_child
 def source_html_metadata(html, *, strict_table=False):
     """Lấy bảng và tiêu đề từ HTML của Surya.
 
@@ -1069,7 +1069,7 @@ def repeating_output(text):
 
 # Được gọi bởi: SuryaStreamManager._read, table_lines_service._read_line_boxes,
 #   table_lines_service._recheck_empty_cell, table_lines_service._table_frame,
-#   table_lines_service.native_table_structure, table_lines_service.read_physical_cells
+#   table_lines_service.read_physical_cells
 def frame_text_crop(image, rescue=False):
     """Thêm lề cho ảnh chữ quá nhỏ hoặc quá hẹp.
 

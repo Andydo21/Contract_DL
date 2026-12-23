@@ -29,7 +29,6 @@ from .surya_inference_service import (
     _html_text,
     block_token_cap,
     frame_text_crop,
-    source_html_metadata,
 )
 
 ALIGN = 0.35  # of the median line height: a value this close to a name line is level with it
@@ -161,7 +160,7 @@ def text_bands(lines, x_cuts, horizontal, top, bottom):
 # ========================================================================================
 
 
-# Được gọi bởi: native_table_structure, _recognize_physical_table
+# Được gọi bởi: recognize_physical_table
 def table_rule_observations(image, column_boxes=None):
     """Tìm và đo các đường kẻ trong ảnh bảng.
 
@@ -370,7 +369,7 @@ def _merged_groups(xs, ys, row_rules, vertical, spans, ruled, tolerance, x_toler
     return list(groups.values())
 
 
-# Được gọi bởi: _physical_rows, corroborated_table_grid, _recognize_physical_table
+# Được gọi bởi: _physical_rows, corroborated_table_grid, recognize_physical_table
 def physical_table_grid(
     width,
     height,
@@ -381,7 +380,6 @@ def physical_table_grid(
     *,
     atomic=False,
     row_segments=None,
-    flexible_rows=False,
 ):
     """Dựng lưới ô từ các đường kẻ nhìn thấy trên ảnh.
 
@@ -407,8 +405,7 @@ def physical_table_grid(
     xs, column_origin = _column_cuts(
         horizontal, vertical, column_boxes, left, right, vertical_support, tolerance, x_tolerance
     )
-    if not flexible_rows:
-        horizontal = _full_rules(horizontal, xs, tolerance)
+    horizontal = _full_rules(horizontal, xs, tolerance)
     ys = _cluster([line[1] for line in horizontal], tolerance=tolerance)
     if not 2 <= len(ys) <= 201:
         raise ValueError("Physical row boundaries unresolved")
@@ -473,7 +470,7 @@ def _table_structure():
         return _table_structure_model["processor"], _table_structure_model["model"]
 
 
-# Được gọi bởi: _recognize_physical_table, recognize_physical_table
+# Được gọi bởi: recognize_physical_table
 def infer_table_structure(image):
     """Dùng Table Transformer tìm cột và ô gộp.
 
@@ -515,7 +512,7 @@ def infer_table_structure(image):
 
 
 # Được gọi bởi: corroborated_table_grid
-def _physical_rows(image, rules, columns, model_rows, prediction):
+def _physical_rows(image, rules, columns):
     """Ranh giới hàng theo đường kẻ; không dùng được thì trả None.
 
     Rows from the ink rules, trimmed of caption padding; None when the rules give no usable grid."""
@@ -523,28 +520,13 @@ def _physical_rows(image, rules, columns, model_rows, prediction):
 
     physical = None
     try:
-        horizontal = rules["horizontal"]
-        native = prediction.get("structure_provider") == "surya_table_rec"
-        if native and model_rows:
-            # A letter's contrast edge is not a new physical row. Require a
-            # nearby learned row boundary before using short/full ink rules.
-            bands = [(b[1], b[3]) for b in model_rows]
-            horizontal = [
-                line
-                for line in horizontal
-                if any(
-                    min(abs(line[1] - a), abs(line[1] - b)) <= max(3, (b - a) * 0.25)
-                    for a, b in bands
-                )
-            ]
         physical = physical_table_grid(
             image.width,
             image.height,
-            horizontal,
+            rules["horizontal"],
             rules["vertical"],
             columns,
             atomic=True,
-            flexible_rows=native,
         )
         # Padding can include a caption underline followed by an empty strip.
         # It is not a table row. Never trim a row containing source pixels.
@@ -566,134 +548,33 @@ def _physical_rows(image, rules, columns, model_rows, prediction):
 
 
 # Được gọi bởi: corroborated_table_grid
-def _choose_row_source(prediction, rules, physical, model_rows, source_rows):
-    """Chọn nguồn để chia hàng: đường kẻ, mô hình hay chữ gốc.
+def _choose_row_source(physical, model_rows, source_rows):
+    """Chọn nguồn để chia hàng: Table Transformer trước, không có thì đường kẻ.
 
-    Which row evidence wins (origin label, whether the ruled cells are used); raises when they disagree."""
-    physical_count = physical["rows"] if physical else 0
-    full_rules = False
-    if physical:
-        width = physical["x_cuts"][-1] - physical["x_cuts"][0]
-        full_rules = all(
-            any(abs(l[1] - y) < 4 and l[2] - l[0] >= width * 0.85 for l in rules["horizontal"])
-            for y in physical["y_cuts"]
-        )
-    native_coalescing = (
-        prediction.get("structure_provider") == "surya_table_rec"
-        and physical
-        and min(source_rows, prediction.get("reference_row_count", source_rows))
-        < physical_count
-        < max(source_rows, prediction.get("reference_row_count", source_rows))
-        and physical["y_cuts"][0] >= model_rows[0][1] - 5
-        and physical["y_cuts"][-1] <= model_rows[-1][3] + 5
-    )
-    if prediction.get("structure_provider") != "surya_table_rec" and model_rows:
+    Which row evidence wins (origin label, whether the ruled cells are used); raises when there is none."""
+    if model_rows:
         # The learned TATR row boxes define rows even on borderless tables.
         # Missing interior rules do not prove that separate rows are merged.
-        origin = "tatr_model_rows"
-        use_physical = False
-    elif native_coalescing:
-        origin = "physical_cells_with_native_columns"
-        use_physical = True
-    elif physical and full_rules and len(model_rows) >= 2 * physical_count:
-        origin = "physical_cells_override_wrapped_model_rows"
-        use_physical = True
-    elif source_rows and source_rows == len(model_rows):
-        origin = "source_model_row_consensus"
-        use_physical = False
-    elif physical and source_rows == physical_count:
-        origin = "physical_source_row_consensus"
-        use_physical = True
-    elif physical and physical_count == len(model_rows):
-        origin = "physical_model_row_consensus"
-        use_physical = False
-    elif (
-        physical
-        and source_rows
-        and min(source_rows, len(model_rows)) < physical_count < max(source_rows, len(model_rows))
-    ):
-        origin = "physical_rows_between_independent_predictions"
-        use_physical = True
-    else:
-        raise ValueError("Independent row predictions disagree; retain original source")
-    native = prediction.get("structure_provider") == "surya_table_rec"
-    if native and physical and physical_count == len(model_rows):
-        use_physical = True
-        origin = "physical_native_row_consensus"
-    return origin, use_physical
+        return "tatr_model_rows", False
+    if physical and physical["rows"] == source_rows:
+        return "physical_source_row_consensus", True
+    if physical and physical["rows"] < source_rows:
+        return "physical_rows_between_independent_predictions", True
+    raise ValueError("No reliable table rows; retain original source")
 
 
 # Được gọi bởi: corroborated_table_grid
-def _snap_native_rows(ys, physical):
-    """Chỉnh ranh giới hàng về đúng đường kẻ gần nhất.
-
-    Match learned row boundaries to distinct observed rules; None when they would shift any row too far."""
-    # Match learned boundaries to distinct observed rules. A glyph edge
-    # can add an extra rule inside a header; it must not shift all rows.
-    candidates = physical["y_cuts"]
-    states = {0: (0.0, [])}
-    for target in ys:
-        following = {}
-        best = None
-        for j, value in enumerate(candidates):
-            if j in states and (best is None or states[j][0] < best[0]):
-                best = states[j]
-            if best is not None:
-                following[j + 1] = (best[0] + abs(value - target), best[1] + [value])
-        states = following
-    if states:
-        matched = min(states.values(), key=lambda item: item[0])[1]
-        limits = [
-            max(8, (ys[min(i + 1, len(ys) - 1)] - ys[max(0, i - 1)]) * 0.45)
-            for i in range(len(ys))
-        ]
-        if all(abs(a - b) <= limit for a, b, limit in zip(ys, matched, limits)):
-            return matched
-    return None
-
-
-# Được gọi bởi: corroborated_table_grid
-def _row_column_cuts(xs, ys, rules, native):
-    """Vị trí chia cột của từng hàng.
-
-    Column cuts per row; native rows move a cut onto a full-height vertical rule near it."""
-    rows, cols = len(ys) - 1, len(xs) - 1
-    row_xs = [xs[:] for _ in range(rows)]
-    if native:
-        for row in range(rows):
-            y0, y1 = ys[row : row + 2]
-            for col in range(cols - 1):
-                low = (xs[col] + xs[col + 1]) / 2
-                high = (xs[col + 1] + xs[col + 2]) / 2
-                candidates = [
-                    l
-                    for l in rules["vertical"]
-                    if low < l[0] < high
-                    and l[1] <= y0 + (y1 - y0) * 0.1
-                    and l[3] >= y1 - (y1 - y0) * 0.1
-                ]
-                if candidates:
-                    row_xs[row][col + 1] = min(candidates, key=lambda l: abs(l[0] - xs[col + 1]))[0]
-    return row_xs
-
-
-# Được gọi bởi: corroborated_table_grid
-def _apply_spans(prediction, rules, xs, ys, row_xs):
+def _apply_spans(prediction, rules, xs, ys):
     """Gộp các ô theo kết quả của mô hình.
 
     Merge grid cells under the model's spans, unless a rule divides them or a span overlaps another."""
     rows, cols = len(ys) - 1, len(xs) - 1
-    native = prediction.get("structure_provider") == "surya_table_rec"
 
     def has_divider(row, col):
         y0, y1 = ys[row : row + 2]
-        x = row_xs[row][col + 1]
-        radius = (
-            max(3, min(xs[col + 1] - xs[col], xs[col + 2] - xs[col + 1]) * 0.05)
-            if native
-            else min(xs[col + 1] - xs[col], xs[col + 2] - xs[col + 1]) * 0.2
-        )
-        inset = 0.15 if prediction.get("structure_provider") == "surya_table_rec" else 0.03
+        x = xs[col + 1]
+        radius = min(xs[col + 1] - xs[col], xs[col + 2] - xs[col + 1]) * 0.2
+        inset = 0.03
         return any(
             abs(l[0] - x) <= radius
             and l[1] <= y0 + (y1 - y0) * inset
@@ -710,7 +591,7 @@ def _apply_spans(prediction, rules, xs, ys, row_xs):
         ]
 
     def row_divides(row, col):
-        a, b = row_xs[row][col : col + 2]
+        a, b = xs[col : col + 2]
         return any(min(b, l[2]) - max(a, l[0]) >= (b - a) * 0.5 for l in row_separators(row))
 
     groups = [{(r, c)} for r in range(rows) for c in range(cols)]
@@ -731,34 +612,19 @@ def _apply_spans(prediction, rules, xs, ys, row_xs):
     return groups
 
 
-# Được gọi bởi: _recognize_physical_table
+# Được gọi bởi: recognize_physical_table
 def corroborated_table_grid(image, rules, prediction, source_cells):
-    """Dựng lưới khi đường kẻ và mô hình khớp nhau; không khớp thì để chưa rõ.
+    """Dựng lưới từ cột và hàng của Table Transformer, chỉnh theo đường kẻ.
 
-    Require agreement for row topology; align model spans to a learned grid.
-
-    Columns always come from the detector. Physical ruling can recover a row
-    omitted by the model or coalesce wrapped OCR lines into physical cells.
-    A disagreement is retained as unresolved, never accepted as a new fact.
-    """
+    Columns always come from the detector; the ruling only refines where they are cut."""
     columns = sorted(prediction["columns"], key=lambda b: b[0])
     model_rows = sorted(prediction.get("rows", []), key=lambda b: b[1])
     if not columns or len(columns) > 64:
         raise ValueError("Table model did not confirm columns")
     source_rows = max((c["row"] + c.get("rowspan", 1) - 1 for c in source_cells), default=0)
-    source_columns = max((c["column"] + c.get("colspan", 1) - 1 for c in source_cells), default=0)
-    if (
-        source_columns
-        and source_columns != len(columns)
-        and not prediction.get("columns_confirmed")
-    ):
-        raise ValueError("Independent column predictions disagree; retain original source")
-    physical = _physical_rows(image, rules, columns, model_rows, prediction)
-    origin, use_physical = _choose_row_source(
-        prediction, rules, physical, model_rows, source_rows
-    )
-    native = prediction.get("structure_provider") == "surya_table_rec"
-    if use_physical and not native:
+    physical = _physical_rows(image, rules, columns)
+    origin, use_physical = _choose_row_source(physical, model_rows, source_rows)
+    if use_physical:
         # Re-run on the selected boundaries so source/caption padding cannot
         # reintroduce a trimmed row. Geometry, rather than text, owns spans.
         selected = [
@@ -788,19 +654,10 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
     ]
     if physical:
         xs = physical["x_cuts"][:]
-    if use_physical:
-        ys = physical["y_cuts"][:]
-    elif native and physical and len(physical["y_cuts"]) >= len(ys):
-        snapped = _snap_native_rows(ys, physical)
-        if snapped is not None:
-            ys = snapped
-            origin = "native_rows_snapped_to_observed_rules"
     rows, cols = len(ys) - 1, len(xs) - 1
     if rows * cols > 2048 or any(b <= a for cuts in (xs, ys) for a, b in zip(cuts, cuts[1:])):
         raise ValueError("Invalid learned table grid")
-    row_xs = _row_column_cuts(xs, ys, rules, native)
-
-    groups = _apply_spans(prediction, rules, xs, ys, row_xs)
+    groups = _apply_spans(prediction, rules, xs, ys)
     # A missing line is not evidence of a merged cell: borderless tables and
     # partially ruled tables still have separate model-predicted cells.
     cells = []
@@ -815,12 +672,7 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
                 column=c0 + 1,
                 rowspan=r1 - r0,
                 colspan=c1 - c0,
-                bbox=[
-                    min(row_xs[r][c0] for r in range(r0, r1)),
-                    ys[r0],
-                    max(row_xs[r][c1] for r in range(r0, r1)),
-                    ys[r1],
-                ],
+                bbox=[xs[c0], ys[r0], xs[c1], ys[r1]],
             )
         )
     return dict(
@@ -831,108 +683,6 @@ def corroborated_table_grid(image, rules, prediction, source_cells):
         row_origin=origin,
         column_origin="model_columns",
         cells=sorted(cells, key=lambda c: (c["row"], c["column"])),
-    )
-
-
-# ========================================================================================
-# DỰ PHÒNG: dùng lưới của Surya khi bước 1 và 2 không được
-# ========================================================================================
-
-
-# Được gọi bởi: recognize_physical_table
-def native_table_structure(image, predictor, original, source_cells):
-    """Dùng lưới của Surya khi cách đầu tiên thất bại.
-
-    Use Surya's trained table_rec rows/columns when the first grid fails."""
-    import numpy as np
-    from surya.table_rec import TableRecPredictor
-
-    framed = frame_text_crop(image)
-    result = TableRecPredictor(manager=predictor.manager)([framed])[0]
-    if result.error:
-        raise ValueError("Surya table structure prediction failed")
-    scale = 1 if framed is image else min(4, max(1, 64 / image.height), 2048 / image.width)
-    dx = (framed.width - round(image.width * scale)) // 2
-    dy = (framed.height - round(image.height * scale)) // 2
-
-    def original_box(box):
-        return [
-            max(0, min(image.width, (box[0] - dx) / scale)),
-            max(0, min(image.height, (box[1] - dy) / scale)),
-            max(0, min(image.width, (box[2] - dx) / scale)),
-            max(0, min(image.height, (box[3] - dy) / scale)),
-        ]
-
-    rows = sorted([original_box(r.bbox) for r in result.rows], key=lambda b: b[1])
-    columns = sorted([original_box(c.bbox) for c in result.cols], key=lambda b: b[0])
-    rows = [b for b in rows if b[3] > b[1]]
-    columns = [b for b in columns if b[2] > b[0]]
-    if not rows or not columns:
-        raise ValueError("Surya did not confirm table rows and columns")
-    rules = table_rule_observations(image)
-
-    # Padding is often returned as a row by tiny-table inference. Remove it
-    # only when its interior contains no text pixels after separator removal.
-    def blank(box):
-        a, b, c, d = map(lambda v: max(0, int(v)), box)
-        ink = rules["ink"][b + 3 : min(image.height, d) - 3, a + 3 : min(image.width, c) - 3].copy()
-        if not ink.size:
-            return True
-        separators = rules["horizontal_mask"][
-            b + 3 : min(image.height, d) - 3, a + 3 : min(image.width, c) - 3
-        ].copy()
-        if "vertical_mask" in rules:
-            separators |= rules["vertical_mask"][
-                b + 3 : min(image.height, d) - 3, a + 3 : min(image.width, c) - 3
-            ]
-        ink[separators > 0] = 0
-        return np.count_nonzero(ink) <= 2
-
-    while len(rows) > 1 and blank(rows[0]):
-        rows.pop(0)
-    while len(rows) > 1 and blank(rows[-1]):
-        rows.pop()
-    source_rows = max((c["row"] + c.get("rowspan", 1) - 1 for c in source_cells), default=0)
-    source_columns = max((c["column"] + c.get("colspan", 1) - 1 for c in source_cells), default=0)
-    primary_rows = original.get("rows", [])
-    # A neighboring caption can be inside the padded crop but above a table
-    # independently located by the source and first structure detector.
-    if primary_rows and len(original["columns"]) == source_columns:
-        top = min((b[1] for b in primary_rows), default=0)
-        while len(rows) > source_rows and rows[0][3] <= top:
-            rows.pop(0)
-    if source_rows == 1 and len(rows) > 1:
-        # A narrow header can be split into padding/text bands. The full-HTML
-        # task supplies a second learned row-count observation for this case.
-        full = TableRecPredictor(manager=predictor.manager).predict_full([framed])[0]
-        if not full.error:
-            cells = source_html_metadata(full.html or full.raw or "").get("table_cells", [])
-            populated = {c["row"] for c in cells if c.get("text", "").strip()}
-            if len(populated) == 1:
-                rows = [
-                    [
-                        min(b[0] for b in rows),
-                        min(b[1] for b in rows),
-                        max(b[2] for b in rows),
-                        max(b[3] for b in rows),
-                    ]
-                ]
-    confirmed = len(columns) in {len(original["columns"]), source_columns}
-    if not confirmed:
-        raise ValueError("Native columns lack independent confirmation")
-    primary_columns = sorted(original["columns"], key=lambda b: b[0])
-    if len(columns) == len(primary_columns):
-        extent = primary_columns[-1][2] - primary_columns[0][0]
-        coverage = sum(max(0, b[2] - b[0]) for b in primary_columns) / max(1, extent)
-        if coverage >= 0.8:
-            columns = primary_columns
-    return dict(
-        rows=rows,
-        columns=columns,
-        spans=original.get("spans", []) if len(columns) == len(original["columns"]) else [],
-        columns_confirmed=True,
-        reference_row_count=len(primary_rows),
-        structure_provider="surya_table_rec",
     )
 
 
@@ -1551,7 +1301,7 @@ def header_grid(lines, x_cuts, band, segments, vertical, slack=4, *, ocr_engine=
     return rows, cells, []
 
 
-# Được gọi bởi: _recognize_physical_table
+# Được gọi bởi: recognize_physical_table
 def assemble(grid_cells, chosen, aligned, columns):
     """Ghép phần lưới giữ lại với các hàng vừa dựng.
 
@@ -1610,7 +1360,7 @@ def _rebuilt_bands(image, grid, rules, lines, chosen, slack, pitch, engine):
     )
 
 
-# Được gọi bởi: _recognize_physical_table
+# Được gọi bởi: recognize_physical_table
 def _rebuild_from_lines(image, predictor, grid, rules, vietocr_scale):
     """Dựng lại hàng của bảng dựa trên dòng chữ thay vì đường kẻ.
 
@@ -1699,7 +1449,7 @@ def table_crop_has_text(ink):
     return np.count_nonzero(clean[2:-2, 2:-2] if min(clean.shape) > 4 else clean) > 2
 
 
-# Được gọi bởi: read_physical_cells, table_structure_warnings, _recognize_physical_table
+# Được gọi bởi: read_physical_cells, table_structure_warnings, recognize_physical_table
 def normalize_table_ocr_comparison(text):
     """Chuẩn hoá chữ để so hai kết quả đọc, không sửa chữ gốc.
 
@@ -1931,7 +1681,7 @@ def _reread_empty_cell(image, predictor, box, rules, boxes, deadline):
     return "", "unverified" if has_text else "confirmed_empty_crop"
 
 
-# Được gọi bởi: _recognize_physical_table
+# Được gọi bởi: recognize_physical_table
 def read_physical_cells(
     image,
     predictor,
@@ -1992,7 +1742,7 @@ def read_physical_cells(
 TABLE_IMAGE_CELL = "[image]"
 
 
-# Được gọi bởi: _recognize_physical_table
+# Được gọi bởi: recognize_physical_table
 def _mark_image_cells(cells, rows, body, rules):
     """Đánh dấu ô chứa hình.
 
@@ -2056,8 +1806,8 @@ def table_structure_warnings(cells, source_cells, reconstructed_columns):
     return warnings
 
 
-# Được gọi bởi: recognize_physical_table
-def _recognize_physical_table(
+# Được gọi bởi: inference_service.read_table
+def recognize_physical_table(
     image,
     predictor,
     source_cells=(),
@@ -2070,9 +1820,11 @@ def _recognize_physical_table(
 
     Read the physical cells using VietOCR (Vietnamese tables) or Surya detect-then-assign cell OCR."""
     prediction = column_predictor(image) if column_predictor else infer_table_structure(image)
+    # [TRÍCH XUẤT HỢP ĐỒNG 50] TÌM CỘT, hàng và ô gộp của bảng (Table Transformer)
     columns = prediction["columns"] if isinstance(prediction, dict) else prediction
     spans = prediction.get("spans", []) if isinstance(prediction, dict) else []
     rules = table_rule_observations(image, columns)
+    # [TRÍCH XUẤT HỢP ĐỒNG 51] dò các đường kẻ trên ảnh
     if not columns:
         raise ValueError("Table model did not confirm column boundaries")
     if isinstance(prediction, dict):
@@ -2106,6 +1858,8 @@ def _recognize_physical_table(
         header_roles=header_roles,
     )
     structure_warnings = []
+    if source_columns and source_columns != grid["columns"]:
+        structure_warnings.append("column_count_differs_from_page_ocr")
     alignment_issues = []
     if rebuilt:
         chosen, aligned = rebuilt
@@ -2153,46 +1907,3 @@ def _recognize_physical_table(
             text_source=rebuilt_engine if rebuilt else "surya_table_cell_ocr",
         ),
     )
-
-
-# Được gọi bởi: inference_service.read_table
-def recognize_physical_table(
-    image, predictor, source_cells=(), *, column_predictor=None, vietocr_scale=1.0
-):
-    """Đọc bảng theo đường kẻ; không được thì thử lưới của Surya."""
-    if column_predictor is not None:
-        return _recognize_physical_table(
-            image,
-            predictor,
-            source_cells,
-            column_predictor=column_predictor,
-            vietocr_scale=vietocr_scale,
-        )
-    prediction = infer_table_structure(image)
-    # [TRÍCH XUẤT HỢP ĐỒNG 50] TÌM CỘT và ô gộp của bảng (Table Transformer)
-    try:
-        return _recognize_physical_table(
-        # [TRÍCH XUẤT HỢP ĐỒNG 51] dựng lưới rồi đọc từng ô
-            image,
-            predictor,
-            source_cells,
-            column_predictor=lambda im: prediction,
-            vietocr_scale=vietocr_scale,
-        )
-    except ValueError as initial:
-        recovered = native_table_structure(image, predictor, prediction, source_cells)
-        try:
-            result = _recognize_physical_table(
-                image,
-                predictor,
-                source_cells,
-                column_predictor=lambda im: recovered,
-                force_cell_ocr=True,
-                vietocr_scale=vietocr_scale,
-            )
-        except ValueError as error:
-            raise ValueError(f"{error}; initial grid: {initial}") from error
-        result["table_structure_review"].update(
-            recovery="surya_table_rec", initial_grid_reason=str(initial)
-        )
-        return result
