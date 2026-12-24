@@ -56,7 +56,6 @@ class LedgerRejectionTests(LedgerTests):
         self.assertEqual((op.state, op.attempts), ('PENDING', 0))
 
     def test_revocation_is_written_to_the_ledger_once(self):
-        self.client.force_login(self.reviewer)
         with patch('blockchain.ledger.services.ledger_book_service.post'):
             self.assertEqual(self.post(f'/api/ledger/credentials/{self.key.pk}/', {'action': 'revoke'}).status_code, 200)
         self.key.refresh_from_db()

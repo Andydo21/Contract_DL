@@ -373,6 +373,20 @@ class LedgerTests(TestCase):
         self.post(f'/api/ledger/credentials/{key.pk}/', {'action': 'revoke'})
         self.assertEqual(self.post('/api/ledger/credentials/', {'public_key_pem': second, 'password': 'login-pass'}).json()['status'], 'PENDING')
 
+    def test_only_the_owner_or_an_administrator_revokes_a_key(self):
+        url = f'/api/ledger/credentials/{self.key.pk}/'
+        can_revoke = lambda: self.client.get('/api/ledger/credentials/').json()['keys'][0]['can_revoke']
+        self.assertTrue(can_revoke())  # the owner
+        self.client.force_login(self.reviewer)
+        self.assertFalse(can_revoke())  # a manager
+        self.assertEqual(self.post(url, {'action': 'revoke'}).status_code, 403)
+        self.key.refresh_from_db()
+        self.assertEqual(self.key.status, 'ACTIVE')
+        self.client.force_login(User.objects.create_user(
+            username='boss', company=self.a, role=Role.objects.create(role_name='ADMIN')))
+        self.assertTrue(can_revoke())
+        self.assertEqual(self.post(url, {'action': 'revoke'}).status_code, 200)
+
     def test_a_later_key_is_approved_by_a_signature_of_the_key_in_use(self):
         _, pem, fingerprint = self.new_key()
         sign = lambda private, text: base64.b64encode(private.sign(text.encode(), padding.PKCS1v15(), hashes.SHA256())).decode()

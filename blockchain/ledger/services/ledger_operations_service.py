@@ -16,6 +16,7 @@ from blockchain.ledger.repositories import (
 from blockchain.ledger.repositories.ledger_api_repository import version_for
 from blockchain.ledger.services import ledger_book_service
 from blockchain.ledger.services import ledger_service as ledger
+from contract.core.services.access_service import is_admin
 from contract.core.services.results import ServiceResult
 
 # ========================================================================================
@@ -39,7 +40,6 @@ def workspace(user, query):
             "step_id": int(step_id) if step_id.isdigit() else 0,
             "push": query.get("push") == "1" and is_manager,
             "reject": query.get("reject") == "1" and is_manager,
-            "can_manage": is_manager,
             "can_sign": ledger.allowed(user, "ledger.sign"),
         },
         template="ledger/ledger.html",
@@ -155,13 +155,14 @@ def _credential_row(user, key, is_manager):
         "approved_by": key.approved_by_id,
         "approved_by_name": (approver.first_name or approver.username) if approver else None,
         "revoked_on_ledger": bool(key.revocation_tx_id),
+        "can_revoke": key.status != "REVOKED" and (key.owner_id == user.pk or is_admin(user)),
         "can_approve": is_manager and key.owner_id != user.pk and key.status == "PENDING",
     }
 
 
 # Được gọi bởi: ledger_views.credential_action, administration_service.admin_retry_user
 def credential_action(key_id, user, data):
-    """Quản lý duyệt khóa đang chờ, hoặc chủ khóa hay quản lý thu hồi khóa."""
+    """Quản lý duyệt khóa đang chờ, hoặc chủ khóa hay quản trị viên thu hồi khóa."""
     with transaction.atomic():
         key = ledger_operations_repository.get_contract_signing_credential_for_credential_action(
             key_id
@@ -178,8 +179,8 @@ def credential_action(key_id, user, data):
             key.status, key.approved_by, key.approved_at = "ACTIVE", user, timezone.now()
             replaced = replace_old_keys(user, key)
         elif action == "revoke":
-            if key.owner_id != user.pk and not ledger.manager(user):
-                raise PermissionDenied("Không có quyền thu hồi khóa.")
+            if key.owner_id != user.pk and not is_admin(user):
+                raise PermissionDenied("Chỉ chủ khóa hoặc quản trị viên được thu hồi khóa.")
             key.status, key.revoked_at = "REVOKED", timezone.now()
         else:
             raise ValueError("Action không hợp lệ.")
