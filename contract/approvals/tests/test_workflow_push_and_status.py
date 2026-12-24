@@ -57,7 +57,8 @@ class PushAndStatusTests(TestCase):
     def sign(self, version):
         return ContractLedgerOperation.objects.create(
             id=uuid.uuid4(), version=version, company=self.company, actor=self.manager, credential=self.key, kind='SIGN', step_id=0,
-            idempotency_key=uuid.uuid4().hex, manifest='{}', expires_at=timezone.now(), next_attempt_at=timezone.now(), accepted_at=timezone.now())
+            idempotency_key=uuid.uuid4().hex, manifest='{}', expires_at=timezone.now(), next_attempt_at=timezone.now(), accepted_at=timezone.now(),
+            state='CONFIRMED')
 
     def test_a_legal_document_is_refused_and_its_page_offers_no_push(self):
         from ai.legal_ai.repositories.knowledge_repository import mark_legal
@@ -85,6 +86,11 @@ class PushAndStatusTests(TestCase):
         self.assertEqual(response.json()['sign_url'], f'/contract-ledger/?version_id={second.id}&push=1')
         op = self.sign(second)
         self.assertEqual(push()[0].status_code, 200)
+        for state in ('PENDING', 'SUBMITTED', 'FAILED', 'REJECTED'):  # Fabric has not confirmed the signature
+            ContractLedgerOperation.objects.filter(pk=op.pk).update(state=state)
+            response, sent = push()
+            self.assertEqual((response.status_code, sent), (409, False), state)
+        ContractLedgerOperation.objects.filter(pk=op.pk).update(state='CONFIRMED')
         ContractLedgerOperation.objects.filter(pk=op.pk).update(accepted_at=None)
         self.assertEqual(push()[0].status_code, 409)
         ContractLedgerOperation.objects.filter(pk=op.pk).update(accepted_at=timezone.now(), step_id=3)

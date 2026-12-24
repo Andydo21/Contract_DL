@@ -81,7 +81,7 @@ class LedgerTests(TestCase):
 
     def test_a_high_risk_verdict_does_not_block_pushing_to_the_workflow(self):
         self.high_risk_verdict()
-        self.accepted()
+        ContractLedgerOperation.objects.filter(pk=self.accepted().pk).update(state='CONFIRMED')
         self.user.role = self.reviewer.role
         self.user.save()
         created = Mock(status_code=201, json=lambda: {'success': True, 'workflow': {'workflow_id': 9, 'status': 'PENDING', 'steps': []}})

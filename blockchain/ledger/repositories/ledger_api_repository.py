@@ -102,7 +102,7 @@ def evidence_pending(version):
 
 # Được gọi bởi: workflow_service.WorkflowService.push_to_workflow
 def submission_signed(user, version):
-    """Người này đã tự ký phiên bản (không phải ký bước duyệt) bằng khóa còn hiệu lực chưa."""
+    """Người này đã tự ký phiên bản (không phải ký bước duyệt) bằng khóa còn hiệu lực, và Fabric đã xác nhận chưa."""
     return (
         ContractLedgerOperation.objects.filter(
             version=version,
@@ -110,10 +110,9 @@ def submission_signed(user, version):
             kind="SIGN",
             step_id=0,
             accepted_at__isnull=False,
+            state="CONFIRMED",
             credential__status="ACTIVE",
-        )
-        .exclude(state="REJECTED")
-        .exists()
+        ).exists()
     )
 
 
