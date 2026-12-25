@@ -1041,8 +1041,8 @@ def _rerank_each_question(query, searches, backend):
             state = "ready" if candidates else "empty"
             relevant = [c for c in candidates if c.get("neural_logit", -math.inf) >= 0]
             search_coverage["reranker_relevant_candidates"] = len(relevant)
-            if relevant:
-                candidates = relevant
+            # Nothing relevant: the best few, or a short contract is sent whole, signature lines included.
+            candidates = relevant or candidates[: max(1, int(getattr(settings, "A2_SEEDS_PER_QUESTION", 3)))]
         except Exception:
             state = "unavailable"
         if search_query != query:

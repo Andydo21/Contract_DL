@@ -13,6 +13,26 @@ from ai.legal_ai.services.knowledge_answer_service import generate_checked_answe
 from ai.legal_ai.services.search_job_service import reserve_search, update_progress, read_job
 
 
+class IrrelevantSourceTests(SimpleTestCase):
+    """The Q&A flow leaves out passages the reranker scored below zero."""
+
+    def test_law_passages_below_zero_go_only_when_one_passes(self):
+        from ai.legal_ai.services.knowledge_search_service import drop_irrelevant
+
+        article, heading = dict(neural_logit=5.2), dict(neural_logit=-6.3)
+        self.assertEqual(drop_irrelevant([article, heading]), [article])
+        self.assertEqual(drop_irrelevant([heading]), [heading])
+
+    @override_settings(A3_HYBRID_ENABLED=True)
+    def test_contract_without_relevant_passage_keeps_only_the_best_three(self):
+        from ai.ai_extract.services.contract_pipeline_service import _rerank_each_question
+
+        rows = [dict(chunk_id=str(i), neural_logit=-1.0 - i) for i in range(30)]
+        backend = SimpleNamespace(rerank=lambda query, candidates: candidates)
+        kept, _, _ = _rerank_each_question("q", [("q", rows, {})], backend)
+        self.assertEqual([r["chunk_id"] for r in kept], ["0", "1", "2"])
+
+
 class SearchReuseTests(SimpleTestCase):
     def test_question_parts_share_one_dense_embedding_batch(self):
         backend = SearchBackend()

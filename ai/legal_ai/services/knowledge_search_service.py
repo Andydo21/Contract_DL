@@ -712,6 +712,16 @@ def search_knowledge(
             knowledge_repository.save_search(receipt, "status")
 
 
+# Được gọi bởi: _retrieve
+def drop_irrelevant(sources):
+    """Bỏ đoạn bị reranker chấm dưới 0 khi đã có đoạn đạt; không đoạn nào đạt thì giữ nguyên.
+
+    Seed selection rewards novelty, so a bare heading of an unrelated law ("Mục 3", -6.3) became a seed and the graph
+    brought its whole section. Risk analysis does not use this."""
+    relevant = [s for s in sources if s.get("neural_logit", float("-inf")) >= 0]
+    return relevant or sources
+
+
 # Được gọi bởi: search_knowledge
 def _retrieve(user, query, receipt, generate, corpus, planning, contract):
     """Tìm nguồn cho câu hỏi, đi lần lượt qua các bước ở trên; trả về (kết quả chưa có câu trả lời, thời gian từng bước)."""
@@ -770,6 +780,8 @@ def _retrieve(user, query, receipt, generate, corpus, planning, contract):
 
     # 5. Chọn hạt giống. Only admitted seeds may expand graph context; discarded documents do
     # not consume graph reads or prompt space.
+    if generate:
+        merged = drop_irrelevant(merged)
     clauses = whole_clauses(knowledge_answer_service.eligible_answer_sources(merged), runs)
     eligible = select_answer_sources(clauses, limit=len(clauses))
     seed_limit = _seed_limit(planning, generate)

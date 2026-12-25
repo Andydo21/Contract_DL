@@ -1474,7 +1474,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!result) throw new Error('Câu hỏi vẫn đang được xử lý, hãy thử lại sau.');
             status.textContent = '';
             answer.textContent = result.answer_text || result.answer || 'Chưa tìm được bằng chứng đủ để trả lời.';
-            (result.citations || []).forEach(source => {
+            // Only the sources the answer cites; an answer without citations keeps the full list.
+            const cited = new Set(result.answer_source_ids || []);
+            (result.citations || []).filter(source => !cited.size || cited.has(source.evidence_id)).forEach(source => {
                 const row = document.createElement('div');
                 row.style.cssText = 'border-left: 3px solid rgba(37, 99, 235, 0.6); padding: 6px 10px; background: rgba(15, 23, 42, 0.025); border-radius: 4px; font-size: 13px;';
                 const head = document.createElement(source.source_url ? 'a' : 'strong');
