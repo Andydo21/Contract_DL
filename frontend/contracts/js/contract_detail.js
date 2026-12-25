@@ -1462,7 +1462,7 @@ document.addEventListener('DOMContentLoaded', () => {
         sources.replaceChildren();
         status.textContent = stages.queued;
         try {
-            const job = await call('/api/legal-ai/jobs/', {query, version_id: Number(form.dataset.versionId), generate: true, scope: 'contract_knowledge', corpus: 'knowledge'});
+            const job = await call('/api/legal-ai/jobs/', {query, version_id: Number(form.dataset.versionId), generate: true, scope: 'contract_knowledge', corpus: 'legal'});
             let result = null;
             for (let attempt = 0; attempt < 300 && !result; attempt++) {
                 await new Promise(resolve => setTimeout(resolve, 2000));
