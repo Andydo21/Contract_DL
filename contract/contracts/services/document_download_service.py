@@ -88,7 +88,7 @@ def contract_page_image(contract_id, page_number, user, query):
     if image is None:
         raise ObjectDoesNotExist('Page not found')
     response = ServiceResult(image, content_type='image/png')
-    response['Cache-Control'] = 'private, max-age=600'
+    response['Cache-Control'] = 'private, no-store'  # a re-extracted page must show at once, not the browser's old copy
     return response
 
 
